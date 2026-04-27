@@ -18353,7 +18353,7 @@ left_frame = ctk.CTkFrame(
     master=nachalo,
     fg_color=left_panel_color,
     border_width=0,
-    width=int(280 * SCALE_FACTOR),
+    width=int(300 * SCALE_FACTOR),
 )
 left_frame.grid(row=0, column=0, sticky="ns", rowspan=2)
 left_frame.grid_propagate(False)
@@ -18581,7 +18581,7 @@ def close_window():
 
 for i in range(len(button_names)):
     btn_container = tk.Frame(left_frame, bg=left_panel_color, height=button_height)
-    btn_container.pack(fill="x", padx=0, pady=0)
+    btn_container.pack(fill="x", padx=0, pady=3)
     btn_container.pack_propagate(False)
 
     indicator = tk.Frame(btn_container, bg=left_panel_color, width=4)
