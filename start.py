@@ -18353,15 +18353,9 @@ left_frame = ctk.CTkFrame(
     master=nachalo,
     fg_color=left_panel_color,
     border_width=0,
-    width=int(300 * SCALE_FACTOR),
 )
 left_frame.grid(row=0, column=0, sticky="ns", rowspan=2)
-left_frame.grid_propagate(False)
 left_frame.grid_columnconfigure(0, weight=1)
-for widget in left_frame.winfo_children():
-    widget.grid(
-        sticky="ew"
-    )  # Убедитесь, что все дочерние элементы растягиваются вместе с фреймом
 
 
 nachalo.grid_columnconfigure(1, weight=1)
@@ -18516,7 +18510,7 @@ except Exception as e:
     label_title.pack(side="top", fill="x")
 
 # Масштабируемая высота кнопок
-button_height = int(50 * SCALE_FACTOR)
+button_height = int(55 * SCALE_FACTOR)
 
 button_names = [
     "Тестирование									",
@@ -18580,9 +18574,8 @@ def close_window():
 
 
 for i in range(len(button_names)):
-    btn_container = tk.Frame(left_frame, bg=left_panel_color, height=button_height)
-    btn_container.pack(fill="x", padx=0, pady=3)
-    btn_container.pack_propagate(False)
+    btn_container = tk.Frame(left_frame, bg=left_panel_color)
+    btn_container.pack(fill="x", padx=0, pady=4)
 
     indicator = tk.Frame(btn_container, bg=left_panel_color, width=4)
     indicator.pack(side="left", fill="y")
@@ -18590,7 +18583,7 @@ for i in range(len(button_names)):
     if i != len(button_names) - 1:
         button = ctk.CTkButton(
             btn_container,
-            text=f"{button_names[i].strip()}",
+            text=f"  {button_names[i].strip()}",
             anchor="w",
             corner_radius=0,
             fg_color=left_panel_color,
@@ -18608,11 +18601,11 @@ for i in range(len(button_names)):
                 weight="bold",
             ),
         )
-        button.pack(side="left", fill="both", expand=True)
+        button.pack(side="left", fill="both", expand=True, padx=(0, 15))
     else:
         button = ctk.CTkButton(
             btn_container,
-            text="Выход",
+            text="  Выход",
             command=close_window,
             fg_color=left_panel_color,
             hover_color=button_hover_color,
@@ -18626,7 +18619,7 @@ for i in range(len(button_names)):
                 weight="bold",
             ),
         )
-        button.pack(side="left", fill="both", expand=True)
+        button.pack(side="left", fill="both", expand=True, padx=(0, 15))
 
 # Добавляем название организации в самый низ левой панели
 def load_organization_name():
