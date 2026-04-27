@@ -17268,14 +17268,19 @@ class SkillsUsageReportPanel:
 # ПАНЕЛЬ ОТЧЁТА ПО ПРОБЛЕМНЫМ МИКРОНАВЫКАМ
 # ============================================================================
 class LowCoverageSkillsReportPanel:
-    """Панель навыков без заданий или с малым количеством заданий."""
+    """Панель навыков с малым количеством заданий.
 
-    MIN_TASKS = 3
+    Порог N задаётся пользователем. Навык считается «проблемным», если
+    количество привязанных к нему заданий ``task_count <= N``. Если N == 0,
+    в списке окажутся только навыки без заданий вовсе (task_count == 0).
+    """
+
+    MAX_TASKS = 5
 
     def __init__(self, parent_frame):
         self.parent = parent_frame
         self.db_path = os.path.join(filepath, "database.db")
-        self.min_tasks_var = tk.IntVar(value=self.MIN_TASKS)
+        self.max_tasks_var = tk.IntVar(value=self.MAX_TASKS)
         self.only_problem_var = tk.BooleanVar(value=True)
         self._sort_directions = {}
         self._create_widgets()
@@ -17323,7 +17328,7 @@ class LowCoverageSkillsReportPanel:
 
         tk.Label(
             filter_frame,
-            text="Минимум заданий:",
+            text="Не более заданий:",
             bg="#f8fafc",
             fg="#334155",
             font=("Segoe UI", 11, "bold"),
@@ -17331,14 +17336,17 @@ class LowCoverageSkillsReportPanel:
 
         threshold_spinbox = tk.Spinbox(
             filter_frame,
-            from_=1,
+            from_=0,
             to=99,
             width=5,
-            textvariable=self.min_tasks_var,
+            textvariable=self.max_tasks_var,
             command=self._load_report,
             font=("Segoe UI", 11),
         )
         threshold_spinbox.pack(side="left")
+
+        # Также перезагружаем отчёт при ручном редактировании числа в поле.
+        self.max_tasks_var.trace_add("write", lambda *_: self._load_report())
 
         tk.Checkbutton(
             filter_frame,
@@ -17367,10 +17375,10 @@ class LowCoverageSkillsReportPanel:
             widget.destroy()
 
         try:
-            min_tasks = max(1, int(self.min_tasks_var.get()))
+            max_tasks = max(0, int(self.max_tasks_var.get()))
         except (tk.TclError, ValueError):
-            min_tasks = self.MIN_TASKS
-            self.min_tasks_var.set(min_tasks)
+            max_tasks = self.MAX_TASKS
+            self.max_tasks_var.set(max_tasks)
 
         try:
             rows = self._fetch_rows()
@@ -17387,14 +17395,14 @@ class LowCoverageSkillsReportPanel:
             traceback.print_exc()
             return
 
-        problem_rows = [row for row in rows if row[4] < min_tasks]
+        problem_rows = [row for row in rows if row[4] <= max_tasks]
         display_rows = problem_rows if self.only_problem_var.get() else rows
         without_tasks = sum(1 for row in rows if row[4] == 0)
 
         self.summary_label.configure(
             text=(
                 f"Всего навыков: {len(rows)} | Без заданий: {without_tasks} | "
-                f"Меньше {min_tasks}: {len(problem_rows)}"
+                f"Не более {max_tasks}: {len(problem_rows)}"
             )
         )
 
@@ -17408,7 +17416,7 @@ class LowCoverageSkillsReportPanel:
             ).pack(pady=50)
             return
 
-        self._create_table(display_rows, min_tasks)
+        self._create_table(display_rows, max_tasks)
 
     def _fetch_rows(self):
         conn = sqlite3.connect(self.db_path)
@@ -17425,7 +17433,7 @@ class LowCoverageSkillsReportPanel:
         conn.close()
         return rows
 
-    def _create_table(self, rows, min_tasks):
+    def _create_table(self, rows, max_tasks):
         tree_frame = tk.Frame(self.container)
         tree_frame.pack(fill="both", expand=True)
 
@@ -17461,10 +17469,15 @@ class LowCoverageSkillsReportPanel:
         self.tree.tag_configure("low", background="#fed7aa")
         self.tree.tag_configure("ok", background="#dcfce7")
 
+        # task_count == 0 всегда подсвечивается как "missing" (красный) —
+        # навык совсем без заданий, отдельный «жирный» сигнал. Остальные
+        # с task_count <= max_tasks помечаются как "low" (оранжевый),
+        # выше порога — "ok" (зелёный, виден только если снят чекбокс
+        # «Показывать только проблемные»).
         for skill_id, task_type, skill_name, priority, task_count in rows:
             if task_count == 0:
                 tag = "missing"
-            elif task_count < min_tasks:
+            elif task_count <= max_tasks:
                 tag = "low"
             else:
                 tag = "ok"
@@ -17514,9 +17527,9 @@ class LowCoverageSkillsReportPanel:
 
     def _export_csv(self):
         try:
-            min_tasks = max(1, int(self.min_tasks_var.get()))
+            max_tasks = max(0, int(self.max_tasks_var.get()))
         except (tk.TclError, ValueError):
-            min_tasks = self.MIN_TASKS
+            max_tasks = self.MAX_TASKS
 
         try:
             filename = filedialog.asksaveasfilename(
@@ -17529,7 +17542,7 @@ class LowCoverageSkillsReportPanel:
 
             rows = self._fetch_rows()
             if self.only_problem_var.get():
-                rows = [row for row in rows if row[4] < min_tasks]
+                rows = [row for row in rows if row[4] <= max_tasks]
 
             with open(filename, "w", encoding="utf-8-sig", newline="") as f:
                 writer = csv.writer(f)
