@@ -17192,6 +17192,339 @@ class SkillsUsageReportPanel:
 
 
 # ============================================================================
+# ПАНЕЛЬ ОТЧЁТА ПО ПРОБЛЕМНЫМ МИКРОНАВЫКАМ
+# ============================================================================
+class LowCoverageSkillsReportPanel:
+    """Панель навыков без заданий или с малым количеством заданий."""
+
+    MIN_TASKS = 3
+
+    def __init__(self, parent_frame):
+        self.parent = parent_frame
+        self.db_path = os.path.join(filepath, "database.db")
+        self.min_tasks_var = tk.IntVar(value=self.MIN_TASKS)
+        self.only_problem_var = tk.BooleanVar(value=True)
+        self._sort_directions = {}
+        self._create_widgets()
+        self._load_report()
+
+    def _create_widgets(self):
+        header_frame = tk.Frame(self.parent, bg="#475569", height=60)
+        header_frame.pack(fill="x")
+        header_frame.pack_propagate(False)
+
+        tk.Label(
+            header_frame,
+            text="Проблемные микронавыки",
+            bg="#475569",
+            fg="white",
+            font=("Segoe UI", 16, "bold"),
+        ).pack(side="left", padx=20, pady=15)
+
+        tk.Button(
+            header_frame,
+            text="Экспорт CSV",
+            command=self._export_csv,
+            bg="#34d399",
+            fg="white",
+            font=("Segoe UI", 12, "bold"),
+            relief="flat",
+            padx=15,
+            cursor="hand2",
+        ).pack(side="right", padx=10, pady=10)
+
+        tk.Button(
+            header_frame,
+            text="Обновить",
+            command=self._load_report,
+            bg="#60a5fa",
+            fg="white",
+            font=("Segoe UI", 12, "bold"),
+            relief="flat",
+            padx=15,
+            cursor="hand2",
+        ).pack(side="right", padx=20, pady=10)
+
+        filter_frame = tk.Frame(self.parent, bg="#f8fafc")
+        filter_frame.pack(fill="x", padx=10, pady=(10, 0))
+
+        tk.Label(
+            filter_frame,
+            text="Минимум заданий:",
+            bg="#f8fafc",
+            fg="#334155",
+            font=("Segoe UI", 11, "bold"),
+        ).pack(side="left", padx=(0, 8))
+
+        threshold_spinbox = tk.Spinbox(
+            filter_frame,
+            from_=1,
+            to=99,
+            width=5,
+            textvariable=self.min_tasks_var,
+            command=self._load_report,
+            font=("Segoe UI", 11),
+        )
+        threshold_spinbox.pack(side="left")
+
+        tk.Checkbutton(
+            filter_frame,
+            text="Показывать только проблемные",
+            variable=self.only_problem_var,
+            command=self._load_report,
+            bg="#f8fafc",
+            fg="#334155",
+            font=("Segoe UI", 11),
+        ).pack(side="left", padx=20)
+
+        self.summary_label = tk.Label(
+            filter_frame,
+            text="",
+            bg="#f8fafc",
+            fg="#475569",
+            font=("Segoe UI", 11),
+        )
+        self.summary_label.pack(side="left", padx=10)
+
+        self.container = tk.Frame(self.parent, bg="#f8fafc")
+        self.container.pack(fill="both", expand=True, padx=10, pady=10)
+
+    def _load_report(self):
+        for widget in self.container.winfo_children():
+            widget.destroy()
+
+        try:
+            min_tasks = max(1, int(self.min_tasks_var.get()))
+        except (tk.TclError, ValueError):
+            min_tasks = self.MIN_TASKS
+            self.min_tasks_var.set(min_tasks)
+
+        try:
+            rows = self._fetch_rows()
+        except Exception as e:
+            tk.Label(
+                self.container,
+                text=f"Ошибка загрузки данных: {e}",
+                bg="#f8fafc",
+                fg="#ef4444",
+                font=("Segoe UI", 12),
+            ).pack(pady=50)
+            import traceback
+
+            traceback.print_exc()
+            return
+
+        problem_rows = [row for row in rows if row[4] < min_tasks]
+        display_rows = problem_rows if self.only_problem_var.get() else rows
+        without_tasks = sum(1 for row in rows if row[4] == 0)
+
+        self.summary_label.configure(
+            text=(
+                f"Всего навыков: {len(rows)} | Без заданий: {without_tasks} | "
+                f"Меньше {min_tasks}: {len(problem_rows)}"
+            )
+        )
+
+        if not display_rows:
+            tk.Label(
+                self.container,
+                text="Проблемные микронавыки не найдены",
+                bg="#f8fafc",
+                fg="#16a34a",
+                font=("Segoe UI", 14, "bold"),
+            ).pack(pady=50)
+            return
+
+        self._create_table(display_rows, min_tasks)
+
+    def _fetch_rows(self):
+        conn = sqlite3.connect(self.db_path)
+        c = conn.cursor()
+        c.execute("""
+            SELECT s.skill_id, s.task_type, s.skill_name, s.priority,
+                   COUNT(ts.task_id) AS task_count
+            FROM skills s
+            LEFT JOIN task_skills ts ON s.skill_id = ts.skill_id
+            GROUP BY s.skill_id, s.task_type, s.skill_name, s.priority
+            ORDER BY task_count ASC, s.task_type ASC, s.skill_id ASC
+        """)
+        rows = c.fetchall()
+        conn.close()
+        return rows
+
+    def _create_table(self, rows, min_tasks):
+        tree_frame = tk.Frame(self.container)
+        tree_frame.pack(fill="both", expand=True)
+
+        cols = ("status", "skill_id", "task_type", "skill_name", "task_count", "priority")
+        hdrs = ("Статус", "ID", "Тип задания", "Название навыка", "Заданий", "Приоритет")
+        widths = (190, 80, 120, 560, 110, 130)
+
+        style = ttk.Style()
+        style.configure("LowCoverage.Treeview", rowheight=32, font=("Segoe UI", 12))
+        style.configure("LowCoverage.Treeview.Heading", font=("Segoe UI", 12, "bold"))
+
+        self.tree = ttk.Treeview(
+            tree_frame, columns=cols, show="headings", style="LowCoverage.Treeview"
+        )
+        self._sort_directions = {col: True for col in cols}
+
+        for col, h, w in zip(cols, hdrs, widths):
+            self.tree.heading(col, text=h, command=lambda c=col: self._sort_tree(c))
+            anchor = "w" if col in ("status", "skill_name") else "center"
+            self.tree.column(col, width=w, anchor=anchor)
+
+        vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
+        hsb = ttk.Scrollbar(tree_frame, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        vsb.grid(row=0, column=1, sticky="ns")
+        hsb.grid(row=1, column=0, sticky="ew")
+        tree_frame.grid_rowconfigure(0, weight=1)
+        tree_frame.grid_columnconfigure(0, weight=1)
+
+        self.tree.tag_configure("missing", background="#fecdd3")
+        self.tree.tag_configure("low", background="#fed7aa")
+        self.tree.tag_configure("ok", background="#dcfce7")
+
+        for skill_id, task_type, skill_name, priority, task_count in rows:
+            if task_count == 0:
+                status = "Нет прикреплённых заданий"
+                tag = "missing"
+            elif task_count < min_tasks:
+                status = "Мало заданий"
+                tag = "low"
+            else:
+                status = "Достаточно"
+                tag = "ok"
+
+            self.tree.insert(
+                "",
+                "end",
+                values=(
+                    status,
+                    skill_id,
+                    task_type if task_type else "-",
+                    skill_name,
+                    task_count,
+                    priority if priority else "-",
+                ),
+                tags=(tag,),
+            )
+
+        self.tree.bind("<Double-Button-1>", self._on_skill_double_click)
+
+    def _sort_tree(self, col):
+        self._sort_directions[col] = not self._sort_directions[col]
+        reverse = self._sort_directions[col]
+        items = [(self.tree.set(k, col), k) for k in self.tree.get_children("")]
+
+        def sort_key(item):
+            val = item[0]
+            try:
+                return (0, float(val))
+            except (ValueError, TypeError):
+                return (1, str(val).lower())
+
+        items.sort(key=sort_key, reverse=reverse)
+        for index, (_, k) in enumerate(items):
+            self.tree.move(k, "", index)
+
+        hdrs = {
+            "status": "Статус",
+            "skill_id": "ID",
+            "task_type": "Тип задания",
+            "skill_name": "Название навыка",
+            "task_count": "Заданий",
+            "priority": "Приоритет",
+        }
+        arrow = " ▼" if reverse else " ▲"
+        for c in self._sort_directions:
+            text = hdrs.get(c, c)
+            self.tree.heading(c, text=text + arrow if c == col else text)
+
+    def _export_csv(self):
+        try:
+            min_tasks = max(1, int(self.min_tasks_var.get()))
+        except (tk.TclError, ValueError):
+            min_tasks = self.MIN_TASKS
+
+        try:
+            filename = filedialog.asksaveasfilename(
+                defaultextension=".csv",
+                filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+                initialfile=f"low_coverage_skills_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+            )
+            if not filename:
+                return
+
+            rows = self._fetch_rows()
+            if self.only_problem_var.get():
+                rows = [row for row in rows if row[4] < min_tasks]
+
+            with open(filename, "w", encoding="utf-8-sig", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(
+                    [
+                        "Статус",
+                        "ID навыка",
+                        "Тип задания",
+                        "Название навыка",
+                        "Количество заданий",
+                        "Приоритет",
+                    ]
+                )
+                for skill_id, task_type, skill_name, priority, task_count in rows:
+                    if task_count == 0:
+                        status = "Нет прикреплённых заданий"
+                    elif task_count < min_tasks:
+                        status = "Мало заданий"
+                    else:
+                        status = "Достаточно"
+
+                    writer.writerow(
+                        [
+                            status,
+                            skill_id,
+                            task_type if task_type else "-",
+                            skill_name,
+                            task_count,
+                            priority if priority else "-",
+                        ]
+                    )
+
+            messagebox.showinfo("Успех", f"Отчёт экспортирован в:\n{filename}")
+        except Exception as e:
+            messagebox.showerror("Ошибка", f"Ошибка экспорта: {e}")
+            import traceback
+
+            traceback.print_exc()
+
+    def _on_skill_double_click(self, event):
+        selected_item = self.tree.focus()
+        if not selected_item:
+            return
+
+        values = self.tree.item(selected_item, "values")
+        if not values or len(values) < 4:
+            return
+
+        try:
+            skill_id = int(values[1])
+        except (ValueError, TypeError):
+            messagebox.showwarning("Внимание", f"Некорректный ID навыка: {values[1]}")
+            return
+
+        TaskListViewWindow(
+            self.parent,
+            skill_id=skill_id,
+            task_type=values[2],
+            skill_name=values[3],
+        )
+
+
+# ============================================================================
 # ОКНО ПРОСМОТРА ЗАДАНИЙ ПО ТИПУ
 # ============================================================================
 class TaskListViewWindow:
@@ -18025,11 +18358,19 @@ nachalo.geometry(
 nachalo.bind("<Button-1>", start_move)
 nachalo.bind("<B1-Motion>", on_move)
 
-left_panel_color = "#3a3a3a"
-button_active_color = "#3EB489"
+left_panel_color = "white"
+button_hover_color = "#e5e5e5"
+button_text_color = "#333333"
+menu_indicator_color = "#0078D4"
 
-left_frame = ctk.CTkFrame(master=nachalo, fg_color=left_panel_color, border_width=0)
+left_frame = ctk.CTkFrame(
+    master=nachalo,
+    fg_color=left_panel_color,
+    border_width=0,
+    width=int(280 * SCALE_FACTOR),
+)
 left_frame.grid(row=0, column=0, sticky="ns", rowspan=2)
+left_frame.grid_propagate(False)
 left_frame.grid_columnconfigure(0, weight=1)
 for widget in left_frame.winfo_children():
     widget.grid(
@@ -18047,7 +18388,7 @@ try:
     if os.path.exists(logo_path):
         logo_image = Image.open(logo_path)
         # Изменяем размер логотипа (квадратный)
-        logo_image = logo_image.resize((200, 200), Image.LANCZOS)
+        logo_image = logo_image.resize((150, 150), Image.LANCZOS)
         logo_photo = ImageTk.PhotoImage(logo_image)
         
         # Контейнер для логотипа и текста
@@ -18069,8 +18410,8 @@ try:
             logo_container,
             text="Оффлайн ОГЭ",
             bg_color=left_panel_color,
-            text_color="white",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=10, weight="normal"),
+            text_color="#333333",
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14, weight="bold"),
         )
         label_text.pack(pady=(0, 0))
         
@@ -18171,8 +18512,9 @@ try:
             left_frame,
             text="Offline OGE",
             bg_color=left_panel_color,
-            text_color="white",
-            height=80,
+            text_color="#333333",
+            height=60,
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=20, weight="bold"),
         )
         label_title.pack(side="top", fill="x")
 except Exception as e:
@@ -18181,27 +18523,22 @@ except Exception as e:
         left_frame,
         text="Offline OGE",
         bg_color=left_panel_color,
-        text_color="white",
-        height=80,
+        text_color="#333333",
+        height=60,
+        font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=20, weight="bold"),
     )
     label_title.pack(side="top", fill="x")
 
-# Добавляем отступ между логотипом и кнопками меню
-spacer = tk.Frame(left_frame, bg=left_panel_color, height=20)
-spacer.pack(side="top", fill="x")
-
-icons_paths = [
-    filepath + "/your_image_path1.png",
-    filepath + "/your_image_path2.png",
-    filepath + "/your_image_path3.png",
-    filepath + "/your_image_path4.png",
-    filepath + "/your_image_path5.png",
-    filepath + "/your_image_path6.png",
-    filepath + "/your_image_path6.png",
-    filepath + "/your_image_path6.png",
-    filepath + "/your_image_path6.png",
-    filepath + "/your_image_path6.png",
-]
+# Заголовок меню в стиле окна "Статистика"
+menu_title = ctk.CTkLabel(
+    left_frame,
+    text="Главное меню",
+    bg_color=left_panel_color,
+    text_color="#333333",
+    height=60,
+    font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=20, weight="bold"),
+)
+menu_title.pack(side="top", fill="x", padx=0, pady=(10, 10))
 
 # Масштабируемая высота кнопок
 button_height = int(50 * SCALE_FACTOR)
@@ -18268,48 +18605,53 @@ def close_window():
 
 
 for i in range(len(button_names)):
-    # Условие для добавления кнопок с изображениями
-    # Масштабируемый размер иконок
-    icon_size = int(30 * SCALE_FACTOR)
-    if i < len(icons_paths):
-        image_path = icons_paths[i]
-        image = Image.open(image_path).resize((icon_size, icon_size), Image.Resampling.LANCZOS)
-        photo = ctk.CTkImage(image)
-    else:
-        # Если изображение отсутствует, используем пустое изображение или повторяем последнее
-        photo = ctk.CTkImage(Image.new("RGB", (icon_size, icon_size), color=(0, 0, 0)))
+    btn_container = tk.Frame(left_frame, bg=left_panel_color, height=button_height)
+    btn_container.pack(fill="x", padx=0, pady=0)
+    btn_container.pack_propagate(False)
 
-    # Условие if теперь изменено, чтобы исключить последнюю кнопку, так как она для "Выхода"
+    indicator = tk.Frame(btn_container, bg=left_panel_color, width=4)
+    indicator.pack(side="left", fill="y")
+
     if i != len(button_names) - 1:
         button = ctk.CTkButton(
-            left_frame,
+            btn_container,
             text=f"{button_names[i].strip()}",
-            image=photo,
-            compound="left",
             anchor="w",
-            width=int(250 * SCALE_FACTOR),
             corner_radius=0,
             fg_color=left_panel_color,
-            hover_color=button_active_color,
+            hover_color=button_hover_color,
+            text_color=button_text_color,
             height=button_height,
-            command=lambda i=i: on_button_click(i + 1),
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=scale_font_size(14))
+            command=lambda i=i, ind=indicator: (
+                ind.configure(bg=menu_indicator_color),
+                on_button_click(i + 1),
+                nachalo.after(180, lambda: ind.configure(bg=left_panel_color)),
+            ),
+            font=ctk.CTkFont(
+                family=Theme.FONT_FAMILY_UI,
+                size=scale_font_size(16),
+                weight="bold",
+            ),
         )
-        button.pack(padx=0, pady=0, fill="x")
-        button.image = photo
+        button.pack(side="left", fill="both", expand=True)
     else:
-        # Создаем кнопку "Выход" отдельно
         button = ctk.CTkButton(
-            left_frame,
+            btn_container,
             text="Выход",
             command=close_window,
             fg_color=left_panel_color,
-            hover_color="red",
+            hover_color=button_hover_color,
+            text_color=button_text_color,
             height=button_height,
             corner_radius=0,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=scale_font_size(14))
+            anchor="w",
+            font=ctk.CTkFont(
+                family=Theme.FONT_FAMILY_UI,
+                size=scale_font_size(16),
+                weight="bold",
+            ),
         )
-        button.pack(padx=0, pady=0, fill="x")
+        button.pack(side="left", fill="both", expand=True)
 
 # Добавляем название организации в самый низ левой панели
 def load_organization_name():
@@ -18333,7 +18675,7 @@ if org_name:
         left_frame,
         text=org_name,
         bg_color=left_panel_color,
-        text_color="#808080",  # Светло-серый цвет
+        text_color="#666666",
         font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=scale_font_size(9)),
         wraplength=int(250 * SCALE_FACTOR)
     )
@@ -18653,6 +18995,14 @@ def stat25():
                 width=14,
             )
             btn_skills_report.pack(side=tk.LEFT, padx=2)
+
+            btn_low_coverage_skills = ttk.Button(
+                scrollable_toolbar,
+                text="Проблемные навыки",
+                command=self._show_low_coverage_skills_report,
+                width=18,
+            )
+            btn_low_coverage_skills.pack(side=tk.LEFT, padx=2)
 
             btn_dynamics = ttk.Button(
                 scrollable_toolbar,
@@ -19092,6 +19442,19 @@ def stat25():
 
             # Встраиваем панель отчёта
             SkillsUsageReportPanel(report_window)
+
+        def _show_low_coverage_skills_report(self):
+            """Показать навыки без заданий или с малым числом заданий."""
+            report_window = tk.Toplevel(self.root)
+            report_window.title("Проблемные микронавыки")
+            report_window.geometry("1150x800")
+            report_window.transient(self.root)
+            report_window.grab_set()
+            report_window.geometry(
+                f"+{self.root.winfo_screenwidth() // 2 - 575}+{self.root.winfo_screenheight() // 2 - 400}"
+            )
+            report_window.resizable(True, True)
+            LowCoverageSkillsReportPanel(report_window)
 
         def _show_skill_dynamics(self):
             """Показать динамику навыков ученика между двумя датами."""
