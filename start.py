@@ -164,8 +164,47 @@ import chardet
 import locale
 
 update_progress(100, "Запуск приложения...")
+# Перед уничтожением splash отменяем все запланированные after-колбэки.
+# Это устраняет предупреждения вида
+#   invalid command name "<id>update" / "<id>check_dpi_scaling"
+# от customtkinter (трекеры DPI/Appearance), которые регистрируют периодические
+# after()-вызовы на корневом окне и не успевают сняться при destroy().
+try:
+    for _after_id in splash.tk.eval("after info").split():
+        try:
+            splash.after_cancel(_after_id)
+        except Exception:
+            pass
+except Exception:
+    pass
 # Закрываем окно загрузки после импорта всех библиотек
 splash.destroy()
+
+
+def _maximize_window(win):
+    """Кроссплатформенная максимизация окна tkinter/customtkinter.
+
+    На Windows работает ``state('zoomed')``; на Linux — атрибут ``-zoomed``;
+    если оба варианта недоступны, окно растягивается по размеру экрана.
+    Тихо возвращает управление при любых ошибках Tk, чтобы не падать
+    при недоступном WM (например, в headless-окружении).
+    """
+    try:
+        win.state("zoomed")  # Windows
+        return
+    except tk.TclError:
+        pass
+    try:
+        win.attributes("-zoomed", True)  # Linux (часть WM)
+        return
+    except tk.TclError:
+        pass
+    try:
+        win.geometry(
+            f"{win.winfo_screenwidth()}x{win.winfo_screenheight()}+0+0"
+        )
+    except tk.TclError:
+        pass
 
 
 # ============================================================================
@@ -2064,7 +2103,7 @@ class StudentChatWindow(SafeCTkToplevelMixin):
         screen_width = self.window.winfo_screenwidth()
         screen_height = self.window.winfo_screenheight()
         self.window.geometry(f"{screen_width}x{screen_height}+0+0")
-        self.window.state('zoomed')  # Максимизируем окно
+        _maximize_window(self.window)
         self.window.minsize(600, 500)
         
         # Инициализируем безопасное окно
@@ -4009,17 +4048,7 @@ class StatisticsHubWindow(BaseWindow):
     def __init__(self, parent=None):
         super().__init__("Центр статистики", "1400x800", parent)
         self.window.minsize(1200, 700)
-        # Кроссплатформенная максимизация окна на весь экран
-        try:
-            self.window.state("zoomed")  # Windows
-        except:
-            try:
-                self.window.attributes("-zoomed", True)  # Linux
-            except:
-                self.window.state("normal")
-                self.window.geometry(
-                    f"{self.window.winfo_screenwidth()}x{self.window.winfo_screenheight()}+0+0"
-                )  # Fallback
+        _maximize_window(self.window)
         self.current_content_frame = None  # Текущий фрейм с контентом
         self.active_button = None  # Для подсветки активной кнопки
         self._create_widgets()
@@ -8146,18 +8175,7 @@ class EditStudentsTableWindow:
         """Отображение таблицы."""
         self.root = Tk()
         self.root.title("Редактор таблицы")
-        
-        # Кроссплатформенная максимизация окна на весь экран
-        try:
-            self.root.state("zoomed")  # Windows
-        except:
-            try:
-                self.root.attributes("-zoomed", True)  # Linux
-            except:
-                self.root.state("normal")
-                self.root.geometry(
-                    f"{self.root.winfo_screenwidth()}x{self.root.winfo_screenheight()}+0+0"
-                )  # Fallback
+        _maximize_window(self.root)
 
         self._load_data()
 
@@ -11553,7 +11571,7 @@ def start_oge():
 
     glavnoe = ctk.CTkToplevel()
     glavnoe.title(f"ОГЭ Информатика | Вариант №{nvar}")
-    glavnoe.state('zoomed')  # Открываем на весь экран
+    _maximize_window(glavnoe)
     glavnoe.minsize(1000, 600)
 
     # Показываем окно сразу с индикатором загрузки
@@ -18781,18 +18799,7 @@ def stat25():
         def __init__(self, root):
             self.root = root
             self.root.title("Редактор записей")
-            
-            # Кроссплатформенная максимизация окна на весь экран
-            try:
-                self.root.state("zoomed")  # Windows
-            except:
-                try:
-                    self.root.attributes("-zoomed", True)  # Linux
-                except:
-                    self.root.state("normal")
-                    self.root.geometry(
-                        f"{self.root.winfo_screenwidth()}x{self.root.winfo_screenheight()}+0+0"
-                    )  # Fallback
+            _maximize_window(self.root)
 
             self.filepath = open("set.txt").read().strip()
 
@@ -20656,18 +20663,7 @@ def stat25():
             correspondence_window.title("Переписка с учениками")
             correspondence_window.geometry("1400x800")
             correspondence_window.minsize(1200, 700)
-            
-            # Кроссплатформенная максимизация окна на весь экран
-            try:
-                correspondence_window.state("zoomed")  # Windows
-            except:
-                try:
-                    correspondence_window.attributes("-zoomed", True)  # Linux
-                except:
-                    correspondence_window.state("normal")
-                    correspondence_window.geometry(
-                        f"{correspondence_window.winfo_screenwidth()}x{correspondence_window.winfo_screenheight()}+0+0"
-                    )  # Fallback
+            _maximize_window(correspondence_window)
             
             # Создаём контейнер для TeacherMessagesPanel
             container = Frame(correspondence_window, bg="white")
@@ -22074,17 +22070,7 @@ class SkillDynamicsWindow:
         self.window = tk.Toplevel(parent) if parent else tk.Tk()
         self.window.title("Динамика навыков ученика")
         self.window.geometry("1400x900")
-
-        # Кроссплатформенная максимизация окна
-        try:
-            self.window.state("zoomed")  # Windows
-        except:
-            try:
-                self.window.attributes("-zoomed", True)  # Linux
-            except:
-                self.window.geometry(
-                    f"{self.window.winfo_screenwidth()}x{self.window.winfo_screenheight()}"
-                )
+        _maximize_window(self.window)
 
         self.all_classes = {}
         self.date_from_var = tk.StringVar()
@@ -22861,17 +22847,7 @@ class SkillAnalyticsWindow:
 
         self.window = tk.Toplevel(parent) if parent else tk.Tk()
         self.window.title("Аналитика навыков")
-
-        # На весь экран
-        try:
-            self.window.state("zoomed")
-        except:
-            try:
-                self.window.attributes("-zoomed", True)
-            except:
-                self.window.geometry(
-                    f"{self.window.winfo_screenwidth()}x{self.window.winfo_screenheight()}"
-                )
+        _maximize_window(self.window)
 
         # Главный контейнер
         self.main_container = tk.Frame(self.window, bg="white")
