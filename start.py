@@ -207,6 +207,40 @@ def _maximize_window(win):
         pass
 
 
+def _safe_grab_set(win):
+    """Безопасный ``grab_set`` с поддержкой Linux.
+
+    На Windows ``grab_set`` срабатывает сразу после создания Toplevel.
+    На Linux (X11) окно должно быть уже отрисовано WM, иначе Tk бросает
+    ``TclError: grab failed: window not viewable``. Сначала пробуем
+    обработать отложенные операции через ``update_idletasks``; если этого
+    недостаточно, откладываем установку grab через ``after`` до момента,
+    когда окно действительно станет viewable.
+    """
+    try:
+        win.update_idletasks()
+        win.grab_set()
+        return
+    except tk.TclError:
+        pass
+
+    def _retry():
+        try:
+            if not win.winfo_exists():
+                return
+            if win.winfo_viewable():
+                win.grab_set()
+            else:
+                win.after(50, _retry)
+        except tk.TclError:
+            pass
+
+    try:
+        win.after(50, _retry)
+    except tk.TclError:
+        pass
+
+
 # ============================================================================
 # КЛАСС MESSAGE MANAGER - УПРАВЛЕНИЕ СООБЩЕНИЯМИ
 # ============================================================================
@@ -1934,7 +1968,11 @@ data_manager = DataManager(filepath)
 # ФУНКЦИИ БЛОКИРОВКИ ИНТЕРНЕТА
 # ============================================================================
 def block_internet():
-    """Блокирует интернет через Windows Firewall, оставляя локальную сеть."""
+    """Блокирует интернет через Windows Firewall, оставляя локальную сеть.
+
+    На не-Windows системах функция корректно завершается без ошибки —
+    блокировка через ``netsh`` доступна только в Windows.
+    """
     try:
         # Проверяем, нужна ли блокировка
         internet_path = os.path.join(filepath, "internet.txt")
@@ -1945,7 +1983,17 @@ def block_internet():
                     return  # Контроль отключен
         else:
             return  # Файл не найден, контроль отключен
-        
+
+        if sys.platform != "win32":
+            # netsh — Windows-only утилита; на других ОС просто пропускаем.
+            try:
+                utils.filelog(
+                    "Блокировка интернета пропущена: поддерживается только на Windows"
+                )
+            except Exception:
+                pass
+            return
+
         # Блокируем весь исходящий трафик
         subprocess.run([
             'netsh', 'advfirewall', 'firewall', 'add', 'rule',
@@ -1970,8 +2018,15 @@ def block_internet():
 
 
 def unblock_internet():
-    """Снимает блокировку интернета."""
+    """Снимает блокировку интернета.
+
+    На не-Windows системах функция корректно завершается без ошибки —
+    снятие блокировки через ``netsh`` доступно только в Windows.
+    """
     try:
+        if sys.platform != "win32":
+            return
+
         # Удаляем правила блокировки
         subprocess.run([
             'netsh', 'advfirewall', 'firewall', 'delete', 'rule',
@@ -5333,7 +5388,7 @@ class ClassStatsPanel:
         dlg.title("Подбор варианта")
         dlg.geometry("500x650")
         dlg.resizable(False, False)
-        dlg.grab_set()  # Модальное окно
+        _safe_grab_set(dlg)  # Модальное окно
 
         # Заголовок
         ctk.CTkLabel(
@@ -8477,7 +8532,7 @@ class EditAnswersWindow(BaseWindow):
         dialog = Toplevel(self.window)
         dialog.title("Вход в систему")
         dialog.transient(self.window)
-        dialog.grab_set()
+        _safe_grab_set(dialog)
 
         Label(dialog, text="Введите пароль:").pack(pady=5)
         password_entry = Entry(dialog, show="*")
@@ -8886,7 +8941,7 @@ def edit_answers():
             dialog.title("Добавить задачу")
             dialog.geometry("1400x900")
             dialog.transient(editor_window)
-            dialog.grab_set()
+            _safe_grab_set(dialog)
 
             CANVAS_WIDTH = 600
             CANVAS_HEIGHT = 500
@@ -9428,7 +9483,7 @@ def edit_answers():
                 preview_win.title("Каскадный пересчёт")
                 preview_win.geometry("1400x700")
                 preview_win.transient(errors_window)
-                preview_win.grab_set()
+                _safe_grab_set(preview_win)
 
                 result = {"confirmed": False}
 
@@ -10173,7 +10228,7 @@ def generate_custom_variant_pdf():
     ).pack(side="right")
 
     dlg.transient()
-    dlg.grab_set()
+    _safe_grab_set(dlg)
 
 
 def generate_variants_batch(
@@ -13262,7 +13317,7 @@ class SkillLabeler:
         dlg.title("Параметры расчёта")
         dlg.geometry("550x450")
         dlg.transient(self.root)
-        dlg.grab_set()
+        _safe_grab_set(dlg)
 
         print(self.statistic_file)
         classes = ["Все классы"]
@@ -13498,7 +13553,7 @@ class SkillLabeler:
         dlg.title("🎨 Визуализация данных - НОВЫЙ ДИЗАЙН")
         dlg.geometry("750x700")
         dlg.transient(self.root)
-        dlg.grab_set()
+        _safe_grab_set(dlg)
 
         main_frame = ttk.Frame(dlg, padding="25")
         main_frame.pack(fill="both", expand=True)
@@ -14588,7 +14643,7 @@ class SkillLabeler:
         dlg.title("Добавить навыки")
         dlg.geometry("1000x500")
         dlg.transient(self.root)
-        dlg.grab_set()
+        _safe_grab_set(dlg)
 
         header_frame = ttk.Frame(dlg)
         header_frame.pack(fill="x", padx=15, pady=10)
@@ -14696,7 +14751,7 @@ class SkillLabeler:
         ndlg.title("Новый навык")
         ndlg.geometry("450x220")
         ndlg.transient(parent)
-        ndlg.grab_set()
+        _safe_grab_set(ndlg)
 
         ttk.Label(ndlg, text="Название:").pack(pady=10)
         name_entry = ttk.Entry(ndlg, width=50)
@@ -14773,7 +14828,7 @@ class SkillLabeler:
         dlg.title("Изменить приоритет")
         dlg.geometry("350x180")
         dlg.transient(self.root)
-        dlg.grab_set()
+        _safe_grab_set(dlg)
 
         ttk.Label(dlg, text=f"Навык: {skill_name}", font=("Segoe UI", 10)).pack(pady=10)
 
@@ -14873,7 +14928,7 @@ class SkillLabeler:
         dlg.title("Выберите файл")
         dlg.geometry("1000x650")
         dlg.transient(self.root)
-        dlg.grab_set()
+        _safe_grab_set(dlg)
 
         main_frame = ttk.Frame(dlg)
         main_frame.pack(fill="both", expand=True, padx=15, pady=15)
@@ -17547,7 +17602,7 @@ class TaskListViewWindow:
         self.window.title(f"Задания навыка: {skill_name}")
         self.window.geometry("1000x900")
         self.window.transient(parent)
-        self.window.grab_set()
+        _safe_grab_set(self.window)
 
         # Центрируем окно
         self.window.geometry(
@@ -18739,7 +18794,7 @@ def stat25():
 
             # Сначала показываем окно, потом делаем grab_set()
             self.top.update_idletasks()
-            self.top.grab_set()
+            _safe_grab_set(self.top)
             self.top.focus_set()
 
             # Добавляем элементы интерфейса
@@ -19318,7 +19373,7 @@ def stat25():
             dialog.title("Выберите класс")
             dialog.geometry("400x200")
             dialog.transient(self.root)
-            dialog.grab_set()
+            _safe_grab_set(dialog)
 
             ttk.Label(
                 dialog,
@@ -19405,7 +19460,7 @@ def stat25():
             report_window.title("Отчёт по использованию микронавыков")
             report_window.geometry("1100x800")
             report_window.transient(self.root)
-            report_window.grab_set()
+            _safe_grab_set(report_window)
 
             # Центрируем окно
             report_window.geometry(
@@ -19424,7 +19479,7 @@ def stat25():
             report_window.title("Проблемные микронавыки")
             report_window.geometry("1150x800")
             report_window.transient(self.root)
-            report_window.grab_set()
+            _safe_grab_set(report_window)
             report_window.geometry(
                 f"+{self.root.winfo_screenwidth() // 2 - 575}+{self.root.winfo_screenheight() // 2 - 400}"
             )
@@ -19718,7 +19773,7 @@ def stat25():
             dialog.title("Подтверждение каскадного обновления")
             dialog.geometry("800x400")
             dialog.transient(self.root)
-            dialog.grab_set()
+            _safe_grab_set(dialog)
 
             self.cascade_result = False
 
@@ -20447,7 +20502,7 @@ def stat25():
             settings_window.title("Уровень теории")
             settings_window.geometry("800x550")
             settings_window.resizable(False, False)
-            settings_window.grab_set()
+            _safe_grab_set(settings_window)
             settings_window.configure(bg="#f0f0f0")
 
             # Центрируем окно
@@ -21097,7 +21152,7 @@ def stat25():
             cal_window.title("Выбор даты")
             cal_window.geometry("300x300")
             cal_window.resizable(False, False)
-            cal_window.grab_set()
+            _safe_grab_set(cal_window)
             
             # Центрируем окно
             cal_window.update_idletasks()
@@ -21363,7 +21418,7 @@ def stat25():
             dialog = tk.Toplevel(self.root)
             dialog.title("Каскадное обновление")
             dialog.geometry("900x450")
-            dialog.grab_set()
+            _safe_grab_set(dialog)
             self.cascade_res = False
 
             ttk.Label(
