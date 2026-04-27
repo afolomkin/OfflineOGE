@@ -17356,9 +17356,9 @@ class LowCoverageSkillsReportPanel:
         tree_frame = tk.Frame(self.container)
         tree_frame.pack(fill="both", expand=True)
 
-        cols = ("status", "skill_id", "task_type", "skill_name", "task_count", "priority")
-        hdrs = ("Статус", "ID", "Тип задания", "Название навыка", "Заданий", "Приоритет")
-        widths = (190, 80, 120, 560, 110, 130)
+        cols = ("task_count", "skill_id", "task_type", "skill_name", "priority")
+        hdrs = ("Кол-во заданий", "ID", "Тип задания", "Название навыка", "Приоритет")
+        widths = (140, 80, 120, 650, 130)
 
         style = ttk.Style()
         style.configure("LowCoverage.Treeview", rowheight=32, font=("Segoe UI", 12))
@@ -17371,7 +17371,7 @@ class LowCoverageSkillsReportPanel:
 
         for col, h, w in zip(cols, hdrs, widths):
             self.tree.heading(col, text=h, command=lambda c=col: self._sort_tree(c))
-            anchor = "w" if col in ("status", "skill_name") else "center"
+            anchor = "w" if col == "skill_name" else "center"
             self.tree.column(col, width=w, anchor=anchor)
 
         vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
@@ -17390,24 +17390,20 @@ class LowCoverageSkillsReportPanel:
 
         for skill_id, task_type, skill_name, priority, task_count in rows:
             if task_count == 0:
-                status = "Нет прикреплённых заданий"
                 tag = "missing"
             elif task_count < min_tasks:
-                status = "Мало заданий"
                 tag = "low"
             else:
-                status = "Достаточно"
                 tag = "ok"
 
             self.tree.insert(
                 "",
                 "end",
                 values=(
-                    status,
+                    task_count,
                     skill_id,
                     task_type if task_type else "-",
                     skill_name,
-                    task_count,
                     priority if priority else "-",
                 ),
                 tags=(tag,),
@@ -17432,11 +17428,10 @@ class LowCoverageSkillsReportPanel:
             self.tree.move(k, "", index)
 
         hdrs = {
-            "status": "Статус",
+            "task_count": "Кол-во заданий",
             "skill_id": "ID",
             "task_type": "Тип задания",
             "skill_name": "Название навыка",
-            "task_count": "Заданий",
             "priority": "Приоритет",
         }
         arrow = " ▼" if reverse else " ▲"
@@ -17467,29 +17462,20 @@ class LowCoverageSkillsReportPanel:
                 writer = csv.writer(f)
                 writer.writerow(
                     [
-                        "Статус",
+                        "Количество заданий",
                         "ID навыка",
                         "Тип задания",
                         "Название навыка",
-                        "Количество заданий",
                         "Приоритет",
                     ]
                 )
                 for skill_id, task_type, skill_name, priority, task_count in rows:
-                    if task_count == 0:
-                        status = "Нет прикреплённых заданий"
-                    elif task_count < min_tasks:
-                        status = "Мало заданий"
-                    else:
-                        status = "Достаточно"
-
                     writer.writerow(
                         [
-                            status,
+                            task_count,
                             skill_id,
                             task_type if task_type else "-",
                             skill_name,
-                            task_count,
                             priority if priority else "-",
                         ]
                     )
@@ -18388,7 +18374,7 @@ try:
     if os.path.exists(logo_path):
         logo_image = Image.open(logo_path)
         # Изменяем размер логотипа (квадратный)
-        logo_image = logo_image.resize((150, 150), Image.LANCZOS)
+        logo_image = logo_image.resize((115, 115), Image.LANCZOS)
         logo_photo = ImageTk.PhotoImage(logo_image)
         
         # Контейнер для логотипа и текста
@@ -18411,7 +18397,7 @@ try:
             text="Оффлайн ОГЭ",
             bg_color=left_panel_color,
             text_color="#333333",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14, weight="bold"),
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=18, weight="bold"),
         )
         label_text.pack(pady=(0, 0))
         
@@ -18528,17 +18514,6 @@ except Exception as e:
         font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=20, weight="bold"),
     )
     label_title.pack(side="top", fill="x")
-
-# Заголовок меню в стиле окна "Статистика"
-menu_title = ctk.CTkLabel(
-    left_frame,
-    text="Главное меню",
-    bg_color=left_panel_color,
-    text_color="#333333",
-    height=60,
-    font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=20, weight="bold"),
-)
-menu_title.pack(side="top", fill="x", padx=0, pady=(10, 10))
 
 # Масштабируемая высота кнопок
 button_height = int(50 * SCALE_FACTOR)
