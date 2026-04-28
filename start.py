@@ -8,7 +8,7 @@
 Вынести в файл критерии выставления оценки
 """
 
-vers = "Версия 3.1.4-280426"
+vers = "Версия 3.1.5b-280426"
 # Добавил отчёт по используемым навыком  и отображением заданий с этим навком.
 
 # ============================================================================
@@ -18961,160 +18961,231 @@ def stat25():
             self.update_display()
 
         def create_widgets(self):
-            # ПАНЕЛЬ УПРАВЛЕНИЯ - компактная, одна строка с прокруткой
-            toolbar_frame = ttk.Frame(self.root)
-            toolbar_frame.pack(fill=tk.X, padx=5, pady=3)
-
-            # Canvas для кнопок с горизонтальной прокруткой (если не помещаются)
-            toolbar_canvas = tk.Canvas(toolbar_frame, height=50, highlightthickness=0)
-            toolbar_scrollbar = ttk.Scrollbar(
-                toolbar_frame, orient="horizontal", command=toolbar_canvas.xview
+            # ============ ОСНОВНОЙ КОНТЕЙНЕР: САЙДБАР | КОНТЕНТ ============
+            main_paned = tk.PanedWindow(
+                self.root, orient=tk.HORIZONTAL, sashwidth=3, bg="#e5e7eb"
             )
-            scrollable_toolbar = ttk.Frame(toolbar_canvas)
+            main_paned.pack(fill=tk.BOTH, expand=True)
 
-            scrollable_toolbar.bind(
-                "<Configure>",
-                lambda e: toolbar_canvas.configure(
-                    scrollregion=toolbar_canvas.bbox("all")
+            # ============ САЙДБАР ============
+            sidebar = ctk.CTkFrame(
+                main_paned, fg_color="white", border_width=0, width=260
+            )
+            main_paned.add(sidebar, minsize=230)
+            sidebar.pack_propagate(False)
+
+            # Заголовок сайдбара
+            ctk.CTkLabel(
+                sidebar,
+                text="Администратор",
+                bg_color="white",
+                text_color="#1f2937",
+                height=60,
+                font=ctk.CTkFont(
+                    family=Theme.FONT_FAMILY_UI, size=20, weight="bold"
                 ),
+            ).pack(side="top", fill="x", pady=(20, 10))
+
+            # --- Кэши/состояние навигации ---
+            self._nav_indicators = {}  # name -> tk.Frame (синяя полоска)
+            self._nav_buttons = {}     # name -> ctk.CTkButton
+            self._active_section = None
+            self._other_view = None    # frame для не-Записей
+
+            # --- Хелперы построения сайдбара ---
+            def add_section_label(text):
+                tk.Label(
+                    sidebar,
+                    text=text.upper(),
+                    bg="white",
+                    fg="#9ca3af",
+                    font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+                    anchor="w",
+                ).pack(fill="x", padx=18, pady=(15, 5))
+
+            def add_nav_button(name, text, command, opens_window=False):
+                btn_container = tk.Frame(sidebar, bg="white", height=46)
+                btn_container.pack(fill="x")
+                btn_container.pack_propagate(False)
+                # Полоска-индикатор слева (синяя у активного раздела)
+                indicator = tk.Frame(btn_container, bg="white", width=4)
+                indicator.pack(side="left", fill="y")
+                self._nav_indicators[name] = indicator
+                btn = ctk.CTkButton(
+                    btn_container,
+                    text=text + ("  ↗" if opens_window else ""),
+                    fg_color="white",
+                    hover_color="#f3f4f6",
+                    text_color="#1f2937",
+                    height=46,
+                    corner_radius=0,
+                    anchor="w",
+                    font=ctk.CTkFont(
+                        family=Theme.FONT_FAMILY_UI, size=15
+                    ),
+                    command=command,
+                )
+                btn.pack(side="left", fill="both", expand=True, padx=(8, 0))
+                self._nav_buttons[name] = btn
+
+            # --- Основные ---
+            add_section_label("Основные")
+            add_nav_button("records", "Записи", self._show_records_view)
+
+            # --- Навыки ---
+            add_section_label("Навыки")
+            add_nav_button(
+                "skills", "Навыки ученика", self._show_skills_panel_view
+            )
+            add_nav_button(
+                "skills_report", "Отчёт навыков", self._show_skills_usage_view
+            )
+            add_nav_button(
+                "problem_skills",
+                "Проблемные навыки",
+                self._show_low_coverage_view,
             )
 
-            toolbar_canvas.create_window((0, 0), window=scrollable_toolbar, anchor="nw")
-            toolbar_canvas.configure(xscrollcommand=toolbar_scrollbar.set)
+            # --- Аналитика ---
+            add_section_label("Аналитика")
+            add_nav_button("dynamics", "Динамика", self._show_dynamics_view)
+            add_nav_button(
+                "analytics", "Аналитика навыков", self._show_analytics_view
+            )
+            add_nav_button(
+                "class_history", "История класса", self._show_class_history_view
+            )
+            add_nav_button(
+                "student_history",
+                "История ученика",
+                self._show_student_history_view,
+            )
 
-            toolbar_canvas.pack(side="left", fill="x", expand=True)
-            toolbar_scrollbar.pack(side="right", fill="x")
+            # --- Прочее ---
+            add_section_label("Прочее")
+            add_nav_button(
+                "messages", "Переписка", self._show_correspondence_view
+            )
+            add_nav_button(
+                "skill_labeler",
+                "Маркер навыков",
+                navikis,
+                opens_window=True,
+            )
+            add_nav_button(
+                "settings",
+                "Настройка",
+                self._open_settings,
+                opens_window=True,
+            )
 
-            # Все кнопки в ОДНУ строку
-            self.save_btn = ttk.Button(
-                scrollable_toolbar,
-                text="Сохранить",
+            # --- Выход: тот же стиль, сразу под остальными пунктами ---
+            add_nav_button("exit", "Выход", self.exit_app)
+            self.exit_btn = self._nav_buttons["exit"]
+
+            # ============ ПРАВАЯ ПАНЕЛЬ КОНТЕНТА ============
+            self.content_container = tk.Frame(main_paned, bg="#f8fafc")
+            main_paned.add(self.content_container)
+
+            # ============ РАБОЧЕЕ ПРОСТРАНСТВО «ЗАПИСИ» ============
+            # Создаётся один раз; pack/forget при переключении разделов сайдбара
+            self.records_workspace = tk.Frame(
+                self.content_container, bg="#f8fafc"
+            )
+
+            # --- Панель действий над записью (компактная, над редактором) ---
+            action_bar = tk.Frame(
+                self.records_workspace, bg="#ffffff", bd=0, highlightthickness=0
+            )
+            action_bar.pack(fill="x", padx=5, pady=(5, 0))
+
+            # Save - акцентная кнопка (основное действие); остальные нейтральные.
+            self.save_btn = tk.Button(
+                action_bar,
+                text="💾 Сохранить  (Ctrl+S)",
                 command=self.save_to_file,
                 state=tk.DISABLED,
-                width=13,
+                bg="#2563eb",
+                fg="white",
+                activebackground="#1d4ed8",
+                activeforeground="white",
+                disabledforeground="#cbd5e1",
+                relief="flat",
+                bd=0,
+                cursor="hand2",
+                padx=14,
+                pady=6,
+                font=(Theme.FONT_FAMILY_UI, 10, "bold"),
             )
-            self.save_btn.pack(side=tk.LEFT, padx=2)
+            self.save_btn.pack(side="left", padx=(2, 6), pady=4)
 
-            self.delete_btn = ttk.Button(
-                scrollable_toolbar,
-                text="Удалить",
+            self.delete_btn = tk.Button(
+                action_bar,
+                text="🗑 Удалить",
                 command=self.delete_record,
-                width=12,
                 state=tk.DISABLED,
+                bg="#f3f4f6",
+                fg="#374151",
+                activebackground="#e5e7eb",
+                disabledforeground="#9ca3af",
+                relief="flat",
+                bd=0,
+                cursor="hand2",
+                padx=12,
+                pady=6,
+                font=(Theme.FONT_FAMILY_UI, 10),
             )
-            self.delete_btn.pack(side=tk.LEFT, padx=2)
+            self.delete_btn.pack(side="left", padx=4, pady=4)
 
-            self.block_btn = ttk.Button(
-                scrollable_toolbar,
-                text="Подозрит.",
+            self.block_btn = tk.Button(
+                action_bar,
+                text="⚠ Подозрительная",
                 command=self.toggle_block,
-                width=12,
                 state=tk.DISABLED,
+                bg="#f3f4f6",
+                fg="#374151",
+                activebackground="#e5e7eb",
+                disabledforeground="#9ca3af",
+                relief="flat",
+                bd=0,
+                cursor="hand2",
+                padx=12,
+                pady=6,
+                font=(Theme.FONT_FAMILY_UI, 10),
             )
-            self.block_btn.pack(side=tk.LEFT, padx=2)
+            self.block_btn.pack(side="left", padx=4, pady=4)
 
-            self.cancel_btn = ttk.Button(
-                scrollable_toolbar,
-                text="Отмена",
+            self.cancel_btn = tk.Button(
+                action_bar,
+                text="↶ Отмена",
                 command=self.cancel_changes,
-                width=11,
                 state=tk.DISABLED,
+                bg="#f3f4f6",
+                fg="#374151",
+                activebackground="#e5e7eb",
+                disabledforeground="#9ca3af",
+                relief="flat",
+                bd=0,
+                cursor="hand2",
+                padx=12,
+                pady=6,
+                font=(Theme.FONT_FAMILY_UI, 10),
             )
-            self.cancel_btn.pack(side=tk.LEFT, padx=2)
+            self.cancel_btn.pack(side="left", padx=4, pady=4)
 
-            ttk.Separator(scrollable_toolbar, orient="vertical").pack(
-                side=tk.LEFT, fill="y", padx=5
-            )
-
-            btn_navikis = ttk.Button(
-                scrollable_toolbar, text="Навыки", command=navikis, width=10
-            )
-            btn_navikis.pack(side=tk.LEFT, padx=2)
-
-            btn_skills_report = ttk.Button(
-                scrollable_toolbar,
-                text="Отчёт навыков",
-                command=self._show_skills_usage_report,
-                width=14,
-            )
-            btn_skills_report.pack(side=tk.LEFT, padx=2)
-
-            btn_low_coverage_skills = ttk.Button(
-                scrollable_toolbar,
-                text="Проблемные навыки",
-                command=self._show_low_coverage_skills_report,
-                width=18,
-            )
-            btn_low_coverage_skills.pack(side=tk.LEFT, padx=2)
-
-            btn_dynamics = ttk.Button(
-                scrollable_toolbar,
-                text="Динамика",
-                command=self._show_skill_dynamics,
-                width=12,
-            )
-            btn_dynamics.pack(side=tk.LEFT, padx=2)
-
-            btn_analytics = ttk.Button(
-                scrollable_toolbar,
-                text="Аналитика навыков",
-                command=self._show_skill_analytics,
-                width=16,
-            )
-            btn_analytics.pack(side=tk.LEFT, padx=2)
-
-            ttk.Separator(scrollable_toolbar, orient="vertical").pack(
-                side=tk.LEFT, fill="y", padx=5
-            )
-
-            # Новые кнопки истории навыков
-            btn_history_class = ttk.Button(
-                scrollable_toolbar,
-                text="Истор. класса",
-                command=self._show_class_skill_history,
-                width=15,
-            )
-            btn_history_class.pack(side=tk.LEFT, padx=2)
-
-            btn_history_student = ttk.Button(
-                scrollable_toolbar,
-                text="Истор. ученика",
-                command=self._show_student_skill_history,
-                width=16,
-            )
-            btn_history_student.pack(side=tk.LEFT, padx=2)
-
-            ttk.Separator(scrollable_toolbar, orient="vertical").pack(
-                side=tk.LEFT, fill="y", padx=5
-            )
-
-            btn_correspondence = ttk.Button(
-                scrollable_toolbar,
-                text="Переписка",
-                command=self._open_correspondence,
-                width=14,
-            )
-            btn_correspondence.pack(side=tk.LEFT, padx=2)
-
-            btn_settings = ttk.Button(
-                scrollable_toolbar,
-                text="Настройка",
-                command=self._open_settings,
-                width=14,
-            )
-            btn_settings.pack(side=tk.LEFT, padx=2)
-
-            ttk.Separator(scrollable_toolbar, orient="vertical").pack(
-                side=tk.LEFT, fill="y", padx=5
-            )
-
-            self.exit_btn = ttk.Button(
-                scrollable_toolbar, text="Выход", command=self.exit_app, width=10
-            )
-            self.exit_btn.pack(side=tk.LEFT, padx=2)
+            # Подсказка по хоткеям справа
+            tk.Label(
+                action_bar,
+                text="Ctrl+S — сохранить · Ctrl+F — фильтр · F5 — обновить",
+                bg="#ffffff",
+                fg="#9ca3af",
+                font=(Theme.FONT_FAMILY_UI, 9),
+            ).pack(side="right", padx=8)
 
             # Панель фильтрации - компактная
-            filter_frame = ttk.LabelFrame(self.root, text="Фильтр по ученику")
+            filter_frame = ttk.LabelFrame(
+                self.records_workspace, text="Фильтр по ученику"
+            )
             filter_frame.pack(fill=tk.X, padx=5, pady=5)
 
             ttk.Label(filter_frame, text="Фамилия:").grid(
@@ -19142,7 +19213,7 @@ def stat25():
             clear_filter_btn.grid(row=0, column=7, padx=5, pady=2)
 
             # Список записей с горизонтальной прокруткой
-            list_frame = ttk.Frame(self.root)
+            list_frame = ttk.Frame(self.records_workspace)
             list_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
 
             # Создаем Treeview с основными колонками
@@ -19198,7 +19269,8 @@ def stat25():
 
             # Панель редактирования с прокруткой
             edit_frame = ttk.LabelFrame(
-                self.root, text="Редактирование записи (все 58 полей)"
+                self.records_workspace,
+                text="Редактирование записи (все 58 полей)",
             )
             edit_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
 
@@ -19318,7 +19390,9 @@ def stat25():
             self.current_image_path = None  # Путь к текущему изображению
 
             image_frame = ttk.LabelFrame(
-                self.root, text="🖼 Просмотр задания", height=300
+                self.records_workspace,
+                text="🖼 Просмотр задания",
+                height=300,
             )
             image_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=3)
             image_frame.pack_propagate(False)
@@ -19370,142 +19444,351 @@ def stat25():
 
             self.image_label.bind("<Configure>", configure_image_scroll)
 
+            # ============ ХОТКЕИ ============
+            def _hk_save(event=None):
+                if str(self.save_btn.cget("state")) == tk.NORMAL:
+                    self.save_to_file()
+                return "break"
+
+            def _hk_focus_filter(event=None):
+                try:
+                    self.last_name_filter.focus_set()
+                except Exception:
+                    pass
+                return "break"
+
+            def _hk_refresh(event=None):
+                try:
+                    self.load_records()
+                    self.update_display()
+                except Exception as e:
+                    utils.filelog(f"F5 refresh error: {e}")
+                return "break"
+
+            self.root.bind_all("<Control-s>", _hk_save)
+            self.root.bind_all("<Control-S>", _hk_save)
+            self.root.bind_all("<Control-f>", _hk_focus_filter)
+            self.root.bind_all("<Control-F>", _hk_focus_filter)
+            self.root.bind_all("<F5>", _hk_refresh)
+
             # Обработка закрытия окна
             self.root.protocol("WM_DELETE_WINDOW", self.exit_app)
 
-        def _show_class_skill_history(self):
-            """Показать историю навыков класса."""
-            # Получаем список классов из statistic.txt
+            # Показываем рабочее пространство «Записи» по умолчанию
+            self._show_records_view()
+
+        # ====================================================================
+        # ПЕРЕКЛЮЧЕНИЕ РАЗДЕЛОВ САЙДБАРА (контент сменяется внутри окна)
+        # ====================================================================
+        def _set_active_section(self, name):
+            """Подсветить активный пункт сайдбара только полоской слева.
+
+            Ни фон, ни цвет текста кнопок не меняются — единственный
+            визуальный индикатор активности это синяя полоска у левого края.
+            """
+            self._active_section = name
+            for n, indicator in self._nav_indicators.items():
+                try:
+                    indicator.configure(bg="#3b82f6" if n == name else "white")
+                except Exception:
+                    pass
+
+        def _hide_records_workspace(self):
+            """Скрыть «Записи» (без уничтожения, чтобы сохранить состояние)."""
+            try:
+                if self.records_workspace.winfo_manager():
+                    self.records_workspace.pack_forget()
+            except Exception:
+                pass
+
+        def _destroy_other_view(self):
+            """Уничтожить текущий встроенный раздел (не-Записи)."""
+            if self._other_view is not None:
+                try:
+                    if self._other_view.winfo_exists():
+                        self._other_view.destroy()
+                except Exception:
+                    pass
+                self._other_view = None
+
+        def _make_other_view_container(self):
+            """Создать чистый контейнер для встраивания раздела."""
+            self._destroy_other_view()
+            self._hide_records_workspace()
+            self._other_view = tk.Frame(self.content_container, bg="white")
+            self._other_view.pack(fill=tk.BOTH, expand=True)
+            return self._other_view
+
+        def _show_records_view(self):
+            """Вернуться к рабочему пространству «Записи»."""
+            self._destroy_other_view()
+            try:
+                self.records_workspace.pack(fill=tk.BOTH, expand=True)
+            except Exception:
+                pass
+            self._set_active_section("records")
+
+        def _show_skills_panel_view(self):
+            container = self._make_other_view_container()
+            try:
+                SkillsPanel(container)
+            except Exception as e:
+                self._show_view_error(container, "Навыки ученика", e)
+            self._set_active_section("skills")
+
+        def _show_skills_usage_view(self):
+            container = self._make_other_view_container()
+            try:
+                SkillsUsageReportPanel(container)
+            except Exception as e:
+                self._show_view_error(container, "Отчёт навыков", e)
+            self._set_active_section("skills_report")
+
+        def _show_low_coverage_view(self):
+            container = self._make_other_view_container()
+            try:
+                LowCoverageSkillsReportPanel(container)
+            except Exception as e:
+                self._show_view_error(container, "Проблемные навыки", e)
+            self._set_active_section("problem_skills")
+
+        def _show_dynamics_view(self):
+            container = self._make_other_view_container()
+            try:
+                SkillDynamicsWindow(parent_frame=container)
+            except Exception as e:
+                self._show_view_error(container, "Динамика навыков", e)
+            self._set_active_section("dynamics")
+
+        def _show_analytics_view(self):
+            container = self._make_other_view_container()
+            try:
+                SkillAnalyticsWindow(parent_frame=container)
+            except Exception as e:
+                self._show_view_error(container, "Аналитика навыков", e)
+            self._set_active_section("analytics")
+
+        def _show_class_history_view(self):
+            """История навыков класса с встраиваемым выбором класса."""
+            container = self._make_other_view_container()
+            self._set_active_section("class_history")
             classes = utils.get_classes_from_statistic()
             if not classes:
-                messagebox.showwarning("Внимание", "Нет данных о классах")
-                return
-
-            # Создаем диалог выбора класса
-            dialog = tk.Toplevel(self.root)
-            dialog.title("Выберите класс")
-            dialog.geometry("400x200")
-            dialog.transient(self.root)
-            _safe_grab_set(dialog)
-
-            ttk.Label(
-                dialog,
-                text="Выберите класс для просмотра истории навыков:",
-                font=("Arial", 10, "bold"),
-            ).pack(pady=10)
-
-            class_var = tk.StringVar()
-            class_combo = ttk.Combobox(
-                dialog,
-                textvariable=class_var,
-                values=classes,
-                state="readonly",
-                width=30,
-            )
-            class_combo.pack(pady=5)
-            if classes:
-                class_combo.set(classes[0])
-
-            def on_select():
-                selected_class = class_var.get()
-                if selected_class:
-                    dialog.destroy()
-                    ClassSkillHistoryWindow(parent=self.root, class_name=selected_class)
-
-            ttk.Button(dialog, text="Открыть", command=on_select).pack(pady=10)
-
-        def _show_student_skill_history(self):
-            """Показать историю навыков ученика."""
-            # Получаем выделенную запись
-            if self.current_record_index == -1:
-                messagebox.showwarning("Внимание", "Сначала выберите запись ученика")
-                return
-
-            record = self.records[self.current_record_index]
-            if len(record) < 7:
-                messagebox.showerror("Ошибка", "Недостаточно данных в записи")
-                return
-
-            class_name = record[3] if len(record) > 3 else ""
-            lname = record[4] if len(record) > 4 else ""
-            fname = record[5] if len(record) > 5 else ""
-            och = record[6] if len(record) > 6 else ""
-            student_name = f"{lname} {fname} {och}".strip()
-
-            # Получаем ID ученика
-            student_id = None
-            ucheniki_path = filepath + "/ucheniki.txt"
-            if os.path.exists(ucheniki_path):
-                with open(ucheniki_path, "r", encoding="cp1251") as f:
-                    for line in f:
-                        line_parts = line.strip().split("\t")
-                        if len(line_parts) >= 7:
-                            if (
-                                line_parts[0] == class_name
-                                and line_parts[1] == lname
-                                and line_parts[2] == fname
-                            ):
-                                try:
-                                    student_id = int(line_parts[6])
-                                    break
-                                except ValueError:
-                                    continue
-
-            if student_id is None:
-                messagebox.showerror(
-                    "Ошибка",
-                    f"Не удалось найти ID ученика {student_name} в базе данных",
+                self._show_view_message(
+                    container,
+                    "История навыков класса",
+                    "Нет данных о классах в statistic.txt.",
                 )
                 return
 
-            # Открываем окно с графиком
-            StudentSkillHistoryWindow(
-                parent=self.root,
-                student_id=student_id,
-                student_name=student_name,
-                class_name=class_name,
+            picker = tk.Frame(container, bg="white")
+            picker.pack(fill="x", padx=20, pady=20)
+            tk.Label(
+                picker,
+                text="Выберите класс:",
+                bg="white",
+                font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+            ).pack(side="left", padx=(0, 10))
+            class_var = tk.StringVar(value=classes[0])
+            class_cb = ttk.Combobox(
+                picker,
+                textvariable=class_var,
+                values=classes,
+                state="readonly",
+                width=12,
+            )
+            class_cb.pack(side="left")
+
+            history_holder = tk.Frame(container, bg="white")
+            history_holder.pack(fill="both", expand=True)
+
+            def _load(*_):
+                for w in history_holder.winfo_children():
+                    w.destroy()
+                inner = tk.Frame(history_holder, bg="white")
+                inner.pack(fill="both", expand=True)
+                try:
+                    ClassSkillHistoryWindow(
+                        parent_frame=inner, class_name=class_var.get()
+                    )
+                except Exception as e:
+                    self._show_view_error(inner, "История класса", e)
+
+            ttk.Button(picker, text="Показать", command=_load).pack(
+                side="left", padx=10
+            )
+            _load()
+
+        def _show_student_history_view(self):
+            """История навыков ученика с встраиваемым выбором ученика."""
+            container = self._make_other_view_container()
+            self._set_active_section("student_history")
+
+            picker = tk.Frame(container, bg="white")
+            picker.pack(fill="x", padx=20, pady=20)
+            tk.Label(
+                picker,
+                text="Класс:",
+                bg="white",
+                font=(Theme.FONT_FAMILY_UI, 11, "bold"),
+            ).pack(side="left", padx=(0, 6))
+            class_var = tk.StringVar()
+            class_cb = ttk.Combobox(
+                picker, textvariable=class_var, state="readonly", width=10
+            )
+            class_cb.pack(side="left", padx=(0, 12))
+
+            tk.Label(
+                picker,
+                text="Ученик:",
+                bg="white",
+                font=(Theme.FONT_FAMILY_UI, 11, "bold"),
+            ).pack(side="left", padx=(0, 6))
+            student_var = tk.StringVar()
+            student_cb = ttk.Combobox(
+                picker, textvariable=student_var, state="readonly", width=40
+            )
+            student_cb.pack(side="left")
+
+            holder = tk.Frame(container, bg="white")
+            holder.pack(fill="both", expand=True)
+
+            # Грузим список учеников из ucheniki.txt
+            students_by_class = {}  # class -> list of (display, sid, lname, fname, och)
+            ucheniki_path = filepath + "/ucheniki.txt"
+            try:
+                if os.path.exists(ucheniki_path):
+                    with open(ucheniki_path, "r", encoding="cp1251") as f:
+                        for line in f:
+                            parts = line.strip().split("\t")
+                            if len(parts) >= 7:
+                                cls = parts[0].strip()
+                                lname = parts[1].strip()
+                                fname = parts[2].strip()
+                                och = parts[3].strip()
+                                try:
+                                    sid = int(parts[6])
+                                except ValueError:
+                                    continue
+                                disp = f"{lname} {fname} {och}".strip()
+                                students_by_class.setdefault(cls, []).append(
+                                    (disp, sid, lname, fname, och)
+                                )
+            except Exception as e:
+                utils.filelog(f"Student history loader: {e}")
+
+            classes = sorted(students_by_class.keys())
+            class_cb["values"] = classes
+
+            def _on_class_change(*_):
+                cls = class_var.get()
+                items = students_by_class.get(cls, [])
+                student_cb["values"] = [it[0] for it in items]
+                if items:
+                    student_var.set(items[0][0])
+
+            def _load(*_):
+                for w in holder.winfo_children():
+                    w.destroy()
+                cls = class_var.get()
+                disp = student_var.get()
+                items = students_by_class.get(cls, [])
+                match = next((it for it in items if it[0] == disp), None)
+                if not match:
+                    self._show_view_message(
+                        holder,
+                        "История ученика",
+                        "Выберите класс и ученика, затем нажмите «Показать».",
+                    )
+                    return
+                _disp, sid, lname, fname, och = match
+                inner = tk.Frame(holder, bg="white")
+                inner.pack(fill="both", expand=True)
+                try:
+                    StudentSkillHistoryWindow(
+                        parent_frame=inner,
+                        student_id=sid,
+                        student_name=f"{lname} {fname} {och}".strip(),
+                        class_name=cls,
+                    )
+                except Exception as e:
+                    self._show_view_error(inner, "История ученика", e)
+
+            class_cb.bind("<<ComboboxSelected>>", _on_class_change)
+            ttk.Button(picker, text="Показать", command=_load).pack(
+                side="left", padx=10
             )
 
+            if classes:
+                class_var.set(classes[0])
+                _on_class_change()
+                # Авто-загрузка для первого ученика
+                if students_by_class[classes[0]]:
+                    _load()
+            else:
+                self._show_view_message(
+                    holder,
+                    "История ученика",
+                    "В ucheniki.txt не найдено учеников.",
+                )
+
+        def _show_correspondence_view(self):
+            container = self._make_other_view_container()
+            try:
+                TeacherMessagesPanel(container)
+            except Exception as e:
+                self._show_view_error(container, "Переписка с учениками", e)
+            self._set_active_section("messages")
+
+        def _show_view_message(self, container, title, text):
+            tk.Label(
+                container,
+                text=title,
+                bg="white",
+                fg="#1f2937",
+                font=(Theme.FONT_FAMILY_UI, 16, "bold"),
+            ).pack(anchor="w", padx=20, pady=(20, 5))
+            tk.Label(
+                container,
+                text=text,
+                bg="white",
+                fg="#6b7280",
+                font=(Theme.FONT_FAMILY_UI, 11),
+                wraplength=600,
+                justify="left",
+            ).pack(anchor="w", padx=20, pady=(0, 20))
+
+        def _show_view_error(self, container, title, exc):
+            utils.filelog(f"Admin view '{title}' failed: {exc}")
+            self._show_view_message(
+                container,
+                f"Не удалось открыть: {title}",
+                f"Ошибка: {exc}\n\nПопробуйте обновить данные (F5) или вернуться в «Записи».",
+            )
+
+        # ====================================================================
+        # СТАРЫЕ HELPER-Ы (оставлены как тонкие алиасы для совместимости)
+        # ====================================================================
         def _show_skills_usage_report(self):
-            """Показать отчёт по использованию микронавыков в базе."""
-            # Создаём новое окно для отображения отчёта
-            report_window = tk.Toplevel(self.root)
-            report_window.title("Отчёт по использованию микронавыков")
-            report_window.geometry("1100x800")
-            report_window.transient(self.root)
-            _safe_grab_set(report_window)
-
-            # Центрируем окно
-            report_window.geometry(
-                f"+{self.root.winfo_screenwidth() // 2 - 550}+{self.root.winfo_screenheight() // 2 - 400}"
-            )
-
-            # Запрещаем изменение размера по горизонтали
-            report_window.resizable(True, True)
-
-            # Встраиваем панель отчёта
-            SkillsUsageReportPanel(report_window)
+            self._show_skills_usage_view()
 
         def _show_low_coverage_skills_report(self):
-            """Показать навыки без заданий или с малым числом заданий."""
-            report_window = tk.Toplevel(self.root)
-            report_window.title("Проблемные микронавыки")
-            report_window.geometry("1150x800")
-            report_window.transient(self.root)
-            _safe_grab_set(report_window)
-            report_window.geometry(
-                f"+{self.root.winfo_screenwidth() // 2 - 575}+{self.root.winfo_screenheight() // 2 - 400}"
-            )
-            report_window.resizable(True, True)
-            LowCoverageSkillsReportPanel(report_window)
+            self._show_low_coverage_view()
 
         def _show_skill_dynamics(self):
-            """Показать динамику навыков ученика между двумя датами."""
-            SkillDynamicsWindow(parent=self.root)
+            self._show_dynamics_view()
 
         def _show_skill_analytics(self):
-            """Показать аналитику навыков для учителя/администратора."""
-            SkillAnalyticsWindow(parent=self.root)
+            self._show_analytics_view()
+
+        def _show_class_skill_history(self):
+            self._show_class_history_view()
+
+        def _show_student_skill_history(self):
+            self._show_student_history_view()
+
+        def _open_correspondence(self):
+            self._show_correspondence_view()
 
         def update_display(self, filtered_indices=None):
             self.tree.delete(*self.tree.get_children())
@@ -20724,22 +21007,6 @@ def stat25():
             }
             return descriptions.get(int(level), "Неизвестный уровень")
 
-        def _open_correspondence(self):
-            """Открыть окно переписки с учениками."""
-            # Создаём отдельное окно для переписки
-            correspondence_window = tk.Toplevel(self.root)
-            correspondence_window.title("Переписка с учениками")
-            correspondence_window.geometry("1400x800")
-            correspondence_window.minsize(1200, 700)
-            _maximize_window(correspondence_window)
-
-            # Создаём контейнер для TeacherMessagesPanel
-            container = Frame(correspondence_window, bg="white")
-            container.pack(fill=BOTH, expand=True)
-
-            # Встраиваем панель переписки
-            TeacherMessagesPanel(container)
-
         def _open_settings(self):
             """Открыть окно настроек."""
             settings_window = tk.Toplevel(self.root)
@@ -21496,17 +21763,30 @@ def stat25():
 class StudentSkillHistoryWindow:
     """Окно отображения истории навыков конкретного ученика."""
 
-    def __init__(self, parent=None, student_id=None, student_name="", class_name=""):
+    def __init__(
+        self,
+        parent=None,
+        student_id=None,
+        student_name="",
+        class_name="",
+        parent_frame=None,
+    ):
         self.parent = parent
         self.filepath = filepath
         self.student_id = student_id
         self.student_name = student_name
         self.class_name = class_name
         self.db_path = filepath + "/database.db"
+        self._embedded = parent_frame is not None
 
-        self.window = tk.Toplevel(parent) if parent else tk.Tk()
-        self.window.title(f"История навыков: {student_name} ({class_name} класс)")
-        self.window.geometry("1200x700")
+        if self._embedded:
+            self.window = parent_frame
+        else:
+            self.window = tk.Toplevel(parent) if parent else tk.Tk()
+            self.window.title(
+                f"История навыков: {student_name} ({class_name} класс)"
+            )
+            self.window.geometry("1200x700")
 
         self.skill_vars = {}  # Чекбоксы для выбора навыков
         self.selected_skills = []
@@ -21799,15 +22079,19 @@ class StudentSkillHistoryWindow:
 class ClassSkillHistoryWindow:
     """Окно отображения истории навыков всего класса."""
 
-    def __init__(self, parent=None, class_name=""):
+    def __init__(self, parent=None, class_name="", parent_frame=None):
         self.parent = parent
         self.filepath = filepath
         self.class_name = class_name
         self.db_path = filepath + "/database.db"
+        self._embedded = parent_frame is not None
 
-        self.window = tk.Toplevel(parent) if parent else tk.Tk()
-        self.window.title(f"История навыков класса: {class_name}")
-        self.window.geometry("1400x800")
+        if self._embedded:
+            self.window = parent_frame
+        else:
+            self.window = tk.Toplevel(parent) if parent else tk.Tk()
+            self.window.title(f"История навыков класса: {class_name}")
+            self.window.geometry("1400x800")
 
         self.student_var = tk.StringVar()
         self.date_from_var = tk.StringVar()
@@ -22129,16 +22413,20 @@ class ClassSkillHistoryWindow:
 class SkillDynamicsWindow:
     """Окно отображения динамики навыков ученика между двумя датами."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, parent_frame=None):
         self.parent = parent
         self.filepath = filepath
         self.db_path = filepath + "/database.db"
         self.txt_path = filepath + "/ucheniki.txt"
+        self._embedded = parent_frame is not None
 
-        self.window = tk.Toplevel(parent) if parent else tk.Tk()
-        self.window.title("Динамика навыков ученика")
-        self.window.geometry("1400x900")
-        _maximize_window(self.window)
+        if self._embedded:
+            self.window = parent_frame
+        else:
+            self.window = tk.Toplevel(parent) if parent else tk.Tk()
+            self.window.title("Динамика навыков ученика")
+            self.window.geometry("1400x900")
+            _maximize_window(self.window)
 
         self.all_classes = {}
         self.date_from_var = tk.StringVar()
@@ -22907,15 +23195,19 @@ class SkillDynamicsWindow:
 class SkillAnalyticsWindow:
     """Окно аналитики навыков для учителя/администратора."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, parent_frame=None):
         self.parent = parent
         self.filepath = filepath
         self.db_path = filepath + "/database.db"
         self.txt_path = filepath + "/ucheniki.txt"
+        self._embedded = parent_frame is not None
 
-        self.window = tk.Toplevel(parent) if parent else tk.Tk()
-        self.window.title("Аналитика навыков")
-        _maximize_window(self.window)
+        if self._embedded:
+            self.window = parent_frame
+        else:
+            self.window = tk.Toplevel(parent) if parent else tk.Tk()
+            self.window.title("Аналитика навыков")
+            _maximize_window(self.window)
 
         # Главный контейнер
         self.main_container = tk.Frame(self.window, bg="white")
