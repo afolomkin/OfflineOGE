@@ -8,7 +8,7 @@
 Вынести в файл критерии выставления оценки
 """
 
-vers = "Версия 3.1.3-270426"
+vers = "Версия 3.1.4-280426"
 # Добавил отчёт по используемым навыком  и отображением заданий с этим навком.
 
 # ============================================================================
@@ -164,8 +164,81 @@ import chardet
 import locale
 
 update_progress(100, "Запуск приложения...")
+# Перед уничтожением splash отменяем все запланированные after-колбэки.
+# Это устраняет предупреждения вида
+#   invalid command name "<id>update" / "<id>check_dpi_scaling"
+# от customtkinter (трекеры DPI/Appearance), которые регистрируют периодические
+# after()-вызовы на корневом окне и не успевают сняться при destroy().
+try:
+    for _after_id in splash.tk.eval("after info").split():
+        try:
+            splash.after_cancel(_after_id)
+        except Exception:
+            pass
+except Exception:
+    pass
 # Закрываем окно загрузки после импорта всех библиотек
 splash.destroy()
+
+
+def _maximize_window(win):
+    """Кроссплатформенная максимизация окна tkinter/customtkinter.
+
+    На Windows работает ``state('zoomed')``; на Linux — атрибут ``-zoomed``;
+    если оба варианта недоступны, окно растягивается по размеру экрана.
+    Тихо возвращает управление при любых ошибках Tk, чтобы не падать
+    при недоступном WM (например, в headless-окружении).
+    """
+    try:
+        win.state("zoomed")  # Windows
+        return
+    except tk.TclError:
+        pass
+    try:
+        win.attributes("-zoomed", True)  # Linux (часть WM)
+        return
+    except tk.TclError:
+        pass
+    try:
+        win.geometry(
+            f"{win.winfo_screenwidth()}x{win.winfo_screenheight()}+0+0"
+        )
+    except tk.TclError:
+        pass
+
+
+def _safe_grab_set(win):
+    """Безопасный ``grab_set`` с поддержкой Linux.
+
+    На Windows ``grab_set`` срабатывает сразу после создания Toplevel.
+    На Linux (X11) окно должно быть уже отрисовано WM, иначе Tk бросает
+    ``TclError: grab failed: window not viewable``. Сначала пробуем
+    обработать отложенные операции через ``update_idletasks``; если этого
+    недостаточно, откладываем установку grab через ``after`` до момента,
+    когда окно действительно станет viewable.
+    """
+    try:
+        win.update_idletasks()
+        win.grab_set()
+        return
+    except tk.TclError:
+        pass
+
+    def _retry():
+        try:
+            if not win.winfo_exists():
+                return
+            if win.winfo_viewable():
+                win.grab_set()
+            else:
+                win.after(50, _retry)
+        except tk.TclError:
+            pass
+
+    try:
+        win.after(50, _retry)
+    except tk.TclError:
+        pass
 
 
 # ============================================================================
@@ -186,7 +259,7 @@ class MessageManager:
     def send_message(self, student_id, sender_type, message_text, sender_id=None, task_image=None, reply_to_message_id=None):
         """
         Отправка сообщения.
-        
+
         Args:
             student_id: ID ученика
             sender_type: 'teacher' или 'student'
@@ -194,57 +267,57 @@ class MessageManager:
             sender_id: ID отправителя (для ученика)
             task_image: Относительный путь к изображению задания (например, "1/1_1234567.jpg")
             reply_to_message_id: ID сообщения, на которое отвечают (опционально)
-        
+
         Returns:
             ID созданного сообщения
         """
         conn = self.get_connection()
         cursor = conn.cursor()
-        
+
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        
+
         # Проверяем, существует ли колонка reply_to_message_id
         cursor.execute("PRAGMA table_info(messages)")
         columns = [column[1] for column in cursor.fetchall()]
-        
+
         if 'reply_to_message_id' not in columns:
             # Добавляем колонку, если её нет
             cursor.execute("ALTER TABLE messages ADD COLUMN reply_to_message_id INTEGER")
             conn.commit()
-        
+
         cursor.execute("""
             INSERT INTO messages (sender_type, sender_id, student_id, message_text, timestamp, is_read, task_image, reply_to_message_id)
             VALUES (?, ?, ?, ?, ?, 0, ?, ?)
         """, (sender_type, sender_id, student_id, message_text, timestamp, task_image, reply_to_message_id))
-        
+
         conn.commit()
         message_id = cursor.lastrowid
         conn.close()
-        
+
         return message_id
 
     def get_messages(self, student_id, limit=100):
         """
         Получение всех сообщений для ученика.
-        
+
         Args:
             student_id: ID ученика
             limit: Максимальное количество сообщений
-        
+
         Returns:
             Список словарей с сообщениями
         """
         conn = self.get_connection()
         cursor = conn.cursor()
-        
+
         # Проверяем, существует ли колонка reply_to_message_id
         cursor.execute("PRAGMA table_info(messages)")
         columns = [column[1] for column in cursor.fetchall()]
-        
+
         if 'reply_to_message_id' in columns:
             # Получаем сообщения с информацией о цитируемом сообщении
             cursor.execute("""
-                SELECT m.message_id, m.sender_type, m.sender_id, m.student_id, 
+                SELECT m.message_id, m.sender_type, m.sender_id, m.student_id,
                        m.message_text, m.timestamp, m.is_read, m.task_image, m.reply_to_message_id,
                        r.message_text as reply_to_text, r.sender_type as reply_to_sender_type,
                        r.task_image as reply_to_task_image
@@ -257,34 +330,34 @@ class MessageManager:
         else:
             # Старый запрос без поддержки ответов
             cursor.execute("""
-                SELECT message_id, sender_type, sender_id, student_id, 
+                SELECT message_id, sender_type, sender_id, student_id,
                        message_text, timestamp, is_read, task_image
                 FROM messages
                 WHERE student_id = ?
                 ORDER BY timestamp ASC
                 LIMIT ?
             """, (student_id, limit))
-        
+
         messages = [dict(row) for row in cursor.fetchall()]
         conn.close()
-        
+
         return messages
 
     def get_unread_count(self, student_id, for_student=True):
         """
         Получение количества непрочитанных сообщений.
-        
+
         Args:
             student_id: ID ученика
             for_student: True - считать сообщения от учителя для ученика,
                         False - считать сообщения от ученика для учителя
-        
+
         Returns:
             Количество непрочитанных сообщений
         """
         conn = self.get_connection()
         cursor = conn.cursor()
-        
+
         if for_student:
             # Непрочитанные сообщения от учителя для ученика
             cursor.execute("""
@@ -299,36 +372,36 @@ class MessageManager:
                 FROM messages
                 WHERE student_id = ? AND sender_type = 'student' AND is_read = 0
             """, (student_id,))
-        
+
         result = cursor.fetchone()
         count = result['count'] if result else 0
         conn.close()
-        
+
         return count
 
     def mark_as_read(self, message_id):
         """
         Пометить сообщение как прочитанное.
-        
+
         Args:
             message_id: ID сообщения
         """
         conn = self.get_connection()
         cursor = conn.cursor()
-        
+
         cursor.execute("""
             UPDATE messages
             SET is_read = 1
             WHERE message_id = ?
         """, (message_id,))
-        
+
         conn.commit()
         conn.close()
 
     def mark_all_as_read(self, student_id, reader_type='student'):
         """
         Пометить все сообщения как прочитанные.
-        
+
         Args:
             student_id: ID ученика
             reader_type: 'student' - ученик читает сообщения от учителя,
@@ -336,7 +409,7 @@ class MessageManager:
         """
         conn = self.get_connection()
         cursor = conn.cursor()
-        
+
         if reader_type == 'student':
             # Ученик читает сообщения от учителя
             cursor.execute("""
@@ -351,38 +424,38 @@ class MessageManager:
                 SET is_read = 1
                 WHERE student_id = ? AND sender_type = 'student' AND is_read = 0
             """, (student_id,))
-        
+
         conn.commit()
         conn.close()
 
     def get_all_student_ids_with_messages(self):
         """
         Получить список всех student_id, у которых есть сообщения.
-        
+
         Returns:
             list: Список student_id
         """
         conn = self.get_connection()
         cursor = conn.cursor()
-        
+
         cursor.execute("""
-            SELECT DISTINCT student_id 
-            FROM messages 
+            SELECT DISTINCT student_id
+            FROM messages
             ORDER BY student_id
         """)
-        
+
         result = [row[0] for row in cursor.fetchall()]
         conn.close()
-        
+
         return result
 
     def get_chat_summary(self, student_id):
         """
         Получить сводку по чату с учеником.
-        
+
         Args:
             student_id: ID ученика
-            
+
         Returns:
             dict: {
                 'student_id': int,
@@ -395,7 +468,7 @@ class MessageManager:
         """
         conn = self.get_connection()
         cursor = conn.cursor()
-        
+
         # Последнее сообщение
         cursor.execute("""
             SELECT message_text, timestamp, sender_type
@@ -404,20 +477,20 @@ class MessageManager:
             ORDER BY timestamp DESC
             LIMIT 1
         """, (student_id,))
-        
+
         last_msg = cursor.fetchone()
-        
+
         # Количество непрочитанных от ученика
         unread_count = self.get_unread_count(student_id, for_student=False)
-        
+
         # Общее количество сообщений
         cursor.execute("""
             SELECT COUNT(*) FROM messages WHERE student_id = ?
         """, (student_id,))
         total = cursor.fetchone()[0]
-        
+
         conn.close()
-        
+
         return {
             'student_id': student_id,
             'last_message': last_msg['message_text'] if last_msg else '',
@@ -426,22 +499,22 @@ class MessageManager:
             'unread_count': unread_count,
             'total_messages': total
         }
-    
+
     def delete_message(self, message_id):
         """
         Удалить сообщение по ID.
-        
+
         Args:
             message_id: ID сообщения для удаления
         """
         conn = self.get_connection()
         cursor = conn.cursor()
-        
+
         cursor.execute("""
             DELETE FROM messages
             WHERE message_id = ?
         """, (message_id,))
-        
+
         conn.commit()
         conn.close()
 
@@ -451,16 +524,16 @@ class MessageManager:
 # ============================================================================
 class SafeCTkToplevelMixin:
     """Миксин для безопасной работы с CTkToplevel окнами."""
-    
+
     def _init_safe_window(self):
         """Инициализация безопасного окна. Вызывать после создания self.window."""
         if not hasattr(self, '_after_ids'):
             self._after_ids = []
-        
+
         # Устанавливаем обработчик закрытия окна
         if hasattr(self, 'window') and self.window:
             self.window.protocol("WM_DELETE_WINDOW", self._on_closing)
-    
+
     def _safe_after(self, ms, func):
         """Безопасное планирование задачи с отслеживанием ID."""
         if hasattr(self, 'window') and self.window:
@@ -469,7 +542,7 @@ class SafeCTkToplevelMixin:
                 self._after_ids.append(after_id)
             return after_id
         return None
-    
+
     def _safe_set_topmost(self, value):
         """Безопасная установка topmost атрибута."""
         try:
@@ -477,7 +550,7 @@ class SafeCTkToplevelMixin:
                 self.window.attributes('-topmost', value)
         except:
             pass
-    
+
     def _on_closing(self):
         """Обработчик закрытия окна."""
         # Отменяем все запланированные задачи
@@ -489,7 +562,7 @@ class SafeCTkToplevelMixin:
                 except:
                     pass
             self._after_ids.clear()
-        
+
         # Уничтожаем окно
         try:
             if hasattr(self, 'window') and self.window:
@@ -503,44 +576,44 @@ class SafeCTkToplevelMixin:
 # ============================================================================
 class ImageViewer(SafeCTkToplevelMixin):
     """Окно для просмотра изображения задания в полном размере с возможностью рисования."""
-    
+
     def __init__(self, parent, image_path, title="Просмотр изображения"):
         self.parent = parent
         self.image_path = image_path
         self.title = title
         self.pil_image = None
-        
+
         # Создаем окно
         self.window = ctk.CTkToplevel(parent)
         self.window.title(f"{title} (ЛКМ - Рисовать, ПКМ - Стереть)")
         self.window.geometry("1200x800")
-        
+
         # Инициализируем безопасное окно
         self._init_safe_window()
-        
+
         # Делаем окно поверх всех окон
         self.window.lift()
         self.window.attributes('-topmost', True)
         self._safe_after(100, lambda: self._safe_set_topmost(False))
         self.window.focus_force()
-        
+
         self._create_widgets()
         self._load_image()
-    
+
     def _create_widgets(self):
         """Создание виджетов окна."""
         # Верхняя панель
         header_frame = ctk.CTkFrame(self.window, fg_color="#0078D4", height=50, corner_radius=0)
         header_frame.pack(fill="x", side="top")
         header_frame.pack_propagate(False)
-        
+
         ctk.CTkLabel(
             header_frame,
             text=self.title,
             font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
             text_color="white"
         ).pack(side="left", padx=20, pady=10)
-        
+
         # Кнопка закрытия
         close_btn = ctk.CTkButton(
             header_frame,
@@ -554,7 +627,7 @@ class ImageViewer(SafeCTkToplevelMixin):
             command=self._on_closing
         )
         close_btn.pack(side="right", padx=10, pady=5)
-        
+
         # Кнопка очистки рисунков
         clear_btn = ctk.CTkButton(
             header_frame,
@@ -568,7 +641,7 @@ class ImageViewer(SafeCTkToplevelMixin):
             command=self._clear_drawings
         )
         clear_btn.pack(side="right", padx=5, pady=5)
-        
+
         # Кнопка сохранения
         save_btn = ctk.CTkButton(
             header_frame,
@@ -582,27 +655,27 @@ class ImageViewer(SafeCTkToplevelMixin):
             command=self._save_image
         )
         save_btn.pack(side="right", padx=5, pady=5)
-        
+
         # Canvas для изображения и рисования
         self.canvas = tk.Canvas(self.window, bg="white", highlightthickness=0, cursor="arrow")
         self.canvas.pack(fill="both", expand=True)
-        
+
         # Привязываем события для рисования
         self.canvas.bind("<B1-Motion>", self._paint)
         self.canvas.bind("<B3-Motion>", self._erase)
         self.canvas.bind("<Button-3>", self._erase)
-    
+
     def _load_image(self):
         """Загрузка и отображение изображения."""
         try:
             from PIL import Image, ImageTk
-            
+
             # Загружаем изображение
             self.pil_image = Image.open(self.image_path)
-            
+
             # Отрисовываем изображение с масштабированием
             self._safe_after(100, self._draw_scaled_image)
-            
+
         except Exception as e:
             label = tk.Label(
                 self.canvas,
@@ -616,48 +689,48 @@ class ImageViewer(SafeCTkToplevelMixin):
                 self.canvas.winfo_height() // 2,
                 window=label
             )
-    
+
     def _draw_scaled_image(self):
         """Отрисовка масштабированного изображения на canvas."""
         if not self.pil_image:
             return
-        
+
         self.canvas.update()
         canvas_w = self.canvas.winfo_width()
         canvas_h = self.canvas.winfo_height()
-        
+
         if canvas_w < 50 or canvas_h < 50:
             return
-        
+
         img_w, img_h = self.pil_image.size
         img_ratio = img_w / img_h
-        
+
         # Масштабируем изображение с отступами
         max_img_width = canvas_w - 100
         max_img_height = canvas_h - 100
-        
+
         if max_img_width / img_ratio <= max_img_height:
             new_w = max_img_width
             new_h = int(new_w / img_ratio)
         else:
             new_h = max_img_height
             new_w = int(new_h * img_ratio)
-        
+
         resized_img = self.pil_image.resize((new_w, new_h), Image.Resampling.LANCZOS)
         self.photo = ImageTk.PhotoImage(resized_img, master=self.window)
-        
+
         x_pos = (canvas_w - new_w) // 2
         y_pos = (canvas_h - new_h) // 2
-        
+
         # Удаляем старое изображение, если есть
         self.canvas.delete("image")
-        
+
         # Отображаем новое изображение
         self.canvas.create_image(x_pos, y_pos, anchor="nw", image=self.photo, tags="image")
-        
+
         # Сохраняем ссылку
         self.canvas.image = self.photo
-    
+
     def _paint(self, event):
         """Рисование на canvas."""
         x1, y1 = (event.x - 2), (event.y - 2)
@@ -669,7 +742,7 @@ class ImageViewer(SafeCTkToplevelMixin):
             width=2,
             tags="drawing"
         )
-    
+
     def _erase(self, event):
         """Стирание рисунков на canvas."""
         x, y = event.x, event.y
@@ -677,17 +750,17 @@ class ImageViewer(SafeCTkToplevelMixin):
         for item in items:
             if "drawing" in self.canvas.gettags(item):
                 self.canvas.delete(item)
-    
+
     def _clear_drawings(self):
         """Очистка всех рисунков."""
         self.canvas.delete("drawing")
-    
+
     def _save_image(self):
         """Сохранение изображения с рисунками на диск."""
         try:
             from tkinter import filedialog
             from PIL import ImageGrab
-            
+
             # Открываем диалог сохранения
             filename = os.path.basename(self.image_path)
             name_without_ext = os.path.splitext(filename)[0]
@@ -696,20 +769,20 @@ class ImageViewer(SafeCTkToplevelMixin):
                 initialfile=f"{name_without_ext}_annotated.png",
                 filetypes=[("PNG files", "*.png"), ("JPEG files", "*.jpg"), ("All files", "*.*")]
             )
-            
+
             if save_path:
                 # Получаем координаты canvas на экране
                 x = self.canvas.winfo_rootx()
                 y = self.canvas.winfo_rooty()
                 w = self.canvas.winfo_width()
                 h = self.canvas.winfo_height()
-                
+
                 # Делаем скриншот canvas
                 screenshot = ImageGrab.grab(bbox=(x, y, x + w, y + h))
                 screenshot.save(save_path)
-                
+
                 messagebox.showinfo("Успех", f"Изображение сохранено:\n{save_path}")
-                
+
         except Exception as e:
             messagebox.showerror("Ошибка", f"Ошибка сохранения изображения:\n{e}")
 
@@ -719,7 +792,7 @@ class ImageViewer(SafeCTkToplevelMixin):
 # ============================================================================
 class TaskImageSelector(SafeCTkToplevelMixin):
     """Окно для выбора изображения задания из тестов ученика."""
-    
+
     def __init__(self, parent, student_id, filepath, callback, current_variant=None, active_variant_data=None):
         self.parent = parent
         self.student_id = student_id
@@ -731,38 +804,38 @@ class TaskImageSelector(SafeCTkToplevelMixin):
         self.task_scores = {}  # Словарь для хранения баллов по заданиям {test_id: [score1, score2, ...]}
         self.task_student_answers = {}  # Словарь для хранения ответов учащегося {test_id: [answer1, answer2, ...]}
         self.task_correct_answers = {}  # Словарь для хранения правильных ответов {test_id: [answer1, answer2, ...]}
-        
+
         # Создаем окно
         self.window = ctk.CTkToplevel(parent)
         self.window.title("Выбор изображения задания")
         self.window.geometry("1200x700")
-        
+
         # Инициализируем безопасное окно
         self._init_safe_window()
-        
+
         # Делаем окно поверх всех окон
         self.window.lift()
         self.window.attributes('-topmost', True)
         self._safe_after(100, lambda: self._safe_set_topmost(False))
         self.window.focus_force()
-        
+
         self._create_widgets()
         self._load_tests()
-    
+
     def _create_widgets(self):
         """Создание виджетов окна."""
         # Верхняя панель
         header_frame = ctk.CTkFrame(self.window, fg_color="#0078D4", height=60, corner_radius=0)
         header_frame.pack(fill="x", side="top")
         header_frame.pack_propagate(False)
-        
+
         ctk.CTkLabel(
             header_frame,
             text="Выберите задание из тестов ученика",
             font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
             text_color="white"
         ).pack(side="left", padx=20, pady=15)
-        
+
         # Кнопка закрытия
         close_btn = ctk.CTkButton(
             header_frame,
@@ -776,34 +849,34 @@ class TaskImageSelector(SafeCTkToplevelMixin):
             command=self._on_closing
         )
         close_btn.pack(side="right", padx=10, pady=10)
-        
+
         # Главный контейнер (горизонтальное разделение)
         main_container = ctk.CTkFrame(self.window, fg_color="white")
         main_container.pack(fill="both", expand=True)
-        
+
         # ЛЕВАЯ ПАНЕЛЬ - список тестов
         left_panel = ctk.CTkFrame(main_container, fg_color="#F5F5F5", width=300)
         left_panel.pack(side="left", fill="both", padx=0, pady=0)
         left_panel.pack_propagate(False)
-        
+
         ctk.CTkLabel(
             left_panel,
             text="Тесты ученика",
             font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
             text_color="#333333"
         ).pack(padx=15, pady=15, anchor="w")
-        
+
         # Scrollable список тестов
         self.tests_frame = ctk.CTkScrollableFrame(
             left_panel,
             fg_color="#F5F5F5"
         )
         self.tests_frame.pack(fill="both", expand=True, padx=10, pady=(0, 10))
-        
+
         # ПРАВАЯ ПАНЕЛЬ - задания выбранного теста
         right_panel = ctk.CTkFrame(main_container, fg_color="white")
         right_panel.pack(side="right", fill="both", expand=True, padx=0, pady=0)
-        
+
         self.tasks_label = ctk.CTkLabel(
             right_panel,
             text="Выберите тест слева",
@@ -811,25 +884,25 @@ class TaskImageSelector(SafeCTkToplevelMixin):
             text_color="#333333"
         )
         self.tasks_label.pack(padx=15, pady=15, anchor="w")
-        
+
         # Scrollable список заданий
         self.tasks_frame = ctk.CTkScrollableFrame(
             right_panel,
             fg_color="white"
         )
         self.tasks_frame.pack(fill="both", expand=True, padx=10, pady=(0, 10))
-    
+
     def _load_tests(self):
         """Загрузка списка тестов ученика из statistic.txt."""
         # Если есть данные активного варианта - показываем их сразу
         if self.active_variant_data:
             self._show_active_variant()
             return
-        
+
         try:
             # Загружаем тесты из statistic.txt
             tests = self._load_tests_from_statistic()
-            
+
             if not tests:
                 if self.current_variant:
                     ctk.CTkLabel(
@@ -846,7 +919,7 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                         text_color="#999999"
                     ).pack(pady=20)
                 return
-            
+
             # Если задан current_variant - сразу показываем задания
             if self.current_variant and len(tests) > 0:
                 self._show_test_tasks(tests[0])
@@ -854,7 +927,7 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                 # Отображаем тесты
                 for test in tests:
                     self._create_test_item(test)
-                
+
         except Exception as e:
             ctk.CTkLabel(
                 self.tests_frame,
@@ -862,15 +935,15 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                 font=ctk.CTkFont(family="Segoe UI", size=12),
                 text_color="#FF0000"
             ).pack(pady=20)
-    
+
     def _load_tests_from_statistic(self):
         """Загрузка тестов из statistic.txt (резервный источник данных)."""
         tests = []
         statistic_path = os.path.join(self.filepath, "variant", "statistic.txt")
-        
+
         if not os.path.exists(statistic_path):
             return tests
-        
+
         try:
             # Получаем информацию об ученике из кэша
             student_info = None
@@ -890,57 +963,57 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                                 break
                         except (ValueError, IndexError):
                             continue
-            
+
             if not student_info:
                 return tests
-            
+
             # Читаем statistic.txt
             with open(statistic_path, "r", encoding="cp1251", errors="ignore") as f:
                 for line in f:
                     line = line.strip()
                     if not line or line.startswith("#"):
                         continue
-                    
+
                     parts = line.split("|")
                     if len(parts) < 49:
                         continue
-                    
+
                     # Проверяем, что это тест нашего ученика
                     class_name = parts[3].strip()
                     lname = parts[4].strip()
                     fname = parts[5].strip()
                     och = parts[6].strip()
-                    
-                    if (class_name == student_info['class'] and 
-                        lname == student_info['lname'] and 
-                        fname == student_info['fname'] and 
+
+                    if (class_name == student_info['class'] and
+                        lname == student_info['lname'] and
+                        fname == student_info['fname'] and
                         och == student_info['och']):
-                        
+
                         variant_number = parts[0].strip()
                         test_date = parts[2].strip()
-                        
+
                         # Если задан current_variant, фильтруем
                         if self.current_variant and variant_number != str(self.current_variant):
                             continue
-                        
+
                         # Создаем объект теста в формате, совместимом с БД
                         test_dict = {
                             'test_id': variant_number,  # Используем номер варианта как ID
                             'variant_number': variant_number,
                             'test_date': test_date,
                         }
-                        
+
                         # Добавляем файлы заданий (индексы 7-16)
                         for i in range(10):
                             task_file = parts[7 + i].strip() if len(parts) > 7 + i else ""
                             test_dict[f'task_file_{i + 1}'] = task_file
-                        
+
                         # Добавляем ответы учащегося (индексы 17-26)
                         student_answers = []
                         for i in range(10):
                             answer_str = parts[17 + i].strip() if len(parts) > 17 + i else ""
                             student_answers.append(answer_str)
-                        
+
                         # Добавляем баллы по заданиям (индексы 27-36)
                         scores = []
                         for i in range(10):
@@ -950,35 +1023,35 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                             except ValueError:
                                 score = 1
                             scores.append(score)
-                        
+
                         # Сохраняем баллы и ответы учащегося
                         self.task_scores[variant_number] = scores
-                        
+
                         # Сохраняем ответы учащегося в словарь
                         if not hasattr(self, 'task_student_answers'):
                             self.task_student_answers = {}
                         self.task_student_answers[variant_number] = student_answers
-                        
+
                         tests.append(test_dict)
-            
+
             # Сортируем по дате (новые сверху)
             tests.sort(key=lambda x: x['test_date'], reverse=True)
-            
+
             # Если задан current_variant, берем только первый
             if self.current_variant and tests:
                 tests = [tests[0]]
-            
+
         except Exception as e:
             print(f"Ошибка загрузки из statistic.txt: {e}")
             import traceback
             traceback.print_exc()
-        
+
         return tests
-    
+
     def _load_correct_answers_for_test(self, test):
         """Загрузка правильных ответов для заданий теста из Otvet.txt."""
         correct_answers = []
-        
+
         try:
             # Загружаем правильные ответы из зашифрованного файла
             answers_dict = {}
@@ -987,7 +1060,7 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                 parts = line.strip().split()
                 if len(parts) >= 2:
                     answers_dict[parts[0]] = parts[1].lower()
-            
+
             # Получаем правильные ответы для каждого задания
             for i in range(1, 11):
                 task_file = test.get(f'task_file_{i}', '')
@@ -996,11 +1069,11 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                     correct_answers.append(correct_answer)
                 else:
                     correct_answers.append('')
-            
+
             # Сохраняем правильные ответы
             test_id = test['test_id']
             self.task_correct_answers[test_id] = correct_answers
-            
+
         except Exception as e:
             print(f"Ошибка загрузки правильных ответов: {e}")
             import traceback
@@ -1009,9 +1082,9 @@ class TaskImageSelector(SafeCTkToplevelMixin):
             correct_answers = [''] * 10
             test_id = test['test_id']
             self.task_correct_answers[test_id] = correct_answers
-        
+
         return correct_answers
-    
+
     def _create_test_item(self, test):
         """Создание элемента списка теста."""
         test_frame = ctk.CTkFrame(
@@ -1022,25 +1095,25 @@ class TaskImageSelector(SafeCTkToplevelMixin):
             border_color="#E0E0E0"
         )
         test_frame.pack(fill="x", padx=5, pady=5)
-        
+
         # Информация о тесте
         info_frame = ctk.CTkFrame(test_frame, fg_color="transparent")
         info_frame.pack(fill="x", padx=10, pady=10)
-        
+
         ctk.CTkLabel(
             info_frame,
             text=f"Вариант {test['variant_number']}",
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
             text_color="#333333"
         ).pack(anchor="w")
-        
+
         ctk.CTkLabel(
             info_frame,
             text=test['test_date'] or "Дата неизвестна",
             font=ctk.CTkFont(family="Segoe UI", size=11),
             text_color="#666666"
         ).pack(anchor="w")
-        
+
         # Кнопка выбора теста
         select_btn = ctk.CTkButton(
             test_frame,
@@ -1054,26 +1127,26 @@ class TaskImageSelector(SafeCTkToplevelMixin):
             command=lambda t=test: self._show_test_tasks(t)
         )
         select_btn.pack(padx=10, pady=(0, 10))
-    
+
     def _show_test_tasks(self, test):
         """Отображение заданий выбранного теста."""
         # Очищаем правую панель
         for widget in self.tasks_frame.winfo_children():
             widget.destroy()
-        
+
         # Обновляем заголовок
         self.tasks_label.configure(text=f"Задания варианта {test['variant_number']}")
-        
+
         # Получаем баллы для этого теста
         test_id = test['test_id']
         scores = self.task_scores.get(test_id, [0] * 10)
-        
+
         # Получаем ответы учащегося
         student_answers = self.task_student_answers.get(test_id, [''] * 10)
-        
+
         # Загружаем правильные ответы
         correct_answers = self._load_correct_answers_for_test(test)
-        
+
         # Отображаем 10 заданий
         for i in range(1, 11):
             task_file = test[f'task_file_{i}']
@@ -1082,15 +1155,15 @@ class TaskImageSelector(SafeCTkToplevelMixin):
             correct_answer = correct_answers[i - 1] if i - 1 < len(correct_answers) else ''
             if task_file:
                 self._create_task_item(i, task_file, task_score, student_answer, correct_answer)
-    
+
     def _create_task_item(self, task_number, task_file, task_score=1, student_answer='', correct_answer=''):
         """Создание элемента задания с миниатюрой."""
         from PIL import Image, ImageTk
-        
+
         # Определяем цвет рамки в зависимости от правильности выполнения
         border_color = "#FF0000" if task_score == 0 else "#E0E0E0"
         border_width = 3 if task_score == 0 else 1
-        
+
         task_frame = ctk.CTkFrame(
             self.tasks_frame,
             fg_color="#F9F9F9",
@@ -1099,29 +1172,29 @@ class TaskImageSelector(SafeCTkToplevelMixin):
             border_color=border_color
         )
         task_frame.pack(fill="x", padx=5, pady=5)
-        
+
         # Контейнер для содержимого
         content_frame = ctk.CTkFrame(task_frame, fg_color="transparent")
         content_frame.pack(fill="x", padx=10, pady=10)
-        
+
         # Левая часть - информация
         info_frame = ctk.CTkFrame(content_frame, fg_color="transparent")
         info_frame.pack(side="left", fill="y")
-        
+
         ctk.CTkLabel(
             info_frame,
             text=f"Задание {task_number}",
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             text_color="#333333"
         ).pack(anchor="w", pady=(0, 5))
-        
+
         ctk.CTkLabel(
             info_frame,
             text=task_file,
             font=ctk.CTkFont(family="Segoe UI", size=10),
             text_color="#666666"
         ).pack(anchor="w")
-        
+
         # Отображение ответа учащегося
         if student_answer:
             answer_color = "#FF0000" if task_score == 0 else "#28A745"
@@ -1131,7 +1204,7 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                 font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
                 text_color=answer_color
             ).pack(anchor="w", pady=(5, 0))
-        
+
         # Отображение правильного ответа
         if correct_answer:
             ctk.CTkLabel(
@@ -1140,7 +1213,7 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                 font=ctk.CTkFont(family="Segoe UI", size=11),
                 text_color="#0078D4"
             ).pack(anchor="w", pady=(2, 0))
-        
+
         # Кнопка выбора под информацией
         select_btn = ctk.CTkButton(
             info_frame,
@@ -1154,11 +1227,11 @@ class TaskImageSelector(SafeCTkToplevelMixin):
             command=lambda: self._select_task(task_number, task_file)
         )
         select_btn.pack(anchor="w", pady=(10, 0))
-        
+
         # Правая часть - увеличенная миниатюра
         right_frame = ctk.CTkFrame(content_frame, fg_color="transparent")
         right_frame.pack(side="right", padx=(20, 0))
-        
+
         # Пытаемся загрузить миниатюру
         try:
             image_path = os.path.join(self.filepath, str(task_number), task_file)
@@ -1166,56 +1239,56 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                 img = Image.open(image_path)
                 # Увеличиваем размер превью до 750x750 (в 2.5 раза больше чем 300x300)
                 img.thumbnail((750, 750), Image.Resampling.LANCZOS)
-                
+
                 # Фрейм для сохранения ссылки на изображение
                 img_container = ctk.CTkFrame(right_frame, fg_color="white", corner_radius=8)
                 img_container.pack()
-                
+
                 # Canvas для миниатюры
                 canvas = tk.Canvas(
-                    img_container, 
-                    width=img.width, 
-                    height=img.height, 
-                    bg="white", 
-                    highlightthickness=border_width, 
+                    img_container,
+                    width=img.width,
+                    height=img.height,
+                    bg="white",
+                    highlightthickness=border_width,
                     highlightbackground=border_color,
                     cursor="hand2"
                 )
                 canvas.pack(padx=5, pady=5)
-                
+
                 # КРИТИЧЕСКИ ВАЖНО: Создаем PhotoImage с привязкой к окну
                 photo = ImageTk.PhotoImage(img, master=self.window)
-                
+
                 canvas.create_image(img.width // 2, img.height // 2, image=photo)
-                
+
                 # Сохраняем ссылки на изображение
                 canvas.image = photo
                 img_container._photo = photo
                 task_frame._photo = photo
-                
+
                 # Клик на изображение тоже выбирает задание
                 canvas.bind("<Button-1>", lambda e: self._select_task(task_number, task_file))
-                
+
         except Exception as e:
             print(f"Ошибка загрузки миниатюры: {e}")
             import traceback
             traceback.print_exc()
-    
+
     def _show_active_variant(self):
         """Показать задания из активного варианта (который еще не сохранен в БД)."""
         # Обновляем заголовок
         variant_number = self.active_variant_data.get('variant', 'Текущий')
         self.tasks_label.configure(text=f"Задания варианта {variant_number} (активный)")
-        
+
         # Получаем список изображений из active_variant_data
         images = self.active_variant_data.get('images', [])
-        
+
         # Получаем баллы по заданиям (если есть)
         scores = self.active_variant_data.get('scores', [1] * 10)
-        
+
         # Получаем ответы учащегося (если есть)
         student_answers = self.active_variant_data.get('answers', [''] * 10)
-        
+
         if not images:
             ctk.CTkLabel(
                 self.tasks_frame,
@@ -1224,7 +1297,7 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                 text_color="#999999"
             ).pack(pady=20)
             return
-        
+
         # Загружаем правильные ответы для активного варианта
         try:
             answers_dict = {}
@@ -1235,7 +1308,7 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                     answers_dict[parts[0]] = parts[1].lower()
         except:
             answers_dict = {}
-        
+
         # Отображаем задания
         for i, image_path in enumerate(images, start=1):
             if image_path:
@@ -1245,15 +1318,15 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                 student_answer = student_answers[i - 1] if i - 1 < len(student_answers) else ''
                 correct_answer = answers_dict.get(task_file, '')
                 self._create_task_item(i, task_file, task_score, student_answer, correct_answer)
-    
+
     def _select_task(self, task_number, task_file):
         """Выбор задания и закрытие окна."""
         # Формируем относительный путь
         relative_path = f"{task_number}/{task_file}"
-        
+
         # Вызываем callback с выбранным путем
         self.callback(relative_path)
-        
+
         # Закрываем окно
         self._on_closing()
 
@@ -1416,10 +1489,10 @@ class Theme:
 def scale_font_size(base_size):
     """
     Масштабирует размер шрифта на основе глобального коэффициента масштабирования.
-    
+
     Args:
         base_size: Базовый размер шрифта
-        
+
     Returns:
         Масштабированный размер шрифта (целое число)
     """
@@ -1433,7 +1506,7 @@ def configure_matplotlib_fonts():
     Вызывается один раз при инициализации приложения.
     """
     global SCALE_FACTOR
-    
+
     # Устанавливаем масштабированные размеры шрифтов для matplotlib
     plt.rcParams['font.size'] = scale_font_size(10)
     plt.rcParams['axes.titlesize'] = scale_font_size(12)
@@ -1895,7 +1968,11 @@ data_manager = DataManager(filepath)
 # ФУНКЦИИ БЛОКИРОВКИ ИНТЕРНЕТА
 # ============================================================================
 def block_internet():
-    """Блокирует интернет через Windows Firewall, оставляя локальную сеть."""
+    """Блокирует интернет через Windows Firewall, оставляя локальную сеть.
+
+    На не-Windows системах функция корректно завершается без ошибки —
+    блокировка через ``netsh`` доступна только в Windows.
+    """
     try:
         # Проверяем, нужна ли блокировка
         internet_path = os.path.join(filepath, "internet.txt")
@@ -1906,7 +1983,17 @@ def block_internet():
                     return  # Контроль отключен
         else:
             return  # Файл не найден, контроль отключен
-        
+
+        if sys.platform != "win32":
+            # netsh — Windows-only утилита; на других ОС просто пропускаем.
+            try:
+                utils.filelog(
+                    "Блокировка интернета пропущена: поддерживается только на Windows"
+                )
+            except Exception:
+                pass
+            return
+
         # Блокируем весь исходящий трафик
         subprocess.run([
             'netsh', 'advfirewall', 'firewall', 'add', 'rule',
@@ -1915,7 +2002,7 @@ def block_internet():
             'action=block',
             'remoteip=0.0.0.0-255.255.255.255'
         ], check=False, capture_output=True)
-        
+
         # Разрешаем локальную сеть (частные диапазоны IP)
         subprocess.run([
             'netsh', 'advfirewall', 'firewall', 'add', 'rule',
@@ -1924,26 +2011,33 @@ def block_internet():
             'action=allow',
             'remoteip=192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,127.0.0.1'
         ], check=False, capture_output=True)
-        
+
         utils.filelog("Интернет заблокирован (локальная сеть разрешена)")
     except Exception as e:
         print(f"Ошибка блокировки интернета: {e}")
 
 
 def unblock_internet():
-    """Снимает блокировку интернета."""
+    """Снимает блокировку интернета.
+
+    На не-Windows системах функция корректно завершается без ошибки —
+    снятие блокировки через ``netsh`` доступно только в Windows.
+    """
     try:
+        if sys.platform != "win32":
+            return
+
         # Удаляем правила блокировки
         subprocess.run([
             'netsh', 'advfirewall', 'firewall', 'delete', 'rule',
             'name=OGE_BlockInternet'
         ], check=False, capture_output=True)
-        
+
         subprocess.run([
             'netsh', 'advfirewall', 'firewall', 'delete', 'rule',
             'name=OGE_AllowLAN'
         ], check=False, capture_output=True)
-        
+
         utils.filelog("Блокировка интернета снята")
     except Exception as e:
         print(f"Ошибка снятия блокировки интернета: {e}")
@@ -2052,39 +2146,39 @@ class StudentChatWindow(SafeCTkToplevelMixin):
         self.current_variant = None  # Текущий вариант ученика
         self.image_references = []  # Список для хранения ссылок на изображения
         self.reply_to_message = None  # Сообщение, на которое отвечаем
-        
+
         # Получаем текущий вариант ученика
         self._load_current_variant()
-        
+
         # Создаем окно
         self.window = ctk.CTkToplevel(parent)
         self.window.title("Чат с учителем")
-        
+
         # Открываем на весь экран
         screen_width = self.window.winfo_screenwidth()
         screen_height = self.window.winfo_screenheight()
         self.window.geometry(f"{screen_width}x{screen_height}+0+0")
-        self.window.state('zoomed')  # Максимизируем окно
+        _maximize_window(self.window)
         self.window.minsize(600, 500)
-        
+
         # Инициализируем безопасное окно
         self._init_safe_window()
-        
+
         # Делаем окно поверх всех окон
         self.window.lift()
         self.window.attributes('-topmost', True)
         self._safe_after(100, lambda: self._safe_set_topmost(False))
         self.window.focus_force()
-        
+
         # Помечаем все сообщения от учителя как прочитанные
         self.msg_manager.mark_all_as_read(student_id, reader_type='student')
-        
+
         self._create_widgets()
         self._load_messages()
-        
+
         # Автообновление каждые 5 секунд
         self._schedule_auto_refresh()
-    
+
     def _load_current_variant(self):
         """Загрузка текущего варианта ученика из saved_data."""
         try:
@@ -2102,21 +2196,21 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             print(f"Ошибка загрузки текущего варианта: {e}")
             self.saved_data = None
             self.current_variant = None
-        
+
     def _create_widgets(self):
         """Создание виджетов окна чата."""
         # Верхняя панель (заголовок)
         header_frame = ctk.CTkFrame(self.window, fg_color="#0078D4", height=60, corner_radius=0)
         header_frame.pack(fill="x", side="top")
         header_frame.pack_propagate(False)
-        
+
         ctk.CTkLabel(
             header_frame,
             text="Чат с учителем",
             font=ctk.CTkFont(family="Segoe UI", size=18, weight="bold"),
             text_color="white"
         ).pack(side="left", padx=20, pady=15)
-        
+
         # Кнопка закрытия
         close_btn = ctk.CTkButton(
             header_frame,
@@ -2130,7 +2224,7 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             command=self.window.destroy
         )
         close_btn.pack(side="right", padx=10, pady=10)
-        
+
         # Кнопка обновления
         refresh_btn = ctk.CTkButton(
             header_frame,
@@ -2144,7 +2238,7 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             command=self._load_messages
         )
         refresh_btn.pack(side="right", padx=5, pady=10)
-        
+
         # Область сообщений (scrollable) - занимает большую часть экрана
         self.messages_frame = ctk.CTkScrollableFrame(
             self.window,
@@ -2152,26 +2246,26 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             corner_radius=0
         )
         self.messages_frame.pack(fill="both", expand=True, padx=0, pady=0)
-        
+
         # Нижняя панель (ввод сообщения) - фиксированная высота
         input_frame = ctk.CTkFrame(self.window, fg_color="white", corner_radius=0, height=150)
         input_frame.pack(fill="x", side="bottom", padx=0, pady=0)
         input_frame.pack_propagate(False)
-        
+
         # Контейнер для отображения цитируемого сообщения - очень компактный
         self.reply_preview_frame = ctk.CTkFrame(input_frame, fg_color="transparent", height=40)
         self.reply_preview_frame.pack(fill="x", padx=15, pady=(5, 0))
         self.reply_preview_frame.pack_propagate(False)
-        
+
         # Контейнер для превью прикрепленного изображения - компактный
         self.attachment_frame = ctk.CTkFrame(input_frame, fg_color="transparent", height=40)
         self.attachment_frame.pack(fill="x", padx=15, pady=(0, 0))
         self.attachment_frame.pack_propagate(False)
-        
+
         # Контейнер для ввода и кнопок
         input_container = ctk.CTkFrame(input_frame, fg_color="transparent")
         input_container.pack(fill="both", expand=True, padx=15, pady=(5, 10))
-        
+
         # Кнопка прикрепления изображения
         attach_btn = ctk.CTkButton(
             input_container,
@@ -2186,7 +2280,7 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             command=self._open_task_selector
         )
         attach_btn.pack(side="left", padx=(0, 10))
-        
+
         # Поле ввода (textbox для многострочного текста)
         self.input_textbox = ctk.CTkTextbox(
             input_container,
@@ -2198,7 +2292,7 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             font=ctk.CTkFont(family="Segoe UI", size=12)
         )
         self.input_textbox.pack(side="left", fill="both", expand=True)
-        
+
         # Кнопка отправки
         send_btn = ctk.CTkButton(
             input_container,
@@ -2213,10 +2307,10 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             command=self._send_message
         )
         send_btn.pack(side="right", padx=(10, 0))
-        
+
         # Привязка Enter для отправки (Ctrl+Enter для новой строки)
         self.input_textbox.bind("<Return>", self._on_enter_press)
-        
+
     def _on_enter_press(self, event):
         """Обработка нажатия Enter."""
         # Если нажат Ctrl+Enter - новая строка (по умолчанию)
@@ -2224,22 +2318,22 @@ class StudentChatWindow(SafeCTkToplevelMixin):
         if not event.state & 0x4:  # Проверяем, что Ctrl не нажат
             self._send_message()
             return "break"  # Предотвращаем добавление новой строки
-        
+
     def _load_messages(self):
         """Загрузка сообщений для выбранного чата"""
         # Очищаем область сообщений
         for widget in self.messages_frame.winfo_children():
             widget.destroy()
-        
+
         # НЕ очищаем список ссылок на изображения - они должны оставаться в памяти
         # self.image_references.clear()
-        
+
         # Сбрасываем список загруженных ID
         self.loaded_message_ids.clear()
-        
+
         # Получаем сообщения
         messages = self.msg_manager.get_messages(self.student_id)
-        
+
         if not messages:
             # Показываем заглушку
             placeholder = ctk.CTkLabel(
@@ -2250,42 +2344,42 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             )
             placeholder.pack(expand=True, pady=100)
             return
-        
+
         # Находим первое непрочитанное сообщение
         first_unread_idx = None
         for idx, msg in enumerate(messages):
             if msg['sender_type'] == 'teacher' and msg['is_read'] == 0:
                 first_unread_idx = idx
                 break
-        
+
         # Отображаем сообщения и сохраняем их ID
         for idx, msg in enumerate(messages):
             # Разделитель "Новые сообщения"
             if first_unread_idx is not None and idx == first_unread_idx:
                 separator_frame = ctk.CTkFrame(self.messages_frame, fg_color="transparent", height=40)
                 separator_frame.pack(fill="x", pady=10)
-                
+
                 ctk.CTkLabel(
                     separator_frame,
                     text="— Новые сообщения —",
                     font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
                     text_color="#FF3B30"
                 ).pack()
-            
+
             self._create_message_bubble(msg)
             self.loaded_message_ids.add(msg['message_id'])
-        
+
         # Прокручиваем вниз
         self.messages_frame._parent_canvas.yview_moveto(1.0)
-        
+
     def _create_message_bubble(self, msg):
         """Создание пузыря сообщения."""
         is_teacher = msg['sender_type'] == 'teacher'
-        
+
         # Контейнер для сообщения
         msg_container = ctk.CTkFrame(self.messages_frame, fg_color="transparent")
         msg_container.pack(fill="x", padx=10, pady=5)
-        
+
         # Определяем выравнивание и цвета
         if is_teacher:
             # Сообщение учителя (слева, серое)
@@ -2301,7 +2395,7 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             anchor = "e"
             padx_left = 100
             padx_right = 10
-        
+
         # Пузырь сообщения
         bubble = ctk.CTkFrame(
             msg_container,
@@ -2309,15 +2403,15 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             corner_radius=15
         )
         bubble.pack(anchor=anchor, padx=(padx_left, padx_right), pady=2)
-        
+
         # Если это ответ на другое сообщение, показываем цитату
         if msg.get('reply_to_message_id') and msg.get('reply_to_text'):
             self._add_reply_quote_to_bubble(bubble, msg, is_teacher, text_color)
-        
+
         # Если есть прикрепленное изображение, показываем его
         if msg.get('task_image'):
             self._add_image_to_bubble(bubble, msg['task_image'], is_teacher)
-        
+
         # Текст сообщения
         if msg['message_text']:
             message_label = ctk.CTkLabel(
@@ -2330,18 +2424,18 @@ class StudentChatWindow(SafeCTkToplevelMixin):
                 anchor="w"
             )
             message_label.pack(padx=15, pady=(10, 5), anchor="w")
-        
+
         # Нижняя панель с временем и кнопкой "Ответить"
         bottom_frame = ctk.CTkFrame(bubble, fg_color="transparent")
         bottom_frame.pack(fill="x", padx=15, pady=(0, 8))
-        
+
         # Время отправки
         try:
             timestamp = datetime.strptime(msg['timestamp'], "%Y-%m-%d %H:%M:%S")
             time_str = timestamp.strftime("%H:%M")
         except:
             time_str = msg['timestamp']
-        
+
         time_label = ctk.CTkLabel(
             bottom_frame,
             text=time_str,
@@ -2349,7 +2443,7 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             text_color=text_color if not is_teacher else "#999999"
         )
         time_label.pack(side="left")
-        
+
         # Кнопка "Ответить" (только для сообщений учителя)
         if is_teacher:
             reply_btn = ctk.CTkButton(
@@ -2365,69 +2459,69 @@ class StudentChatWindow(SafeCTkToplevelMixin):
                 command=lambda m=msg: self._set_reply_to_message(m)
             )
             reply_btn.pack(side="right")
-    
+
     def _add_image_to_bubble(self, bubble, task_image, is_teacher):
         """Добавление миниатюры изображения в пузырь сообщения."""
         try:
             from PIL import Image, ImageTk
-            
+
             # Полный путь к изображению
             image_path = os.path.join(self.filepath, task_image)
-            
+
             if not os.path.exists(image_path):
                 print(f"Изображение не найдено: {image_path}")
                 return
-            
+
             # Загружаем и создаем миниатюру (увеличиваем до 700x700 для лучшей видимости)
             img = Image.open(image_path)
             img.thumbnail((700, 700), Image.Resampling.LANCZOS)
-            
+
             # Создаем фрейм для изображения
             img_frame = ctk.CTkFrame(bubble, fg_color="transparent")
             img_frame.pack(padx=10, pady=(10, 5))
-            
+
             # Canvas для миниатюры
             canvas = tk.Canvas(
-                img_frame, 
-                width=img.width, 
-                height=img.height, 
+                img_frame,
+                width=img.width,
+                height=img.height,
                 bg="#0078D4" if is_teacher else "#FFFFFF",
                 highlightthickness=1,
                 highlightbackground="#FFFFFF" if is_teacher else "#E0E0E0",
                 cursor="hand2"
             )
             canvas.pack()
-            
+
             # КРИТИЧЕСКИ ВАЖНО: Создаем PhotoImage с привязкой к окну
             photo = ImageTk.PhotoImage(img, master=self.window)
-            
+
             canvas.create_image(img.width // 2, img.height // 2, image=photo)
-            
+
             # Сохраняем ссылки на изображение в нескольких местах
             self.image_references.append(photo)
             canvas.image = photo
             img_frame._photo = photo
             bubble._photos = getattr(bubble, '_photos', [])
             bubble._photos.append(photo)
-            
+
             # Клик для открытия в полном размере
             canvas.bind("<Button-1>", lambda e: self._open_image_viewer(image_path))
-            
+
         except Exception as e:
             print(f"Ошибка загрузки изображения: {e}")
             import traceback
             traceback.print_exc()
-    
+
     def _open_image_viewer(self, image_path):
         """Открытие изображения в полном размере."""
         ImageViewer(self.window, image_path, "Изображение задания")
-    
+
     def _add_reply_quote_to_bubble(self, bubble, msg, is_teacher, text_color):
         """Добавление цитаты сообщения, на которое отвечают."""
         # Определяем цвет фона для цитаты
         quote_bg = "#F0F0F0" if is_teacher else "#005A9E"
         quote_text_color = "#666666" if is_teacher else "#E0E0E0"
-        
+
         # Фрейм для цитаты
         quote_frame = ctk.CTkFrame(
             bubble,
@@ -2435,15 +2529,15 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             corner_radius=8
         )
         quote_frame.pack(padx=10, pady=(10, 5), fill="x")
-        
+
         # Полоска слева от цитаты
         left_bar = ctk.CTkFrame(quote_frame, fg_color="#0078D4", width=3)
         left_bar.pack(side="left", fill="y", padx=(5, 0))
-        
+
         # Контейнер для текста цитаты
         quote_content = ctk.CTkFrame(quote_frame, fg_color="transparent")
         quote_content.pack(side="left", fill="both", expand=True, padx=10, pady=8)
-        
+
         # Заголовок цитаты (от кого)
         sender_label = "Учитель" if msg.get('reply_to_sender_type') == 'teacher' else "Вы"
         ctk.CTkLabel(
@@ -2453,12 +2547,12 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             text_color=quote_text_color,
             anchor="w"
         ).pack(anchor="w")
-        
+
         # Текст цитируемого сообщения (обрезаем, если длинный)
         reply_text = msg.get('reply_to_text', '')
         if len(reply_text) > 100:
             reply_text = reply_text[:100] + "..."
-        
+
         if reply_text:
             ctk.CTkLabel(
                 quote_content,
@@ -2468,7 +2562,7 @@ class StudentChatWindow(SafeCTkToplevelMixin):
                 anchor="w",
                 wraplength=350
             ).pack(anchor="w")
-        
+
         # Если в цитируемом сообщении было изображение
         if msg.get('reply_to_task_image'):
             ctk.CTkLabel(
@@ -2478,24 +2572,24 @@ class StudentChatWindow(SafeCTkToplevelMixin):
                 text_color=quote_text_color,
                 anchor="w"
             ).pack(anchor="w")
-    
+
     def _set_reply_to_message(self, msg):
         """Установить сообщение, на которое отвечаем."""
         self.reply_to_message = msg
         self._show_reply_preview()
-        
+
         # Фокусируемся на поле ввода
         self.input_textbox.focus()
-    
+
     def _show_reply_preview(self):
         """Показать превью сообщения, на которое отвечаем."""
         # Очищаем предыдущее превью
         for widget in self.reply_preview_frame.winfo_children():
             widget.destroy()
-        
+
         if not self.reply_to_message:
             return
-        
+
         # Контейнер для превью ответа (очень компактный - одна строка)
         preview_container = ctk.CTkFrame(
             self.reply_preview_frame,
@@ -2507,18 +2601,18 @@ class StudentChatWindow(SafeCTkToplevelMixin):
         )
         preview_container.pack(fill="x", pady=(0, 3))
         preview_container.pack_propagate(False)
-        
+
         # Левая полоска
         left_bar = ctk.CTkFrame(preview_container, fg_color="#0078D4", width=3)
         left_bar.pack(side="left", fill="y", padx=(3, 0))
-        
+
         # Текст сообщения в одну строку
         reply_text = self.reply_to_message.get('message_text', '')
         if len(reply_text) > 80:
             reply_text = reply_text[:80] + "..."
-        
+
         display_text = f"↩ Ответ на: {reply_text}" if reply_text else "↩ Ответ на сообщение"
-        
+
         ctk.CTkLabel(
             preview_container,
             text=display_text,
@@ -2526,7 +2620,7 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             text_color="#333333",
             anchor="w"
         ).pack(side="left", padx=8, pady=5, fill="x", expand=True)
-        
+
         # Кнопка отмены
         cancel_btn = ctk.CTkButton(
             preview_container,
@@ -2540,45 +2634,45 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             command=self._cancel_reply
         )
         cancel_btn.pack(side="right", padx=3, pady=5)
-    
+
     def _cancel_reply(self):
         """Отменить ответ на сообщение."""
         self.reply_to_message = None
-        
+
         # Очищаем превью
         for widget in self.reply_preview_frame.winfo_children():
             widget.destroy()
-    
+
     def _open_task_selector(self):
         """Открытие окна выбора задания."""
         TaskImageSelector(
-            self.window, 
-            self.student_id, 
-            self.filepath, 
-            self._on_task_selected, 
+            self.window,
+            self.student_id,
+            self.filepath,
+            self._on_task_selected,
             current_variant=self.current_variant,
             active_variant_data=self.saved_data
         )
-    
+
     def _on_task_selected(self, task_image_path):
         """Обработка выбора изображения задания."""
         self.selected_task_image = task_image_path
-        
+
         # Показываем превью выбранного изображения
         self._show_attachment_preview()
-    
+
     def _show_attachment_preview(self):
         """Показать превью прикрепленного изображения."""
         # Очищаем предыдущее превью
         for widget in self.attachment_frame.winfo_children():
             widget.destroy()
-        
+
         if not self.selected_task_image:
             return
-        
+
         try:
             from PIL import Image, ImageTk
-            
+
             # Контейнер для превью (очень компактный - одна строка)
             preview_container = ctk.CTkFrame(
                 self.attachment_frame,
@@ -2590,19 +2684,19 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             )
             preview_container.pack(fill="x", pady=(0, 3))
             preview_container.pack_propagate(False)
-            
+
             # Левая часть - маленькая миниатюра
             image_path = os.path.join(self.filepath, self.selected_task_image)
             if os.path.exists(image_path):
                 img = Image.open(image_path)
                 img.thumbnail((25, 25), Image.Resampling.LANCZOS)
-                
+
                 # КРИТИЧЕСКИ ВАЖНО: Создаем PhotoImage с привязкой к окну
                 photo = ImageTk.PhotoImage(img, master=self.window)
-                
+
                 # Сохраняем ссылку на изображение
                 self.image_references.append(photo)
-                
+
                 canvas = tk.Canvas(
                     preview_container,
                     width=25,
@@ -2614,7 +2708,7 @@ class StudentChatWindow(SafeCTkToplevelMixin):
                 canvas.create_image(12, 12, image=photo)
                 canvas.image = photo
                 preview_container._photo = photo
-            
+
             # Средняя часть - название файла
             ctk.CTkLabel(
                 preview_container,
@@ -2623,7 +2717,7 @@ class StudentChatWindow(SafeCTkToplevelMixin):
                 text_color="#333333",
                 anchor="w"
             ).pack(side="left", padx=5, pady=5, fill="x", expand=True)
-            
+
             # Правая часть - кнопка удаления
             remove_btn = ctk.CTkButton(
                 preview_container,
@@ -2637,29 +2731,29 @@ class StudentChatWindow(SafeCTkToplevelMixin):
                 command=self._remove_attachment
             )
             remove_btn.pack(side="right", padx=3, pady=5)
-            
+
         except Exception as e:
             print(f"Ошибка отображения превью: {e}")
-    
+
     def _remove_attachment(self):
         """Удалить прикрепленное изображение."""
         self.selected_task_image = None
-        
+
         # Очищаем превью
         for widget in self.attachment_frame.winfo_children():
             widget.destroy()
-        
+
     def _send_message(self):
         """Отправка сообщения."""
         message_text = self.input_textbox.get("1.0", "end-1c").strip()
-        
+
         # Проверяем, что есть текст или изображение
         if not message_text and not self.selected_task_image:
             return
-        
+
         # Получаем ID сообщения, на которое отвечаем (если есть)
         reply_to_id = self.reply_to_message.get('message_id') if self.reply_to_message else None
-        
+
         # Отправляем сообщение
         try:
             self.msg_manager.send_message(
@@ -2670,24 +2764,24 @@ class StudentChatWindow(SafeCTkToplevelMixin):
                 task_image=self.selected_task_image,
                 reply_to_message_id=reply_to_id
             )
-            
+
             # Очищаем поле ввода
             self.input_textbox.delete("1.0", "end")
-            
+
             # Очищаем прикрепленное изображение
             self.selected_task_image = None
             self._show_attachment_preview()
-            
+
             # Очищаем ответ на сообщение
             self.reply_to_message = None
             self._show_reply_preview()
-            
+
             # Перезагружаем сообщения
             self._load_messages()
-            
+
         except Exception as e:
             messagebox.showerror("Ошибка", f"Не удалось отправить сообщение:\n{e}")
-    
+
     def _schedule_auto_refresh(self):
         """Автообновление сообщений каждые 5 секунд"""
         try:
@@ -2700,24 +2794,24 @@ class StudentChatWindow(SafeCTkToplevelMixin):
         except:
             # Если окно уничтожено, прекращаем обновление
             pass
-    
+
     def _add_new_messages(self):
         """Добавление только новых сообщений без перерисовки"""
         # Получаем все сообщения
         messages = self.msg_manager.get_messages(self.student_id)
-        
+
         # Находим новые сообщения
         new_messages = [msg for msg in messages if msg['message_id'] not in self.loaded_message_ids]
-        
+
         if new_messages:
             # Помечаем новые сообщения от учителя как прочитанные
             self.msg_manager.mark_all_as_read(self.student_id, reader_type='student')
-            
+
             # Добавляем только новые сообщения
             for msg in new_messages:
                 self._create_message_bubble(msg)
                 self.loaded_message_ids.add(msg['message_id'])
-            
+
             # Плавно прокручиваем вниз
             self.messages_frame._parent_canvas.yview_moveto(1.0)
 
@@ -2727,13 +2821,13 @@ class StudentChatWindow(SafeCTkToplevelMixin):
 # ============================================================================
 class TeacherMessagesPanel:
     """Панель переписки учителя с учениками (многочатовость как в Telegram)."""
-    
+
     def __init__(self, parent_frame):
         self.parent = parent_frame
         self.filepath = filepath
         self.db_path = os.path.join(filepath, "database.db")
         self.msg_manager = MessageManager(self.db_path)
-        
+
         self.selected_student_id = None
         self.student_cache = {}  # {student_id: {class, lname, fname, och}}
         self.chat_list_items = {}  # {student_id: widget}
@@ -2742,14 +2836,14 @@ class TeacherMessagesPanel:
         self.loaded_message_ids = set()  # ID уже загруженных сообщений
         self.selected_task_image = None  # Выбранное изображение задания для прикрепления
         self.image_references = []  # Список для хранения ссылок на изображения
-        
+
         self._load_student_cache()
         self._create_widgets()
         self._load_chat_list()
-        
+
         # Автообновление каждые 5 секунд
         self._schedule_auto_refresh()
-    
+
     def _load_student_cache(self):
         """Загрузка информации об учениках из ucheniki.txt"""
         ucheniki_path = os.path.join(self.filepath, "ucheniki.txt")
@@ -2770,34 +2864,34 @@ class TeacherMessagesPanel:
                             continue
         except Exception as e:
             print(f"Ошибка загрузки ucheniki.txt: {e}")
-    
+
     def _create_widgets(self):
         """Создание виджетов интерфейса"""
         # Главный контейнер (горизонтальное разделение)
         main_container = ctk.CTkFrame(self.parent, fg_color="white")
         main_container.pack(fill="both", expand=True)
-        
+
         # ЛЕВАЯ ПАНЕЛЬ - список чатов
         left_panel = ctk.CTkFrame(main_container, fg_color="#F5F5F5", width=350)
         left_panel.pack(side="left", fill="both", padx=0, pady=0)
         left_panel.pack_propagate(False)
-        
+
         # Заголовок левой панели
         header_left = ctk.CTkFrame(left_panel, fg_color="#FFFFFF", height=60)
         header_left.pack(fill="x", side="top")
         header_left.pack_propagate(False)
-        
+
         # Контейнер для заголовка и счетчика
         title_container = ctk.CTkFrame(header_left, fg_color="transparent")
         title_container.pack(side="left", padx=20, pady=15)
-        
+
         ctk.CTkLabel(
             title_container,
             text="Переписка",
             font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
             text_color="#333333"
         ).pack(side="left")
-        
+
         # Счетчик непрочитанных сообщений
         self.unread_badge = ctk.CTkLabel(
             title_container,
@@ -2810,7 +2904,7 @@ class TeacherMessagesPanel:
             corner_radius=12
         )
         self.unread_badge.pack(side="left", padx=(10, 0))
-        
+
         # Кнопка обновления
         refresh_btn = ctk.CTkButton(
             header_left,
@@ -2824,7 +2918,7 @@ class TeacherMessagesPanel:
             command=self._refresh_all
         )
         refresh_btn.pack(side="right", padx=10, pady=10)
-        
+
         # Кнопка "Начать переписку"
         new_chat_btn = ctk.CTkButton(
             header_left,
@@ -2838,11 +2932,11 @@ class TeacherMessagesPanel:
             command=self._open_student_selector
         )
         new_chat_btn.pack(side="right", padx=5, pady=10)
-        
+
         # Поиск
         search_frame = ctk.CTkFrame(left_panel, fg_color="#F5F5F5", height=50)
         search_frame.pack(fill="x", padx=10, pady=10)
-        
+
         self.search_entry = ctk.CTkEntry(
             search_frame,
             placeholder_text="Поиск по ФИО, классу...",
@@ -2851,11 +2945,11 @@ class TeacherMessagesPanel:
         )
         self.search_entry.pack(fill="x", padx=5, pady=5)
         self.search_entry.bind("<KeyRelease>", lambda e: self._filter_chat_list())
-        
+
         # Фильтр по классам
         filter_frame = ctk.CTkFrame(left_panel, fg_color="#F5F5F5", height=40)
         filter_frame.pack(fill="x", padx=10, pady=(0, 10))
-        
+
         self.class_filter_var = ctk.StringVar(value="Все классы")
         self.class_filter = ctk.CTkComboBox(
             filter_frame,
@@ -2866,23 +2960,23 @@ class TeacherMessagesPanel:
             font=ctk.CTkFont(family="Segoe UI", size=11)
         )
         self.class_filter.pack(fill="x", padx=5)
-        
+
         # Список чатов (scrollable)
         self.chat_list_frame = ctk.CTkScrollableFrame(
             left_panel,
             fg_color="#F5F5F5"
         )
         self.chat_list_frame.pack(fill="both", expand=True, padx=0, pady=0)
-        
+
         # ПРАВАЯ ПАНЕЛЬ - окно чата
         right_panel = ctk.CTkFrame(main_container, fg_color="#FFFFFF")
         right_panel.pack(side="right", fill="both", expand=True, padx=0, pady=0)
-        
+
         # Заголовок правой панели
         self.header_right = ctk.CTkFrame(right_panel, fg_color="#0078D4", height=60)
         self.header_right.pack(fill="x", side="top")
         self.header_right.pack_propagate(False)
-        
+
         self.chat_title_label = ctk.CTkLabel(
             self.header_right,
             text="Выберите чат",
@@ -2890,7 +2984,7 @@ class TeacherMessagesPanel:
             text_color="white"
         )
         self.chat_title_label.pack(side="left", padx=20, pady=15)
-        
+
         # Кнопка обновления чата
         refresh_chat_btn = ctk.CTkButton(
             self.header_right,
@@ -2904,28 +2998,28 @@ class TeacherMessagesPanel:
             command=self._refresh_current_chat
         )
         refresh_chat_btn.pack(side="right", padx=10, pady=10)
-        
+
         # Область сообщений
         self.messages_frame = ctk.CTkScrollableFrame(
             right_panel,
             fg_color="#F5F5F5"
         )
         self.messages_frame.pack(fill="both", expand=True, padx=0, pady=0)
-        
+
         # Панель ввода - фиксированная высота
         input_panel = ctk.CTkFrame(right_panel, fg_color="white", height=140)
         input_panel.pack(fill="x", side="bottom")
         input_panel.pack_propagate(False)
-        
+
         # Контейнер для превью прикрепленного изображения - компактный
         self.attachment_frame = ctk.CTkFrame(input_panel, fg_color="transparent", height=40)
         self.attachment_frame.pack(fill="x", padx=15, pady=(5, 0))
         self.attachment_frame.pack_propagate(False)
-        
+
         # Контейнер для ввода и кнопок
         input_container = ctk.CTkFrame(input_panel, fg_color="transparent")
         input_container.pack(fill="both", expand=True, padx=15, pady=(5, 10))
-        
+
         # Кнопка прикрепления изображения
         attach_btn = ctk.CTkButton(
             input_container,
@@ -2940,7 +3034,7 @@ class TeacherMessagesPanel:
             command=self._open_task_selector
         )
         attach_btn.pack(side="left", padx=(0, 10))
-        
+
         self.input_textbox = ctk.CTkTextbox(
             input_container,
             height=70,
@@ -2951,7 +3045,7 @@ class TeacherMessagesPanel:
             font=ctk.CTkFont(family="Segoe UI", size=12)
         )
         self.input_textbox.pack(side="left", fill="both", expand=True)
-        
+
         send_btn = ctk.CTkButton(
             input_container,
             text="Отправить",
@@ -2965,30 +3059,30 @@ class TeacherMessagesPanel:
             command=self._send_message
         )
         send_btn.pack(side="right", padx=(10, 0))
-        
+
         # Привязка Enter
         self.input_textbox.bind("<Return>", self._on_enter_press)
-        
+
         # Показываем заглушку
         self._show_empty_chat()
-    
+
     def _get_unique_classes(self):
         """Получить список уникальных классов"""
         classes = set()
         for info in self.student_cache.values():
             classes.add(info['class'])
         return sorted(list(classes))
-    
+
     def _load_chat_list(self):
         """Загрузка списка чатов"""
         # Очищаем список
         for widget in self.chat_list_frame.winfo_children():
             widget.destroy()
         self.chat_list_items.clear()
-        
+
         # Получаем всех студентов с сообщениями
         student_ids = self.msg_manager.get_all_student_ids_with_messages()
-        
+
         if not student_ids:
             # Показываем заглушку
             placeholder = ctk.CTkLabel(
@@ -3001,14 +3095,14 @@ class TeacherMessagesPanel:
             self.all_chats = []
             self._update_unread_badge(0)
             return
-        
+
         # Получаем сводки по чатам
         chats = []
         total_unread = 0
         for student_id in student_ids:
             summary = self.msg_manager.get_chat_summary(student_id)
             student_info = self.student_cache.get(student_id)
-            
+
             if student_info:
                 chats.append({
                     'student_id': student_id,
@@ -3021,45 +3115,45 @@ class TeacherMessagesPanel:
                     'unread_count': summary['unread_count']
                 })
                 total_unread += summary['unread_count']
-        
+
         # Обновляем счетчик непрочитанных
         self._update_unread_badge(total_unread)
-        
+
         # Сортируем по времени последнего сообщения (DESC)
         chats.sort(key=lambda x: x['last_timestamp'], reverse=True)
-        
+
         # Сохраняем для фильтрации
         self.all_chats = chats
-        
+
         # Применяем фильтры
         self._filter_chat_list()
-    
+
     def _filter_chat_list(self):
         """Фильтрация списка чатов по поиску и классу"""
         # Очищаем список
         for widget in self.chat_list_frame.winfo_children():
             widget.destroy()
         self.chat_list_items.clear()
-        
+
         search_text = self.search_entry.get().lower()
         class_filter = self.class_filter_var.get()
-        
+
         # Фильтруем чаты
         filtered_chats = []
         for chat in self.all_chats:
             # Фильтр по классу
             if class_filter != "Все классы" and chat['class'] != class_filter:
                 continue
-            
+
             # Фильтр по поиску
             if search_text:
                 fio = f"{chat['lname']} {chat['fname']} {chat['och']}".lower()
                 class_name = chat['class'].lower()
                 if search_text not in fio and search_text not in class_name:
                     continue
-            
+
             filtered_chats.append(chat)
-        
+
         # Создаем элементы списка
         if not filtered_chats:
             placeholder = ctk.CTkLabel(
@@ -3072,11 +3166,11 @@ class TeacherMessagesPanel:
         else:
             for chat in filtered_chats:
                 self._create_chat_item(chat)
-    
+
     def _create_chat_item(self, chat):
         """Создание элемента списка чатов"""
         student_id = chat['student_id']
-        
+
         # Контейнер для чата
         chat_item = ctk.CTkFrame(
             self.chat_list_frame,
@@ -3086,20 +3180,20 @@ class TeacherMessagesPanel:
         )
         chat_item.pack(fill="x", padx=0, pady=0)
         chat_item.pack_propagate(False)
-        
+
         # Кликабельность
         chat_item.bind("<Button-1>", lambda e: self._open_chat(student_id))
-        
+
         # Внутренний контейнер с отступами
         inner_frame = ctk.CTkFrame(chat_item, fg_color="transparent")
         inner_frame.pack(fill="both", expand=True, padx=15, pady=10)
         inner_frame.bind("<Button-1>", lambda e: self._open_chat(student_id))
-        
+
         # Верхняя строка: ФИО и время
         top_row = ctk.CTkFrame(inner_frame, fg_color="transparent")
         top_row.pack(fill="x")
         top_row.bind("<Button-1>", lambda e: self._open_chat(student_id))
-        
+
         # ФИО
         fio = f"{chat['lname']} {chat['fname'][0]}. {chat['och'][0]}."
         fio_label = ctk.CTkLabel(
@@ -3111,14 +3205,14 @@ class TeacherMessagesPanel:
         )
         fio_label.pack(side="left")
         fio_label.bind("<Button-1>", lambda e: self._open_chat(student_id))
-        
+
         # Время
         try:
             dt = datetime.strptime(chat['last_timestamp'], "%Y-%m-%d %H:%M:%S")
             time_str = dt.strftime("%H:%M")
         except:
             time_str = ""
-        
+
         time_label = ctk.CTkLabel(
             top_row,
             text=time_str,
@@ -3128,7 +3222,7 @@ class TeacherMessagesPanel:
         )
         time_label.pack(side="right")
         time_label.bind("<Button-1>", lambda e: self._open_chat(student_id))
-        
+
         # Средняя строка: Класс
         class_label = ctk.CTkLabel(
             inner_frame,
@@ -3139,12 +3233,12 @@ class TeacherMessagesPanel:
         )
         class_label.pack(fill="x", pady=(2, 5))
         class_label.bind("<Button-1>", lambda e: self._open_chat(student_id))
-        
+
         # Нижняя строка: Превью сообщения и badge
         bottom_row = ctk.CTkFrame(inner_frame, fg_color="transparent")
         bottom_row.pack(fill="x")
         bottom_row.bind("<Button-1>", lambda e: self._open_chat(student_id))
-        
+
         # Превью сообщения (обрезаем до 40 символов)
         preview = chat['last_message'][:40] + "..." if len(chat['last_message']) > 40 else chat['last_message']
         preview_label = ctk.CTkLabel(
@@ -3156,7 +3250,7 @@ class TeacherMessagesPanel:
         )
         preview_label.pack(side="left", fill="x", expand=True)
         preview_label.bind("<Button-1>", lambda e: self._open_chat(student_id))
-        
+
         # Badge непрочитанных
         if chat['unread_count'] > 0:
             badge = ctk.CTkLabel(
@@ -3170,59 +3264,59 @@ class TeacherMessagesPanel:
                 corner_radius=12
             )
             badge.pack(side="right", padx=(5, 0))
-        
+
         # Разделитель
         separator = ctk.CTkFrame(self.chat_list_frame, fg_color="#E0E0E0", height=1)
         separator.pack(fill="x", padx=0, pady=0)
-        
+
         # Сохраняем ссылку
         self.chat_list_items[student_id] = chat_item
-    
+
     def _open_chat(self, student_id):
         """Открытие чата с учеником"""
         self.selected_student_id = student_id
-        
+
         # Обновляем заголовок
         student_info = self.student_cache.get(student_id)
         if student_info:
             fio = f"{student_info['lname']} {student_info['fname']} {student_info['och']} ({student_info['class']})"
             self.chat_title_label.configure(text=fio)
-        
+
         # Помечаем сообщения как прочитанные
         self.msg_manager.mark_all_as_read(student_id, reader_type='teacher')
-        
+
         # Загружаем сообщения
         self._load_messages()
-        
+
         # Обновляем список чатов (убираем badge)
         self._load_chat_list()
-        
+
         # Подсвечиваем активный чат
         for sid, item in self.chat_list_items.items():
             if sid == student_id:
                 item.configure(fg_color="#E3F2FD")
             else:
                 item.configure(fg_color="#FFFFFF")
-    
+
     def _load_messages(self):
         """Загрузка сообщений текущего чата"""
         # Очищаем область
         for widget in self.messages_frame.winfo_children():
             widget.destroy()
-        
+
         # НЕ очищаем список ссылок на изображения - они должны оставаться в памяти
         # self.image_references.clear()
-        
+
         # Сбрасываем список загруженных ID
         self.loaded_message_ids.clear()
-        
+
         if not self.selected_student_id:
             self._show_empty_chat()
             return
-        
+
         # Получаем сообщения
         messages = self.msg_manager.get_messages(self.selected_student_id)
-        
+
         if not messages:
             placeholder = ctk.CTkLabel(
                 self.messages_frame,
@@ -3232,23 +3326,23 @@ class TeacherMessagesPanel:
             )
             placeholder.pack(expand=True, pady=100)
             return
-        
+
         # Отображаем сообщения и сохраняем их ID
         for msg in messages:
             self._create_message_bubble(msg)
             self.loaded_message_ids.add(msg['message_id'])
-        
+
         # Прокручиваем вниз
         self.messages_frame._parent_canvas.yview_moveto(1.0)
-    
+
     def _create_message_bubble(self, msg):
         """Создание пузыря сообщения"""
         is_teacher = msg['sender_type'] == 'teacher'
-        
+
         # Контейнер
         msg_container = ctk.CTkFrame(self.messages_frame, fg_color="transparent")
         msg_container.pack(fill="x", padx=10, pady=5)
-        
+
         # Цвета и выравнивание
         if is_teacher:
             # Сообщение учителя (справа, синее)
@@ -3264,7 +3358,7 @@ class TeacherMessagesPanel:
             anchor = "w"
             padx_left = 10
             padx_right = 100
-        
+
         # Пузырь
         bubble = ctk.CTkFrame(
             msg_container,
@@ -3272,7 +3366,7 @@ class TeacherMessagesPanel:
             corner_radius=15
         )
         bubble.pack(anchor=anchor, padx=(padx_left, padx_right), pady=2)
-        
+
         # Кнопка удаления (для всех сообщений в чате учителя)
         delete_btn = ctk.CTkButton(
             bubble,
@@ -3286,11 +3380,11 @@ class TeacherMessagesPanel:
             command=lambda: self._delete_message(msg['message_id'])
         )
         delete_btn.pack(anchor="ne", padx=5, pady=5)
-        
+
         # Если есть прикрепленное изображение, показываем его
         if msg.get('task_image'):
             self._add_image_to_bubble(bubble, msg['task_image'], is_teacher)
-        
+
         # Текст
         if msg['message_text']:
             message_label = ctk.CTkLabel(
@@ -3303,14 +3397,14 @@ class TeacherMessagesPanel:
                 anchor="w"
             )
             message_label.pack(padx=15, pady=(10, 5), anchor="w")
-        
+
         # Время
         try:
             timestamp = datetime.strptime(msg['timestamp'], "%Y-%m-%d %H:%M:%S")
             time_str = timestamp.strftime("%H:%M")
         except:
             time_str = msg['timestamp']
-        
+
         time_label = ctk.CTkLabel(
             bubble,
             text=time_str,
@@ -3318,90 +3412,90 @@ class TeacherMessagesPanel:
             text_color=text_color if is_teacher else "#999999"
         )
         time_label.pack(padx=15, pady=(0, 8), anchor="e")
-    
+
     def _add_image_to_bubble(self, bubble, task_image, is_teacher):
         """Добавление миниатюры изображения в пузырь сообщения."""
         try:
             from PIL import Image, ImageTk
-            
+
             # Полный путь к изображению
             image_path = os.path.join(self.filepath, task_image)
-            
+
             if not os.path.exists(image_path):
                 print(f"Изображение не найдено: {image_path}")
                 return
-            
+
             # Загружаем и создаем миниатюру (увеличиваем до 700x700 для лучшей видимости)
             img = Image.open(image_path)
             img.thumbnail((700, 700), Image.Resampling.LANCZOS)
-            
+
             # Создаем фрейм для изображения
             img_frame = ctk.CTkFrame(bubble, fg_color="transparent")
             img_frame.pack(padx=10, pady=(10, 5))
-            
+
             # Canvas для миниатюры
             canvas = tk.Canvas(
-                img_frame, 
-                width=img.width, 
-                height=img.height, 
+                img_frame,
+                width=img.width,
+                height=img.height,
                 bg="#0078D4" if is_teacher else "#FFFFFF",
                 highlightthickness=1,
                 highlightbackground="#FFFFFF" if is_teacher else "#E0E0E0",
                 cursor="hand2"
             )
             canvas.pack()
-            
+
             # КРИТИЧЕСКИ ВАЖНО: Создаем PhotoImage с привязкой к родительскому окну
             photo = ImageTk.PhotoImage(img, master=self.parent)
-            
+
             canvas.create_image(img.width // 2, img.height // 2, image=photo)
-            
+
             # Сохраняем ссылки на изображение в нескольких местах
             self.image_references.append(photo)
             canvas.image = photo
             img_frame._photo = photo
             bubble._photos = getattr(bubble, '_photos', [])
             bubble._photos.append(photo)
-            
+
             # Клик для открытия в полном размере
             canvas.bind("<Button-1>", lambda e: self._open_image_viewer(image_path))
-            
+
         except Exception as e:
             print(f"Ошибка загрузки изображения: {e}")
             import traceback
             traceback.print_exc()
-    
+
     def _open_image_viewer(self, image_path):
         """Открытие изображения в полном размере."""
         ImageViewer(self.parent, image_path, "Изображение задания")
-    
+
     def _open_task_selector(self):
         """Открытие окна выбора задания."""
         if not self.selected_student_id:
             messagebox.showwarning("Предупреждение", "Сначала выберите чат ученика")
             return
-        
+
         TaskImageSelector(self.parent, self.selected_student_id, self.filepath, self._on_task_selected)
-    
+
     def _on_task_selected(self, task_image_path):
         """Обработка выбора изображения задания."""
         self.selected_task_image = task_image_path
-        
+
         # Показываем превью выбранного изображения
         self._show_attachment_preview()
-    
+
     def _show_attachment_preview(self):
         """Показать превью прикрепленного изображения."""
         # Очищаем предыдущее превью
         for widget in self.attachment_frame.winfo_children():
             widget.destroy()
-        
+
         if not self.selected_task_image:
             return
-        
+
         try:
             from PIL import Image, ImageTk
-            
+
             # Контейнер для превью
             preview_container = ctk.CTkFrame(
                 self.attachment_frame,
@@ -3411,19 +3505,19 @@ class TeacherMessagesPanel:
                 border_color="#0078D4"
             )
             preview_container.pack(fill="x", pady=5)
-            
+
             # Левая часть - миниатюра
             image_path = os.path.join(self.filepath, self.selected_task_image)
             if os.path.exists(image_path):
                 img = Image.open(image_path)
                 img.thumbnail((40, 40), Image.Resampling.LANCZOS)
-                
+
                 # КРИТИЧЕСКИ ВАЖНО: Создаем PhotoImage с привязкой к родительскому окну
                 photo = ImageTk.PhotoImage(img, master=self.parent)
-                
+
                 # Сохраняем ссылку на изображение
                 self.image_references.append(photo)
-                
+
                 canvas = tk.Canvas(
                     preview_container,
                     width=40,
@@ -3435,7 +3529,7 @@ class TeacherMessagesPanel:
                 canvas.create_image(20, 20, image=photo)
                 canvas.image = photo
                 preview_container._photo = photo
-            
+
             # Средняя часть - название файла
             ctk.CTkLabel(
                 preview_container,
@@ -3443,7 +3537,7 @@ class TeacherMessagesPanel:
                 font=ctk.CTkFont(family="Segoe UI", size=11),
                 text_color="#333333"
             ).pack(side="left", padx=5, pady=5)
-            
+
             # Правая часть - кнопка удаления
             remove_btn = ctk.CTkButton(
                 preview_container,
@@ -3457,23 +3551,23 @@ class TeacherMessagesPanel:
                 command=self._remove_attachment
             )
             remove_btn.pack(side="right", padx=10, pady=5)
-            
+
         except Exception as e:
             print(f"Ошибка отображения превью: {e}")
-    
+
     def _remove_attachment(self):
         """Удалить прикрепленное изображение."""
         self.selected_task_image = None
-        
+
         # Очищаем превью
         for widget in self.attachment_frame.winfo_children():
             widget.destroy()
-    
+
     def _show_empty_chat(self):
         """Показать заглушку пустого чата"""
         for widget in self.messages_frame.winfo_children():
             widget.destroy()
-        
+
         placeholder = ctk.CTkLabel(
             self.messages_frame,
             text="Выберите чат из списка слева",
@@ -3481,19 +3575,19 @@ class TeacherMessagesPanel:
             text_color="#999999"
         )
         placeholder.pack(expand=True, pady=100)
-    
+
     def _send_message(self):
         """Отправка сообщения"""
         if not self.selected_student_id:
             messagebox.showwarning("Предупреждение", "Выберите чат для отправки сообщения")
             return
-        
+
         message_text = self.input_textbox.get("1.0", "end-1c").strip()
-        
+
         # Проверяем, что есть текст или изображение
         if not message_text and not self.selected_task_image:
             return
-        
+
         try:
             # Отправляем сообщение
             self.msg_manager.send_message(
@@ -3503,43 +3597,43 @@ class TeacherMessagesPanel:
                 sender_id=None,
                 task_image=self.selected_task_image
             )
-            
+
             # Очищаем поле ввода
             self.input_textbox.delete("1.0", "end")
-            
+
             # Очищаем прикрепленное изображение
             self.selected_task_image = None
             self._show_attachment_preview()
-            
+
             # Перезагружаем сообщения
             self._load_messages()
-            
+
             # Обновляем список чатов
             self._load_chat_list()
-            
+
         except Exception as e:
             messagebox.showerror("Ошибка", f"Не удалось отправить сообщение:\n{e}")
-    
+
     def _on_enter_press(self, event):
         """Обработка Enter"""
         if not event.state & 0x4:  # Если Ctrl не нажат
             self._send_message()
             return "break"
-    
+
     def _refresh_all(self):
         """Обновление всего интерфейса"""
         # Обновляем список чатов только если есть изменения
         self._update_chat_list_if_needed()
-        
+
         # Обновляем сообщения текущего чата (добавляем только новые)
         if self.selected_student_id:
             self._add_new_messages()
-    
+
     def _update_chat_list_if_needed(self):
         """Обновление списка чатов только при наличии изменений"""
         # Получаем текущее количество чатов
         student_ids = self.msg_manager.get_all_student_ids_with_messages()
-        
+
         # Если количество изменилось или есть новые непрочитанные - обновляем
         if len(student_ids) != len(self.all_chats):
             self._load_chat_list()
@@ -3550,32 +3644,32 @@ class TeacherMessagesPanel:
                 if summary['unread_count'] != chat.get('unread_count', 0):
                     self._load_chat_list()
                     break
-    
+
     def _add_new_messages(self):
         """Добавление только новых сообщений без перерисовки"""
         if not self.selected_student_id:
             return
-        
+
         # Получаем все сообщения
         messages = self.msg_manager.get_messages(self.selected_student_id)
-        
+
         # Находим новые сообщения
         new_messages = [msg for msg in messages if msg['message_id'] not in self.loaded_message_ids]
-        
+
         if new_messages:
             # Добавляем только новые сообщения
             for msg in new_messages:
                 self._create_message_bubble(msg)
                 self.loaded_message_ids.add(msg['message_id'])
-            
+
             # Плавно прокручиваем вниз
             self.messages_frame._parent_canvas.yview_moveto(1.0)
-    
+
     def _refresh_current_chat(self):
         """Обновление текущего чата"""
         if self.selected_student_id:
             self._load_messages()
-    
+
     def _schedule_auto_refresh(self):
         """Планирование автообновления"""
         try:
@@ -3587,26 +3681,26 @@ class TeacherMessagesPanel:
         except:
             # Если виджет уничтожен, прекращаем обновление
             pass
-    
+
     def _open_student_selector(self):
         """Открытие окна выбора ученика для начала переписки"""
         StudentSelectorWindow(self.parent, self._on_student_selected)
-    
+
     def _on_student_selected(self, student_id):
         """Обработка выбора ученика"""
         # Открываем чат с выбранным учеником
         self._open_chat(student_id)
-        
+
         # Обновляем список чатов
         self._load_chat_list()
-    
+
     def _update_unread_badge(self, count):
         """Обновление badge с количеством непрочитанных сообщений"""
         if count > 0:
             self.unread_badge.configure(text=f"  {count}  ", width=0)
         else:
             self.unread_badge.configure(text="", width=0)
-    
+
     def _delete_message(self, message_id):
         """Удаление сообщения"""
         try:
@@ -3624,30 +3718,30 @@ class TeacherMessagesPanel:
 # ============================================================================
 class StudentSelectorWindow(SafeCTkToplevelMixin):
     """Окно для выбора ученика для начала переписки."""
-    
+
     def __init__(self, parent, callback):
         self.parent = parent
         self.callback = callback
         self.filepath = filepath
         self.students_data = []
-        
+
         # Создаем окно
         self.window = ctk.CTkToplevel(parent)
         self.window.title("Выбор ученика")
         self.window.geometry("800x600")
-        
+
         # Инициализируем безопасное окно
         self._init_safe_window()
-        
+
         # Делаем окно поверх всех окон
         self.window.lift()
         self.window.attributes('-topmost', True)
         self._safe_after(100, lambda: self._safe_set_topmost(False))
         self.window.focus_force()
-        
+
         self._load_students()
         self._create_widgets()
-    
+
     def _load_students(self):
         """Загрузка списка учеников из ucheniki.txt"""
         try:
@@ -3670,21 +3764,21 @@ class StudentSelectorWindow(SafeCTkToplevelMixin):
                             continue
         except Exception as e:
             print(f"Ошибка загрузки учеников: {e}")
-    
+
     def _create_widgets(self):
         """Создание виджетов окна"""
         # Верхняя панель
         header_frame = ctk.CTkFrame(self.window, fg_color="#0078D4", height=60, corner_radius=0)
         header_frame.pack(fill="x", side="top")
         header_frame.pack_propagate(False)
-        
+
         ctk.CTkLabel(
             header_frame,
             text="Выберите ученика для переписки",
             font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
             text_color="white"
         ).pack(side="left", padx=20, pady=15)
-        
+
         # Кнопка закрытия
         close_btn = ctk.CTkButton(
             header_frame,
@@ -3698,12 +3792,12 @@ class StudentSelectorWindow(SafeCTkToplevelMixin):
             command=self.window.destroy
         )
         close_btn.pack(side="right", padx=10, pady=10)
-        
+
         # Панель фильтров
         filter_frame = ctk.CTkFrame(self.window, fg_color="#F5F5F5", height=80)
         filter_frame.pack(fill="x", padx=10, pady=10)
         filter_frame.pack_propagate(False)
-        
+
         # Фильтр по классу
         ctk.CTkLabel(
             filter_frame,
@@ -3711,7 +3805,7 @@ class StudentSelectorWindow(SafeCTkToplevelMixin):
             font=ctk.CTkFont(family="Segoe UI", size=12),
             text_color="#333333"
         ).pack(side="left", padx=(10, 5), pady=20)
-        
+
         self.class_filter_var = ctk.StringVar(value="Все классы")
         classes = ["Все классы"] + sorted(list(set([s['class'] for s in self.students_data])))
         self.class_filter = ctk.CTkComboBox(
@@ -3724,7 +3818,7 @@ class StudentSelectorWindow(SafeCTkToplevelMixin):
             font=ctk.CTkFont(family="Segoe UI", size=12)
         )
         self.class_filter.pack(side="left", padx=5, pady=20)
-        
+
         # Поиск по ФИО
         ctk.CTkLabel(
             filter_frame,
@@ -3732,7 +3826,7 @@ class StudentSelectorWindow(SafeCTkToplevelMixin):
             font=ctk.CTkFont(family="Segoe UI", size=12),
             text_color="#333333"
         ).pack(side="left", padx=(20, 5), pady=20)
-        
+
         self.search_entry = ctk.CTkEntry(
             filter_frame,
             placeholder_text="Введите ФИО...",
@@ -3742,26 +3836,26 @@ class StudentSelectorWindow(SafeCTkToplevelMixin):
         )
         self.search_entry.pack(side="left", padx=5, pady=20)
         self.search_entry.bind("<KeyRelease>", lambda e: self._filter_students())
-        
+
         # Список учеников
         self.students_frame = ctk.CTkScrollableFrame(
             self.window,
             fg_color="white"
         )
         self.students_frame.pack(fill="both", expand=True, padx=10, pady=(0, 10))
-        
+
         # Отображаем всех учеников
         self._filter_students()
-    
+
     def _filter_students(self):
         """Фильтрация списка учеников"""
         # Очищаем список
         for widget in self.students_frame.winfo_children():
             widget.destroy()
-        
+
         search_text = self.search_entry.get().lower()
         class_filter = self.class_filter_var.get()
-        
+
         # Фильтруем учеников
         filtered_students = []
         for student in self.students_data:
@@ -3769,18 +3863,18 @@ class StudentSelectorWindow(SafeCTkToplevelMixin):
             if class_filter != "Все классы":
                 if student['class'].strip() != class_filter.strip():
                     continue
-            
+
             # Фильтр по поиску
             if search_text:
                 fio = f"{student['lname']} {student['fname']} {student['och']}".lower()
                 if search_text not in fio:
                     continue
-            
+
             filtered_students.append(student)
-        
+
         # Сортируем по фамилии (класс уже отфильтрован)
         filtered_students.sort(key=lambda x: x['lname'])
-        
+
         # Создаем элементы списка
         if not filtered_students:
             placeholder = ctk.CTkLabel(
@@ -3793,7 +3887,7 @@ class StudentSelectorWindow(SafeCTkToplevelMixin):
         else:
             for student in filtered_students:
                 self._create_student_item(student)
-    
+
     def _create_student_item(self, student):
         """Создание элемента списка ученика"""
         # Контейнер для ученика
@@ -3805,15 +3899,15 @@ class StudentSelectorWindow(SafeCTkToplevelMixin):
             border_color="#E0E0E0"
         )
         student_frame.pack(fill="x", padx=5, pady=5)
-        
+
         # Внутренний контейнер
         inner_frame = ctk.CTkFrame(student_frame, fg_color="transparent")
         inner_frame.pack(fill="x", padx=15, pady=10)
-        
+
         # Левая часть - информация
         info_frame = ctk.CTkFrame(inner_frame, fg_color="transparent")
         info_frame.pack(side="left", fill="both", expand=True)
-        
+
         # ФИО
         fio = f"{student['lname']} {student['fname']} {student['och']}"
         fio_label = ctk.CTkLabel(
@@ -3824,7 +3918,7 @@ class StudentSelectorWindow(SafeCTkToplevelMixin):
             anchor="w"
         )
         fio_label.pack(anchor="w")
-        
+
         # Класс и средний балл
         details = f"Класс: {student['class']} | Средний балл: {student['avg_score']}"
         details_label = ctk.CTkLabel(
@@ -3835,7 +3929,7 @@ class StudentSelectorWindow(SafeCTkToplevelMixin):
             anchor="w"
         )
         details_label.pack(anchor="w", pady=(5, 0))
-        
+
         # Правая часть - кнопка выбора
         select_btn = ctk.CTkButton(
             inner_frame,
@@ -3849,7 +3943,7 @@ class StudentSelectorWindow(SafeCTkToplevelMixin):
             command=lambda: self._select_student(student['id'])
         )
         select_btn.pack(side="right", padx=(10, 0))
-    
+
     def _select_student(self, student_id):
         """Выбор ученика"""
         self.callback(student_id)
@@ -4009,17 +4103,7 @@ class StatisticsHubWindow(BaseWindow):
     def __init__(self, parent=None):
         super().__init__("Центр статистики", "1400x800", parent)
         self.window.minsize(1200, 700)
-        # Кроссплатформенная максимизация окна на весь экран
-        try:
-            self.window.state("zoomed")  # Windows
-        except:
-            try:
-                self.window.attributes("-zoomed", True)  # Linux
-            except:
-                self.window.state("normal")
-                self.window.geometry(
-                    f"{self.window.winfo_screenwidth()}x{self.window.winfo_screenheight()}+0+0"
-                )  # Fallback
+        _maximize_window(self.window)
         self.current_content_frame = None  # Текущий фрейм с контентом
         self.active_button = None  # Для подсветки активной кнопки
         self._create_widgets()
@@ -5304,7 +5388,7 @@ class ClassStatsPanel:
         dlg.title("Подбор варианта")
         dlg.geometry("500x650")
         dlg.resizable(False, False)
-        dlg.grab_set()  # Модальное окно
+        _safe_grab_set(dlg)  # Модальное окно
 
         # Заголовок
         ctk.CTkLabel(
@@ -8146,18 +8230,7 @@ class EditStudentsTableWindow:
         """Отображение таблицы."""
         self.root = Tk()
         self.root.title("Редактор таблицы")
-        
-        # Кроссплатформенная максимизация окна на весь экран
-        try:
-            self.root.state("zoomed")  # Windows
-        except:
-            try:
-                self.root.attributes("-zoomed", True)  # Linux
-            except:
-                self.root.state("normal")
-                self.root.geometry(
-                    f"{self.root.winfo_screenwidth()}x{self.root.winfo_screenheight()}+0+0"
-                )  # Fallback
+        _maximize_window(self.root)
 
         self._load_data()
 
@@ -8459,7 +8532,7 @@ class EditAnswersWindow(BaseWindow):
         dialog = Toplevel(self.window)
         dialog.title("Вход в систему")
         dialog.transient(self.window)
-        dialog.grab_set()
+        _safe_grab_set(dialog)
 
         Label(dialog, text="Введите пароль:").pack(pady=5)
         password_entry = Entry(dialog, show="*")
@@ -8868,7 +8941,7 @@ def edit_answers():
             dialog.title("Добавить задачу")
             dialog.geometry("1400x900")
             dialog.transient(editor_window)
-            dialog.grab_set()
+            _safe_grab_set(dialog)
 
             CANVAS_WIDTH = 600
             CANVAS_HEIGHT = 500
@@ -9410,7 +9483,7 @@ def edit_answers():
                 preview_win.title("Каскадный пересчёт")
                 preview_win.geometry("1400x700")
                 preview_win.transient(errors_window)
-                preview_win.grab_set()
+                _safe_grab_set(preview_win)
 
                 result = {"confirmed": False}
 
@@ -10155,7 +10228,7 @@ def generate_custom_variant_pdf():
     ).pack(side="right")
 
     dlg.transient()
-    dlg.grab_set()
+    _safe_grab_set(dlg)
 
 
 def generate_variants_batch(
@@ -11553,7 +11626,7 @@ def start_oge():
 
     glavnoe = ctk.CTkToplevel()
     glavnoe.title(f"ОГЭ Информатика | Вариант №{nvar}")
-    glavnoe.state('zoomed')  # Открываем на весь экран
+    _maximize_window(glavnoe)
     glavnoe.minsize(1000, 600)
 
     # Показываем окно сразу с индикатором загрузки
@@ -11640,14 +11713,14 @@ def start_oge():
                 print(f"Ошибка получения student_id: {e}")
                 messagebox.showerror("Ошибка", "Не удалось определить ученика")
                 return
-            
+
             if student_id is None:
                 messagebox.showerror("Ошибка", "Не удалось определить ученика")
                 return
-            
+
             # Открываем окно чата
             StudentChatWindow(glavnoe, student_id, m, filepath)
-            
+
             # Обновляем индикатор после открытия чата
             update_message_badge()
 
@@ -11669,12 +11742,12 @@ def start_oge():
                             # Используем ID из ucheniki.txt (колонка 7)
                             student_id = int(parts[6])
                             break
-                
+
                 if student_id:
                     db_path = os.path.join(filepath, "database.db")
                     msg_manager = MessageManager(db_path)
                     unread_count = msg_manager.get_unread_count(student_id, for_student=True)
-                    
+
                     if unread_count > 0:
                         messages_btn.configure(text=f"Почта ({unread_count})")
                     else:
@@ -11696,7 +11769,7 @@ def start_oge():
             command=open_messages_window,
         )
         messages_btn.pack(side="right", padx=10, pady=10)
-        
+
         # Обновляем индикатор при загрузке
         update_message_badge()
 
@@ -13244,7 +13317,7 @@ class SkillLabeler:
         dlg.title("Параметры расчёта")
         dlg.geometry("550x450")
         dlg.transient(self.root)
-        dlg.grab_set()
+        _safe_grab_set(dlg)
 
         print(self.statistic_file)
         classes = ["Все классы"]
@@ -13480,7 +13553,7 @@ class SkillLabeler:
         dlg.title("🎨 Визуализация данных - НОВЫЙ ДИЗАЙН")
         dlg.geometry("750x700")
         dlg.transient(self.root)
-        dlg.grab_set()
+        _safe_grab_set(dlg)
 
         main_frame = ttk.Frame(dlg, padding="25")
         main_frame.pack(fill="both", expand=True)
@@ -14570,7 +14643,7 @@ class SkillLabeler:
         dlg.title("Добавить навыки")
         dlg.geometry("1000x500")
         dlg.transient(self.root)
-        dlg.grab_set()
+        _safe_grab_set(dlg)
 
         header_frame = ttk.Frame(dlg)
         header_frame.pack(fill="x", padx=15, pady=10)
@@ -14678,7 +14751,7 @@ class SkillLabeler:
         ndlg.title("Новый навык")
         ndlg.geometry("450x220")
         ndlg.transient(parent)
-        ndlg.grab_set()
+        _safe_grab_set(ndlg)
 
         ttk.Label(ndlg, text="Название:").pack(pady=10)
         name_entry = ttk.Entry(ndlg, width=50)
@@ -14755,7 +14828,7 @@ class SkillLabeler:
         dlg.title("Изменить приоритет")
         dlg.geometry("350x180")
         dlg.transient(self.root)
-        dlg.grab_set()
+        _safe_grab_set(dlg)
 
         ttk.Label(dlg, text=f"Навык: {skill_name}", font=("Segoe UI", 10)).pack(pady=10)
 
@@ -14855,7 +14928,7 @@ class SkillLabeler:
         dlg.title("Выберите файл")
         dlg.geometry("1000x650")
         dlg.transient(self.root)
-        dlg.grab_set()
+        _safe_grab_set(dlg)
 
         main_frame = ttk.Frame(dlg)
         main_frame.pack(fill="both", expand=True, padx=15, pady=15)
@@ -15097,7 +15170,7 @@ def collect_class_averages(filename):
 def collect_class_test_counts(stat_filepath, db_path, date_from=None, date_to=None):
     """Собирает количество пройденных тестов по классам с учётом фильтрации по датам и только для учеников из БД."""
     class_counts = {}
-    
+
     # Получаем список ID учеников из базы данных
     valid_student_ids = set()
     try:
@@ -15109,10 +15182,10 @@ def collect_class_test_counts(stat_filepath, db_path, date_from=None, date_to=No
     except Exception as e:
         print(f"Ошибка при чтении базы данных: {e}")
         return class_counts
-    
+
     if not valid_student_ids:
         return class_counts
-    
+
     # Загружаем соответствие ФИО -> student_id из ucheniki.txt
     student_id_map = {}
     ucheniki_path = os.path.join(os.path.dirname(stat_filepath), "..", "ucheniki.txt")
@@ -15134,7 +15207,7 @@ def collect_class_test_counts(stat_filepath, db_path, date_from=None, date_to=No
     except Exception as e:
         print(f"Ошибка при чтении ucheniki.txt: {e}")
         return class_counts
-    
+
     if os.path.exists(stat_filepath):
         try:
             with open(stat_filepath, "r", encoding="cp1251", errors="ignore") as file:
@@ -15143,7 +15216,7 @@ def collect_class_test_counts(stat_filepath, db_path, date_from=None, date_to=No
                     if len(parts) > 6:
                         if parts[0].startswith("#"):
                             continue
-                        
+
                         # Фильтрация по датам
                         if date_from or date_to:
                             try:
@@ -15156,22 +15229,22 @@ def collect_class_test_counts(stat_filepath, db_path, date_from=None, date_to=No
                                     continue
                             except:
                                 continue
-                        
+
                         class_name = parts[3].strip()
                         lname = parts[4].strip()
                         fname = parts[5].strip()
                         och = parts[6].strip()
-                        
+
                         # Проверяем, есть ли этот ученик в базе данных
                         key = f"{class_name}|{lname}|{fname}|{och}"
                         student_id = student_id_map.get(key)
-                        
+
                         if student_id and student_id in valid_student_ids:
                             if class_name:
                                 class_counts[class_name] = class_counts.get(class_name, 0) + 1
         except Exception as e:
             print(f"Ошибка при чтении statistic.txt: {e}")
-    
+
     return class_counts
 
 
@@ -15352,13 +15425,13 @@ def show_graph():
     max_level = max((s.get("level", 0) for s in students), default=2)
     max_count = max((s["count"] for s in students), default=1)
     max_avg = max((s["avg"] for s in students), default=5.0)
-    
+
     for s in students:
         level_norm = s.get("level", 0) / max_level if max_level > 0 else 0
         count_norm = s["count"] / max_count if max_count > 0 else 0
         avg_norm = s["avg"] / max_avg if max_avg > 0 else 0
         s["score"] = level_norm * 0.5 + count_norm * 0.25 + avg_norm * 0.25
-    
+
     students.sort(key=lambda x: x["score"], reverse=True)
     top_students = students[:5]
 
@@ -15453,14 +15526,14 @@ def show_graph():
     # ГРАФИК 3: По классам (РАЗДЕЛЁН НА ДВА ПОДГРАФИКА)
     # ==========================================
     class_names, class_averages = collect_class_averages(filepath + "/ucheniki.txt")
-    
+
     # Получаем позицию ax3 для разделения
     pos3 = ax3.get_position()
-    
+
     # Очищаем ax3
     ax3.clear()
     ax3.axis('off')
-    
+
     # Верхний подграфик - Средний балл по классам (сжат по Y)
     ax3_top = fig.add_axes([pos3.x0, pos3.y0 + pos3.height * 0.52, pos3.width, pos3.height * 0.46])
     ax3_top.plot(class_names, class_averages, marker="o", color='#0078D4', linewidth=2)
@@ -15470,11 +15543,11 @@ def show_graph():
     ax3_top.tick_params(axis='x', labelbottom=False)
     ax3_top.grid(True, alpha=0.3)
     ax3_top.set_facecolor(bg_color)
-    
+
     # Добавляем подписи с точным значением среднего балла у каждой точки
     for i, avg in enumerate(class_averages):
         ax3_top.text(i, avg + 0.04, f"{avg:.2f}", ha='center', va='bottom', fontsize=scale_font_size(9), color='black')
-    
+
     # Нижний подграфик - Количество пройденных тестов по классам
     db_path = os.path.join(filepath, "database.db")
     class_test_counts = collect_class_test_counts(filepath + "/variant/statistic.txt", db_path, filter_start, filter_end)
@@ -15482,7 +15555,7 @@ def show_graph():
         sorted_classes = sorted(class_test_counts.items(), key=lambda x: x[0])
         class_names_tests = [x[0] for x in sorted_classes]
         test_counts_by_class = [x[1] for x in sorted_classes]
-        
+
         ax3_bottom = fig.add_axes([pos3.x0, pos3.y0, pos3.width, pos3.height * 0.46])
         ax3_bottom.plot(class_names_tests, test_counts_by_class, marker="o", color='#28A745', linewidth=2)
         ax3_bottom.set_xlabel("Класс", fontsize=scale_font_size(10))
@@ -15491,17 +15564,17 @@ def show_graph():
         ax3_bottom.tick_params(axis='both', labelsize=scale_font_size(9))
         ax3_bottom.grid(True, alpha=0.3)
         ax3_bottom.set_facecolor(bg_color)
-        
+
         # Устанавливаем метки по оси Y: 100, 200, 300, 400, 500
         ax3_bottom.set_yticks([100, 200, 300, 400, 500])
         ax3_bottom.set_ylim(0, 500)
-        
+
         # Добавляем подписи с точным количеством у каждой точки
         for i, count in enumerate(test_counts_by_class):
             ax3_bottom.text(i, count + 8, str(count), ha='center', va='bottom', fontsize=scale_font_size(9), color='black')
     else:
         ax3_bottom = fig.add_axes([pos3.x0, pos3.y0, pos3.width, pos3.height * 0.46])
-        ax3_bottom.text(0.5, 0.5, 'Нет данных о тестах', 
+        ax3_bottom.text(0.5, 0.5, 'Нет данных о тестах',
                        ha='center', va='center', transform=ax3_bottom.transAxes, fontsize=scale_font_size(10))
         ax3_bottom.set_facecolor(bg_color)
         ax3_bottom.axis('off')
@@ -15515,7 +15588,7 @@ def show_graph():
         try:
             db_path = os.path.join(filepath, "database.db")
             txt_path = os.path.join(filepath, "ucheniki.txt")
-            
+
             # Загружаем учеников по классам
             all_students = {}
             with open(txt_path, "r", encoding="cp1251") as f:
@@ -15530,21 +15603,21 @@ def show_graph():
                         if class_name not in all_students:
                             all_students[class_name] = []
                         all_students[class_name].append(student_id)
-            
+
             # Подключаемся к БД и собираем статистику
             conn = sqlite3.connect(db_path)
             cursor = conn.cursor()
-            
+
             for class_name, student_ids in all_students.items():
                 total_percent = 0
                 count = 0
-                
+
                 for student_id in student_ids:
                     cursor.execute(
                         "SELECT skills FROM students WHERE id = ?", (student_id,)
                     )
                     result = cursor.fetchone()
-                    
+
                     if result and result[0]:
                         try:
                             skills_data = json.loads(result[0])
@@ -15559,22 +15632,22 @@ def show_graph():
                                 count += 1
                         except (json.JSONDecodeError, TypeError):
                             pass
-                
+
                 if count > 0:
                     class_skills[class_name] = total_percent / count
-            
+
             conn.close()
         except Exception as e:
             print(f"Ошибка сбора данных о навыках: {e}")
-        
+
         return class_skills
-    
+
     class_skills = collect_class_skills_data()
     if class_skills:
         sorted_classes = sorted(class_skills.items(), key=lambda x: x[0])
         class_names_skills = [x[0] for x in sorted_classes]
         class_percents = [x[1] for x in sorted_classes]
-        
+
         bars4 = ax4.bar(class_names_skills, class_percents, color='#6366f1', alpha=0.8)
         ax4.set_xlabel("Класс", fontsize=scale_font_size(10))
         ax4.set_ylabel("Средний процент прогресса (%)", fontsize=scale_font_size(10))
@@ -15582,7 +15655,7 @@ def show_graph():
         ax4.set_ylim(0, 100)
         ax4.tick_params(axis='both', labelsize=scale_font_size(9))
         ax4.set_facecolor(bg_color)
-        
+
         # Добавляем значения на столбцы
         for bar in bars4:
             height = bar.get_height()
@@ -15595,7 +15668,7 @@ def show_graph():
                 fontsize=scale_font_size(8)
             )
     else:
-        ax4.text(0.5, 0.5, 'Нет данных о навыках', 
+        ax4.text(0.5, 0.5, 'Нет данных о навыках',
                 ha='center', va='center', transform=ax4.transAxes, fontsize=scale_font_size(10))
         ax4.set_facecolor(bg_color)
 
@@ -15610,7 +15683,7 @@ def show_graph():
             # Определяем диапазон последнего месяца (30 дней)
             today = datetime.now().date()
             month_ago = today - timedelta(days=29)  # 29 дней назад + сегодня = 30 дней
-            
+
             stat_file = filepath + "/variant/statistic.txt"
             if os.path.exists(stat_file):
                 with open(stat_file, "r", encoding="cp1251", errors="ignore") as f:
@@ -15620,12 +15693,12 @@ def show_graph():
                             try:
                                 test_date = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
                                 class_name = parts[3].strip()
-                                
+
                                 # Для верхнего графика - динамика за месяц
                                 if month_ago <= test_date <= today:
                                     date_str = test_date.strftime("%d.%m")
                                     daily_tests[date_str] = daily_tests.get(date_str, 0) + 1
-                                
+
                                 # Для нижнего графика - теория по классам за текущий месяц
                                 if month_ago <= test_date <= today:
                                     try:
@@ -15637,27 +15710,27 @@ def show_graph():
                                         pass
                             except:
                                 pass
-            
+
             # Создаем список дат с шагом (берём каждую 3-ю дату для оптимизации)
             all_dates = []
             for i in range(0, 30, 3):  # Шаг 3 дня
                 date = month_ago + timedelta(days=i)
                 date_str = date.strftime("%d.%m")
                 all_dates.append((date_str, daily_tests.get(date_str, 0)))
-            
+
             if all_dates or class_theory:
                 # Получаем позицию ax6 для разделения
                 pos = ax6.get_position()
-                
+
                 # Очищаем ax6
                 ax6.clear()
                 ax6.axis('off')
-                
+
                 # Верхний график - динамика тестирования (уменьшен)
                 if all_dates:
                     dates = [x[0] for x in all_dates]
                     test_counts = [x[1] for x in all_dates]
-                    
+
                     ax6_top = fig.add_axes([pos.x0, pos.y0 + pos.height * 0.58, pos.width, pos.height * 0.40])
                     ax6_top.plot(dates, test_counts, marker='o', linewidth=1.5, markersize=4, color='#10b981')
                     ax6_top.fill_between(range(len(dates)), test_counts, alpha=0.3, color='#10b981')
@@ -15667,18 +15740,18 @@ def show_graph():
                     ax6_top.set_facecolor(bg_color)
                     ax6_top.tick_params(axis='x', labelbottom=False, labelsize=scale_font_size(9))
                     ax6_top.tick_params(axis='y', labelsize=scale_font_size(9))
-                    
+
                     # Добавляем значения на точки
                     for i, count in enumerate(test_counts):
                         if count > 0:
                             ax6_top.text(i, count, str(count), ha='center', va='bottom', fontsize=scale_font_size(9))
-                
+
                 # Нижний график - использование теории по классам (увеличен)
                 if class_theory:
                     sorted_classes = sorted(class_theory.items(), key=lambda x: x[0])
                     class_names = [x[0] for x in sorted_classes]
                     theory_counts = [x[1] for x in sorted_classes]
-                    
+
                     ax6_bottom = fig.add_axes([pos.x0, pos.y0, pos.width, pos.height * 0.52])
                     ax6_bottom.plot(range(len(class_names)), theory_counts, marker='s', linewidth=1.5, markersize=4, color='#3b82f6')
                     ax6_bottom.fill_between(range(len(class_names)), theory_counts, alpha=0.3, color='#93c5fd')
@@ -15690,32 +15763,32 @@ def show_graph():
                     ax6_bottom.set_xticks(range(len(class_names)))
                     ax6_bottom.set_xticklabels(class_names, fontsize=scale_font_size(10))
                     ax6_bottom.tick_params(axis='y', labelsize=scale_font_size(9))
-                    
+
                     # Увеличиваем верхний предел оси Y на 15% для размещения цифр
                     if theory_counts:
                         max_count = max(theory_counts)
                         ax6_bottom.set_ylim(bottom=0, top=max_count * 1.15)
-                    
+
                     # Добавляем значения на точки (смещены вниз от точки)
                     for i, count in enumerate(theory_counts):
                         if count > 0:
                             ax6_bottom.text(i, count * 0.95, str(count), ha='center', va='top', fontsize=scale_font_size(9))
                 else:
                     ax6_bottom = fig.add_axes([pos.x0, pos.y0, pos.width, pos.height * 0.52])
-                    ax6_bottom.text(0.5, 0.5, 'Нет данных о теории на сегодня', 
+                    ax6_bottom.text(0.5, 0.5, 'Нет данных о теории на сегодня',
                                    ha='center', va='center', transform=ax6_bottom.transAxes, fontsize=scale_font_size(11))
                     ax6_bottom.set_facecolor(bg_color)
                     ax6_bottom.axis('off')
             else:
-                ax6.text(0.5, 0.5, 'Нет данных', 
+                ax6.text(0.5, 0.5, 'Нет данных',
                         ha='center', va='center', transform=ax6.transAxes, fontsize=scale_font_size(10))
                 ax6.set_facecolor(bg_color)
         except Exception as e:
             print(f"Ошибка сбора динамики: {e}")
-            ax6.text(0.5, 0.5, 'Ошибка загрузки данных', 
+            ax6.text(0.5, 0.5, 'Ошибка загрузки данных',
                     ha='center', va='center', transform=ax6.transAxes, fontsize=scale_font_size(10))
             ax6.set_facecolor(bg_color)
-    
+
     collect_testing_and_theory_by_class()
 
     # ==========================================
@@ -15750,7 +15823,7 @@ def show_graph():
                     count_z_total += 1
     except Exception:
         pass
-    
+
     # Подсчёт тестов за период (для графиков)
     count_z = 0
     try:
@@ -17192,6 +17265,338 @@ class SkillsUsageReportPanel:
 
 
 # ============================================================================
+# ПАНЕЛЬ ОТЧЁТА ПО ПРОБЛЕМНЫМ МИКРОНАВЫКАМ
+# ============================================================================
+class LowCoverageSkillsReportPanel:
+    """Панель навыков с малым количеством заданий.
+
+    Порог N задаётся пользователем. Навык считается «проблемным», если
+    количество привязанных к нему заданий ``task_count <= N``. Если N == 0,
+    в списке окажутся только навыки без заданий вовсе (task_count == 0).
+    """
+
+    MAX_TASKS = 5
+
+    def __init__(self, parent_frame):
+        self.parent = parent_frame
+        self.db_path = os.path.join(filepath, "database.db")
+        self.max_tasks_var = tk.IntVar(value=self.MAX_TASKS)
+        self.only_problem_var = tk.BooleanVar(value=True)
+        self._sort_directions = {}
+        self._create_widgets()
+        self._load_report()
+
+    def _create_widgets(self):
+        header_frame = tk.Frame(self.parent, bg="#475569", height=60)
+        header_frame.pack(fill="x")
+        header_frame.pack_propagate(False)
+
+        tk.Label(
+            header_frame,
+            text="Проблемные микронавыки",
+            bg="#475569",
+            fg="white",
+            font=("Segoe UI", 16, "bold"),
+        ).pack(side="left", padx=20, pady=15)
+
+        tk.Button(
+            header_frame,
+            text="Экспорт CSV",
+            command=self._export_csv,
+            bg="#34d399",
+            fg="white",
+            font=("Segoe UI", 12, "bold"),
+            relief="flat",
+            padx=15,
+            cursor="hand2",
+        ).pack(side="right", padx=10, pady=10)
+
+        tk.Button(
+            header_frame,
+            text="Обновить",
+            command=self._load_report,
+            bg="#60a5fa",
+            fg="white",
+            font=("Segoe UI", 12, "bold"),
+            relief="flat",
+            padx=15,
+            cursor="hand2",
+        ).pack(side="right", padx=20, pady=10)
+
+        filter_frame = tk.Frame(self.parent, bg="#f8fafc")
+        filter_frame.pack(fill="x", padx=10, pady=(10, 0))
+
+        tk.Label(
+            filter_frame,
+            text="Не более заданий:",
+            bg="#f8fafc",
+            fg="#334155",
+            font=("Segoe UI", 11, "bold"),
+        ).pack(side="left", padx=(0, 8))
+
+        threshold_spinbox = tk.Spinbox(
+            filter_frame,
+            from_=0,
+            to=99,
+            width=5,
+            textvariable=self.max_tasks_var,
+            command=self._load_report,
+            font=("Segoe UI", 11),
+        )
+        threshold_spinbox.pack(side="left")
+
+        # Также перезагружаем отчёт при ручном редактировании числа в поле.
+        self.max_tasks_var.trace_add("write", lambda *_: self._load_report())
+
+        tk.Checkbutton(
+            filter_frame,
+            text="Показывать только проблемные",
+            variable=self.only_problem_var,
+            command=self._load_report,
+            bg="#f8fafc",
+            fg="#334155",
+            font=("Segoe UI", 11),
+        ).pack(side="left", padx=20)
+
+        self.summary_label = tk.Label(
+            filter_frame,
+            text="",
+            bg="#f8fafc",
+            fg="#475569",
+            font=("Segoe UI", 11),
+        )
+        self.summary_label.pack(side="left", padx=10)
+
+        self.container = tk.Frame(self.parent, bg="#f8fafc")
+        self.container.pack(fill="both", expand=True, padx=10, pady=10)
+
+    def _load_report(self):
+        for widget in self.container.winfo_children():
+            widget.destroy()
+
+        try:
+            max_tasks = max(0, int(self.max_tasks_var.get()))
+        except (tk.TclError, ValueError):
+            max_tasks = self.MAX_TASKS
+            self.max_tasks_var.set(max_tasks)
+
+        try:
+            rows = self._fetch_rows()
+        except Exception as e:
+            tk.Label(
+                self.container,
+                text=f"Ошибка загрузки данных: {e}",
+                bg="#f8fafc",
+                fg="#ef4444",
+                font=("Segoe UI", 12),
+            ).pack(pady=50)
+            import traceback
+
+            traceback.print_exc()
+            return
+
+        problem_rows = [row for row in rows if row[4] <= max_tasks]
+        display_rows = problem_rows if self.only_problem_var.get() else rows
+        without_tasks = sum(1 for row in rows if row[4] == 0)
+
+        self.summary_label.configure(
+            text=(
+                f"Всего навыков: {len(rows)} | Без заданий: {without_tasks} | "
+                f"Не более {max_tasks}: {len(problem_rows)}"
+            )
+        )
+
+        if not display_rows:
+            tk.Label(
+                self.container,
+                text="Проблемные микронавыки не найдены",
+                bg="#f8fafc",
+                fg="#16a34a",
+                font=("Segoe UI", 14, "bold"),
+            ).pack(pady=50)
+            return
+
+        self._create_table(display_rows, max_tasks)
+
+    def _fetch_rows(self):
+        conn = sqlite3.connect(self.db_path)
+        c = conn.cursor()
+        c.execute("""
+            SELECT s.skill_id, s.task_type, s.skill_name, s.priority,
+                   COUNT(ts.task_id) AS task_count
+            FROM skills s
+            LEFT JOIN task_skills ts ON s.skill_id = ts.skill_id
+            GROUP BY s.skill_id, s.task_type, s.skill_name, s.priority
+            ORDER BY task_count ASC, s.task_type ASC, s.skill_id ASC
+        """)
+        rows = c.fetchall()
+        conn.close()
+        return rows
+
+    def _create_table(self, rows, max_tasks):
+        tree_frame = tk.Frame(self.container)
+        tree_frame.pack(fill="both", expand=True)
+
+        cols = ("task_count", "skill_id", "task_type", "skill_name", "priority")
+        hdrs = ("Кол-во заданий", "ID", "Тип задания", "Название навыка", "Приоритет")
+        widths = (140, 80, 120, 650, 130)
+
+        style = ttk.Style()
+        style.configure("LowCoverage.Treeview", rowheight=32, font=("Segoe UI", 12))
+        style.configure("LowCoverage.Treeview.Heading", font=("Segoe UI", 12, "bold"))
+
+        self.tree = ttk.Treeview(
+            tree_frame, columns=cols, show="headings", style="LowCoverage.Treeview"
+        )
+        self._sort_directions = {col: True for col in cols}
+
+        for col, h, w in zip(cols, hdrs, widths):
+            self.tree.heading(col, text=h, command=lambda c=col: self._sort_tree(c))
+            anchor = "w" if col == "skill_name" else "center"
+            self.tree.column(col, width=w, anchor=anchor)
+
+        vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
+        hsb = ttk.Scrollbar(tree_frame, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        vsb.grid(row=0, column=1, sticky="ns")
+        hsb.grid(row=1, column=0, sticky="ew")
+        tree_frame.grid_rowconfigure(0, weight=1)
+        tree_frame.grid_columnconfigure(0, weight=1)
+
+        self.tree.tag_configure("missing", background="#fecdd3")
+        self.tree.tag_configure("low", background="#fed7aa")
+        self.tree.tag_configure("ok", background="#dcfce7")
+
+        # task_count == 0 всегда подсвечивается как "missing" (красный) —
+        # навык совсем без заданий, отдельный «жирный» сигнал. Остальные
+        # с task_count <= max_tasks помечаются как "low" (оранжевый),
+        # выше порога — "ok" (зелёный, виден только если снят чекбокс
+        # «Показывать только проблемные»).
+        for skill_id, task_type, skill_name, priority, task_count in rows:
+            if task_count == 0:
+                tag = "missing"
+            elif task_count <= max_tasks:
+                tag = "low"
+            else:
+                tag = "ok"
+
+            self.tree.insert(
+                "",
+                "end",
+                values=(
+                    task_count,
+                    skill_id,
+                    task_type if task_type else "-",
+                    skill_name,
+                    priority if priority else "-",
+                ),
+                tags=(tag,),
+            )
+
+        self.tree.bind("<Double-Button-1>", self._on_skill_double_click)
+
+    def _sort_tree(self, col):
+        self._sort_directions[col] = not self._sort_directions[col]
+        reverse = self._sort_directions[col]
+        items = [(self.tree.set(k, col), k) for k in self.tree.get_children("")]
+
+        def sort_key(item):
+            val = item[0]
+            try:
+                return (0, float(val))
+            except (ValueError, TypeError):
+                return (1, str(val).lower())
+
+        items.sort(key=sort_key, reverse=reverse)
+        for index, (_, k) in enumerate(items):
+            self.tree.move(k, "", index)
+
+        hdrs = {
+            "task_count": "Кол-во заданий",
+            "skill_id": "ID",
+            "task_type": "Тип задания",
+            "skill_name": "Название навыка",
+            "priority": "Приоритет",
+        }
+        arrow = " ▼" if reverse else " ▲"
+        for c in self._sort_directions:
+            text = hdrs.get(c, c)
+            self.tree.heading(c, text=text + arrow if c == col else text)
+
+    def _export_csv(self):
+        try:
+            max_tasks = max(0, int(self.max_tasks_var.get()))
+        except (tk.TclError, ValueError):
+            max_tasks = self.MAX_TASKS
+
+        try:
+            filename = filedialog.asksaveasfilename(
+                defaultextension=".csv",
+                filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+                initialfile=f"low_coverage_skills_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+            )
+            if not filename:
+                return
+
+            rows = self._fetch_rows()
+            if self.only_problem_var.get():
+                rows = [row for row in rows if row[4] <= max_tasks]
+
+            with open(filename, "w", encoding="utf-8-sig", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(
+                    [
+                        "Количество заданий",
+                        "ID навыка",
+                        "Тип задания",
+                        "Название навыка",
+                        "Приоритет",
+                    ]
+                )
+                for skill_id, task_type, skill_name, priority, task_count in rows:
+                    writer.writerow(
+                        [
+                            task_count,
+                            skill_id,
+                            task_type if task_type else "-",
+                            skill_name,
+                            priority if priority else "-",
+                        ]
+                    )
+
+            messagebox.showinfo("Успех", f"Отчёт экспортирован в:\n{filename}")
+        except Exception as e:
+            messagebox.showerror("Ошибка", f"Ошибка экспорта: {e}")
+            import traceback
+
+            traceback.print_exc()
+
+    def _on_skill_double_click(self, event):
+        selected_item = self.tree.focus()
+        if not selected_item:
+            return
+
+        values = self.tree.item(selected_item, "values")
+        if not values or len(values) < 4:
+            return
+
+        try:
+            skill_id = int(values[1])
+        except (ValueError, TypeError):
+            messagebox.showwarning("Внимание", f"Некорректный ID навыка: {values[1]}")
+            return
+
+        TaskListViewWindow(
+            self.parent,
+            skill_id=skill_id,
+            task_type=values[2],
+            skill_name=values[3],
+        )
+
+
+# ============================================================================
 # ОКНО ПРОСМОТРА ЗАДАНИЙ ПО ТИПУ
 # ============================================================================
 class TaskListViewWindow:
@@ -17210,7 +17615,7 @@ class TaskListViewWindow:
         self.window.title(f"Задания навыка: {skill_name}")
         self.window.geometry("1000x900")
         self.window.transient(parent)
-        self.window.grab_set()
+        _safe_grab_set(self.window)
 
         # Центрируем окно
         self.window.geometry(
@@ -17609,7 +18014,7 @@ class ClassSkillsPanel:
                     skills_json = result[0]
                     level = result[1] if result[1] is not None else 0
                     avg_grade = result[2] if result[2] is not None else 0.0
-                    
+
                     try:
                         skills_data = json.loads(skills_json) if skills_json else {}
                     except (json.JSONDecodeError, TypeError):
@@ -17767,26 +18172,26 @@ class ClassSkillsPanel:
         selected_class = self.class_cb.get()
         if not selected_class:
             return None, None
-        
+
         students = self.all_students.get(selected_class, [])
         if not students:
             return None, None
-        
+
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            
+
             # Собираем данные: {student_fio: {skill_id: progress}}
             student_skills = {}
             all_skill_ids = set()
-            
+
             for student in students:
                 student_id = student["id"]
                 fio = f"{student['last_name']} {student['first_name']}"
-                
+
                 cursor.execute("SELECT skills FROM students WHERE id = ?", (student_id,))
                 result = cursor.fetchone()
-                
+
                 if result and result[0]:
                     try:
                         skills_data = json.loads(result[0])
@@ -17797,22 +18202,22 @@ class ClassSkillsPanel:
                             all_skill_ids.update(active_skills.keys())
                     except (json.JSONDecodeError, TypeError):
                         continue
-            
+
             if not student_skills or not all_skill_ids:
                 conn.close()
                 return None, None
-            
+
             # Получаем названия навыков
             skill_names = {}
             for skill_id in all_skill_ids:
                 cursor.execute("SELECT skill_name FROM skills WHERE skill_id = ?", (skill_id,))
                 row = cursor.fetchone()
                 skill_names[skill_id] = row[0] if row else f"Навык {skill_id}"
-            
+
             conn.close()
-            
+
             return student_skills, skill_names
-            
+
         except Exception as e:
             messagebox.showerror("Ошибка", f"Ошибка подготовки данных: {e}")
             import traceback
@@ -17824,10 +18229,10 @@ class ClassSkillsPanel:
         # Очищаем предыдущие графики
         for widget in self.graph_frame.winfo_children():
             widget.destroy()
-        
+
         # Получаем данные
         student_skills, skill_names = self._prepare_heatmap_data()
-        
+
         if not student_skills or not skill_names:
             tk.Label(
                 self.graph_frame,
@@ -17836,29 +18241,29 @@ class ClassSkillsPanel:
                 fg="#666"
             ).pack(pady=50)
             return
-        
+
         # Создаем Canvas с прокруткой
         canvas = tk.Canvas(self.graph_frame, bg="white")
         scrollbar = ttk.Scrollbar(self.graph_frame, orient="vertical", command=canvas.yview)
         scrollable_frame = tk.Frame(canvas, bg="white")
-        
+
         scrollable_frame.bind(
             "<Configure>",
             lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
         )
-        
+
         canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
         canvas.configure(yscrollcommand=scrollbar.set)
-        
+
         # Обработка прокрутки колесом мыши
         def _on_mousewheel(event):
             canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-        
+
         canvas.bind_all("<MouseWheel>", _on_mousewheel)
-        
+
         canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
-        
+
         # Строим диаграмму
         try:
             self._create_skills_histogram(scrollable_frame, student_skills, skill_names)
@@ -17872,7 +18277,7 @@ class ClassSkillsPanel:
         try:
             # Собираем все навыки с прогрессом > 0
             skills = sorted(skill_names.keys())
-            
+
             # Вычисляем средний прогресс по каждому навыку
             skill_data = []
             for skill_id in skills:
@@ -17882,7 +18287,7 @@ class ClassSkillsPanel:
                     if skill_id in student_data and student_data[skill_id] > 0:
                         total += student_data[skill_id]
                         count += 1
-                
+
                 if count > 0:
                     avg_progress = total / count
                     skill_data.append({
@@ -17891,7 +18296,7 @@ class ClassSkillsPanel:
                         'progress': avg_progress,
                         'count': count
                     })
-            
+
             if not skill_data:
                 tk.Label(
                     parent,
@@ -17900,58 +18305,58 @@ class ClassSkillsPanel:
                     fg="#666"
                 ).pack(pady=50)
                 return
-            
+
             # Создаем график
             fig_height = max(4, len(skill_data) * 0.12)
             fig = Figure(figsize=(10, fig_height), dpi=100)
             ax = fig.add_subplot(111)
-            
+
             # Данные для графика - только номера навыков
             skill_labels = [f"#{i+1}" for i in range(len(skill_data))]
             progress_values = [s['progress'] * 100 for s in skill_data]
-            
+
             # Цветовая кодировка по уровню прогресса
             colors = plt.cm.RdYlGn([p / 100 for p in progress_values])
-            
+
             # Создаем горизонтальную столбчатую диаграмму с более широкими столбцами
             bars = ax.barh(range(len(skill_labels)), progress_values, height=0.8, color=colors, edgecolor='black', linewidth=0.5)
-            
+
             # Настройка осей
             ax.set_yticks(range(len(skill_labels)))
             ax.set_yticklabels(skill_labels, fontsize=8)
             ax.set_xlabel("Средний прогресс (%)", fontsize=10, weight='bold')
-            ax.set_title(f"Прогресс по микронавыкам класса ({len(skill_data)} навыков)", 
+            ax.set_title(f"Прогресс по микронавыкам класса ({len(skill_data)} навыков)",
                         fontsize=12, weight='bold', pad=10)
             ax.set_xlim(0, 100)
-            
+
             # Добавляем значения на столбцы
             for i, (bar, val, data) in enumerate(zip(bars, progress_values, skill_data)):
-                ax.text(val + 1, i, f"{val:.1f}% ({data['count']} уч.)", 
+                ax.text(val + 1, i, f"{val:.1f}% ({data['count']} уч.)",
                        va='center', fontsize=7, weight='bold')
-            
+
             # Добавляем сетку
             ax.grid(axis='x', alpha=0.3, linestyle='--')
             ax.set_axisbelow(True)
-            
+
             # Убираем лишние отступы
             fig.tight_layout(pad=1.0)
-            
+
             # Встраиваем в tkinter
             frame = tk.LabelFrame(
-                parent, 
-                text=f"📊 Столбчатая диаграмма прогресса по навыкам", 
+                parent,
+                text=f"📊 Столбчатая диаграмма прогресса по навыкам",
                 font=("Segoe UI", 12, "bold"),
                 bg="white",
                 fg="#2c3e50"
             )
             frame.pack(fill="both", expand=True, padx=10, pady=10)
-            
+
             canvas_widget = FigureCanvasTkAgg(fig, master=frame)
             canvas_widget.draw()
             canvas_widget.get_tk_widget().pack(fill="both", expand=True, padx=5, pady=5)
-            
+
             plt.close(fig)
-            
+
         except Exception as e:
             print(f"Ошибка создания гистограммы: {e}")
             import traceback
@@ -18025,16 +18430,18 @@ nachalo.geometry(
 nachalo.bind("<Button-1>", start_move)
 nachalo.bind("<B1-Motion>", on_move)
 
-left_panel_color = "#3a3a3a"
-button_active_color = "#3EB489"
+left_panel_color = "white"
+button_hover_color = "#e5e5e5"
+button_text_color = "#333333"
+menu_indicator_color = "#0078D4"
 
-left_frame = ctk.CTkFrame(master=nachalo, fg_color=left_panel_color, border_width=0)
+left_frame = ctk.CTkFrame(
+    master=nachalo,
+    fg_color=left_panel_color,
+    border_width=0,
+)
 left_frame.grid(row=0, column=0, sticky="ns", rowspan=2)
 left_frame.grid_columnconfigure(0, weight=1)
-for widget in left_frame.winfo_children():
-    widget.grid(
-        sticky="ew"
-    )  # Убедитесь, что все дочерние элементы растягиваются вместе с фреймом
 
 
 nachalo.grid_columnconfigure(1, weight=1)
@@ -18047,13 +18454,13 @@ try:
     if os.path.exists(logo_path):
         logo_image = Image.open(logo_path)
         # Изменяем размер логотипа (квадратный)
-        logo_image = logo_image.resize((200, 200), Image.LANCZOS)
+        logo_image = logo_image.resize((115, 115), Image.LANCZOS)
         logo_photo = ImageTk.PhotoImage(logo_image)
-        
+
         # Контейнер для логотипа и текста
         logo_container = tk.Frame(left_frame, bg=left_panel_color)
         logo_container.pack(side="top", fill="x", pady=(15, 5))
-        
+
         # Логотип (кликабельный)
         label_logo = tk.Label(
             logo_container,
@@ -18063,17 +18470,17 @@ try:
         )
         label_logo.image = logo_photo  # Сохраняем ссылку
         label_logo.pack(pady=(0, 0))
-        
+
         # Текст под логотипом (ближе к картинке и меньше размер)
         label_text = ctk.CTkLabel(
             logo_container,
             text="Оффлайн ОГЭ",
             bg_color=left_panel_color,
-            text_color="white",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=10, weight="normal"),
+            text_color="#333333",
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=18, weight="bold"),
         )
         label_text.pack(pady=(0, 0))
-        
+
         # Функция для показа окна "От автора"
         def show_about():
             about_win = tk.Toplevel(nachalo)
@@ -18081,13 +18488,13 @@ try:
             about_win.geometry("600x350")
             about_win.resizable(False, False)
             about_win.configure(bg="white")
-            
+
             # Центрируем окно
             about_win.update_idletasks()
             x = (about_win.winfo_screenwidth() // 2) - (600 // 2)
             y = (about_win.winfo_screenheight() // 2) - (350 // 2)
             about_win.geometry(f"600x350+{x}+{y}")
-            
+
             # Название программы сверху
             title_label = tk.Label(
                 about_win,
@@ -18097,7 +18504,7 @@ try:
                 fg="#333333"
             )
             title_label.pack(pady=(20, 10))
-            
+
             # Описание программы
             desc_label = tk.Label(
                 about_win,
@@ -18108,11 +18515,11 @@ try:
                 justify="center"
             )
             desc_label.pack(pady=(0, 20))
-            
+
             # Контейнер для логотипа и авторов
             content_frame = tk.Frame(about_win, bg="white")
             content_frame.pack(pady=10, padx=40)
-            
+
             # Логотип слева
             try:
                 logo_img = Image.open(logo_path)
@@ -18123,11 +18530,11 @@ try:
                 logo_label.pack(side="left", padx=(0, 30))
             except:
                 pass
-            
+
             # Авторы справа
             authors_frame = tk.Frame(content_frame, bg="white")
             authors_frame.pack(side="left", anchor="w")
-            
+
             tk.Label(
                 authors_frame,
                 text="Авторы:",
@@ -18136,7 +18543,7 @@ try:
                 fg="#333333",
                 anchor="w"
             ).pack(anchor="w", pady=(0, 10))
-            
+
             authors = ["Синицын В.", "Сарычев С.", "Фоломкин А.И."]
             for author in authors:
                 tk.Label(
@@ -18147,7 +18554,7 @@ try:
                     fg="#555555",
                     anchor="w"
                 ).pack(anchor="w", pady=3)
-            
+
             # Кнопка закрытия
             close_btn = tk.Button(
                 about_win,
@@ -18162,7 +18569,7 @@ try:
                 cursor="hand2"
             )
             close_btn.pack(pady=(20, 20))
-        
+
         # Привязываем клик к логотипу
         label_logo.bind("<Button-1>", lambda e: show_about())
     else:
@@ -18171,8 +18578,9 @@ try:
             left_frame,
             text="Offline OGE",
             bg_color=left_panel_color,
-            text_color="white",
-            height=80,
+            text_color="#333333",
+            height=60,
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=20, weight="bold"),
         )
         label_title.pack(side="top", fill="x")
 except Exception as e:
@@ -18181,30 +18589,14 @@ except Exception as e:
         left_frame,
         text="Offline OGE",
         bg_color=left_panel_color,
-        text_color="white",
-        height=80,
+        text_color="#333333",
+        height=60,
+        font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=20, weight="bold"),
     )
     label_title.pack(side="top", fill="x")
 
-# Добавляем отступ между логотипом и кнопками меню
-spacer = tk.Frame(left_frame, bg=left_panel_color, height=20)
-spacer.pack(side="top", fill="x")
-
-icons_paths = [
-    filepath + "/your_image_path1.png",
-    filepath + "/your_image_path2.png",
-    filepath + "/your_image_path3.png",
-    filepath + "/your_image_path4.png",
-    filepath + "/your_image_path5.png",
-    filepath + "/your_image_path6.png",
-    filepath + "/your_image_path6.png",
-    filepath + "/your_image_path6.png",
-    filepath + "/your_image_path6.png",
-    filepath + "/your_image_path6.png",
-]
-
 # Масштабируемая высота кнопок
-button_height = int(50 * SCALE_FACTOR)
+button_height = int(55 * SCALE_FACTOR)
 
 button_names = [
     "Тестирование									",
@@ -18249,7 +18641,7 @@ def close_window():
     try:
         # Снимаем блокировку интернета перед выходом
         unblock_internet()
-        
+
         # Удаляем файл проверки запуска
         if os.path.exists("started.txt"):
             os.remove("started.txt")
@@ -18268,48 +18660,52 @@ def close_window():
 
 
 for i in range(len(button_names)):
-    # Условие для добавления кнопок с изображениями
-    # Масштабируемый размер иконок
-    icon_size = int(30 * SCALE_FACTOR)
-    if i < len(icons_paths):
-        image_path = icons_paths[i]
-        image = Image.open(image_path).resize((icon_size, icon_size), Image.Resampling.LANCZOS)
-        photo = ctk.CTkImage(image)
-    else:
-        # Если изображение отсутствует, используем пустое изображение или повторяем последнее
-        photo = ctk.CTkImage(Image.new("RGB", (icon_size, icon_size), color=(0, 0, 0)))
+    btn_container = tk.Frame(left_frame, bg=left_panel_color)
+    btn_container.pack(fill="x", padx=0, pady=4)
 
-    # Условие if теперь изменено, чтобы исключить последнюю кнопку, так как она для "Выхода"
+    indicator = tk.Frame(btn_container, bg=left_panel_color, width=4)
+    indicator.pack(side="left", fill="y")
+
     if i != len(button_names) - 1:
         button = ctk.CTkButton(
-            left_frame,
-            text=f"{button_names[i].strip()}",
-            image=photo,
-            compound="left",
+            btn_container,
+            text=f"  {button_names[i].strip()}",
             anchor="w",
-            width=int(250 * SCALE_FACTOR),
             corner_radius=0,
             fg_color=left_panel_color,
-            hover_color=button_active_color,
+            hover_color=button_hover_color,
+            text_color=button_text_color,
             height=button_height,
-            command=lambda i=i: on_button_click(i + 1),
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=scale_font_size(14))
+            command=lambda i=i, ind=indicator: (
+                ind.configure(bg=menu_indicator_color),
+                on_button_click(i + 1),
+                nachalo.after(180, lambda: ind.configure(bg=left_panel_color)),
+            ),
+            font=ctk.CTkFont(
+                family=Theme.FONT_FAMILY_UI,
+                size=scale_font_size(16),
+                weight="bold",
+            ),
         )
-        button.pack(padx=0, pady=0, fill="x")
-        button.image = photo
+        button.pack(side="left", fill="both", expand=True, padx=(0, 15))
     else:
-        # Создаем кнопку "Выход" отдельно
         button = ctk.CTkButton(
-            left_frame,
-            text="Выход",
+            btn_container,
+            text="  Выход",
             command=close_window,
             fg_color=left_panel_color,
-            hover_color="red",
+            hover_color=button_hover_color,
+            text_color=button_text_color,
             height=button_height,
             corner_radius=0,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=scale_font_size(14))
+            anchor="w",
+            font=ctk.CTkFont(
+                family=Theme.FONT_FAMILY_UI,
+                size=scale_font_size(16),
+                weight="bold",
+            ),
         )
-        button.pack(padx=0, pady=0, fill="x")
+        button.pack(side="left", fill="both", expand=True, padx=(0, 15))
 
 # Добавляем название организации в самый низ левой панели
 def load_organization_name():
@@ -18333,7 +18729,7 @@ if org_name:
         left_frame,
         text=org_name,
         bg_color=left_panel_color,
-        text_color="#808080",  # Светло-серый цвет
+        text_color="#666666",
         font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=scale_font_size(9)),
         wraplength=int(250 * SCALE_FACTOR)
     )
@@ -18411,7 +18807,7 @@ def stat25():
 
             # Сначала показываем окно, потом делаем grab_set()
             self.top.update_idletasks()
-            self.top.grab_set()
+            _safe_grab_set(self.top)
             self.top.focus_set()
 
             # Добавляем элементы интерфейса
@@ -18471,18 +18867,7 @@ def stat25():
         def __init__(self, root):
             self.root = root
             self.root.title("Редактор записей")
-            
-            # Кроссплатформенная максимизация окна на весь экран
-            try:
-                self.root.state("zoomed")  # Windows
-            except:
-                try:
-                    self.root.attributes("-zoomed", True)  # Linux
-                except:
-                    self.root.state("normal")
-                    self.root.geometry(
-                        f"{self.root.winfo_screenwidth()}x{self.root.winfo_screenheight()}+0+0"
-                    )  # Fallback
+            _maximize_window(self.root)
 
             self.filepath = open("set.txt").read().strip()
 
@@ -18653,6 +19038,14 @@ def stat25():
                 width=14,
             )
             btn_skills_report.pack(side=tk.LEFT, padx=2)
+
+            btn_low_coverage_skills = ttk.Button(
+                scrollable_toolbar,
+                text="Проблемные навыки",
+                command=self._show_low_coverage_skills_report,
+                width=18,
+            )
+            btn_low_coverage_skills.pack(side=tk.LEFT, padx=2)
 
             btn_dynamics = ttk.Button(
                 scrollable_toolbar,
@@ -18993,7 +19386,7 @@ def stat25():
             dialog.title("Выберите класс")
             dialog.geometry("400x200")
             dialog.transient(self.root)
-            dialog.grab_set()
+            _safe_grab_set(dialog)
 
             ttk.Label(
                 dialog,
@@ -19080,7 +19473,7 @@ def stat25():
             report_window.title("Отчёт по использованию микронавыков")
             report_window.geometry("1100x800")
             report_window.transient(self.root)
-            report_window.grab_set()
+            _safe_grab_set(report_window)
 
             # Центрируем окно
             report_window.geometry(
@@ -19092,6 +19485,19 @@ def stat25():
 
             # Встраиваем панель отчёта
             SkillsUsageReportPanel(report_window)
+
+        def _show_low_coverage_skills_report(self):
+            """Показать навыки без заданий или с малым числом заданий."""
+            report_window = tk.Toplevel(self.root)
+            report_window.title("Проблемные микронавыки")
+            report_window.geometry("1150x800")
+            report_window.transient(self.root)
+            _safe_grab_set(report_window)
+            report_window.geometry(
+                f"+{self.root.winfo_screenwidth() // 2 - 575}+{self.root.winfo_screenheight() // 2 - 400}"
+            )
+            report_window.resizable(True, True)
+            LowCoverageSkillsReportPanel(report_window)
 
         def _show_skill_dynamics(self):
             """Показать динамику навыков ученика между двумя датами."""
@@ -19228,14 +19634,14 @@ def stat25():
                     self.field_entries[idx].insert(0, record[idx])
                 else:
                     self.field_entries[idx].insert(0, "")
-            
+
             # Выделяем красным цветом названия изображений заданий, если балл за задание = 0
             # Индексы 7-16: файлы заданий 1-10
             # Индексы 27-36: баллы за задания 1-10
             for task_num in range(10):
                 image_idx = 7 + task_num    # Индекс файла задания
                 score_idx = 27 + task_num   # Индекс балла за задание
-                
+
                 # Проверяем, что балл равен 0
                 if score_idx < len(record):
                     try:
@@ -19380,7 +19786,7 @@ def stat25():
             dialog.title("Подтверждение каскадного обновления")
             dialog.geometry("800x400")
             dialog.transient(self.root)
-            dialog.grab_set()
+            _safe_grab_set(dialog)
 
             self.cascade_result = False
 
@@ -19608,33 +20014,33 @@ def stat25():
             """Отправляет текущее изображение ученику через систему сообщений."""
             if self.current_record_index == -1:
                 return
-            
+
             if not self.current_image_path:
                 return
-            
+
             try:
                 # Получаем данные ученика из текущей записи
                 record = self.records[self.current_record_index]
-                
+
                 if len(record) < 7:
                     return
-                
+
                 class_name = record[3].strip()
                 lname = record[4].strip()
                 fname = record[5].strip()
                 och = record[6].strip()
-                
+
                 # Находим student_id по данным ученика
                 student_id = None
                 ucheniki_path = os.path.join(self.filepath, "ucheniki.txt")
-                
+
                 if os.path.exists(ucheniki_path):
                     with open(ucheniki_path, "r", encoding="cp1251") as f:
                         for line in f:
                             parts = line.strip().split("\t")
                             if len(parts) >= 7:
-                                if (parts[0].strip() == class_name and 
-                                    parts[1].strip() == lname and 
+                                if (parts[0].strip() == class_name and
+                                    parts[1].strip() == lname and
                                     parts[2].strip() == fname and
                                     parts[3].strip() == och):
                                     try:
@@ -19642,19 +20048,19 @@ def stat25():
                                         break
                                     except ValueError:
                                         continue
-                
+
                 if student_id is None:
                     return
-                
+
                 # Формируем относительный путь к изображению
                 # current_image_path имеет вид: filepath/task_number/filename
                 # Нужно получить: task_number/filename
                 relative_path = f"{self.current_task_number}/{os.path.basename(self.current_image_path)}"
-                
+
                 # Отправляем сообщение через MessageManager
                 db_path = os.path.join(self.filepath, "database.db")
                 msg_manager = MessageManager(db_path)
-                
+
                 # Отправляем изображение с заданием
                 message_text = f"Задание {self.current_task_number}"
                 msg_manager.send_message(
@@ -19663,7 +20069,7 @@ def stat25():
                     message_text=message_text,
                     task_image=relative_path
                 )
-                
+
                 # Отправляем текстовое сообщение
                 text_message = f"Здравствуй, {fname}. Перерешай это задание и отправь мне письмо с новым ответом."
                 msg_manager.send_message(
@@ -19672,27 +20078,27 @@ def stat25():
                     message_text=text_message,
                     task_image=None
                 )
-                
+
                 print(f"Изображение и сообщение отправлены ученику {lname} {fname}")
-                
+
                 # Визуальная индикация успешной отправки - мигание кнопки
                 self._flash_button_success()
-                
+
             except Exception as e:
                 print(f"Ошибка отправки изображения: {e}")
                 # Визуальная индикация ошибки - мигание кнопки красным
                 self._flash_button_error()
                 import traceback
                 traceback.print_exc()
-        
+
         def _flash_button_success(self):
             """Мигание кнопки зеленым цветом при успешной отправке."""
             original_color = self.send_image_btn.cget("style")
-            
+
             # Создаем стиль для зеленой кнопки
             style = ttk.Style()
             style.configure("Success.TButton", background="#28A745", foreground="white")
-            
+
             def flash(count=0):
                 if count < 6:  # 3 мигания (вкл/выкл)
                     if count % 2 == 0:
@@ -19700,17 +20106,17 @@ def stat25():
                     else:
                         self.send_image_btn.configure(style="TButton")
                     self.root.after(200, lambda: flash(count + 1))
-            
+
             flash()
-        
+
         def _flash_button_error(self):
             """Мигание кнопки красным цветом при ошибке."""
             original_color = self.send_image_btn.cget("style")
-            
+
             # Создаем стиль для красной кнопки
             style = ttk.Style()
             style.configure("Error.TButton", background="#DC3545", foreground="white")
-            
+
             def flash(count=0):
                 if count < 6:  # 3 мигания (вкл/выкл)
                     if count % 2 == 0:
@@ -19718,7 +20124,7 @@ def stat25():
                     else:
                         self.send_image_btn.configure(style="TButton")
                     self.root.after(200, lambda: flash(count + 1))
-            
+
             flash()
 
         def show_class_stats_dialog(self):
@@ -20109,7 +20515,7 @@ def stat25():
             settings_window.title("Уровень теории")
             settings_window.geometry("800x550")
             settings_window.resizable(False, False)
-            settings_window.grab_set()
+            _safe_grab_set(settings_window)
             settings_window.configure(bg="#f0f0f0")
 
             # Центрируем окно
@@ -20158,14 +20564,14 @@ def stat25():
             slider_container.pack(pady=20)
 
             slider_var = tk.IntVar(value=current_level)
-            
+
             # Обработчик изменения слайдера
             def on_slider_move(value):
                 level = int(float(value))
                 slider_var.set(level)
                 current_label.config(text=f"Текущий уровень: {level}")
                 description_label.config(text=self._get_level_description(level))
-            
+
             slider = tk.Scale(
                 slider_container,
                 from_=-1,
@@ -20195,7 +20601,7 @@ def stat25():
 
             label_texts = ["Отключено", "Уровень 0", "Уровень 1", "Уровень 2"]
             label_positions = [0, 167, 334, 500]  # Фиксированные позиции для 4 меток
-            
+
             for i, (text, pos) in enumerate(zip(label_texts, label_positions)):
                 lbl = tk.Label(
                     labels_container,
@@ -20229,24 +20635,24 @@ def stat25():
             def save_settings():
                 try:
                     new_level = slider_var.get()
-                    
+
                     # Сохраняем в файл
                     perm_path = os.path.join(self.filepath, "teoriya", "perm.txt")
-                    
+
                     # Читаем старое значение для лога
                     old_level = -999
                     if os.path.exists(perm_path):
                         with open(perm_path, "r", encoding="utf-8") as f:
                             old_level = int(f.read().strip())
-                    
+
                     # Записываем новое значение
                     with open(perm_path, "w", encoding="utf-8") as f:
                         f.write(str(new_level))
-                    
+
                     # Проверяем что записалось
                     with open(perm_path, "r", encoding="utf-8") as f:
                         saved_value = int(f.read().strip())
-                    
+
                     if saved_value != new_level:
                         raise Exception(f"Ошибка записи: сохранено {saved_value}, ожидалось {new_level}")
 
@@ -20325,23 +20731,12 @@ def stat25():
             correspondence_window.title("Переписка с учениками")
             correspondence_window.geometry("1400x800")
             correspondence_window.minsize(1200, 700)
-            
-            # Кроссплатформенная максимизация окна на весь экран
-            try:
-                correspondence_window.state("zoomed")  # Windows
-            except:
-                try:
-                    correspondence_window.attributes("-zoomed", True)  # Linux
-                except:
-                    correspondence_window.state("normal")
-                    correspondence_window.geometry(
-                        f"{correspondence_window.winfo_screenwidth()}x{correspondence_window.winfo_screenheight()}+0+0"
-                    )  # Fallback
-            
+            _maximize_window(correspondence_window)
+
             # Создаём контейнер для TeacherMessagesPanel
             container = Frame(correspondence_window, bg="white")
             container.pack(fill=BOTH, expand=True)
-            
+
             # Встраиваем панель переписки
             TeacherMessagesPanel(container)
 
@@ -20350,7 +20745,7 @@ def stat25():
             settings_window = tk.Toplevel(self.root)
             settings_window.title("Настройки программы")
             settings_window.geometry("900x700")
-            
+
             # Центрируем окно
             settings_window.update_idletasks()
             width = 900
@@ -20358,18 +20753,18 @@ def stat25():
             x = (settings_window.winfo_screenwidth() // 2) - (width // 2)
             y = (settings_window.winfo_screenheight() // 2) - (height // 2)
             settings_window.geometry(f"{width}x{height}+{x}+{y}")
-            
+
             # Делаем окно поверх всех окон
             settings_window.lift()
             settings_window.attributes('-topmost', True)
             settings_window.after(100, lambda: settings_window.attributes('-topmost', False))
             settings_window.focus_force()
-            
+
             # Заголовок
             header_frame = tk.Frame(settings_window, bg="#0078D4", height=60)
             header_frame.pack(fill="x", side="top")
             header_frame.pack_propagate(False)
-            
+
             tk.Label(
                 header_frame,
                 text="Настройки программы",
@@ -20377,104 +20772,104 @@ def stat25():
                 bg="#0078D4",
                 fg="white"
             ).pack(side="left", padx=20, pady=15)
-            
+
             # Создаем таблицу настроек в БД, если её нет
             self._init_settings_table()
-            
+
             # Создаем Notebook (вкладки в стиле Windows)
             notebook = ttk.Notebook(settings_window)
             notebook.pack(fill="both", expand=True, padx=10, pady=10)
-            
+
             # === ВКЛАДКА 1: Название организации ===
             tab1 = ttk.Frame(notebook)
             notebook.add(tab1, text="Название организации")
-            
+
             tk.Label(
                 tab1,
                 text="Название организации",
                 font=("Segoe UI", 16, "bold"),
                 fg="#333333"
             ).pack(pady=20, padx=20, anchor="w")
-            
+
             tk.Label(
                 tab1,
                 text="Введите название вашей организации:",
                 font=("Segoe UI", 12),
                 fg="#666666"
             ).pack(pady=(0, 10), padx=20, anchor="w")
-            
+
             org_name_entry = ttk.Entry(
                 tab1,
                 width=60,
                 font=("Segoe UI", 14)
             )
             org_name_entry.pack(pady=10, padx=20, anchor="w")
-            
+
             # Загружаем текущее название организации из БД
             current_org_name = self._load_organization_name()
             if current_org_name:
                 org_name_entry.insert(0, current_org_name)
-            
+
             # === ВКЛАДКА 2: Настройка пути ===
             tab2 = ttk.Frame(notebook)
             notebook.add(tab2, text="Настройка пути")
-            
+
             tk.Label(
                 tab2,
                 text="Настройка пути к данным",
                 font=("Segoe UI", 16, "bold"),
                 fg="#333333"
             ).pack(pady=20, padx=20, anchor="w")
-            
+
             tk.Label(
                 tab2,
                 text="Путь к рабочей директории:",
                 font=("Segoe UI", 12),
                 fg="#666666"
             ).pack(pady=(0, 10), padx=20, anchor="w")
-            
+
             path_frame = tk.Frame(tab2)
             path_frame.pack(pady=10, padx=20, anchor="w", fill="x")
-            
+
             path_entry = ttk.Entry(
                 path_frame,
                 width=60,
                 font=("Segoe UI", 14)
             )
             path_entry.pack(side="left", padx=(0, 10))
-            
+
             browse_btn = ttk.Button(
                 path_frame,
                 text="Обзор...",
                 command=lambda: self._browse_folder(path_entry)
             )
             browse_btn.pack(side="left")
-            
+
             # === ВКЛАДКА 3: Интервал вывода данных ===
             tab3 = ttk.Frame(notebook)
             notebook.add(tab3, text="Интервал вывода данных")
-            
+
             tk.Label(
                 tab3,
                 text="Интервал вывода данных",
                 font=("Segoe UI", 16, "bold"),
                 fg="#333333"
             ).pack(pady=20, padx=20, anchor="w")
-            
+
             tk.Label(
                 tab3,
                 text="Выберите период для отображения статистики:",
                 font=("Segoe UI", 12),
                 fg="#666666"
             ).pack(pady=(0, 20), padx=20, anchor="w")
-            
+
             # Загружаем текущие даты из settings.txt
             start_date, end_date = self._load_date_interval()
-            
+
             # Дата начала
             date_start_frame = tk.Frame(tab3)
             date_start_frame.pack(pady=10, padx=40, anchor="w", fill="x")
-            
+
             tk.Label(
                 date_start_frame,
                 text="Дата начала:",
@@ -20483,10 +20878,10 @@ def stat25():
                 width=15,
                 anchor="w"
             ).pack(side="left", padx=(0, 10))
-            
+
             start_date_var = tk.StringVar(master=settings_window)
             start_date_str = start_date.strftime("%Y-%m-%d")
-            
+
             start_date_entry = ttk.Entry(
                 date_start_frame,
                 textvariable=start_date_var,
@@ -20495,7 +20890,7 @@ def stat25():
             )
             start_date_entry.pack(side="left", padx=(0, 10))
             start_date_entry.insert(0, start_date_str)  # Явно вставляем текст
-            
+
             start_cal_btn = ttk.Button(
                 date_start_frame,
                 text="📅 Выбрать",
@@ -20503,11 +20898,11 @@ def stat25():
                 width=12
             )
             start_cal_btn.pack(side="left")
-            
+
             # Дата окончания
             date_end_frame = tk.Frame(tab3)
             date_end_frame.pack(pady=10, padx=40, anchor="w", fill="x")
-            
+
             tk.Label(
                 date_end_frame,
                 text="Дата окончания:",
@@ -20516,10 +20911,10 @@ def stat25():
                 width=15,
                 anchor="w"
             ).pack(side="left", padx=(0, 10))
-            
+
             end_date_var = tk.StringVar(master=settings_window)
             end_date_str = end_date.strftime("%Y-%m-%d")
-            
+
             end_date_entry = ttk.Entry(
                 date_end_frame,
                 textvariable=end_date_var,
@@ -20528,7 +20923,7 @@ def stat25():
             )
             end_date_entry.pack(side="left", padx=(0, 10))
             end_date_entry.insert(0, end_date_str)  # Явно вставляем текст
-            
+
             end_cal_btn = ttk.Button(
                 date_end_frame,
                 text="📅 Выбрать",
@@ -20536,7 +20931,7 @@ def stat25():
                 width=12
             )
             end_cal_btn.pack(side="left")
-            
+
             # Информация
             tk.Label(
                 tab3,
@@ -20546,15 +20941,15 @@ def stat25():
                 wraplength=700,
                 justify="left"
             ).pack(pady=(30, 10), padx=40, anchor="w")
-            
+
             # === ВКЛАДКА 4: Настройка вывода теории ===
             tab4 = ttk.Frame(notebook)
             notebook.add(tab4, text="Настройка вывода теории")
-            
+
             # Основной контейнер с белым фоном
             main_container = tk.Frame(tab4, bg="white")
             main_container.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
-            
+
             # Заголовок
             header_label = tk.Label(
                 main_container,
@@ -20564,10 +20959,10 @@ def stat25():
                 fg="#0078D7"
             )
             header_label.pack(pady=(20, 10))
-            
+
             # Читаем текущее значение
             current_level = self._read_theory_level()
-            
+
             # Текущий уровень
             current_label = tk.Label(
                 main_container,
@@ -20577,20 +20972,20 @@ def stat25():
                 fg="#0078D7"
             )
             current_label.pack(pady=(20, 20))
-            
+
             # Контейнер для слайдера
             slider_container = tk.Frame(main_container, bg="white")
             slider_container.pack(pady=20)
-            
+
             theory_level_var = tk.IntVar(value=current_level)
-            
+
             # Обработчик изменения слайдера
             def on_slider_move(value):
                 level = int(float(value))
                 theory_level_var.set(level)
                 current_label.config(text=f"Текущий уровень: {level}")
                 description_label.config(text=self._get_level_description(level))
-            
+
             slider = tk.Scale(
                 slider_container,
                 from_=-1,
@@ -20612,15 +21007,15 @@ def stat25():
             )
             slider.set(current_level)
             slider.pack()
-            
+
             # Метки под слайдером
             labels_container = tk.Frame(main_container, bg="white", width=500, height=30)
             labels_container.pack(pady=(5, 20))
             labels_container.pack_propagate(False)
-            
+
             label_texts = ["Отключено", "Уровень 0", "Уровень 1", "Уровень 2"]
             label_positions = [0, 167, 334, 500]
-            
+
             for i, (text, pos) in enumerate(zip(label_texts, label_positions)):
                 lbl = tk.Label(
                     labels_container,
@@ -20630,11 +21025,11 @@ def stat25():
                     fg="#666666"
                 )
                 lbl.place(x=pos, y=0, anchor="n")
-            
+
             # Описание в сером блоке
             desc_frame = tk.Frame(main_container, bg="#f8f9fa", relief=tk.FLAT, bd=1)
             desc_frame.pack(fill=tk.X, padx=40, pady=(10, 30))
-            
+
             description_label = tk.Label(
                 desc_frame,
                 text=self._get_level_description(current_level),
@@ -20646,35 +21041,35 @@ def stat25():
                 pady=15
             )
             description_label.pack()
-            
+
             # === ВКЛАДКА 5: Контроль интернета ===
             tab5 = ttk.Frame(notebook)
             notebook.add(tab5, text="Контроль интернета")
-            
+
             tk.Label(
                 tab5,
                 text="Контроль подключения к интернету",
                 font=("Segoe UI", 16, "bold"),
                 fg="#333333"
             ).pack(pady=20, padx=20, anchor="w")
-            
+
             tk.Label(
                 tab5,
                 text="Управление проверкой наличия интернет-соединения во время тестирования:",
                 font=("Segoe UI", 12),
                 fg="#666666"
             ).pack(pady=(0, 20), padx=20, anchor="w")
-            
+
             # Загружаем текущее значение из internet.txt
             internet_control = self._load_internet_control()
-            
+
             # Переменная для хранения состояния
             internet_var = tk.IntVar(master=settings_window)
-            
+
             # Информационный блок
             info_frame = tk.Frame(tab5, bg="#E8F4F8", relief=tk.SOLID, bd=1)
             info_frame.pack(fill="x", padx=40, pady=(0, 20))
-            
+
             tk.Label(
                 info_frame,
                 text="ℹ️ Информация",
@@ -20682,7 +21077,7 @@ def stat25():
                 bg="#E8F4F8",
                 fg="#0078D4"
             ).pack(pady=(10, 5), padx=15, anchor="w")
-            
+
             tk.Label(
                 info_frame,
                 text="Когда контроль включен, программа будет отслеживать наличие интернет-соединения.\nПри обнаружении подключения к интернету программа выдаст предупреждение\nи будет ожидать отключения интернета для продолжения работы.",
@@ -20691,11 +21086,11 @@ def stat25():
                 fg="#333333",
                 justify="left"
             ).pack(pady=(0, 10), padx=15, anchor="w")
-            
+
             # Описание текущего состояния (загруженного из файла)
             current_status_frame = tk.Frame(tab5, bg="#FFF3CD", relief=tk.SOLID, bd=1)
             current_status_frame.pack(fill="x", padx=40, pady=(0, 20))
-            
+
             tk.Label(
                 current_status_frame,
                 text=f"📁 Текущее значение в файле: {'1 (Контроль включен)' if internet_control == 1 else '0 (Контроль отключен)'}",
@@ -20703,37 +21098,37 @@ def stat25():
                 bg="#FFF3CD",
                 fg="#856404"
             ).pack(pady=10, padx=15, anchor="w")
-            
+
             # Радиокнопки для выбора режима
             control_frame = tk.Frame(tab5)
             control_frame.pack(pady=20, padx=40, anchor="w")
-            
+
             ttk.Radiobutton(
                 control_frame,
                 text="🔴 Контроль отключен (интернет разрешен) - значение 0",
                 variable=internet_var,
                 value=0
             ).pack(pady=10, anchor="w")
-            
+
             ttk.Radiobutton(
                 control_frame,
                 text="🟢 Контроль включен (интернет запрещен) - значение 1",
                 variable=internet_var,
                 value=1
             ).pack(pady=10, anchor="w")
-            
+
             # Явно устанавливаем значение после создания радиокнопок
             internet_var.set(internet_control)
-            
+
             # Нижняя панель с кнопками
             bottom_frame = tk.Frame(settings_window, bg="#F5F5F5", height=80)
             bottom_frame.pack(fill="x", side="bottom")
             bottom_frame.pack_propagate(False)
-            
+
             # Кнопки справа
             buttons_frame = tk.Frame(bottom_frame, bg="#F5F5F5")
             buttons_frame.pack(side="right", padx=20, pady=20)
-            
+
             save_btn = tk.Button(
                 buttons_frame,
                 text="Сохранить",
@@ -20747,7 +21142,7 @@ def stat25():
                 command=lambda: self._save_settings(settings_window, org_name_entry, path_entry, start_date_var, end_date_var, theory_level_var, internet_var)
             )
             save_btn.pack(side="left", padx=5)
-            
+
             exit_btn = tk.Button(
                 buttons_frame,
                 text="Выход",
@@ -20761,25 +21156,25 @@ def stat25():
                 command=settings_window.destroy
             )
             exit_btn.pack(side="left", padx=5)
-            
+
             utils.filelog("Открыто окно настроек из раздела Администратор")
-        
+
         def _open_calendar(self, date_var, initial_date):
             """Открыть окно календаря для выбора даты."""
             cal_window = tk.Toplevel(self.root)
             cal_window.title("Выбор даты")
             cal_window.geometry("300x300")
             cal_window.resizable(False, False)
-            cal_window.grab_set()
-            
+            _safe_grab_set(cal_window)
+
             # Центрируем окно
             cal_window.update_idletasks()
             x = (cal_window.winfo_screenwidth() // 2) - (300 // 2)
             y = (cal_window.winfo_screenheight() // 2) - (300 // 2)
             cal_window.geometry(f"300x300+{x}+{y}")
-            
+
             from tkcalendar import Calendar
-            
+
             # Парсим текущую дату из поля, если она там есть
             try:
                 current_date_str = date_var.get()
@@ -20790,7 +21185,7 @@ def stat25():
                     year, month, day = initial_date.year, initial_date.month, initial_date.day
             except:
                 year, month, day = initial_date.year, initial_date.month, initial_date.day
-            
+
             cal = Calendar(
                 cal_window,
                 selectmode='day',
@@ -20800,7 +21195,7 @@ def stat25():
                 date_pattern="y-mm-dd"
             )
             cal.pack(pady=20, padx=20)
-            
+
             def select_date():
                 # Получаем выбранную дату
                 selected_date = cal.selection_get()
@@ -20809,13 +21204,13 @@ def stat25():
                     formatted_date = selected_date.strftime("%Y-%m-%d")
                     date_var.set(formatted_date)
                 cal_window.destroy()
-            
+
             btn_frame = tk.Frame(cal_window)
             btn_frame.pack(pady=10)
-            
+
             ttk.Button(btn_frame, text="Выбрать", command=select_date).pack(side="left", padx=5)
             ttk.Button(btn_frame, text="Отмена", command=cal_window.destroy).pack(side="left", padx=5)
-        
+
         def _load_internet_control(self):
             """Загрузка настройки контроля интернета из internet.txt."""
             try:
@@ -20828,7 +21223,7 @@ def stat25():
             except Exception as e:
                 print(f"Ошибка загрузки настройки контроля интернета: {e}")
                 return 0
-        
+
         def _save_internet_control(self, value):
             """Сохранение настройки контроля интернета в internet.txt."""
             try:
@@ -20837,7 +21232,7 @@ def stat25():
                     f.write(str(value))
             except Exception as e:
                 raise Exception(f"Не удалось сохранить настройку контроля интернета: {e}")
-        
+
         def _load_date_interval(self):
             """Загрузка интервала дат из settings.txt."""
             try:
@@ -20855,7 +21250,7 @@ def stat25():
             except Exception as e:
                 print(f"Ошибка загрузки интервала дат: {e}")
                 return datetime(2023, 9, 1).date(), datetime(2026, 12, 31).date()
-        
+
         def _save_date_interval(self, start_date, end_date):
             """Сохранение интервала дат в settings.txt."""
             try:
@@ -20864,59 +21259,59 @@ def stat25():
                     f.write(f"{start_date} {end_date}")
             except Exception as e:
                 raise Exception(f"Не удалось сохранить интервал дат: {e}")
-        
+
         def _init_settings_table(self):
             """Создание таблицы настроек в БД, если её нет."""
             try:
                 db_path = os.path.join(self.filepath, "database.db")
                 conn = sqlite3.connect(db_path)
                 cursor = conn.cursor()
-                
+
                 cursor.execute("""
                     CREATE TABLE IF NOT EXISTS settings (
                         key TEXT PRIMARY KEY,
                         value TEXT
                     )
                 """)
-                
+
                 conn.commit()
                 conn.close()
             except Exception as e:
                 print(f"Ошибка создания таблицы настроек: {e}")
-        
+
         def _load_organization_name(self):
             """Загрузка названия организации из БД."""
             try:
                 db_path = os.path.join(self.filepath, "database.db")
                 conn = sqlite3.connect(db_path)
                 cursor = conn.cursor()
-                
+
                 cursor.execute("SELECT value FROM settings WHERE key = 'organization_name'")
                 result = cursor.fetchone()
                 conn.close()
-                
+
                 return result[0] if result else ""
             except Exception as e:
                 print(f"Ошибка загрузки названия организации: {e}")
                 return ""
-        
+
         def _save_organization_name(self, org_name):
             """Сохранение названия организации в БД."""
             try:
                 db_path = os.path.join(self.filepath, "database.db")
                 conn = sqlite3.connect(db_path)
                 cursor = conn.cursor()
-                
+
                 cursor.execute("""
                     INSERT OR REPLACE INTO settings (key, value)
                     VALUES ('organization_name', ?)
                 """, (org_name,))
-                
+
                 conn.commit()
                 conn.close()
             except Exception as e:
                 print(f"Ошибка сохранения названия организации: {e}")
-        
+
         def _read_theory_level(self):
             """Читает текущий уровень доступа к теории из perm.txt."""
             try:
@@ -20928,7 +21323,7 @@ def stat25():
             except Exception as e:
                 print(f"Ошибка чтения уровня теории: {e}")
                 return 1
-        
+
         def _save_theory_level(self, level):
             """Сохраняет уровень доступа к теории в perm.txt."""
             try:
@@ -20938,7 +21333,7 @@ def stat25():
                     f.write(str(level))
             except Exception as e:
                 print(f"Ошибка сохранения уровня теории: {e}")
-        
+
         def _get_level_description(self, level):
             """Возвращает описание уровня доступа."""
             descriptions = {
@@ -20948,14 +21343,14 @@ def stat25():
                 2: "📗 Доступ для всех уровней (все студенты)"
             }
             return descriptions.get(int(level), "Неизвестный уровень")
-        
+
         def _browse_folder(self, entry_widget):
             """Открыть диалог выбора папки."""
             folder_path = filedialog.askdirectory(title="Выберите папку")
             if folder_path:
                 entry_widget.delete(0, tk.END)
                 entry_widget.insert(0, folder_path)
-        
+
         def _save_settings(self, window, org_entry, path_entry, start_date_var, end_date_var, theory_level_var, internet_var):
             """Сохранение настроек."""
             try:
@@ -20965,26 +21360,26 @@ def stat25():
                 end_date = end_date_var.get()
                 theory_level = theory_level_var.get()
                 internet_control = internet_var.get()
-                
+
                 # Проверяем формат дат
                 try:
                     datetime.strptime(start_date, "%Y-%m-%d")
                     datetime.strptime(end_date, "%Y-%m-%d")
                 except ValueError:
                     raise Exception("Неверный формат даты. Используйте формат ГГГГ-ММ-ДД")
-                
+
                 # Сохраняем название организации в БД
                 self._save_organization_name(org_name)
-                
+
                 # Сохраняем интервал дат
                 self._save_date_interval(start_date, end_date)
-                
+
                 # Сохраняем уровень теории
                 self._save_theory_level(theory_level)
-                
+
                 # Сохраняем настройку контроля интернета
                 self._save_internet_control(internet_control)
-                
+
                 utils.filelog(f"Сохранены настройки: {org_name}, {path}, даты: {start_date} - {end_date}, теория: {theory_level}, интернет: {internet_control}")
                 # Окно НЕ закрываем, чтобы можно было продолжить редактирование
             except Exception as e:
@@ -21036,7 +21431,7 @@ def stat25():
             dialog = tk.Toplevel(self.root)
             dialog.title("Каскадное обновление")
             dialog.geometry("900x450")
-            dialog.grab_set()
+            _safe_grab_set(dialog)
             self.cascade_res = False
 
             ttk.Label(
@@ -21743,17 +22138,7 @@ class SkillDynamicsWindow:
         self.window = tk.Toplevel(parent) if parent else tk.Tk()
         self.window.title("Динамика навыков ученика")
         self.window.geometry("1400x900")
-
-        # Кроссплатформенная максимизация окна
-        try:
-            self.window.state("zoomed")  # Windows
-        except:
-            try:
-                self.window.attributes("-zoomed", True)  # Linux
-            except:
-                self.window.geometry(
-                    f"{self.window.winfo_screenwidth()}x{self.window.winfo_screenheight()}"
-                )
+        _maximize_window(self.window)
 
         self.all_classes = {}
         self.date_from_var = tk.StringVar()
@@ -22530,17 +22915,7 @@ class SkillAnalyticsWindow:
 
         self.window = tk.Toplevel(parent) if parent else tk.Tk()
         self.window.title("Аналитика навыков")
-
-        # На весь экран
-        try:
-            self.window.state("zoomed")
-        except:
-            try:
-                self.window.attributes("-zoomed", True)
-            except:
-                self.window.geometry(
-                    f"{self.window.winfo_screenwidth()}x{self.window.winfo_screenheight()}"
-                )
+        _maximize_window(self.window)
 
         # Главный контейнер
         self.main_container = tk.Frame(self.window, bg="white")
