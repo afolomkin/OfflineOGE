@@ -5,9 +5,10 @@ add_skils.py - Скрипт для расчёта и заполнения мик
 рассчитывает микронавыки для каждого ученика и
 записывает их в поле skills таблицы students в database.db.
 
-Логика расчёта (из app.py update_student_skills_after_test):
-- Задание решено: навык +0.2 (макс 1.0)
-- Задание не решено: навык -0.2 (мин 0.0)
+Логика расчёта:
+- Задание решено с теорией: навык +0.15 (макс 1.0)
+- Задание решено без теории: навык +0.20 (макс 1.0)
+- Задание не решено: без изменений
 """
 
 import sqlite3
@@ -202,12 +203,8 @@ def calculate_skills_for_test(task_scores, images, task_skills_db, current_skill
 
                 new_skills[skill_id] = round(new_value, 2)
         else:
-            # Не решил: -0.2
-            for skill_info in skills_in_task:
-                skill_id = skill_info['skill_id']
-                current_value = new_skills.get(skill_id, 0.0)
-                new_value = max(0.0, current_value - 0.2)
-                new_skills[skill_id] = round(new_value, 2)
+            # Не решил: без изменений
+            pass
 
     return new_skills
 
