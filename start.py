@@ -8,7 +8,7 @@
 Вынести в файл критерии выставления оценки
 """
 
-vers = "Версия 3.1.5b-280426"
+vers = "Версия 3.1.5-290426"
 # Добавил отчёт по используемым навыком  и отображением заданий с этим навком.
 
 # ============================================================================
@@ -18430,9 +18430,9 @@ nachalo.geometry(
 nachalo.bind("<Button-1>", start_move)
 nachalo.bind("<B1-Motion>", on_move)
 
-left_panel_color = "white"
-button_hover_color = "#e5e5e5"
-button_text_color = "#333333"
+left_panel_color = "#3a3a3a"
+button_hover_color = "#42a5f5"
+button_text_color = "#ffffff"
 menu_indicator_color = "#0078D4"
 
 left_frame = ctk.CTkFrame(
@@ -18454,7 +18454,7 @@ try:
     if os.path.exists(logo_path):
         logo_image = Image.open(logo_path)
         # Изменяем размер логотипа (квадратный)
-        logo_image = logo_image.resize((115, 115), Image.LANCZOS)
+        logo_image = logo_image.resize((200, 200), Image.LANCZOS)
         logo_photo = ImageTk.PhotoImage(logo_image)
 
         # Контейнер для логотипа и текста
@@ -18476,8 +18476,8 @@ try:
             logo_container,
             text="Оффлайн ОГЭ",
             bg_color=left_panel_color,
-            text_color="#333333",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=18, weight="bold"),
+            text_color="#707070",
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=15, weight="bold"),
         )
         label_text.pack(pady=(0, 0))
 
@@ -18969,7 +18969,7 @@ def stat25():
 
             # ============ САЙДБАР ============
             sidebar = ctk.CTkFrame(
-                main_paned, fg_color="white", border_width=0, width=260
+                main_paned, fg_color="#3a3a3a", border_width=0, width=260
             )
             main_paned.add(sidebar, minsize=230)
             sidebar.pack_propagate(False)
@@ -18978,8 +18978,8 @@ def stat25():
             ctk.CTkLabel(
                 sidebar,
                 text="Администратор",
-                bg_color="white",
-                text_color="#1f2937",
+                bg_color="#3a3a3a",
+                text_color="#ffffff",
                 height=60,
                 font=ctk.CTkFont(
                     family=Theme.FONT_FAMILY_UI, size=20, weight="bold"
@@ -18997,26 +18997,26 @@ def stat25():
                 tk.Label(
                     sidebar,
                     text=text.upper(),
-                    bg="white",
+                    bg="#3a3a3a",
                     fg="#9ca3af",
                     font=(Theme.FONT_FAMILY_UI, 9, "bold"),
                     anchor="w",
                 ).pack(fill="x", padx=18, pady=(15, 5))
 
             def add_nav_button(name, text, command, opens_window=False):
-                btn_container = tk.Frame(sidebar, bg="white", height=46)
+                btn_container = tk.Frame(sidebar, bg="#3a3a3a", height=46)
                 btn_container.pack(fill="x")
                 btn_container.pack_propagate(False)
                 # Полоска-индикатор слева (синяя у активного раздела)
-                indicator = tk.Frame(btn_container, bg="white", width=4)
+                indicator = tk.Frame(btn_container, bg="#3a3a3a", width=4)
                 indicator.pack(side="left", fill="y")
                 self._nav_indicators[name] = indicator
                 btn = ctk.CTkButton(
                     btn_container,
                     text=text + ("  ↗" if opens_window else ""),
-                    fg_color="white",
-                    hover_color="#f3f4f6",
-                    text_color="#1f2937",
+                    fg_color="#3a3a3a",
+                    hover_color="#42a5f5",
+                    text_color="#ffffff",
                     height=46,
                     corner_radius=0,
                     anchor="w",
@@ -19068,7 +19068,7 @@ def stat25():
             )
             add_nav_button(
                 "skill_labeler",
-                "Маркер навыков",
+                "Редактор навыков",
                 navikis,
                 opens_window=True,
             )
