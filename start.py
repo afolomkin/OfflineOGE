@@ -16874,6 +16874,8 @@ class SkillsPanel:
 
         for t_type in sorted(tasks.keys()):
             skills_list = sorted(tasks[t_type], key=lambda x: x["skill_name"])
+            # Убираем навыки с нулевым значением из графиков
+            skills_list = [s for s in skills_list if s["percent"] != 0]
             if not skills_list:
                 continue
 
