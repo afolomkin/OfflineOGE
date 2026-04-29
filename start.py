@@ -35,15 +35,13 @@
 
        - Чат / переписка: :class:`StudentChatWindow`,
          :class:`TeacherMessagesPanel`, :class:`StudentSelectorWindow`.
-       - Статистика: :class:`StatisticsHubWindow`, :class:`ClassStatsWindow`,
+       - Статистика: :class:`StatisticsHubWindow`,
          :class:`ClassStatsPanel`, :class:`IndividualAnalysisPanel`,
          :class:`TaskStatisticsPanel`, :class:`ClassDynamicsPanel`,
-         :class:`TheoryAnalysisPanel`, :class:`TheoryGraphPanel`,
-         :class:`GraphReportWindow`.
+         :class:`TheoryAnalysisPanel`, :class:`TheoryGraphPanel`.
        - Журналы и редакторы: :class:`EditStudentsTableWindow`,
          :class:`UserProvLegacyWindow`, :class:`EditAnswersDialog`.
        - Тестирование: :class:`TrainingWindow`, :class:`OgeRunnerWindow`.
-       - Поиск: :class:`ShowVariantSearch`.
        - Админ-окно: :class:`AdminPanelWindow`.
        - Пароль / пересчёт уровней: :class:`IzmPasswordWindow`,
          :class:`IzmRecalcWindow`.
@@ -220,7 +218,6 @@ try:
 except Exception:
     pass
 splash.destroy()
-
 
 class MessageManager:
     """Класс для работы с системой сообщений между учителем и учениками."""
@@ -496,7 +493,6 @@ class MessageManager:
         conn.commit()
         conn.close()
 
-
 class SafeCTkToplevelMixin:
     """Миксин для безопасной работы с CTkToplevel окнами."""
 
@@ -544,7 +540,6 @@ class SafeCTkToplevelMixin:
                 self.window.destroy()
         except Exception:
             pass
-
 
 class ImageViewer(SafeCTkToplevelMixin):
     """Окно для просмотра изображения задания в полном размере с возможностью рисования."""
@@ -751,7 +746,6 @@ class ImageViewer(SafeCTkToplevelMixin):
 
         except Exception as e:
             messagebox.showerror("Ошибка", f"Ошибка сохранения изображения:\n{e}")
-
 
 class TaskImageSelector(SafeCTkToplevelMixin):
     """Окно для выбора изображения задания из тестов ученика."""
@@ -1280,7 +1274,6 @@ class TaskImageSelector(SafeCTkToplevelMixin):
 
         self._on_closing()
 
-
 # locale.setlocale(locale.LC_ALL, "ru_RU.UTF8")
 
 ctk.set_appearance_mode("light")
@@ -1361,7 +1354,6 @@ CYRILLIC_KEYSYM_TO_CHAR = {
     "Cyrillic_YU": "Ю",
     "Cyrillic_YA": "Я",
 }
-
 
 class Theme:
     """
@@ -1482,7 +1474,6 @@ class Theme:
         global SCALE_FACTOR
         return int(base_size * SCALE_FACTOR)
 
-
 if sys.platform == "win32":
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
@@ -1492,7 +1483,6 @@ if sys.platform == "win32":
         pass
 
 _mutex = None
-
 
 class Utils:
     """Класс утилитных функций для OfflineOGE."""
@@ -2361,11 +2351,9 @@ class Utils:
 
         return class_counts
 
-
 Utils.check_single_instance()
 
 utils = Utils(filepath)
-
 
 class DataManager:
     """Класс для централизованной загрузки и кэширования данных."""
@@ -2445,8 +2433,6 @@ class DataManager:
                 print(f"Ошибка при чтении statistic.txt: {e}")
                 self._stats_df = pd.DataFrame()
         return self._stats_df
-
-
 
 class NetworkGuard:
     """Блокировка / разблокировка интернета на время теста.
@@ -2545,7 +2531,6 @@ class NetworkGuard:
         except Exception as e:
             print(f"Ошибка блокировки интернета: {e}")
 
-
 # Переменные для шифрования
 key = open(filepath + "/key.key", "rb").read()
 filename = filepath + "/otvety/Otvet.txt"
@@ -2588,7 +2573,6 @@ selected_student = None
 
 nachalo = None
 
-
 class BaseWindow:
     """Базовый класс для всех окон приложения."""
 
@@ -2616,7 +2600,6 @@ class BaseWindow:
     def destroy(self):
         """Закрытие окна."""
         self.window.destroy()
-
 
 class StudentChatWindow(SafeCTkToplevelMixin):
     """Окно чата ученика с учителем (Telegram-стиль)."""
@@ -3285,7 +3268,6 @@ class StudentChatWindow(SafeCTkToplevelMixin):
 
             # Плавно прокручиваем вниз
             self.messages_frame._parent_canvas.yview_moveto(1.0)
-
 
 class TeacherMessagesPanel:
     """Панель переписки учителя с учениками (многочатовость как в Telegram)."""
@@ -4161,7 +4143,6 @@ class TeacherMessagesPanel:
         except Exception as e:
             messagebox.showerror("Ошибка", f"Не удалось удалить сообщение:\n{e}")
 
-
 class StudentSelectorWindow(SafeCTkToplevelMixin):
     """Окно для выбора ученика для начала переписки."""
 
@@ -4390,148 +4371,6 @@ class StudentSelectorWindow(SafeCTkToplevelMixin):
         self.callback(student_id)
         self._on_closing()
 
-
-class ClassStatsWindow(BaseWindow):
-    """Окно отображения статистики класса."""
-
-    def __init__(self, parent=None):
-        super().__init__("Статистика класса", "800x500", parent)
-        self.df = None
-        self.class_var = StringVar()
-        self._load_data()
-        self._create_widgets()
-        self.center_window()
-
-    def _load_data(self):
-        """Загрузка данных из файла."""
-        try:
-            self.df = pd.read_csv(
-                self.filepath + "/ucheniki.txt",
-                sep="\t",
-                names=[
-                    "Класс",
-                    "Фамилия",
-                    "Имя",
-                    "Отчество",
-                    "Средний балл",
-                    "Уровень",
-                ],
-                encoding="cp1251",
-            )
-        except Exception as e:
-            messagebox.showerror("Ошибка", f"Не удалось загрузить данные:\n{e}")
-            self.df = None
-
-    def _create_widgets(self):
-        """Создание элементов управления."""
-        if self.df is None:
-            return
-
-        control_frame = Frame(self.window)
-        control_frame.pack(pady=10, fill=X)
-
-        Label(control_frame, text="Выберите класс:").pack(side=LEFT, padx=5)
-
-        classes = sorted(self.df["Класс"].astype(str).str.strip().unique())
-        self.class_combobox = ttk.Combobox(
-            control_frame, textvariable=self.class_var, values=classes, state="readonly"
-        )
-        self.class_combobox.pack(side=LEFT, padx=5)
-        self.class_combobox.set(classes[0] if classes else "")
-
-        self._create_treeview()
-        self._create_buttons()
-
-        self.class_var.trace_add("write", lambda *args: self.update_table())
-        self.update_table()
-
-    def _create_treeview(self):
-        """Создание таблицы."""
-        columns = ("Фамилия", "Имя", "Отчество", "Средний балл", "Уровень")
-        self.tree = ttk.Treeview(
-            self.window, columns=columns, show="headings", height=20
-        )
-
-        for col in columns:
-            self.tree.heading(col, text=col)
-            self.tree.column(col, width=150, anchor=CENTER)
-
-        scrollbar = ttk.Scrollbar(self.window, orient=VERTICAL, command=self.tree.yview)
-        self.tree.configure(yscrollcommand=scrollbar.set)
-        self.tree.pack(side=LEFT, fill=BOTH, expand=True)
-        scrollbar.pack(side=RIGHT, fill=Y)
-
-    def _create_buttons(self):
-        """Создание кнопок."""
-        button_frame = Frame(self.window)
-        button_frame.pack(fill=X, pady=(10, 0))
-
-        Button(
-            button_frame,
-            text="Сохранить в Excel",
-            command=self.export_to_excel,
-            font=("Arial", 14),
-            height=2,
-        ).pack(side=LEFT, padx=5)
-        Button(
-            button_frame,
-            text="Распечатать",
-            command=self.print_table,
-            font=("Arial", 14),
-            height=2,
-        ).pack(side=LEFT, padx=5)
-        Button(
-            button_frame,
-            text="Закрыть",
-            command=self.destroy,
-            font=("Arial", 14),
-            height=2,
-        ).pack(side=RIGHT, padx=5)
-
-    def update_table(self):
-        """Обновление таблицы при выборе класса."""
-        selected_class = self.class_var.get().strip()
-        if not selected_class:
-            return
-
-        filtered = self.df[
-            self.df["Класс"].astype(str).str.strip() == selected_class
-        ].sort_values("Фамилия")
-        self.tree.delete(*self.tree.get_children())
-
-        for _, row in filtered.iterrows():
-            self.tree.insert(
-                "",
-                END,
-                values=(
-                    row["Фамилия"],
-                    row["Имя"],
-                    row["Отчество"],
-                    row["Средний балл"],
-                    row["Уровень"],
-                ),
-            )
-
-    def export_to_excel(self):
-        """Экспорт в Excel."""
-        timestamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-        filename = f"ученики_{timestamp}.xlsx"
-        writer = pd.ExcelWriter(filename, engine="xlsxwriter")
-        self.df.to_excel(
-            writer, index=False, sheet_name=f"Класс {self.class_var.get()} статистика"
-        )
-        writer.close()
-        messagebox.showinfo(
-            "Информация", f"Таблица успешно экспортирована в файл '{filename}'!"
-        )
-
-    def print_table(self):
-        """Печать таблицы."""
-        messagebox.showinfo(
-            "Инструкция", "Команда отправки таблицы на печать выполнена."
-        )
-
-
 class StatisticsHubWindow(BaseWindow):
     """Централизованное окно для доступа ко всем видам статистики."""
 
@@ -4696,7 +4535,6 @@ class StatisticsHubWindow(BaseWindow):
         self.current_content_frame = Frame(self.content_container, bg="white")
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
-        # Встраиваем график теории (GraphReportWindow встраивается)
         TheoryGraphPanel(self.current_content_frame)
 
     def _show_task_stats(self):
@@ -4991,7 +4829,6 @@ class StatisticsHubWindow(BaseWindow):
         except Exception as e:
             messagebox.showerror("Ошибка", f"Не удалось сохранить настройки:\n{e}")
             print(f"Ошибка сохранения уровня теории: {e}")
-
 
 class ClassStatsPanel:
     """Встраиваемая панель статистики класса (работает внутри фрейма)."""
@@ -5955,7 +5792,6 @@ class ClassStatsPanel:
             font=ctk.CTkFont(size=14, weight="bold"),
         ).pack(pady=10)
 
-
 class IndividualAnalysisPanel:
     """Встраиваемая панель индивидуального анализа ученика."""
 
@@ -6678,7 +6514,6 @@ class IndividualAnalysisPanel:
             else:
                 self.tree.heading(col_name, text=col_name)
 
-
 class TaskStatisticsPanel:
     """Встраиваемая панель статистики по заданиям (heatmap, по ученику, рост класса)."""
 
@@ -7162,7 +6997,6 @@ class TaskStatisticsPanel:
         canvas.draw()
         canvas.get_tk_widget().pack(fill="both", expand=True)
 
-
 class ClassDynamicsPanel:
     """Встраиваемая панель динамики оценок класса за период."""
 
@@ -7454,7 +7288,6 @@ class ClassDynamicsPanel:
         canvas_outer.bind("<MouseWheel>", _on_mousewheel)
         scroll_inner.bind("<MouseWheel>", _on_mousewheel)
 
-
 class TheoryAnalysisPanel:
     """Встраиваемая панель анализа использования теории за 2 периода."""
 
@@ -7699,7 +7532,6 @@ class TheoryAnalysisPanel:
             pady=15,
         )
         summary.pack(fill=X)
-
 
 class TheoryGraphPanel:
     """Встраиваемая панель графика использования теории (сравнение 2 периодов)."""
@@ -8151,396 +7983,6 @@ class TheoryGraphPanel:
             except Exception:
                 pass
 
-
-class GraphReportWindow(BaseWindow):
-    """Окно сравнения классов: Теория (2 периода)."""
-
-    def __init__(self, parent=None):
-        super().__init__("Сравнение классов: Теория (2 периода)", None, parent)
-
-        self.graph_type_var = StringVar(value="smooth")
-        self.show_sum_var = BooleanVar(value=True)
-        self.class_vars = {}
-        self.plot_container = None
-
-        today = datetime.now().date()
-        self.first_month = today.replace(day=1)
-
-        self._create_widgets()
-
-    def _create_widgets(self):
-        """Создание элементов управления."""
-        checkbox_frame = ctk.CTkFrame(self.window)
-        checkbox_frame.pack(fill="x", padx=20, pady=10)
-
-        classes_list = self.utils.get_classes_from_statistic()
-        for cls in classes_list:
-            var = BooleanVar()
-            cb = ctk.CTkCheckBox(
-                checkbox_frame,
-                text=f"Класс {cls}",
-                variable=var,
-                font=ctk.CTkFont(size=14, weight="bold"),
-            )
-            cb.pack(side="left", padx=10)
-            self.class_vars[cls] = var
-
-        self._create_period_frames()
-        self._create_control_frame()
-
-        self.plot_container = ctk.CTkFrame(self.window, fg_color="white")
-        self.plot_container.pack(fill="both", expand=True, padx=20, pady=10)
-
-    def _create_period_frames(self):
-        """Создание фреймов периодов."""
-        periods_frame = ctk.CTkFrame(self.window)
-        periods_frame.pack(fill="x", padx=20, pady=10)
-
-        period1_frame = ctk.CTkFrame(periods_frame)
-        period1_frame.pack(side="left", padx=20)
-        ctk.CTkLabel(
-            period1_frame, text="Период 1:", font=ctk.CTkFont(size=14, weight="bold")
-        ).pack(side="left", padx=5)
-
-        self.start1_entry = DateEntry(
-            period1_frame,
-            width=12,
-            background="darkblue",
-            foreground="white",
-            borderwidth=2,
-            date_pattern="yyyy-mm-dd",
-        )
-        self.start1_entry.set_date(self.first_month)
-        self.start1_entry.pack(side="left", padx=5)
-
-        ctk.CTkLabel(period1_frame, text="-").pack(side="left", padx=5)
-        self.end1_entry = DateEntry(
-            period1_frame,
-            width=12,
-            background="darkblue",
-            foreground="white",
-            borderwidth=2,
-            date_pattern="yyyy-mm-dd",
-        )
-        self.end1_entry.set_date(datetime.now().date())
-        self.end1_entry.pack(side="left", padx=5)
-
-        period2_frame = ctk.CTkFrame(periods_frame)
-        period2_frame.pack(side="left", padx=20)
-        ctk.CTkLabel(
-            period2_frame, text="Период 2:", font=ctk.CTkFont(size=14, weight="bold")
-        ).pack(side="left", padx=5)
-
-        self.start2_entry = DateEntry(
-            period2_frame,
-            width=12,
-            background="darkblue",
-            foreground="white",
-            borderwidth=2,
-            date_pattern="yyyy-mm-dd",
-        )
-        self.start2_entry.set_date(datetime(2026, 2, 1).date())
-        self.start2_entry.pack(side="left", padx=5)
-
-        ctk.CTkLabel(period2_frame, text="-").pack(side="left", padx=5)
-        self.end2_entry = DateEntry(
-            period2_frame,
-            width=12,
-            background="darkblue",
-            foreground="white",
-            borderwidth=2,
-            date_pattern="yyyy-mm-dd",
-        )
-        self.end2_entry.set_date(datetime(2026, 2, 28).date())
-        self.end2_entry.pack(side="left", padx=5)
-
-    def _create_control_frame(self):
-        """Создание панели управления."""
-        ctrl_frame = ctk.CTkFrame(self.window)
-        ctrl_frame.pack(fill="x", padx=20, pady=10)
-
-        ctk.CTkLabel(ctrl_frame, text="График:").pack(side="left", padx=(20, 5))
-        ctk.CTkRadioButton(
-            ctrl_frame,
-            text="Гладкие кривые",
-            variable=self.graph_type_var,
-            value="smooth",
-        ).pack(side="left", padx=5)
-        ctk.CTkRadioButton(
-            ctrl_frame, text="Гистограмма", variable=self.graph_type_var, value="bar"
-        ).pack(side="left", padx=5)
-
-        ctk.CTkCheckBox(
-            ctrl_frame, text="Показывать сумму >0", variable=self.show_sum_var
-        ).pack(side="left", padx=20)
-
-        btn_draw = ctk.CTkButton(
-            ctrl_frame,
-            text="Построить графики",
-            height=35,
-            fg_color="#28a745",
-            width=150,
-            command=self.draw_graphs,
-        )
-        btn_draw.pack(side="right", padx=20)
-
-    def _safe_clear_container(self, container):
-        """Безопасное удаление виджетов."""
-        children = container.winfo_children()
-        for child in children[:]:
-            try:
-                child.destroy()
-            except Exception:
-                pass
-
-    def draw_graphs(self):
-        """Построение графиков."""
-        self._safe_clear_container(self.plot_container)
-
-        try:
-            selected_classes = [
-                cls for cls, var in self.class_vars.items() if var.get()
-            ]
-            if not selected_classes:
-                ctk.CTkLabel(
-                    self.plot_container,
-                    text="Выбери классы!",
-                    font=ctk.CTkFont(size=24),
-                ).pack(expand=True)
-                return
-
-            start1, end1 = self.start1_entry.get_date(), self.end1_entry.get_date()
-            start2, end2 = self.start2_entry.get_date(), self.end2_entry.get_date()
-
-            cols = len(selected_classes)
-            fig, axes = plt.subplots(2, cols, figsize=(5 * cols, 10))
-            if cols == 1:
-                axes = axes.reshape(2, 1)
-
-            for idx, selected_class in enumerate(selected_classes):
-                for row, (start_date, end_date, title) in enumerate(
-                    [
-                        (
-                            start1,
-                            end1,
-                            f"Период 1: {start1.strftime('%d.%m')}-{end1.strftime('%d.%m')}",
-                        ),
-                        (
-                            start2,
-                            end2,
-                            f"Период 2: {start2.strftime('%d.%m')}-{end2.strftime('%d.%m')}",
-                        ),
-                    ]
-                ):
-                    ax = axes[row, idx]
-                    ax.set_facecolor("#f8f9fa")
-                    self._draw_class_data(
-                        ax, selected_class, start_date, end_date, title
-                    )
-
-            plt.tight_layout()
-
-            canvas = FigureCanvasTkAgg(fig, master=self.plot_container)
-            canvas.draw()
-            canvas.get_tk_widget().pack(fill="both", expand=True, pady=15)
-
-            ctk.CTkLabel(
-                self.plot_container,
-                text=f"Классов: {len(selected_classes)} | Сумма {'вкл' if self.show_sum_var.get() else 'выкл'}",
-                font=ctk.CTkFont(size=18, weight="bold"),
-            ).pack(pady=10)
-
-            ctk.CTkButton(
-                self.plot_container,
-                text="Сохранить PNG",
-                fg_color="#17a2b8",
-                height=35,
-                command=lambda: fig.savefig(
-                    f"2периода_{len(selected_classes)}_классов.png",
-                    dpi=300,
-                    bbox_inches="tight",
-                ),
-            ).pack(pady=10)
-
-        except Exception as e:
-            ctk.CTkLabel(
-                self.plot_container, text=f"Ошибка: {str(e)}", font=ctk.CTkFont(size=18)
-            ).pack(pady=50)
-
-    def _draw_class_data(self, ax, selected_class, start_date, end_date, title):
-        """Отрисовка данных для класса."""
-        date_nohints = defaultdict(int)
-        date_used_hints_count = defaultdict(int)
-        date_used_hints_sum = defaultdict(int)
-
-        filename = self.filepath + "/variant/statistic.txt"
-        with open(filename, "r", encoding="cp1251", errors="ignore") as f:
-            for line in f:
-                parts = [p.strip() for p in line.strip().split("|")]
-                if len(parts) < 51:
-                    continue
-                if parts[3] != selected_class:
-                    continue
-
-                try:
-                    test_date = datetime.strptime(parts[2], "%Y-%m-%d").date()
-                    if not (start_date <= test_date <= end_date):
-                        continue
-
-                    hints = int(parts[50]) if parts[50].isdigit() else 0
-
-                    if hints == 0:
-                        date_nohints[test_date] += 1
-                    else:
-                        date_used_hints_count[test_date] += 1
-                        date_used_hints_sum[test_date] += hints
-                except ValueError:
-                    continue
-
-        dates = sorted(
-            set(
-                list(date_nohints)
-                + list(date_used_hints_count)
-                + list(date_used_hints_sum)
-            )
-        )
-        if not dates:
-            ax.text(
-                0.5,
-                0.5,
-                "Нет данных",
-                ha="center",
-                va="center",
-                transform=ax.transAxes,
-                fontsize=14,
-                fontweight="bold",
-            )
-            ax.set_title(f"{selected_class}\n{title}", fontsize=12)
-            return
-
-        nohints_y = [date_nohints[d] for d in dates]
-        hints_count_y = [date_used_hints_count[d] for d in dates]
-        hints_sum_y = [date_used_hints_sum[d] for d in dates]
-
-        date_labels = [d.strftime("%d.%m") for d in dates]
-        ax.set_xticks(range(len(dates)))
-        ax.set_xticklabels(date_labels, rotation=45, ha="right")
-
-        total_nohints = sum(nohints_y)
-        total_hints_count = sum(hints_count_y)
-        total_hints_sum = sum(hints_sum_y)
-
-        if self.graph_type_var.get() == "smooth":
-            self._draw_smooth_lines(
-                ax,
-                dates,
-                nohints_y,
-                hints_count_y,
-                hints_sum_y,
-                total_nohints,
-                total_hints_count,
-                total_hints_sum,
-            )
-        else:
-            self._draw_bars(
-                ax,
-                dates,
-                nohints_y,
-                hints_count_y,
-                hints_sum_y,
-                total_nohints,
-                total_hints_count,
-                total_hints_sum,
-            )
-
-        ax.set_title(f"{selected_class}\n{title}", fontsize=12, fontweight="bold")
-        ax.legend(fontsize=9)
-        ax.grid(True, alpha=0.3)
-
-    def _draw_smooth_lines(
-        self,
-        ax,
-        dates,
-        nohints_y,
-        hints_count_y,
-        hints_sum_y,
-        total_nohints,
-        total_hints_count,
-        total_hints_sum,
-    ):
-        """Отрисовка гладких линий."""
-        if any(nohints_y):
-            ax.plot(
-                range(len(dates)),
-                nohints_y,
-                "s-",
-                linewidth=3,
-                markersize=8,
-                label=f"Без: {total_nohints}",
-                color="green",
-            )
-        if any(hints_count_y):
-            ax.plot(
-                range(len(dates)),
-                hints_count_y,
-                "D-",
-                linewidth=3,
-                markersize=8,
-                label=f"Нажали: {total_hints_count}",
-                color="orange",
-            )
-        if self.show_sum_var.get() and any(hints_sum_y):
-            ax.plot(
-                range(len(dates)),
-                hints_sum_y,
-                "o-",
-                linewidth=3,
-                markersize=8,
-                label=f"Сумма: {total_hints_sum}",
-                color="red",
-            )
-
-    def _draw_bars(
-        self,
-        ax,
-        dates,
-        nohints_y,
-        hints_count_y,
-        hints_sum_y,
-        total_nohints,
-        total_hints_count,
-        total_hints_sum,
-    ):
-        """Отрисовка столбцов."""
-        if any(nohints_y):
-            ax.bar(
-                range(len(dates)),
-                nohints_y,
-                width=0.25,
-                alpha=0.8,
-                label=f"Без: {total_nohints}",
-                color="lightgreen",
-            )
-        if any(hints_count_y):
-            ax.bar(
-                [x + 0.25 for x in range(len(dates))],
-                hints_count_y,
-                width=0.25,
-                alpha=0.8,
-                label=f"Нажали: {total_hints_count}",
-                color="orange",
-            )
-        if self.show_sum_var.get() and any(hints_sum_y):
-            ax.bar(
-                [x + 0.5 for x in range(len(dates))],
-                hints_sum_y,
-                width=0.25,
-                alpha=0.8,
-                label=f"Сумма: {total_hints_sum}",
-                color="salmon",
-            )
-
-
 class EditStudentsTableWindow:
     """Окно редактирования таблицы учеников."""
 
@@ -8660,7 +8102,6 @@ class EditStudentsTableWindow:
         ).pack(side=LEFT, padx=10, pady=10)
 
         self.root.mainloop()
-
 
 class UserProvLegacyWindow:
     """Классическое окно «Проверка времени» — выводит сводку по времени выполнения тестов и позволяет учителю отметить контрольное окно. Старый имплементационный путь, оставлен для обратной совместимости."""
@@ -8894,7 +8335,6 @@ class UserProvLegacyWindow:
 
         canvas.bind_all("<MouseWheel>", _on_mousewheel)
 
-
 class EditAnswersDialog:
     """Большой редактор содержимого банка ответов и заданий ОГЭ. Объединяет таблицу ответов, редактор изображений, импорт/экспорт."""
 
@@ -9067,7 +8507,7 @@ class EditAnswersDialog:
 
                 skill_ids_map = []
 
-                db_path = os.path.join(base_path, "database.db")
+                db_path = os.path.join(filepath, "database.db")
                 try:
                     conn = sqlite3.connect(db_path)
                     c = conn.cursor()
@@ -9206,7 +8646,7 @@ class EditAnswersDialog:
                         return
 
                     task_filename = f"{prefix}_{random.randint(1000000, 9999999)}.jpg"
-                    task_dir = os.path.join(base_path, task_num)
+                    task_dir = os.path.join(filepath, task_num)
                     os.makedirs(task_dir, exist_ok=True)
                     image_path = os.path.join(task_dir, task_filename)
 
@@ -10088,7 +9528,6 @@ class EditAnswersDialog:
         tk.Button(root, text="Войти", command=check_password).pack(pady=5)
         root.mainloop()
 
-
 # Функции обновления выпадающих списков
 # НОВЫЙ МОДУЛЬ АНАЛИТИКИ ЗАДАНИЙ
 class OgeRunnerWindow:
@@ -10930,7 +10369,6 @@ class OgeRunnerWindow:
         # Загружаем интерфейс асинхронно - окно появится мгновенно
         glavnoe.after(50, build_test_interface)
 
-
 class TrainingWindow:
     """Окно режима «Тестирование» — выбор класса/ученика, варианта и запуск :class:`OgeRunnerWindow` для конкретного ученика."""
 
@@ -11372,30 +10810,6 @@ class TrainingWindow:
         info_btn = ttk.Button(vibor, text="Приступить к тесту", command=clos)
         info_btn.pack(pady=10)
     # vibor.mainloop() # mainloop тут не нужен, так как это Toplevel
-
-
-class ShowVariantSearch:
-    """Виджет поиска вариантов по фамилии и имени, заполняет указанный снаружи listbox найденными записями из statistic.txt."""
-
-    def __init__(self):
-        name = name_entry.get()
-        surname = surname_entry.get()
-        var_listbox.delete(0, tk.END)
-        Found = False
-        with open(filepath + "/variant/statistic.txt", "r", encoding="cp1251") as file:
-            for line in file:
-                data = line.split("|")
-                if (
-                    len(data) >= 4
-                    and data[3].strip() == surname
-                    and data[4].strip() == name
-                ):
-                    Found = True
-                    information = f" Номер варианта: {data[0]}, Дата выполнения работы: {data[2]}, Фамилия: {data[3]}, Имя: {data[4]}, Отчество: {data[5]}"
-                    var_listbox.insert(tk.END, information)
-        if not Found:
-            messagebox.showinfo("Информация", "Решенные варианты не найдены")
-
 
 class SkillLabeler:
     """Редактор для маркировки навыков заданий с визуальной аналитикой."""
@@ -13390,11 +12804,9 @@ class SkillLabeler:
         if self.is_standalone:
             self.root.mainloop()
 
-
 # Соберём данные для диаграмм. Здесь получаем список из фамилий и список из средних баллов.
 # Соберём данные по классам и среднему баллу по классу.
 # Добавьте эти строки в начало файла (после импортов)
-
 
 class MainGraphPanel:
     """Графики статистики в правой части главного окна. Строит подграфы matplotlib (средний балл по ученикам, средний балл по классам, распределение оценок и т. п.) внутри `nachalo`."""
@@ -13982,7 +13394,6 @@ class MainGraphPanel:
         canvas.draw()
         canvas.get_tk_widget().pack(fill="both", expand=True)
 
-
 class IzmPasswordWindow:
     """Маленькое окно ввода пароля; при правильном пароле открывает :class:`IzmRecalcWindow`."""
 
@@ -14017,7 +13428,6 @@ class IzmPasswordWindow:
         # Запуск основного цикла
 
         root.mainloop()
-
 
 class SkillReportManager:
     """Управление отчётами по навыкам учеников."""
@@ -14560,7 +13970,6 @@ class SkillReportManager:
 
         ttk.Button(win, text="Показать отчёт", command=open_report).pack(pady=20)
 
-
 class SkillsPanel:
     """Встраиваемая панель навыков ученика."""
 
@@ -15027,7 +14436,6 @@ class SkillsPanel:
         # Просто показываем отчёт заново (без кнопки "Назад")
         self._show_report(self._report_data)
 
-
 class SkillsUsageReportPanel:
     """Встраиваемая панель отчёта по использованию микронавыков в базе."""
 
@@ -15369,7 +14777,6 @@ class SkillsUsageReportPanel:
             skill_name=skill_name,
         )
 
-
 class LowCoverageSkillsReportPanel:
     """Панель навыков с малым количеством заданий.
 
@@ -15698,7 +15105,6 @@ class LowCoverageSkillsReportPanel:
             skill_name=values[3],
         )
 
-
 class TaskListViewWindow:
     """Окно для просмотра всех заданий выбранного типа (task_type)."""
 
@@ -15926,7 +15332,6 @@ class TaskListViewWindow:
         # Настраиваем веса колонок
         for col in range(num_columns):
             self.scrollable_frame.grid_columnconfigure(col, weight=1)
-
 
 class ClassSkillsPanel:
     """Встраиваемая панель для отображения навыков класса."""
@@ -16450,9 +15855,6 @@ class ClassSkillsPanel:
             print(f"Ошибка создания гистограммы: {e}")
             import traceback
             traceback.print_exc()
-
-
-
 
 class AdminPanelWindow:
     """Полное администраторское окно: настройки, навыки, экспорт, управление БД, отчёты для учителя."""
@@ -19407,7 +18809,6 @@ class AdminPanelWindow:
             else:
                 root.destroy()  # Закрываем программу, если пароль неверный
 
-
 class StudentSkillHistoryWindow:
     """Окно отображения истории навыков конкретного ученика."""
 
@@ -19717,7 +19118,6 @@ class StudentSkillHistoryWindow:
 
         except Exception as e:
             messagebox.showerror("Ошибка", f"Не удалось экспортировать данные: {e}")
-
 
 class ClassSkillHistoryWindow:
     """Окно отображения истории навыков всего класса."""
@@ -20048,7 +19448,6 @@ class ClassSkillHistoryWindow:
 
         except Exception as e:
             messagebox.showerror("Ошибка", f"Не удалось экспортировать данные: {e}")
-
 
 class SkillDynamicsWindow:
     """Окно отображения динамики навыков ученика между двумя датами."""
@@ -20824,7 +20223,6 @@ class SkillDynamicsWindow:
         ).pack(pady=10)
 
         print(f"DEBUG: Динамика успешно отображена!")
-
 
 class SkillAnalyticsWindow:
     """Окно аналитики навыков для учителя/администратора."""
@@ -21996,7 +21394,6 @@ class SkillAnalyticsWindow:
                 except Exception:
                     pass
 
-
 class IzmRecalcWindow:
     """Процедура пересчёта уровней заданий по статистике решений за период."""
 
@@ -22130,7 +21527,6 @@ class IzmRecalcWindow:
 
         root.mainloop()
 
-
 def main():
     """Точка входа: создаёт главное окно и запускает mainloop."""
     global nachalo, SCALE_FACTOR, skill_manager
@@ -22223,10 +21619,8 @@ def main():
     left_frame.grid(row=0, column=0, sticky="ns", rowspan=2)
     left_frame.grid_columnconfigure(0, weight=1)
 
-
     nachalo.grid_columnconfigure(1, weight=1)
     nachalo.grid_rowconfigure(0, weight=1)
-
 
     # Добавляем логотип над кнопками
     try:
@@ -22396,7 +21790,6 @@ def main():
     # 7. AdminPanelWindow() Администратор
     # 8. Выход отдельно.
 
-
     def on_button_click(number):
         if number == 2:
             StatisticsHubWindow(nachalo)
@@ -22412,7 +21805,6 @@ def main():
             AdminPanelWindow()
         elif number == 6:
             IzmPasswordWindow()
-
 
     def close_window():
         try:
@@ -22430,7 +21822,6 @@ def main():
 
         # Жёсткое завершение процесса (убивает все фоновые потоки мгновенно)
         os._exit(0)
-
 
     for i in range(len(button_names)):
         btn_container = tk.Frame(left_frame, bg=left_panel_color)
@@ -22508,7 +21899,6 @@ def main():
         )
         org_label.pack(side="bottom", padx=10, pady=10)
 
-
     # --- Финальная инициализация и mainloop. ---
     # Считаем значение из файла internet.txt, если там 1 - то проверяем на наличие интернета, если 0 - не проверяем.
     inet = open(filepath + "/internet.txt", "r", encoding="utf-8").read()
@@ -22517,21 +21907,17 @@ def main():
         thread.daemon = True
         thread.start()
 
-
     skill_manager = SkillReportManager(filepath)
     skill_manager.auto_sync_on_start(filepath)
     Theme.ensure_ctk_fonts()
 
     nachalo.mainloop()
 
-
-
     try:
         if "nachalo" in globals():
             nachalo.protocol("WM_DELETE_WINDOW", lambda: (nachalo.destroy(), os._exit(0)))
     except Exception:
         pass
-
 
 if __name__ == "__main__":
     main()
