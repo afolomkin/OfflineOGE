@@ -1499,9 +1499,6 @@ if sys.platform == "win32":
 _mutex = None
 
 
-Utils.check_single_instance()
-
-
 class Utils:
     """Класс утилитных функций для OfflineOGE."""
 
@@ -2380,7 +2377,8 @@ class Utils:
         return class_counts
 
 
-# Глобальный экземпляр Utils
+Utils.check_single_instance()
+
 utils = Utils(filepath)
 
 
