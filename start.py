@@ -1097,7 +1097,6 @@ class TaskImageSelector(SafeCTkToplevelMixin):
         test_id = test['test_id']
         scores = self.task_scores.get(test_id, [0] * 10)
 
-        # Получаем ответы учащегося
         student_answers = self.task_student_answers.get(test_id, [''] * 10)
 
         # Загружаем правильные ответы
@@ -1235,13 +1234,10 @@ class TaskImageSelector(SafeCTkToplevelMixin):
         variant_number = self.active_variant_data.get('variant', 'Текущий')
         self.tasks_label.configure(text=f"Задания варианта {variant_number} (активный)")
 
-        # Получаем список изображений из active_variant_data
         images = self.active_variant_data.get('images', [])
 
-        # Получаем баллы по заданиям (если есть)
         scores = self.active_variant_data.get('scores', [1] * 10)
 
-        # Получаем ответы учащегося (если есть)
         student_answers = self.active_variant_data.get('answers', [''] * 10)
 
         if not images:
@@ -2261,38 +2257,28 @@ class Utils:
 
     @staticmethod
     def collect_class_averages(filename):
+        """Возвращает (class_names, class_averages) — средние баллы по классам."""
+        class_scores = defaultdict(list)
         with open(filename, "r", encoding="cp1251") as file:
-            lines = file.readlines()
-
-        class_scores = {}
-        for line in lines:
-            parts = line.strip().split("\t")
-
-            if len(parts) >= 5:
+            for line in file:
+                parts = line.strip().split("\t")
+                if len(parts) < 5:
+                    continue
                 class_name = parts[0].strip()
                 try:
                     score = float(parts[4].replace(",", "."))
-                    if class_name in class_scores:
-                        class_scores[class_name].append(score)
-                    else:
-                        class_scores[class_name] = [score]
                 except ValueError:
                     print(
                         f"Ошибка в данных: строка '{line.strip()}' содержит неверный средний балл."
                     )
+                    continue
+                class_scores[class_name].append(score)
 
-        # Вычисление среднего балла для каждого класса
         average_scores = {
-            class_name: round(sum(scores) / len(scores), 2)
-            for class_name, scores in class_scores.items()
+            cls: round(sum(scores) / len(scores), 2)
+            for cls, scores in class_scores.items()
         }
-
-        # Создание двух списков для названий классов и их средних баллов
-        class_names = list(average_scores.keys())
-        class_averages = list(average_scores.values())
-
-        # Возвращение списков названий и средних баллов
-        return class_names, class_averages
+        return list(average_scores.keys()), list(average_scores.values())
 
     @staticmethod
     def collect_class_test_counts(stat_filepath, db_path, date_from=None, date_to=None):
@@ -2560,8 +2546,6 @@ class NetworkGuard:
             print(f"Ошибка блокировки интернета: {e}")
 
 
-data_manager = DataManager(filepath)
-
 # Переменные для шифрования
 key = open(filepath + "/key.key", "rb").read()
 filename = filepath + "/otvety/Otvet.txt"
@@ -2577,7 +2561,6 @@ skills_updated_flag = False
 
 # Переменные для UI
 current_image = None
-draft_image_label = None
 chernovik = None
 canvas = None
 
@@ -2602,10 +2585,8 @@ total_spent_before = 0
 
 # Переменные для генерации вариантов
 selected_student = None
-selected_class_for_test = None
 
 nachalo = None
-edited = False
 
 
 class BaseWindow:
@@ -3277,7 +3258,6 @@ class StudentChatWindow(SafeCTkToplevelMixin):
     def _schedule_auto_refresh(self):
         """Автообновление сообщений каждые 5 секунд"""
         try:
-            # Проверяем, что окно существует
             if self.window.winfo_exists():
                 # Добавляем только новые сообщения без перерисовки
                 self._add_new_messages()
@@ -4147,7 +4127,6 @@ class TeacherMessagesPanel:
     def _schedule_auto_refresh(self):
         """Планирование автообновления"""
         try:
-            # Проверяем, что виджет существует
             if self.parent.winfo_exists():
                 self._refresh_all()
                 # Повторяем каждые 5 секунд
@@ -11872,7 +11851,6 @@ class SkillLabeler:
                         else:
                             stats[task_type][skill_id][1] += 1
 
-            # Сохраняем статистику
             with open(output_file, "w", encoding="utf-8") as f:
                 json.dump(stats, f, ensure_ascii=False, indent=2)
 
@@ -13949,39 +13927,34 @@ class MainGraphPanel:
         except Exception:
             count_f = 1
 
-        # Подсчёт тестов за всё время (для информационной плашки)
+        # Подсчёт тестов: count_z_total — за всё время (для плашки),
+        # count_z — за выбранный период (для графиков). Один проход по файлу.
         count_z_total = 0
-        try:
-            with open(filepath + "/variant/statistic.txt", "r", encoding="cp1251") as file:
-                for line in file:
-                    if line.strip() and not line.strip().startswith("#"):
-                        count_z_total += 1
-        except Exception:
-            pass
-
-        # Подсчёт тестов за период (для графиков)
         count_z = 0
         try:
             with open(filepath + "/variant/statistic.txt", "r", encoding="cp1251") as file:
                 for line in file:
-                    if line.strip():
-                        # Фильтрация по датам
-                        if filter_start or filter_end:
-                            try:
-                                parts = line.split("|")
-                                if parts[0].startswith("#"):
-                                    continue
-                                if len(parts) > 2:
-                                    record_date = datetime.strptime(
-                                        parts[2].strip(), "%Y-%m-%d"
-                                    ).date()
-                                    if filter_start and record_date < filter_start:
-                                        continue
-                                    if filter_end and record_date > filter_end:
-                                        continue
-                            except Exception:
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    if not stripped.startswith("#"):
+                        count_z_total += 1
+                    if filter_start or filter_end:
+                        try:
+                            parts = line.split("|")
+                            if parts[0].startswith("#"):
                                 continue
-                        count_z += 1
+                            if len(parts) > 2:
+                                record_date = datetime.strptime(
+                                    parts[2].strip(), "%Y-%m-%d"
+                                ).date()
+                                if filter_start and record_date < filter_start:
+                                    continue
+                                if filter_end and record_date > filter_end:
+                                    continue
+                        except Exception:
+                            continue
+                    count_z += 1
         except Exception:
             pass
 
@@ -15890,7 +15863,6 @@ class TaskListViewWindow:
             # Пытаемся загрузить и отобразить изображение
             try:
                 if os.path.isfile(task_path):
-                    # Открываем изображение
                     img = Image.open(task_path)
 
                     # Масштабируем изображение до большого размера (на всю ширину окна)
@@ -16424,7 +16396,6 @@ class ClassSkillsPanel:
                 ).pack(pady=50)
                 return
 
-            # Создаем график
             fig_height = max(4, len(skill_data) * 0.12)
             fig = Figure(figsize=(10, fig_height), dpi=100)
             ax = fig.add_subplot(111)
@@ -17924,7 +17895,6 @@ class AdminPanelWindow:
                 # Формируем путь к файлу: filepath/<номер_задания>/<имя_файла>
                 image_path = os.path.join(filepath, str(task_number), filename_val)
 
-                # Проверяем существование файла
                 if not os.path.exists(image_path):
                     messagebox.showwarning(
                         "Файл не найден", f"Файл не найден:\n{image_path}"
@@ -18337,7 +18307,6 @@ class AdminPanelWindow:
                     "#c0392b",
                 ]
 
-                # Создаем график для каждого ученика
                 num_students = len(student_data)
                 fig = Figure(
                     figsize=(14, max(num_students * 1.8 + 1, 7)), facecolor="#f0f0f0"
@@ -19648,7 +19617,6 @@ class StudentSkillHistoryWindow:
                 for skill_id in selected_skill_ids:
                     skills_data[skill_id].append(0)
 
-        # Создаем график
         fig = Figure(figsize=(11, 5), facecolor="white")
 
         # График баллов
@@ -21030,7 +20998,6 @@ class SkillAnalyticsWindow:
         statistic_file = self.filepath + "/variant/statistic.txt"
         students_data = {}
 
-        # Получаем период
         date_from = self.date_from_var.get()
         date_to = self.date_to_var.get()
 
