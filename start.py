@@ -523,7 +523,7 @@ class SafeCTkToplevelMixin:
         try:
             if hasattr(self, 'window') and self.window and self.window.winfo_exists():
                 self.window.attributes('-topmost', value)
-        except:
+        except Exception:
             pass
 
     def _on_closing(self):
@@ -534,7 +534,7 @@ class SafeCTkToplevelMixin:
                 try:
                     if hasattr(self, 'window') and self.window:
                         self.window.after_cancel(after_id)
-                except:
+                except Exception:
                     pass
             self._after_ids.clear()
 
@@ -542,7 +542,7 @@ class SafeCTkToplevelMixin:
         try:
             if hasattr(self, 'window') and self.window:
                 self.window.destroy()
-        except:
+        except Exception:
             pass
 
 
@@ -926,7 +926,6 @@ class TaskImageSelector(SafeCTkToplevelMixin):
             if not student_info:
                 return tests
 
-            # Читаем statistic.txt
             with open(statistic_path, "r", encoding="cp1251", errors="ignore") as f:
                 for line in f:
                     line = line.strip()
@@ -1262,7 +1261,7 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                 parts = line.strip().split()
                 if len(parts) >= 2:
                     answers_dict[parts[0]] = parts[1].lower()
-        except:
+        except Exception:
             answers_dict = {}
 
         # Отображаем задания
@@ -1296,7 +1295,7 @@ ctk.DrawEngine.preferred_drawing_method = "polygon_shapes"
 try:
     ctk.set_widget_scaling(1.0)
     ctk.set_window_scaling(1.0)
-except:
+except Exception:
     pass
 
 CYRILLIC_KEYSYM_TO_CHAR = {
@@ -1571,7 +1570,7 @@ class Utils:
         try:
             with open(session_file, "r", encoding="utf-8") as f:
                 return json.load(f)
-        except:
+        except Exception:
             return {}
 
     def save_sessions(self, data):
@@ -1739,7 +1738,7 @@ class Utils:
                     if len(parts) >= 4:
                         classes.add(parts[3])
             return sorted(list(classes))
-        except:
+        except Exception:
             return []
 
     @staticmethod
@@ -2032,7 +2031,7 @@ class Utils:
                         y = height - 100
                     c.drawImage(img_path, 50, y - draw_h, width=draw_w, height=draw_h)
                     y -= draw_h + 40
-                except:
+                except Exception:
                     c.drawString(50, y, f"[Ошибка: {os.path.basename(img_path)}]")
                     y -= 30
 
@@ -2356,7 +2355,7 @@ class Utils:
                                         continue
                                     if date_to and record_date > date_to:
                                         continue
-                                except:
+                                except Exception:
                                     continue
 
                             class_name = parts[3].strip()
@@ -2561,7 +2560,6 @@ class NetworkGuard:
             print(f"Ошибка блокировки интернета: {e}")
 
 
-# Глобальный экземпляр DataManager
 data_manager = DataManager(filepath)
 
 # Переменные для шифрования
@@ -2823,7 +2821,6 @@ class StudentChatWindow(SafeCTkToplevelMixin):
 
     def _load_messages(self):
         """Загрузка сообщений для выбранного чата"""
-        # Очищаем область сообщений
         for widget in self.messages_frame.winfo_children():
             widget.destroy()
 
@@ -2933,7 +2930,7 @@ class StudentChatWindow(SafeCTkToplevelMixin):
         try:
             timestamp = datetime.strptime(msg['timestamp'], "%Y-%m-%d %H:%M:%S")
             time_str = timestamp.strftime("%H:%M")
-        except:
+        except Exception:
             time_str = msg['timestamp']
 
         time_label = ctk.CTkLabel(
@@ -3286,8 +3283,7 @@ class StudentChatWindow(SafeCTkToplevelMixin):
                 self._add_new_messages()
                 # Повторяем каждые 5 секунд
                 self._safe_after(5000, self._schedule_auto_refresh)
-        except:
-            # Если окно уничтожено, прекращаем обновление
+        except Exception:  # Если окно уничтожено, прекращаем обновление
             pass
 
     def _add_new_messages(self):
@@ -3696,7 +3692,7 @@ class TeacherMessagesPanel:
         try:
             dt = datetime.strptime(chat['last_timestamp'], "%Y-%m-%d %H:%M:%S")
             time_str = dt.strftime("%H:%M")
-        except:
+        except Exception:
             time_str = ""
 
         time_label = ctk.CTkLabel(
@@ -3784,7 +3780,6 @@ class TeacherMessagesPanel:
 
     def _load_messages(self):
         """Загрузка сообщений текущего чата"""
-        # Очищаем область
         for widget in self.messages_frame.winfo_children():
             widget.destroy()
 
@@ -3885,7 +3880,7 @@ class TeacherMessagesPanel:
         try:
             timestamp = datetime.strptime(msg['timestamp'], "%Y-%m-%d %H:%M:%S")
             time_str = timestamp.strftime("%H:%M")
-        except:
+        except Exception:
             time_str = msg['timestamp']
 
         time_label = ctk.CTkLabel(
@@ -4157,8 +4152,7 @@ class TeacherMessagesPanel:
                 self._refresh_all()
                 # Повторяем каждые 5 секунд
                 self.parent.after(5000, self._schedule_auto_refresh)
-        except:
-            # Если виджет уничтожен, прекращаем обновление
+        except Exception:  # Если виджет уничтожен, прекращаем обновление
             pass
 
     def _open_student_selector(self):
@@ -5327,7 +5321,7 @@ class ClassStatsPanel:
         try:
             list_idx = int(item_values[0]) - 1
             student_info = self.current_students_data[list_idx]
-        except:
+        except Exception:
             return
 
         # Создание окна с деталями
@@ -5371,7 +5365,7 @@ class ClassStatsPanel:
                     tk_im = ImageTk.PhotoImage(im)
                     d_win.refs.append(tk_im)
                     tk.Label(f, image=tk_im).pack()
-                except:
+                except Exception:
                     pass
 
             ans = student_info["answers"][i]
@@ -5403,7 +5397,7 @@ class ClassStatsPanel:
         for s in self.current_students_data:
             try:
                 scores.append([int(x) for x in s["scores"]])
-            except:
+            except Exception:
                 pass
 
         if not scores:
@@ -5615,7 +5609,7 @@ class ClassStatsPanel:
                         try:
                             sum_grades += int(g)
                             count_grades += 1
-                        except:
+                        except Exception:
                             pass
                 else:
                     row_vals.append("")
@@ -5650,7 +5644,7 @@ class ClassStatsPanel:
                                 try:
                                     sum_grades += int(g)
                                     count_grades += 1
-                                except:
+                                except Exception:
                                     pass
                         else:
                             row_dict[d_header] = ""
@@ -6031,7 +6025,7 @@ class IndividualAnalysisPanel:
         """Получить список классов."""
         try:
             return sorted(set(student[0] for student in self.students_data))
-        except:
+        except Exception:
             return []
 
     def _get_surnames_for_class(self, class_name):
@@ -6695,7 +6689,7 @@ class IndividualAnalysisPanel:
                     score = int(student["raw_scores"][i])
                     if score == 0:
                         has_errors[i] = True
-                except:
+                except Exception:
                     pass
         # Обновляем заголовки
         for i in range(10):
@@ -6727,7 +6721,7 @@ class TaskStatisticsPanel:
             try:
                 with open(filename, "r", encoding="cp1251") as f:
                     lines = f.readlines()
-            except:
+            except Exception:
                 with open(filename, "r", encoding="utf-8", errors="ignore") as f:
                     lines = f.readlines()
 
@@ -6747,7 +6741,7 @@ class TaskStatisticsPanel:
                 # Фильтр по дате
                 try:
                     row_date = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
-                except:
+                except Exception:
                     continue
 
                 if start_date and row_date < start_date:
@@ -6948,7 +6942,7 @@ class TaskStatisticsPanel:
                     p = line.split("\t")
                     if len(p) >= 3 and p[0] == cls:
                         s_list.append(f"{p[1]} {p[2]} {p[3]}")
-        except:
+        except Exception:
             pass
 
         if not s_list:
@@ -6958,7 +6952,7 @@ class TaskStatisticsPanel:
                         p = line.split()
                         if len(p) > 3 and p[0] == cls:
                             s_list.append(f"{p[1]} {p[2]} {p[3]}")
-            except:
+            except Exception:
                 pass
 
         self.cb_student.configure(values=sorted(s_list))
@@ -6983,7 +6977,7 @@ class TaskStatisticsPanel:
                     int(x.strip()) for x in t_str.split(",") if x.strip().isdigit()
                 ]
                 target_tasks = [t for t in target_tasks if 1 <= t <= 10]
-            except:
+            except Exception:
                 target_tasks = list(range(1, 11))
 
         # Получаем все данные
@@ -7304,7 +7298,7 @@ class ClassDynamicsPanel:
 
                     try:
                         score = int(parts[37].strip())
-                    except:
+                    except Exception:
                         score = 0
 
                     if full_name not in self.student_data:
@@ -7621,7 +7615,7 @@ class TheoryAnalysisPanel:
                     # theory_total - последнее поле
                     try:
                         theory_count = int(parts[-1].strip())
-                    except:
+                    except Exception:
                         theory_count = 0
 
                     if fio not in student_theory:
@@ -7788,7 +7782,7 @@ class TheoryGraphPanel:
                     if len(parts) >= 4:
                         classes.add(parts[3])
             return sorted(list(classes))
-        except:
+        except Exception:
             return []
 
     def _create_period_frames(self):
@@ -8175,7 +8169,7 @@ class TheoryGraphPanel:
         for widget in container.winfo_children():
             try:
                 widget.destroy()
-            except:
+            except Exception:
                 pass
 
 
@@ -8760,7 +8754,7 @@ class UserProvLegacyWindow:
                     class_name = data[3].strip()
                     try:
                         student_date = datetime.strptime(data[2].strip(), "%Y-%m-%d").date()
-                    except:
+                    except Exception:
                         continue
 
                     if (
@@ -8802,7 +8796,7 @@ class UserProvLegacyWindow:
                                 cell_bg = "#E74C3C" if is_too_fast else bg_row
                                 cell_fg = "white" if is_too_fast else "black"
                                 font_weight = "bold" if is_too_fast else "normal"
-                            except:
+                            except Exception:
                                 val_str = "0"
                                 cell_bg = bg_row
                                 cell_fg = "black"
@@ -8981,10 +8975,8 @@ class EditAnswersDialog:
             def add_task_dialog():
                 """Диалог добавления новой задачи с выбором приоритета навыков и номера задания."""
                 try:
-                    with open("set.txt", "r", encoding="utf-8") as f:
-                        base_path = f.read().strip()
-                    key_path = os.path.join(base_path, "key.key")
-                    otvet_path = os.path.join(base_path, "otvety", "Otvet.txt")
+                    key_path = os.path.join(filepath, "key.key")
+                    otvet_path = os.path.join(filepath, "otvety", "Otvet.txt")
                 except Exception as e:
                     messagebox.showerror(
                         "Ошибка", f"Не удалось прочитать структуру папок:\n{e}"
@@ -10412,7 +10404,7 @@ class OgeRunnerWindow:
                 if os.path.exists(perm_path):
                     with open(perm_path, "r", encoding="utf-8") as p_file:
                         permission_level = int(p_file.read().strip())
-            except:
+            except Exception:
                 permission_level = -1
 
             if permission_level != -1 and current_user_level <= permission_level:
@@ -10589,7 +10581,7 @@ class OgeRunnerWindow:
                             btn.configure(fg_color="#C8E6C9", text_color="#2E7D32")
                         else:
                             btn.configure(fg_color="#E0E0E0", text_color="#333")
-                except:
+                except Exception:
                     pass
                 resize_image()
 
@@ -10785,7 +10777,7 @@ class OgeRunnerWindow:
                         parts = line.strip().split()
                         if len(parts) >= 2:
                             correct_answers[parts[0]] = parts[1].lower()
-                except:
+                except Exception:
                     pass
 
                 total_score = 0
@@ -11473,7 +11465,7 @@ class SkillLabeler:
                 self.image_base = (
                     open(os.path.join(base_dir, "set.txt")).read().strip() + "/"
                 )
-            except:
+            except Exception:
                 self.image_base = ""
 
         self.statistic_file = os.path.join(self.image_base, "variant", "statistic.txt")
@@ -11684,7 +11676,7 @@ class SkillLabeler:
                             cls = parts[3].strip()
                             if cls and cls not in classes:
                                 classes.append(cls)
-            except:
+            except Exception:
                 pass
 
         main_frame = ttk.Frame(dlg, padding="25")
@@ -13444,7 +13436,6 @@ class MainGraphPanel:
         )
         right_frame.grid(row=0, column=1, sticky="nsew")
 
-        # Очистка перед обновлением
         for widget in right_frame.winfo_children():
             widget.destroy()
 
@@ -13464,13 +13455,13 @@ class MainGraphPanel:
         if GRAPH_START_DATE:
             try:
                 filter_start = datetime.strptime(GRAPH_START_DATE, "%Y-%m-%d").date()
-            except:
+            except Exception:
                 pass
 
         if GRAPH_END_DATE:
             try:
                 filter_end = datetime.strptime(GRAPH_END_DATE, "%Y-%m-%d").date()
-            except:
+            except Exception:
                 pass
 
         def gather_solutions_statistics(filepath, date_from=None, date_to=None):
@@ -13493,7 +13484,7 @@ class MainGraphPanel:
                                             continue
                                         if date_to and record_date > date_to:
                                             continue
-                                    except:
+                                    except Exception:
                                         continue
 
                                 answers = parts[27:37]
@@ -13544,7 +13535,7 @@ class MainGraphPanel:
                                         continue
                                     if filter_end and record_date > filter_end:
                                         continue
-                                except:
+                                except Exception:
                                     continue
 
                             full_name_key = (
@@ -13685,7 +13676,6 @@ class MainGraphPanel:
         # Получаем позицию ax3 для разделения
         pos3 = ax3.get_position()
 
-        # Очищаем ax3
         ax3.clear()
         ax3.axis('off')
 
@@ -13855,9 +13845,9 @@ class MainGraphPanel:
                                             if class_name not in class_theory:
                                                 class_theory[class_name] = 0
                                             class_theory[class_name] += theory_count
-                                        except:
+                                        except Exception:
                                             pass
-                                except:
+                                except Exception:
                                     pass
 
                 # Создаем список дат с шагом (берём каждую 3-ю дату для оптимизации)
@@ -13871,7 +13861,6 @@ class MainGraphPanel:
                     # Получаем позицию ax6 для разделения
                     pos = ax6.get_position()
 
-                    # Очищаем ax6
                     ax6.clear()
                     ax6.axis('off')
 
@@ -13990,7 +13979,7 @@ class MainGraphPanel:
                                         continue
                                     if filter_end and record_date > filter_end:
                                         continue
-                            except:
+                            except Exception:
                                 continue
                         count_z += 1
         except Exception:
@@ -14677,14 +14666,14 @@ class SkillsPanel:
                         oc = parts[3].strip()
                         try:
                             eid = int(parts[5])
-                        except:
+                        except Exception:
                             eid = None
                         if kl not in classes:
                             classes[kl] = {}
                         if ln not in classes[kl]:
                             classes[kl][ln] = []
                         classes[kl][ln].append((fn, oc, eid))
-        except:
+        except Exception:
             pass
         return classes
 
@@ -16356,7 +16345,6 @@ class ClassSkillsPanel:
 
     def _show_heatmaps(self):
         """Отображение столбчатой диаграммы по навыкам."""
-        # Очищаем предыдущие графики
         for widget in self.graph_frame.winfo_children():
             widget.destroy()
 
@@ -16579,7 +16567,7 @@ class AdminPanelWindow:
                 self.root.title("Редактор записей")
                 Utils.maximize_window(self.root)
 
-                self.filepath = open("set.txt").read().strip()
+                self.filepath = filepath
 
                 self.filename = self.filepath + "/variant/statistic.txt"
                 self.records = []
@@ -17536,7 +17524,7 @@ class AdminPanelWindow:
                                     if record[i].isdigit()
                                 )
                             )
-                        except:
+                        except Exception:
                             total = "0"
 
                     grade = record[48] if len(record) > 48 else ""
@@ -18267,12 +18255,12 @@ class AdminPanelWindow:
                                 or record_date > date_to
                             ):
                                 continue
-                        except:
+                        except Exception:
                             continue
 
                         try:
                             score = int(parts[37].strip())
-                        except:
+                        except Exception:
                             score = 0
 
                         if full_name not in student_data:
@@ -18628,7 +18616,6 @@ class AdminPanelWindow:
                             with open(perm_path, "r", encoding="utf-8") as f:
                                 old_level = int(f.read().strip())
 
-                        # Записываем новое значение
                         with open(perm_path, "w", encoding="utf-8") as f:
                             f.write(str(new_level))
 
@@ -19145,7 +19132,7 @@ class AdminPanelWindow:
                         year, month, day = current_date.year, current_date.month, current_date.day
                     else:
                         year, month, day = initial_date.year, initial_date.month, initial_date.day
-                except:
+                except Exception:
                     year, month, day = initial_date.year, initial_date.month, initial_date.day
 
                 cal = Calendar(
@@ -19386,7 +19373,7 @@ class AdminPanelWindow:
                         row[37] = str(total)
                     if len(row) > 48:
                         row[48] = str(utils.calculate_grade(total))
-                except:
+                except Exception:
                     pass
 
             def _show_cascade_dialog(self, affected_data):
@@ -19638,7 +19625,6 @@ class StudentSkillHistoryWindow:
 
     def _plot_skills_chart(self, history_rows, selected_skill_ids):
         """Построение графика изменения навыков."""
-        # Очищаем предыдущий график
         for widget in self.chart_frame.winfo_children():
             widget.destroy()
 
@@ -19658,7 +19644,7 @@ class StudentSkillHistoryWindow:
                     skills_data[skill_id].append(
                         skill_value * 10
                     )  # Преобразуем 0-1 в 0-10 для наглядности
-            except:
+            except Exception:
                 for skill_id in selected_skill_ids:
                     skills_data[skill_id].append(0)
 
@@ -19983,7 +19969,7 @@ class ClassSkillHistoryWindow:
                             )  # Преобразуем в 0-10
                             skills_parts.append(f"{skill_name}: {val:.1f}")
                     skills_str = " | ".join(skills_parts)
-                except:
+                except Exception:
                     skills_str = "Ошибка загрузки"
 
                 self.tree.insert(
@@ -20218,7 +20204,7 @@ class SkillDynamicsWindow:
                         oc = parts[3].strip()
                         try:
                             eid = int(parts[5])
-                        except:
+                        except Exception:
                             eid = None
                         if kl not in classes:
                             classes[kl] = {}
@@ -20342,14 +20328,14 @@ class SkillDynamicsWindow:
                                             if x.strip().isdigit()
                                         )
                                         break
-                                    except:
+                                    except Exception:
                                         pass
                             # Если не разобралось, пробуем одно число
                             if not theory_used_tasks and theory_field.isdigit():
                                 theory_used_tasks.add(int(theory_field))
 
                     # DEBUG: покажем сырые данные первого найденного теста
-                    if len(student_tests) == 0:
+                    if not student_tests:
                         print(f"DEBUG: ПЕРВЫЙ ТЕСТ - date: {test_date}")
                         print(f"DEBUG: ПЕРВЫЙ ТЕСТ - parts[27:37]: {parts[27:37]}")
                         print(
@@ -20448,7 +20434,7 @@ class SkillDynamicsWindow:
             for task_id, skill_id, skill_name, task_type in task_skills_map:
                 try:
                     task_num = int(task_id.split("/")[0])
-                except:
+                except Exception:
                     continue
 
                 if task_num not in task_to_skills:
@@ -20534,7 +20520,7 @@ class SkillDynamicsWindow:
         """Загрузка и отображение динамики навыков из statistic.txt."""
         student_tests, lname, fname = self._get_selected_student_data()
 
-        if student_tests is None or len(student_tests) == 0:
+        if student_tests is None or not student_tests:
             messagebox.showinfo(
                 "Информация",
                 "У ученика нет пройденных тестов в statistic.txt\n\n"
@@ -20569,7 +20555,7 @@ class SkillDynamicsWindow:
             if date_from <= test_date <= date_to:
                 tests_in_period.append(test)
 
-        if len(tests_in_period) == 0:
+        if not tests_in_period:
             messagebox.showinfo(
                 "Информация",
                 f"Нет пройденных тестов в период с {date_from} по {date_to}.\n"
@@ -20660,7 +20646,7 @@ class SkillDynamicsWindow:
                 for task_id, skill_id, skill_name, task_type in task_skills:
                     try:
                         task_num = int(task_id.split("/")[0])
-                    except:
+                    except Exception:
                         continue
 
                     if task_num not in task_results:
@@ -20709,7 +20695,6 @@ class SkillDynamicsWindow:
 
         print(f"DEBUG: Ненулевых навыков: {len(nonzero_skills)}")
 
-        # Очищаем предыдущий контент
         for widget in self.content_frame.winfo_children():
             widget.destroy()
 
@@ -21020,7 +21005,7 @@ class SkillAnalyticsWindow:
                         current.add(
                             (parts[0].strip(), parts[1].strip(), parts[2].strip())
                         )
-        except:
+        except Exception:
             pass
         return current
 
@@ -21090,7 +21075,7 @@ class SkillAnalyticsWindow:
                                             if x.strip().isdigit()
                                         )
                                         break
-                                    except:
+                                    except Exception:
                                         pass
                             if not theory_used and theory_field.isdigit():
                                 theory_used.add(int(theory_field))
@@ -21134,7 +21119,7 @@ class SkillAnalyticsWindow:
             for task_id, skill_id in task_skills:
                 try:
                     task_num = int(task_id.split("/")[0])
-                except:
+                except Exception:
                     continue
                 if task_num not in task_to_skills:
                     task_to_skills[task_num] = []
@@ -21158,7 +21143,7 @@ class SkillAnalyticsWindow:
                         )
 
             return running_skills
-        except:
+        except Exception:
             return {}
 
     def _create_heatmap_tab(self, parent):
@@ -21281,7 +21266,7 @@ class SkillAnalyticsWindow:
                 for sid, sname, prio in c.fetchall():
                     skill_info[str(sid)] = {"name": sname, "priority": prio}
                 conn.close()
-            except:
+            except Exception:
                 pass
 
             all_skill_ids = sorted(skill_info.keys(), key=lambda x: int(x))
@@ -22041,7 +22026,7 @@ class SkillAnalyticsWindow:
             if os.path.exists(temp_pdf):
                 try:
                     os.remove(temp_pdf)
-                except:
+                except Exception:
                     pass
 
 
@@ -22355,7 +22340,7 @@ def main():
                     logo_label = tk.Label(content_frame, image=logo_tk, bg="white")
                     logo_label.image = logo_tk  # Сохраняем ссылку
                     logo_label.pack(side="left", padx=(0, 30))
-                except:
+                except Exception:
                     pass
 
                 # Авторы справа
@@ -22541,7 +22526,7 @@ def main():
                 conn.close()
                 return result[0] if result else ""
             return ""
-        except:
+        except Exception:
             return ""
 
     org_name = load_organization_name()
@@ -22561,7 +22546,6 @@ def main():
     # Считаем значение из файла internet.txt, если там 1 - то проверяем на наличие интернета, если 0 - не проверяем.
     inet = open(filepath + "/internet.txt", "r", encoding="utf-8").read()
     if int(inet) == 1:
-        # Создаем поток как дочерний (daemon)
         thread = threading.Thread(target=NetworkGuard.check_internet)
         thread.daemon = True
         thread.start()
