@@ -1,0 +1,850 @@
+"""Auto-split from start.py (classes: OgeVariantWindow)."""
+
+from app._deps import *  # noqa: F401,F403
+from app import _state
+
+from app.ui.theme import Theme
+from app.core.utils import Utils
+from app.skills.labeler import SkillLabeler
+from app.core.messaging import MessageManager
+from app.chat.student_chat import StudentChatWindow
+
+
+class OgeVariantWindow:
+    """Полный сценарий прохождения варианта ОГЭ — от выбора варианта до выставления оценки и сохранения статистики."""
+
+    def __init__(self):
+        """Инициализирует виджет и раскладывает UI."""
+        ctk.set_appearance_mode("Light")
+        ctk.set_default_color_theme("blue")
+
+        if not os.path.exists(_state.filepath + "/test_uchenik.txt"):
+            return
+
+        _state.utils.filelog("Формирую вариант")
+        _state.students_data = []
+        s = []
+        p = []
+
+        with open(_state.filepath + "/test_uchenik.txt", "r", encoding="cp1251") as file:
+            first_line = file.readline().strip()
+            second_line = file.readline().strip()
+            m = first_line.split(",")
+            p = second_line.split(",")
+            m = [x.strip() for x in m]
+
+        if os.path.exists(_state.filepath + "/test_uchenik.txt"):
+            os.remove(_state.filepath + "/test_uchenik.txt")
+
+        nvar = m[4].strip()
+
+        student_key = f"{m[0]}_{m[1]}_{m[2]}_{m[3]}"
+        sessions = _state.utils.load_sessions()
+        theory_total = 0
+        is_restoring = False
+        saved_data = {}
+
+
+        _state.theory_used_tasks.clear()
+        _state.skills_updated_flag = False
+        _state.total_spent_before = 0
+
+        if student_key in sessions:
+            if str(sessions[student_key]["variant"]) == str(nvar):
+                saved_data = sessions[student_key]
+                is_restoring = True
+                p = saved_data["images"]
+                theory_total = saved_data.get("theory_total", 0)
+
+
+                _state.total_spent_before = saved_data.get("total_spent_before", 0)
+                _state.task_elapsed_time = {
+                    int(k): v for k, v in saved_data["elapsed_times"].items()
+                }
+        _state.start_time = time.perf_counter()
+
+        _state.nachalo.withdraw()
+
+        glavnoe = ctk.CTkToplevel()
+        glavnoe.title(f"ОГЭ Информатика | Вариант №{nvar}")
+        Utils.maximize_window(glavnoe)
+        glavnoe.minsize(1000, 600)
+
+
+        loading_label = ctk.CTkLabel(
+            glavnoe, text="Загрузка теста...", font=("Segoe UI", 24)
+        )
+        loading_label.pack(expand=True)
+        glavnoe.update()
+
+        def build_test_interface():
+            """Строит test interface."""
+            nonlocal glavnoe, loading_label
+            loading_label.destroy()
+
+            glavnoe.grid_columnconfigure(0, weight=1)
+            glavnoe.grid_columnconfigure(1, weight=0)
+            glavnoe.grid_rowconfigure(0, weight=1)
+
+
+            left_frame = ctk.CTkFrame(glavnoe, fg_color="#FAFAFA")
+            left_frame.grid(row=0, column=0, sticky="nsew", padx=10, pady=10)
+
+            task_header = ctk.CTkFrame(
+                left_frame, fg_color="white", height=60, corner_radius=10
+            )
+            task_header.pack(fill="x", pady=(0, 10))
+            task_header.pack_propagate(False)
+
+            task_title_label = ctk.CTkLabel(
+                task_header, text="Задание № 1", font=Theme.CTK_LARGE, text_color="#333"
+            )
+            task_title_label.pack(side="left", padx=20, pady=10)
+
+            timer_frame = ctk.CTkFrame(
+                task_header,
+                fg_color="#F5F5F5",
+                corner_radius=12,
+                border_width=2,
+                border_color="#E0E0E0",
+            )
+            timer_frame.pack(side="left", padx=40)
+
+            timer_label = ctk.CTkLabel(
+                timer_frame,
+                text="00:00",
+                font=("Segoe UI", 28, "bold"),
+                text_color="#333",
+            )
+            timer_label.pack(padx=15, pady=8)
+
+            draft_btn_top = ctk.CTkButton(
+                task_header,
+                text="Черновик",
+                width=120,
+                height=40,
+                fg_color="#D32F2F",
+                hover_color="#B71C1C",
+                text_color="white",
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
+                corner_radius=10,
+                command=lambda: painting(),
+            )
+            draft_btn_top.pack(side="right", padx=20, pady=10)
+
+
+            def open_messages_window():
+                """Открытие окна чата с учителем."""
+
+                student_id = None
+                try:
+                    with open(_state.filepath + "/ucheniki.txt", "r", encoding="cp1251") as u_file:
+                        for line in u_file:
+                            parts = line.strip().split("\t")
+                            if (
+                                len(parts) >= 7
+                                and parts[0] == m[0]
+                                and parts[1] == m[1]
+                                and parts[2] == m[2]
+                                and parts[3] == m[3]
+                            ):
+
+                                student_id = int(parts[6])
+                                break
+                except Exception as e:
+                    print(f"Ошибка получения student_id: {e}")
+                    messagebox.showerror("Ошибка", "Не удалось определить ученика")
+                    return
+
+                if student_id is None:
+                    messagebox.showerror("Ошибка", "Не удалось определить ученика")
+                    return
+
+
+                StudentChatWindow(glavnoe, student_id, m, _state.filepath)
+
+
+                update_message_badge()
+
+            def update_message_badge():
+                """Обновление индикатора непрочитанных сообщений."""
+                try:
+
+                    student_id = None
+                    with open(_state.filepath + "/ucheniki.txt", "r", encoding="cp1251") as u_file:
+                        for line in u_file:
+                            parts = line.strip().split("\t")
+                            if (
+                                len(parts) >= 7
+                                and parts[0] == m[0]
+                                and parts[1] == m[1]
+                                and parts[2] == m[2]
+                                and parts[3] == m[3]
+                            ):
+
+                                student_id = int(parts[6])
+                                break
+
+                    if student_id:
+                        db_path = os.path.join(_state.filepath, "database.db")
+                        msg_manager = MessageManager(db_path)
+                        unread_count = msg_manager.get_unread_count(student_id, for_student=True)
+
+                        if unread_count > 0:
+                            messages_btn.configure(text=f"Почта ({unread_count})")
+                        else:
+                            messages_btn.configure(text="Почта")
+                except Exception as e:
+                    print(f"Ошибка обновления индикатора: {e}")
+
+
+            messages_btn = ctk.CTkButton(
+                task_header,
+                text="Почта",
+                width=120,
+                height=40,
+                fg_color="#0078D4",
+                hover_color="#005A9E",
+                text_color="white",
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
+                corner_radius=10,
+                command=open_messages_window,
+            )
+            messages_btn.pack(side="right", padx=10, pady=10)
+
+
+            update_message_badge()
+
+            def open_theory_window():
+                """Открывает theory window."""
+                nonlocal theory_total
+                theory_total += 1
+                current_task_idx = _state.active_task if _state.active_task is not None else 0
+                task_num = current_task_idx + 1
+                _state.theory_used_tasks.add(
+                    task_num
+                )
+                theory_img_path = os.path.join(_state.filepath, "teoriya", f"{task_num}.jpg")
+
+                if not os.path.exists(theory_img_path):
+                    messagebox.showinfo(
+                        "Теория",
+                        f"Теоретический материал для задания №{task_num} пока отсутствует.",
+                    )
+                    return
+
+                theory_win = tk.Toplevel()
+                theory_win.title(f"Теория к заданию №{task_num}")
+                theory_win.geometry("1000x800")
+
+
+                t_canv = tk.Canvas(theory_win, bg="white")
+                t_canv.pack(fill="both", expand=True)
+
+                try:
+                    original_image = Image.open(theory_img_path)
+                    theory_win.image_ref = original_image
+
+                    def resize_theory_image(event=None):
+                        """Resize theory image."""
+                        canvas_width = t_canv.winfo_width()
+                        canvas_height = t_canv.winfo_height()
+                        if canvas_width < 50 or canvas_height < 50:
+                            return
+                        img_w, img_h = original_image.size
+                        ratio = min(canvas_width / img_w, canvas_height / img_h)
+                        new_w = int(img_w * ratio * 0.95)
+                        new_h = int(img_h * ratio * 0.95)
+                        resized = original_image.resize(
+                            (new_w, new_h), Image.Resampling.LANCZOS
+                        )
+                        tk_image = ImageTk.PhotoImage(resized)
+                        t_canv.delete("all")
+                        t_canv.create_image(
+                            canvas_width // 2,
+                            canvas_height // 2,
+                            anchor="center",
+                            image=tk_image,
+                        )
+                        t_canv.image = tk_image
+
+                    t_canv.bind("<Configure>", resize_theory_image)
+                except Exception as e:
+                    messagebox.showerror("Ошибка", f"Не удалось открыть изображение: {e}")
+
+            current_user_level = 0
+            try:
+                with open(_state.filepath + "/ucheniki.txt", "r", encoding="cp1251") as u_file:
+                    for line in u_file:
+                        parts = line.strip().split("\t")
+                        if (
+                            len(parts) >= 6
+                            and parts[0] == m[0]
+                            and parts[1] == m[1]
+                            and parts[2] == m[2]
+                            and parts[3] == m[3]
+                        ):
+                            current_user_level = int(parts[5])
+                            break
+            except Exception as e:
+                print(f"Ошибка определения уровня ученика: {e}")
+
+            permission_level = -1
+            try:
+                perm_path = os.path.join(_state.filepath, "teoriya", "perm.txt")
+                if os.path.exists(perm_path):
+                    with open(perm_path, "r", encoding="utf-8") as p_file:
+                        permission_level = int(p_file.read().strip())
+            except Exception:
+                permission_level = -1
+
+            if permission_level != -1 and current_user_level <= permission_level:
+                theory_btn = ctk.CTkButton(
+                    task_header,
+                    text="Теория",
+                    width=120,
+                    height=40,
+                    fg_color="#1976D2",
+                    hover_color="#1565C0",
+                    text_color="white",
+                    font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
+                    corner_radius=10,
+                    command=open_theory_window,
+                )
+                theory_btn.pack(side="right", padx=20, pady=10)
+
+            image_container = ctk.CTkFrame(left_frame, fg_color="white", corner_radius=10)
+            image_container.pack(fill="both", expand=True)
+
+            image_canvas = tk.Canvas(image_container, bg="white", highlightthickness=0)
+            image_canvas.pack(fill="both", expand=True, padx=5, pady=5)
+
+
+            right_sidebar = ctk.CTkFrame(
+                glavnoe, width=320, fg_color="#F5F5F5", corner_radius=0
+            )
+            right_sidebar.grid(row=0, column=1, sticky="nsew")
+            right_sidebar.grid_propagate(False)
+
+            info_frame = ctk.CTkFrame(right_sidebar, fg_color="white", corner_radius=10)
+            info_frame.pack(fill="x", padx=10, pady=10)
+
+            ctk.CTkLabel(
+                info_frame, text=f"{m[1]} {m[2]}", font=Theme.CTK_LARGE, text_color="#333"
+            ).pack(anchor="w", padx=15, pady=(10, 0))
+            ctk.CTkLabel(
+                info_frame,
+                text=f"Класс: {m[0]} | Вариант: {nvar}",
+                font=Theme.CTK_NORMAL,
+                text_color="#666",
+            ).pack(anchor="w", padx=15, pady=(0, 10))
+
+            answers_scroll = ctk.CTkScrollableFrame(right_sidebar, fg_color="transparent")
+            answers_scroll.pack(fill="both", expand=True, padx=5, pady=5)
+
+            inputs = []
+            buttons_ui = []
+
+            for i in range(10):
+                row = ctk.CTkFrame(answers_scroll, fg_color="white", corner_radius=8)
+                row.pack(fill="x", pady=3)
+
+                btn = ctk.CTkButton(
+                    row,
+                    text=f"{i + 1}",
+                    width=40,
+                    height=40,
+                    fg_color="#E0E0E0",
+                    text_color="#333",
+                    hover_color="#D6D6D6",
+                    font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
+                    corner_radius=10,
+                )
+                btn.pack(side="left", padx=5, pady=5)
+                buttons_ui.append(btn)
+
+                entry = ctk.CTkEntry(
+                    row,
+                    placeholder_text="Ответ",
+                    height=35,
+                    border_width=0,
+                    fg_color="#F9F9F9",
+                )
+                entry.pack(side="left", fill="x", expand=True, padx=5, pady=5)
+                Theme.fix_cyrillic_input(entry)
+                inputs.append(entry)
+
+            bottom_frame = ctk.CTkFrame(right_sidebar, fg_color="#F5F5F5")
+            bottom_frame.pack(side="bottom", fill="x", padx=10, pady=15)
+
+            btn_later = ctk.CTkButton(
+                bottom_frame,
+                text="Отложить",
+                command=lambda: save_for_later(),
+                fg_color="#FF9800",
+                hover_color="#FB8C00",
+                height=45,
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
+                corner_radius=10,
+            )
+            btn_later.pack(fill="x", pady=5)
+
+            btn_finish = ctk.CTkButton(
+                bottom_frame,
+                text="Сдать работу",
+                command=lambda: (save_to_file(), check_answers()),
+                fg_color="#43A047",
+                hover_color="#388E3C",
+                height=55,
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=18, weight="bold"),
+                corner_radius=10,
+            )
+            btn_finish.pack(fill="x", pady=(5, 0))
+
+            state = {
+                "current_image_path": None,
+                "current_pil_image": None,
+                "current_photo_image": None,
+                "canvas_image_id": None,
+            }
+            _state.class_combobox = type("obj", (object,), {"get": lambda: m[0]})
+            _state.surname_combobox = type("obj", (object,), {"get": lambda: m[1]})
+            _state.name_combobox = type("obj", (object,), {"get": lambda: m[2]})
+            _state.patronymic_combobox = type("obj", (object,), {"get": lambda: m[3]})
+            data = m[5]
+
+            def resize_image(event=None):
+                """Resize image."""
+                if not state["current_pil_image"]:
+                    return
+                image_canvas.update_idletasks()
+                canvas_w = image_canvas.winfo_width()
+                canvas_h = image_canvas.winfo_height()
+                if canvas_w < 100 or canvas_h < 100:
+                    return
+
+                try:
+                    img_w, img_h = state["current_pil_image"].size
+                    img_ratio = img_w / img_h
+                    canvas_ratio = canvas_w / canvas_h
+                    padding = 40
+                    if canvas_ratio > img_ratio:
+                        new_h = canvas_h - padding
+                        new_w = int(new_h * img_ratio)
+                    else:
+                        new_w = canvas_w - padding
+                        new_h = int(new_w / img_ratio)
+
+                    if new_w < 50 or new_h < 50:
+                        return
+
+                    resized = state["current_pil_image"].resize(
+                        (new_w, new_h), Image.Resampling.LANCZOS
+                    )
+                    state["current_photo_image"] = ImageTk.PhotoImage(resized)
+                    x_pos = canvas_w // 2
+                    y_pos = 10
+                    if state["canvas_image_id"]:
+                        image_canvas.delete(state["canvas_image_id"])
+                    state["canvas_image_id"] = image_canvas.create_image(
+                        x_pos, y_pos, anchor="n", image=state["current_photo_image"]
+                    )
+                except Exception as e:
+                    print(f"Ошибка ресайза: {e}")
+
+            image_canvas.bind("<Configure>", resize_image)
+
+            def img(fle, n):
+                """Img."""
+                state["current_image_path"] = fle
+                try:
+                    state["current_pil_image"] = Image.open(fle)
+                except Exception as e:
+                    print(f"Ошибка загрузки {fle}: {e}")
+                    return
+                task_title_label.configure(text=f"Задание № {n}")
+                try:
+                    idx = int(n) - 1
+                    for i, btn in enumerate(buttons_ui):
+                        if i == idx:
+                            btn.configure(fg_color="#2196F3", text_color="white")
+                        elif inputs[i].get().strip():
+                            btn.configure(fg_color="#C8E6C9", text_color="#2E7D32")
+                        else:
+                            btn.configure(fg_color="#E0E0E0", text_color="#333")
+                except Exception:
+                    pass
+                resize_image()
+
+            def switch_task(task_number):
+                """Switch task."""
+                curr_t = time.perf_counter()
+                if _state.active_task is not None:
+                    elapsed = curr_t - _state.task_start_times[_state.active_task]
+                    _state.task_elapsed_time[_state.active_task] = (
+                        _state.task_elapsed_time.get(_state.active_task, 0) + elapsed
+                    )
+                _state.active_task = task_number
+                _state.task_start_times[task_number] = curr_t
+
+            for i in range(10):
+                cmd = lambda x=i: (img(p[x], str(x + 1)), switch_task(x))
+                buttons_ui[i].configure(command=cmd)
+
+            def update_timer():
+                """Обновляет timer."""
+                elapsed = time.perf_counter() - _state.start_time + _state.total_spent_before
+                minutes = int(elapsed // 60)
+                seconds = int(elapsed % 60)
+                timer_text = f"{minutes:02d}:{seconds:02d}"
+                timer_label.configure(text=timer_text)
+
+                if elapsed >= 3000:
+                    timer_label.configure(text_color="#D32F2F")
+                elif elapsed >= 1800:
+                    timer_label.configure(text_color="#FF9800")
+                else:
+                    timer_label.configure(text_color="#333")
+
+                glavnoe.after(1000, update_timer)
+
+            update_timer()
+
+            def painting():
+                """Painting."""
+                if _state.chernovik is None:
+                    _state.chernovik = tk.Toplevel()
+                    _state.chernovik.title("Черновик (ЛКМ - Рисовать, ПКМ - Стереть)")
+                    _state.chernovik.geometry("1200x800")
+
+                    canv = tk.Canvas(_state.chernovik, bg="white", cursor="arrow")
+                    canv.pack(fill="both", expand=True)
+
+                    def draw_scaled_image():
+                        """Рисует scaled image."""
+                        if not state["current_pil_image"]:
+                            return
+                        canv.update()
+                        canvas_w = canv.winfo_width()
+                        canvas_h = canv.winfo_height()
+                        if canvas_w < 50 or canvas_h < 50:
+                            return
+                        img_w, img_h = state["current_pil_image"].size
+                        img_ratio = img_w / img_h
+                        max_img_height = int(canvas_h * 0.55)
+                        max_img_width = canvas_w - 100
+                        if max_img_width / img_ratio <= max_img_height:
+                            new_w = max_img_width
+                            new_h = int(new_w / img_ratio)
+                        else:
+                            new_h = max_img_height
+                            new_w = int(new_h * img_ratio)
+                        resized_img = state["current_pil_image"].resize(
+                            (new_w, new_h), Image.Resampling.LANCZOS
+                        )
+                        _state.chernovik.scaled_img = ImageTk.PhotoImage(resized_img)
+                        x_pos = (canvas_w - new_w) // 2
+                        y_pos = 30
+                        canv.create_image(
+                            x_pos, y_pos, anchor="nw", image=_state.chernovik.scaled_img
+                        )
+                        line_y = y_pos + new_h + 20
+                        canv.create_line(
+                            50,
+                            line_y,
+                            canvas_w - 50,
+                            line_y,
+                            fill="#CCCCCC",
+                            width=2,
+                            dash=(5, 5),
+                        )
+                        canv.create_text(
+                            canvas_w // 2,
+                            line_y + 15,
+                            text="↓ Место для вашей рекламы ↓",
+                            fill="#999999",
+                            font=("Segoe UI", 12),
+                        )
+
+                    _state.chernovik.after(100, draw_scaled_image)
+
+                    def paint(event):
+                        """Paint."""
+                        x1, y1 = (event.x - 2), (event.y - 2)
+                        x2, y2 = (event.x + 2), (event.y + 2)
+                        canv.create_oval(
+                            x1,
+                            y1,
+                            x2,
+                            y2,
+                            fill="red",
+                            outline="red",
+                            width=2,
+                            tags=("drawing",),
+                        )
+
+                    def erase(event):
+                        """Erase."""
+                        x, y = event.x, event.y
+                        items = canv.find_overlapping(x - 15, y - 15, x + 15, y + 15)
+                        for item in items:
+                            if "drawing" in canv.gettags(item):
+                                canv.delete(item)
+
+                    canv.bind("<B1-Motion>", paint)
+                    canv.bind("<B3-Motion>", erase)
+                    canv.bind("<Button-3>", erase)
+
+                    def on_close():
+                        """Обрабатывает the close event."""
+                        _state.chernovik.destroy()
+                        _state.chernovik = None
+
+                    _state.chernovik.protocol("WM_DELETE_WINDOW", on_close)
+
+
+            def save_for_later():
+                """Сохраняет for later."""
+                if _state.active_task is not None:
+                    current_t = time.perf_counter()
+                    elapsed = current_t - _state.task_start_times[_state.active_task]
+                    _state.task_elapsed_time[_state.active_task] = (
+                        _state.task_elapsed_time.get(_state.active_task, 0) + elapsed
+                    )
+
+
+                session_duration = time.perf_counter() - _state.start_time
+
+                current_answers = [entry.get() for entry in inputs]
+                session_data = {
+                    "variant": nvar,
+                    "date": data,
+                    "images": p,
+                    "answers": current_answers,
+                    "elapsed_times": _state.task_elapsed_time,
+                    "theory_total": theory_total,
+
+                    "total_spent_before": _state.total_spent_before + session_duration,
+                }
+                all_sessions = _state.utils.load_sessions()
+                all_sessions[student_key] = session_data
+                _state.utils.save_sessions(all_sessions)
+                glavnoe.destroy()
+                _state.nachalo.deiconify()
+
+            def save_times():
+                """Сохраняет times."""
+                if _state.active_task is not None:
+                    current_t = time.perf_counter()
+                    elapsed = current_t - _state.task_start_times[_state.active_task]
+                    _state.task_elapsed_time[_state.active_task] = (
+                        _state.task_elapsed_time.get(_state.active_task, 0) + elapsed
+                    )
+                    _state.active_task = None
+                all_tasks_times = [_state.task_elapsed_time.get(task, 0) for task in range(10)]
+                return "|".join(
+                    [
+                        f"{t + 1}-{int(e // 60)}.{int(e % 60):02d}"
+                        for t, e in enumerate(all_tasks_times)
+                    ]
+                )
+
+
+            def save_to_file():
+                """Сохраняет to file."""
+                for e in inputs:
+                    e.configure(state="disabled")
+                btn_finish.configure(state="disabled")
+
+                time_str = save_times()
+
+
+                final_seconds = (time.perf_counter() - _state.start_time) + _state.total_spent_before
+                _state.time_prohojdenye = (
+                    f"{int(final_seconds // 60):02d}:{int(final_seconds % 60):02d}"
+                )
+
+                image_names = [os.path.basename(path) for path in p[:10]]
+                correct_answers = {}
+                try:
+                    lines = _state.utils.load_encrypted(_state.filename, _state.key)
+                    for line in lines:
+                        parts = line.strip().split()
+                        if len(parts) >= 2:
+                            correct_answers[parts[0]] = parts[1].lower()
+                except Exception:
+                    pass
+
+                _state.total_score = 0
+                _state.s = []
+                bally_list = []
+
+
+                task_results = []
+
+                for i in range(10):
+                    user_ans = inputs[i].get().strip().lower()
+                    img_name = image_names[i]
+                    right_ans = correct_answers.get(img_name)
+                    is_solved = right_ans and user_ans == right_ans
+                    if is_solved:
+                        bally_list.append("1")
+                        _state.s.append(1)
+                        _state.total_score += 1
+                    else:
+                        bally_list.append("0")
+                        _state.s.append(0)
+                        _state.utils.oshibki(f"/{i + 1}/{img_name}\n")
+                    task_results.append((i + 1, img_name, is_solved))
+
+
+                Utils.update_student_skills_after_test(
+                    student_key, task_results, _state.filepath, _state.theory_used_tasks
+                )
+
+                _state.grade = _state.utils.calculate_grade(_state.total_score)
+                user_ans_log = [
+                    inp.get().strip() if inp.get().strip() else "0" for inp in inputs
+                ]
+                comp_name = os.environ.get("COMPUTERNAME", socket.gethostname())
+
+                u = (
+                    "|".join(
+                        [
+                            str(nvar),
+                            str(_state.time_prohojdenye),
+                            str(data).strip(),
+                            m[0],
+                            m[1],
+                            m[2],
+                            m[3],
+                            *image_names,
+                            *user_ans_log,
+                            *bally_list,
+                            str(_state.total_score),
+                            str(time_str),
+                            str(_state.grade),
+                            str(comp_name),
+                        ]
+                    )
+                    + "|"
+                    + str(theory_total)
+                )
+
+                _state.utils.delete_student_session(student_key)
+                try:
+                    with open(
+                        _state.filepath + "/variant/statistic.txt", "a", encoding="cp1251"
+                    ) as f:
+                        f.write(u + "\n")
+                except Exception as e:
+                    print(e)
+
+                _state.utils.update_uchenik_progress()
+
+            def check_answers():
+                """Проверяет answers."""
+                res_win = ctk.CTkToplevel()
+                res_win.title("Результат тестирования")
+                res_win.geometry("750x650")
+                res_win.resizable(False, False)
+                res_win.attributes("-topmost", True)
+                res_win.lift()
+                res_win.focus_force()
+                color = "#43A047" if _state.grade >= 4 else "#D32F2F"
+                header_frame = ctk.CTkFrame(res_win, fg_color="white")
+                header_frame.pack(fill="x", pady=(0, 10))
+                ctk.CTkLabel(
+                    header_frame,
+                    text=f"Оценка: {_state.grade}",
+                    font=("Segoe UI", 42, "bold"),
+                    text_color=color,
+                ).pack(pady=(25, 5))
+                ctk.CTkLabel(
+                    header_frame,
+                    text=f"Правильных ответов: {_state.total_score} из 10",
+                    font=("Segoe UI", 16),
+                    text_color="#555",
+                ).pack(pady=(0, 5))
+                ctk.CTkLabel(
+                    header_frame,
+                    text=f"Время: {_state.time_prohojdenye}",
+                    font=("Segoe UI", 12),
+                    text_color="#777",
+                ).pack(pady=(0, 15))
+
+                fig = Figure(figsize=(7, 3.5), dpi=100, facecolor="white")
+                ax = fig.add_subplot(111)
+                ax.set_facecolor("white")
+                display_s = _state.s if (_state.s and len(_state.s) == 10) else [0] * 10
+                colors = ["#4CAF50" if val == 1 else "#F44336" for val in display_s]
+                x_positions = list(range(1, 11))
+                bars = ax.bar(
+                    x_positions,
+                    [1] * 10,
+                    width=0.7,
+                    color=colors,
+                    edgecolor="#333",
+                    linewidth=2,
+                    alpha=0.85,
+                )
+                for i, (bar, val) in enumerate(zip(bars, display_s)):
+                    symbol = "✓" if val == 1 else "✗"
+                    color_text = "#2E7D32" if val == 1 else "#C62828"
+                    ax.text(
+                        bar.get_x() + bar.get_width() / 2,
+                        1.15,
+                        symbol,
+                        ha="center",
+                        va="center",
+                        fontsize=22,
+                        fontweight="bold",
+                        color=color_text,
+                    )
+                ax.set_xticks(x_positions)
+                ax.set_ylim(0, 1.4)
+                ax.spines["top"].set_visible(False)
+                ax.spines["right"].set_visible(False)
+                ax.spines["left"].set_visible(False)
+                fig.tight_layout(pad=2)
+                chart_frame = ctk.CTkFrame(res_win, fg_color="white")
+                chart_frame.pack(fill="both", expand=True, padx=25, pady=(5, 15))
+                canvas_chart = FigureCanvasTkAgg(fig, master=chart_frame)
+                canvas_chart.draw()
+                canvas_chart.get_tk_widget().pack(fill="both", expand=True)
+
+                def close_all():
+                    """Закрывает all."""
+                    res_win.destroy()
+                    glavnoe.destroy()
+                    _state.nachalo.deiconify()
+
+                ctk.CTkButton(
+                    res_win,
+                    text="Вернуться в меню",
+                    command=close_all,
+                    fg_color="#333",
+                    height=50,
+                    font=("Segoe UI", 14, "bold"),
+                    corner_radius=10,
+                ).pack(pady=(0, 20), padx=40, fill="x")
+                res_win.protocol("WM_DELETE_WINDOW", close_all)
+
+            def exit_file():
+                """Exit file."""
+                if messagebox.askyesno("Выход", "Завершить тестирование без сохранения?"):
+                    glavnoe.destroy()
+                    _state.nachalo.deiconify()
+
+            glavnoe.protocol("WM_DELETE_WINDOW", exit_file)
+            if is_restoring:
+                saved_ans = saved_data.get("answers", [])
+                for i, ans in enumerate(saved_ans):
+                    if i < len(inputs):
+                        inputs[i].insert(0, ans)
+
+            glavnoe.after(100, lambda: (img(p[0], "1"), switch_task(0)))
+
+
+        glavnoe.after(50, build_test_interface)
+
