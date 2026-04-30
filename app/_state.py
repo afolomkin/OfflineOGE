@@ -1,0 +1,80 @@
+"""Shared mutable module-level state for the app package.
+
+The original start.py kept a lot of module-level globals (``filepath``,
+``utils``, ``nachalo``, ``SCALE_FACTOR``, ``task_elapsed_time`` …). After
+the split, every module that reads or writes those values references them
+through this module:
+
+    from app import _state
+    ...
+    _state.utils.filelog("hello")
+    _state.nachalo.mainloop()
+
+All names start out with safe defaults (``None`` / empty container). They
+are populated during application startup by ``app/main.py``.
+
+Splitting storage this way keeps the behaviour identical to start.py: a
+single attribute on the ``_state`` module is shared by every importer.
+"""
+from __future__ import annotations
+
+
+vers: str = ""
+filepath: str = ""
+GRAPH_START_DATE: str = ""
+GRAPH_END_DATE: str = ""
+
+
+key: bytes = b""
+filename: str = ""
+max_tasks: int = 10
+
+
+CYRILLIC_KEYSYM_TO_CHAR: dict = {}
+
+
+utils = None
+nachalo = None
+skill_manager = None
+
+
+_mutex = None
+
+
+SCALE_FACTOR: float = 1.0
+
+
+task_elapsed_time: dict = {}
+task_start_times: dict = {}
+active_task = None
+start_time = None
+theory_used_tasks: set = set()
+skills_updated_flag: bool = False
+
+
+current_image = None
+chernovik = None
+
+
+students_data: list = []
+selected_student_fio: str = ""
+class_var = None
+surname_var = None
+name_var = None
+patronymic_var = None
+surname_combobox = None
+name_combobox = None
+patronymic_combobox = None
+class_combobox = None
+
+
+time_prohojdenye = None
+total_score = None
+grade = None
+total_spent_before: int = 0
+
+
+s = None
+
+
+selected_student = None
