@@ -1,3 +1,8 @@
+#Глобальная доработка. Сделать откат к эталонным значения в сложности, для этого попробовать перевести файл с ответами в нашу общую базу данных 
+#там добавить новый столбец, в который будет вносить изменённый уровень сложности в зависимости от решаемости (или не решаемости).
+
+
+
 """Оффлайн ОГЭ — адаптивная система персонализированной подготовки к ОГЭ
 по информатике. Точка входа приложения; главный модуль.
 
@@ -12855,9 +12860,8 @@ class MainGraphPanel:
                 pass
 
         today = datetime.now().date()
-        first_day_this_month = today.replace(day=1)
-        last_day_prev_month = first_day_this_month - timedelta(days=1)
-        first_day_prev_month = last_day_prev_month.replace(day=1)
+        period_30_days_ago = today - timedelta(days=30)
+        period_60_days_ago = today - timedelta(days=60)
 
         def gather_solutions_statistics(filepath, date_from=None, date_to=None):
             solved_count = [0] * 10
@@ -12899,27 +12903,30 @@ class MainGraphPanel:
                     percentages.append(0)
             return list(range(1, 11)), percentages
 
-        task_numbers_current, solved_count_current = gather_solutions_statistics(
-            filepath + "/variant/statistic.txt", first_day_this_month, today
+        task_numbers_left, solved_count_left = gather_solutions_statistics(
+            filepath + "/variant/statistic.txt", period_60_days_ago, period_30_days_ago
         )
-        task_numbers_prev, solved_count_prev = gather_solutions_statistics(
-            filepath + "/variant/statistic.txt", first_day_prev_month, last_day_prev_month
+        task_numbers_right, solved_count_right = gather_solutions_statistics(
+            filepath + "/variant/statistic.txt", period_30_days_ago, today
         )
 
         pos1 = ax1.get_position()
         ax1_single = fig.add_axes([pos1.x0, pos1.y0, pos1.width, pos1.height])
 
         bar_width = 0.35
-        x = np.arange(len(task_numbers_current))
+        x = np.arange(len(task_numbers_left))
 
-        bars1 = ax1_single.bar(x - bar_width/2, solved_count_prev, bar_width, label=f'{last_day_prev_month.strftime("%m.%Y")}', color='#FF7043', edgecolor='white', linewidth=0.5)
-        bars2 = ax1_single.bar(x + bar_width/2, solved_count_current, bar_width, label=f'{today.strftime("%m.%Y")}', color='#42A5F5', edgecolor='white', linewidth=0.5)
+        label_left = f"{period_60_days_ago.strftime('%d.%m')} - {period_30_days_ago.strftime('%d.%m')}"
+        label_right = f"{period_30_days_ago.strftime('%d.%m')} - {today.strftime('%d.%m')}"
+
+        bars1 = ax1_single.bar(x - bar_width/2, solved_count_left, bar_width, label=label_left, color='#FF7043', edgecolor='white', linewidth=0.5)
+        bars2 = ax1_single.bar(x + bar_width/2, solved_count_right, bar_width, label=label_right, color='#42A5F5', edgecolor='white', linewidth=0.5)
 
         ax1_single.set_xlabel("Номер задания", fontsize=Theme.scale_font_size(10))
         ax1_single.set_ylabel("Решаемость (%)", fontsize=Theme.scale_font_size(10))
-        ax1_single.set_title("Сравнение решаемости: текущий и предыдущий месяцы", fontsize=Theme.scale_font_size(12), pad=5)
+        ax1_single.set_title("Решаемость за последние 60 дней", fontsize=Theme.scale_font_size(12), pad=5)
         ax1_single.set_xticks(x)
-        ax1_single.set_xticklabels(task_numbers_current)
+        ax1_single.set_xticklabels(task_numbers_left)
         ax1_single.tick_params(axis='both', labelsize=Theme.scale_font_size(9))
         ax1_single.set_ylim(0, 100)
         ax1_single.legend(loc='upper right', fontsize=Theme.scale_font_size(9), framealpha=0.9)
