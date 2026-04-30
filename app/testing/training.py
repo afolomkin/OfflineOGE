@@ -3,9 +3,6 @@
 from app._deps import *  # noqa: F401,F403
 from app import _state
 
-from app.ui.theme import Theme
-from app.core.utils import Utils
-from app.skills.labeler import SkillLabeler
 from app.testing.oge_variant import OgeVariantWindow
 
 
@@ -427,7 +424,7 @@ class TrainingWindow:
             vibor, values=list(classes.keys()), state="readonly", font=("Arial", 10)
         )
         class_combobox.pack(pady=5)
-        class_combobox.bind("<<ComboboxSelected>>", Utils.update_surname_list)
+        class_combobox.bind("<<ComboboxSelected>>", update_surname_list)
 
         surname_label = tk.Label(vibor, text="Фамилия:", font=("Arial", 10))
         surname_label.pack(pady=5)
