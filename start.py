@@ -12854,8 +12854,14 @@ class MainGraphPanel:
             except Exception:
                 pass
 
+        today = datetime.now().date()
+        first_day_this_month = today.replace(day=1)
+        last_day_prev_month = first_day_this_month - timedelta(days=1)
+        first_day_prev_month = last_day_prev_month.replace(day=1)
+
         def gather_solutions_statistics(filepath, date_from=None, date_to=None):
             solved_count = [0] * 10
+            total_count = [0] * 10
             if os.path.exists(filepath):
                 try:
                     with open(filepath, "r", encoding="cp1251", errors="ignore") as file:
@@ -12879,27 +12885,48 @@ class MainGraphPanel:
 
                                 answers = parts[27:37]
                                 for i, answer in enumerate(answers):
+                                    if answer.strip():
+                                        total_count[i] += 1
                                     if answer == "1":
                                         solved_count[i] += 1
                 except Exception:
                     pass
-            return list(range(1, 11)), solved_count
+            percentages = []
+            for i in range(10):
+                if total_count[i] > 0:
+                    percentages.append(round((solved_count[i] / total_count[i]) * 100, 1))
+                else:
+                    percentages.append(0)
+            return list(range(1, 11)), percentages
 
-        task_numbers, solved_count = gather_solutions_statistics(
-            filepath + "/variant/statistic.txt", filter_start, filter_end
+        task_numbers_current, solved_count_current = gather_solutions_statistics(
+            filepath + "/variant/statistic.txt", first_day_this_month, today
+        )
+        task_numbers_prev, solved_count_prev = gather_solutions_statistics(
+            filepath + "/variant/statistic.txt", first_day_prev_month, last_day_prev_month
         )
 
-        gradient_fill = lambda p: [
-            (v / max(p) if max(p) > 0 else 0, 0, 1 - (v / max(p) if max(p) > 0 else 0), 0.8)
-            for v in p
-        ]
-        ax1.bar(task_numbers, solved_count, color=gradient_fill(solved_count))
-        ax1.set_xlabel("Номер задания", fontsize=Theme.scale_font_size(10))
-        ax1.set_ylabel("Количество задач", fontsize=Theme.scale_font_size(10))
-        ax1.set_title("Решаемость заданий", fontsize=Theme.scale_font_size(12))
-        ax1.set_xticks(task_numbers)
-        ax1.tick_params(axis='both', labelsize=Theme.scale_font_size(9))
-        ax1.set_facecolor(bg_color)
+        pos1 = ax1.get_position()
+        ax1_single = fig.add_axes([pos1.x0, pos1.y0, pos1.width, pos1.height])
+
+        bar_width = 0.35
+        x = np.arange(len(task_numbers_current))
+
+        bars1 = ax1_single.bar(x - bar_width/2, solved_count_prev, bar_width, label=f'{last_day_prev_month.strftime("%m.%Y")}', color='#FF7043', edgecolor='white', linewidth=0.5)
+        bars2 = ax1_single.bar(x + bar_width/2, solved_count_current, bar_width, label=f'{today.strftime("%m.%Y")}', color='#42A5F5', edgecolor='white', linewidth=0.5)
+
+        ax1_single.set_xlabel("Номер задания", fontsize=Theme.scale_font_size(10))
+        ax1_single.set_ylabel("Решаемость (%)", fontsize=Theme.scale_font_size(10))
+        ax1_single.set_title("Сравнение решаемости: текущий и предыдущий месяцы", fontsize=Theme.scale_font_size(12), pad=5)
+        ax1_single.set_xticks(x)
+        ax1_single.set_xticklabels(task_numbers_current)
+        ax1_single.tick_params(axis='both', labelsize=Theme.scale_font_size(9))
+        ax1_single.set_ylim(0, 100)
+        ax1_single.legend(loc='upper right', fontsize=Theme.scale_font_size(9), framealpha=0.9)
+        ax1_single.grid(True, alpha=0.3, axis='y')
+        ax1_single.set_facecolor(bg_color)
+
+        ax1.axis('off')
 
         test_counts = Counter()
         try:
