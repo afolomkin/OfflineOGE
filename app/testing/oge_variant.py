@@ -5,6 +5,7 @@ from app import _state
 
 from app.ui.theme import Theme
 from app.core.utils import Utils
+from app.core.tasks_repository import get_answer_map
 from app.skills.labeler import SkillLabeler
 from app.core.messaging import MessageManager
 from app.chat.student_chat import StudentChatWindow
@@ -667,11 +668,7 @@ class OgeVariantWindow:
                 image_names = [os.path.basename(path) for path in p[:10]]
                 correct_answers = {}
                 try:
-                    lines = _state.utils.load_encrypted(_state.filename, _state.key)
-                    for line in lines:
-                        parts = line.strip().split()
-                        if len(parts) >= 2:
-                            correct_answers[parts[0]] = parts[1].lower()
+                    correct_answers = get_answer_map(_state.filepath)
                 except Exception:
                     pass
 
@@ -847,4 +844,3 @@ class OgeVariantWindow:
 
 
         glavnoe.after(50, build_test_interface)
-

@@ -3,6 +3,7 @@
 from app._deps import *  # noqa: F401,F403
 from app import _state
 
+from app.core.tasks_repository import count_tasks
 from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.data_manager import DataManager
@@ -564,8 +565,7 @@ class MainPanel:
 
         count_f = 0
         try:
-            lines = _state.utils.load_encrypted(_state.filepath + "/otvety/Otvet.txt", _state.key)
-            count_f = len(lines)
+            count_f = count_tasks(_state.filepath)
         except Exception:
             count_f = 1
 
@@ -622,4 +622,3 @@ class MainPanel:
         canvas = FigureCanvasTkAgg(fig, master=right_frame)
         canvas.draw()
         canvas.get_tk_widget().pack(fill="both", expand=True)
-

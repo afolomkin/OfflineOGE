@@ -41,29 +41,6 @@ class Utils:
         with open(self.filepath + "/oshibki.txt", "a") as log_file:
             log_file.write(kartinka)
 
-    def load_encrypted(self, filename, k_key):
-        """Читает файл, расшифровывает в памяти и возвращает список строк."""
-        try:
-            f = Fernet(k_key)
-            with open(filename, "rb") as file:
-                encrypted_data = file.read()
-            decrypted_text = f.decrypt(encrypted_data).decode("cp1251")
-            return decrypted_text.splitlines(keepends=True)
-        except Exception as e:
-            print(f"Ошибка чтения файла {filename}: {e}")
-            return []
-
-    def save_encrypted(self, filename, k_key, lines):
-        """Шифрует список строк и сохраняет в файл."""
-        try:
-            f = Fernet(k_key)
-            text_data = "".join(lines)
-            encrypted_data = f.encrypt(text_data.encode("cp1251"))
-            with open(filename, "wb") as file:
-                file.write(encrypted_data)
-        except Exception as e:
-            print(f"Ошибка записи файла {filename}: {e}")
-
     def open_image(self, image_path):
         """Открывает изображение с помощью стандартного приложения."""
         if os.path.isfile(image_path):
@@ -875,4 +852,3 @@ class Utils:
                 print(f"Ошибка при чтении statistic.txt: {e}")
 
         return class_counts
-

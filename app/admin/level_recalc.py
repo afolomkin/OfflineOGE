@@ -5,6 +5,7 @@ from app import _state
 
 from app.ui.theme import Theme
 from app.core.utils import Utils
+from app.core.tasks_repository import list_tasks, update_task_level
 
 
 class RecalcPasswordWindow:
@@ -92,31 +93,18 @@ class LevelRecalcWindow:
                     print(f"Ошибка парсинга статистики: {e}")
 
 
-            file_path = _state.filepath + "/otvety/Otvet.txt"
-            updated_lines = []
-
             try:
 
-                lines = _state.utils.load_encrypted(file_path, _state.key)
+                tasks = list_tasks(_state.filepath)
 
-                if not lines:
-                    messagebox.showerror("Ошибка", "Не удалось прочитать файл ответов")
+                if not tasks:
+                    messagebox.showerror("Ошибка", "Не удалось прочитать задания из database.db")
                     return
 
 
-                for line in lines:
-                    parts = line.strip().split()
-                    if len(parts) < 3:
-                        updated_lines.append(line)
-                        continue
-
-                    task_name = parts[0]
-                    task_response = parts[1]
-                    try:
-                        task_difficulty = int(parts[2])
-                    except ValueError:
-                        updated_lines.append(line)
-                        continue
+                for task in tasks:
+                    task_name = os.path.basename(task["image_path"])
+                    task_difficulty = task["level"]
 
                     if task_name in list_bad_performance and task_difficulty > 0:
                         task_difficulty -= 1
@@ -124,11 +112,7 @@ class LevelRecalcWindow:
                         task_difficulty += 1
 
 
-                    updated_line = f"{task_name} {task_response} {task_difficulty}\n"
-                    updated_lines.append(updated_line)
-
-
-                _state.utils.save_encrypted(file_path, _state.key, updated_lines)
+                    update_task_level(_state.filepath, task["image_path"], task_difficulty)
 
                 messagebox.showinfo("Успех", "Уровни сложности успешно пересчитаны!")
                 exit_app()
@@ -178,4 +162,3 @@ class LevelRecalcWindow:
         exit_button.pack()
 
         root.mainloop()
-
