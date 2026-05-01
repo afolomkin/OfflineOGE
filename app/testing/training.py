@@ -4,6 +4,7 @@ from app._deps import *  # noqa: F401,F403
 from app.ui.theme import Theme
 from app import _state
 
+from app.core.tasks_repository import get_task_filenames_by_level_and_task_number
 from app.testing.oge_variant import OgeVariantWindow
 
 
@@ -322,11 +323,10 @@ class TrainingWindow:
 
             uch_info = (a, b, c, d)
             ucheniki_file_path = _state.filepath + "/ucheniki.txt"
-            otvety_file_path = _state.filepath + "/otvety/Otvet.txt"
             db_path = _state.filepath + "/database.db"
 
             uch_level = find_uch_level(uch_info, ucheniki_file_path)
-            print(ucheniki_file_path, otvety_file_path, uch_level, sep="\n")
+            print(ucheniki_file_path, db_path, uch_level, sep="\n")
 
 
             student_id = None
@@ -361,17 +361,9 @@ class TrainingWindow:
                 print(f"Навыки ученика {student_id}: {student_skills}")
 
             if uch_level is not None:
-                _state.utils.filelog("Читаем файл otvet.txt (в памяти) для формирования варианта")
-                f_otv = _state.utils.load_encrypted(otvety_file_path, _state.key)
-
+                _state.utils.filelog("Читаем tasks из database.db для формирования варианта")
                 level = uch_level
-                f_zad = []
                 p = []
-
-                for i in f_otv:
-                    t = i.split()
-                    if len(t) >= 3 and t[2] == level:
-                        f_zad.append(t[0])
 
                 def list_files_in_directory(dir_path):
                     """List files in directory."""
@@ -386,6 +378,9 @@ class TrainingWindow:
                 for i in range(1, 11):
                     directory_path = os.path.join(_state.filepath, str(i))
                     files_list = list_files_in_directory(directory_path)
+                    f_zad = get_task_filenames_by_level_and_task_number(
+                        _state.filepath, level, i
+                    )
                     z1 = list(set(f_zad) & set(files_list))
 
                     if not z1:
@@ -457,5 +452,4 @@ class TrainingWindow:
 
         info_btn = ttk.Button(vibor, text="Приступить к тесту", command=clos)
         info_btn.pack(pady=10)
-
 
