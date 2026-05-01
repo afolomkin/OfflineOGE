@@ -5,6 +5,18 @@ from app import _state
 
 from app.ui.theme import Theme
 from app.core.utils import Utils
+from app.core.data_manager import read_students_from_db
+
+
+STUDENT_COLUMNS = [
+    "Класс",
+    "Фамилия",
+    "Имя",
+    "Отчество",
+    "Средний балл",
+    "Уровень",
+    "ID",
+]
 
 
 class StudentsEditorWindow:
@@ -15,6 +27,7 @@ class StudentsEditorWindow:
         self.parent = parent
         self.filepath = _state.filepath
         self.utils = _state.utils
+        self.db_path = os.path.join(self.filepath, "database.db")
         self.df = None
         self.table = None
         self.root = None
@@ -29,16 +42,81 @@ class StudentsEditorWindow:
             messagebox.showerror("Ошибка", "Неверный пароль")
 
     def _load_data(self):
-        """Загрузка данных."""
-        self.df = pd.read_csv(
-            self.filepath + "/ucheniki.txt", sep="\t", encoding="cp1251"
-        )
+        """Загрузка данных из таблицы students в database.db."""
+        students = read_students_from_db(self.db_path)
+        rows = [
+            [
+                s["klass"],
+                s["lname"],
+                s["fname"],
+                s["och"],
+                s["avg"],
+                s["level"],
+                s["id"],
+            ]
+            for s in students
+        ]
+        self.df = pd.DataFrame(rows, columns=STUDENT_COLUMNS)
 
     def _save_data(self):
-        """Сохранение данных."""
-        self.df.to_csv(
-            self.filepath + "/ucheniki.txt", index=False, sep="\t", encoding="cp1251"
-        )
+        """Сохранение данных в таблицу students в database.db."""
+        if self.df is None:
+            return
+        try:
+            conn = sqlite3.connect(self.db_path)
+            c = conn.cursor()
+            existing_ids = {
+                int(r[0]) for r in c.execute("SELECT id FROM students").fetchall()
+            }
+            seen_ids = set()
+            for _, row in self.df.iterrows():
+                klass = str(row.get("Класс", "") or "").strip()
+                lname = str(row.get("Фамилия", "") or "").strip()
+                fname = str(row.get("Имя", "") or "").strip()
+                och = str(row.get("Отчество", "") or "").strip()
+                try:
+                    avg = float(str(row.get("Средний балл", 0) or 0).replace(",", "."))
+                except ValueError:
+                    avg = 0.0
+                try:
+                    level = int(str(row.get("Уровень", 0) or 0))
+                except ValueError:
+                    level = 0
+                raw_id = row.get("ID")
+                if raw_id is None or str(raw_id).strip() == "":
+                    c.execute(
+                        "INSERT INTO students (klass, lname, fname, och, avg, level, skills) "
+                        "VALUES (?, ?, ?, ?, ?, ?, '{}')",
+                        (klass, lname, fname, och, avg, level),
+                    )
+                    seen_ids.add(int(c.lastrowid))
+                else:
+                    sid = int(raw_id)
+                    seen_ids.add(sid)
+                    if sid in existing_ids:
+                        c.execute(
+                            "UPDATE students "
+                            "SET klass=?, lname=?, fname=?, och=?, avg=?, level=? "
+                            "WHERE id=?",
+                            (klass, lname, fname, och, avg, level, sid),
+                        )
+                    else:
+                        c.execute(
+                            "INSERT INTO students "
+                            "(id, klass, lname, fname, och, avg, level, skills) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, '{}')",
+                            (sid, klass, lname, fname, och, avg, level),
+                        )
+
+            removed_ids = existing_ids - seen_ids
+            for sid in removed_ids:
+                c.execute("DELETE FROM students WHERE id=?", (sid,))
+
+            conn.commit()
+            conn.close()
+            messagebox.showinfo("Сохранено", "Данные учеников сохранены в database.db.")
+        except Exception as e:
+            messagebox.showerror("Ошибка сохранения", str(e))
 
     def _update_table(self):
         """Обновление таблицы."""
@@ -82,8 +160,11 @@ class StudentsEditorWindow:
                 "Имя": name_entry.get(),
                 "Отчество": patronymic_entry.get(),
                 "Средний балл": grade_entry.get(),
+                "Уровень": 0,
+                "ID": "",
             }
-            if all(value != "" for value in new_record.values()):
+            required = ("Класс", "Фамилия", "Имя", "Отчество", "Средний балл")
+            if all(str(new_record[k]).strip() for k in required):
                 new_df = pd.DataFrame([new_record], columns=self.df.columns)
                 self.df = pd.concat([self.df, new_df], ignore_index=True)
                 self._update_table()
@@ -128,4 +209,3 @@ class StudentsEditorWindow:
         ).pack(side=LEFT, padx=10, pady=10)
 
         self.root.mainloop()
-

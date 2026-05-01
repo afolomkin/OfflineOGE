@@ -11,6 +11,30 @@ from app.core.messaging import MessageManager
 from app.chat.student_chat import StudentChatWindow
 
 
+def _lookup_student_id(m):
+    """Возвращает id ученика из таблицы students по (klass, lname, fname, och)."""
+    db_path = os.path.join(_state.filepath, "database.db")
+    if not os.path.exists(db_path) or len(m) < 4:
+        return None
+    try:
+        conn = sqlite3.connect(db_path)
+        c = conn.cursor()
+        c.execute(
+            "SELECT id FROM students "
+            "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
+            "AND COALESCE(och, '') = ? LIMIT 1",
+            (m[0], m[1], m[2], m[3]),
+        )
+        row = c.fetchone()
+        conn.close()
+    except Exception as ex:
+        print(f"Ошибка поиска student_id: {ex}")
+        return None
+    if not row:
+        return None
+    return int(row[0])
+
+
 class OgeVariantWindow:
     """Полный сценарий прохождения варианта ОГЭ — от выбора варианта до выставления оценки и сохранения статистики."""
 
@@ -137,30 +161,10 @@ class OgeVariantWindow:
             def open_messages_window():
                 """Открытие окна чата с учителем."""
 
-                student_id = None
-                try:
-                    with open(_state.filepath + "/ucheniki.txt", "r", encoding="cp1251") as u_file:
-                        for line in u_file:
-                            parts = line.strip().split("\t")
-                            if (
-                                len(parts) >= 7
-                                and parts[0] == m[0]
-                                and parts[1] == m[1]
-                                and parts[2] == m[2]
-                                and parts[3] == m[3]
-                            ):
-
-                                student_id = int(parts[6])
-                                break
-                except Exception as e:
-                    print(f"Ошибка получения student_id: {e}")
-                    messagebox.showerror("Ошибка", "Не удалось определить ученика")
-                    return
-
+                student_id = _lookup_student_id(m)
                 if student_id is None:
                     messagebox.showerror("Ошибка", "Не удалось определить ученика")
                     return
-
 
                 StudentChatWindow(glavnoe, student_id, m, _state.filepath)
 
@@ -170,22 +174,7 @@ class OgeVariantWindow:
             def update_message_badge():
                 """Обновление индикатора непрочитанных сообщений."""
                 try:
-
-                    student_id = None
-                    with open(_state.filepath + "/ucheniki.txt", "r", encoding="cp1251") as u_file:
-                        for line in u_file:
-                            parts = line.strip().split("\t")
-                            if (
-                                len(parts) >= 7
-                                and parts[0] == m[0]
-                                and parts[1] == m[1]
-                                and parts[2] == m[2]
-                                and parts[3] == m[3]
-                            ):
-
-                                student_id = int(parts[6])
-                                break
-
+                    student_id = _lookup_student_id(m)
                     if student_id:
                         db_path = os.path.join(_state.filepath, "database.db")
                         msg_manager = MessageManager(db_path)
@@ -275,18 +264,20 @@ class OgeVariantWindow:
 
             current_user_level = 0
             try:
-                with open(_state.filepath + "/ucheniki.txt", "r", encoding="cp1251") as u_file:
-                    for line in u_file:
-                        parts = line.strip().split("\t")
-                        if (
-                            len(parts) >= 6
-                            and parts[0] == m[0]
-                            and parts[1] == m[1]
-                            and parts[2] == m[2]
-                            and parts[3] == m[3]
-                        ):
-                            current_user_level = int(parts[5])
-                            break
+                db_path = os.path.join(_state.filepath, "database.db")
+                if os.path.exists(db_path):
+                    conn = sqlite3.connect(db_path)
+                    c = conn.cursor()
+                    c.execute(
+                        "SELECT COALESCE(level, 0) FROM students "
+                        "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
+                        "AND COALESCE(och, '') = ? LIMIT 1",
+                        (m[0], m[1], m[2], m[3]),
+                    )
+                    row = c.fetchone()
+                    conn.close()
+                    if row:
+                        current_user_level = int(row[0])
             except Exception as e:
                 print(f"Ошибка определения уровня ученика: {e}")
 

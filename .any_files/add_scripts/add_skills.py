@@ -22,7 +22,6 @@ from collections import defaultdict
 FILEPATH = open("set.txt").read().strip()
 STATISTIC_FILE = os.path.join(FILEPATH, 'variant', 'statistic.txt')
 DATABASE_FILE = os.path.join(FILEPATH, 'database.db')
-UCHENIKI_FILE = os.path.join(FILEPATH, 'ucheniki.txt')
 
 
 # ============================================================================
@@ -84,32 +83,31 @@ def load_statistic(filepath):
     return records
 
 
-def load_student_id_mapping(filepath):
+def load_student_id_mapping(db_path):
     """
-    Загрузка соответствия: (class, surname, name, patronymic) -> student_id
+    Загрузка соответствия: (class, surname, name, patronymic) -> student_id из database.db.
     """
     mapping = {}
 
-    if not os.path.exists(filepath):
-        print(f"❌ Файл учеников не найден: {filepath}")
+    if not os.path.exists(db_path):
+        print(f"❌ Файл базы данных не найден: {db_path}")
         return mapping
 
-    with open(filepath, 'r', encoding='cp1251') as f:
-        for line in f:
-            parts = line.strip().split('\t')
-            if len(parts) >= 7:
-                class_num = parts[0].strip()
-                surname = parts[1].strip()
-                name = parts[2].strip()
-                patronymic = parts[3].strip()
-                try:
-                    student_id = int(parts[6].strip())
-                    key = (class_num, surname, name, patronymic)
-                    mapping[key] = student_id
-                except ValueError:
-                    continue
+    try:
+        conn = sqlite3.connect(db_path)
+        c = conn.cursor()
+        c.execute(
+            "SELECT id, COALESCE(klass, ''), lname, fname, COALESCE(och, '') "
+            "FROM students"
+        )
+        for sid, klass, lname, fname, och in c.fetchall():
+            mapping[(klass, lname, fname, och)] = int(sid)
+        conn.close()
+    except Exception as e:
+        print(f"❌ Ошибка чтения students из database.db: {e}")
+        return mapping
 
-    print(f"✅ Загружено {len(mapping)} учеников из ucheniki.txt")
+    print(f"✅ Загружено {len(mapping)} учеников из database.db")
     return mapping
 
 
@@ -308,7 +306,7 @@ def main():
     # 1. Загружаем данные
     print("📥 Шаг 1: Загрузка данных...")
     statistic_records = load_statistic(STATISTIC_FILE)
-    student_mapping = load_student_id_mapping(UCHENIKI_FILE)
+    student_mapping = load_student_id_mapping(DATABASE_FILE)
     task_skills_db = get_task_skills_from_db(DATABASE_FILE)
     print()
 

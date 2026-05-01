@@ -19,7 +19,6 @@ class StudentSkillsPanel:
         self.parent = parent_frame
         self.filepath = _state.filepath
         self.db_path = os.path.join(_state.filepath, "database.db")
-        self.txt_path = os.path.join(_state.filepath, "ucheniki.txt")
         self.all_classes = {}
         self.report_container = None
         self._report_data = None
@@ -69,34 +68,9 @@ class StudentSkillsPanel:
         self.report_container.pack(fill="both", expand=True, padx=10, pady=5)
 
     def _read_classes(self):
-        """Чтение классов."""
-        classes = _state.skill_manager._read_classes(self.txt_path)
-        if classes:
-            return classes
-
-
-        classes = {}
-        try:
-            with open(self.txt_path, "r", encoding="cp1251") as f:
-                for line in f:
-                    parts = line.strip().split("\t")
-                    if len(parts) >= 6:
-                        kl = parts[0].strip()
-                        ln = parts[1].strip()
-                        fn = parts[2].strip()
-                        oc = parts[3].strip()
-                        try:
-                            eid = int(parts[5])
-                        except Exception:
-                            eid = None
-                        if kl not in classes:
-                            classes[kl] = {}
-                        if ln not in classes[kl]:
-                            classes[kl][ln] = []
-                        classes[kl][ln].append((fn, oc, eid))
-        except Exception:
-            pass
-        return classes
+        """Чтение классов из таблицы students в database.db."""
+        classes = _state.skill_manager._read_classes(self.db_path)
+        return classes if classes else {}
 
     def _load_classes(self):
         """Загрузка классов и установка значений."""

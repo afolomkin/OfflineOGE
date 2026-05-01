@@ -1,6 +1,7 @@
 """Auto-split from start.py (classes: SkillDynamicsWindow)."""
 
 from app._deps import *  # noqa: F401,F403
+from app.core.data_manager import read_students_from_db
 from app import _state
 
 from app.ui.theme import Theme
@@ -16,7 +17,6 @@ class SkillDynamicsWindow:
         self.parent = parent
         self.filepath = _state.filepath
         self.db_path = _state.filepath + "/database.db"
-        self.txt_path = _state.filepath + "/ucheniki.txt"
         self._embedded = parent_frame is not None
 
         if self._embedded:
@@ -118,28 +118,18 @@ class SkillDynamicsWindow:
         self.content_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
 
     def _read_classes(self):
-        """Чтение классов из файла учеников."""
+        """Чтение учеников из таблицы students в database.db."""
         classes = {}
         try:
-            with open(self.txt_path, "r", encoding="cp1251") as f:
-                for line in f:
-                    parts = line.strip().split("\t")
-                    if len(parts) >= 6:
-                        kl = parts[0].strip()
-                        ln = parts[1].strip()
-                        fn = parts[2].strip()
-                        oc = parts[3].strip()
-                        try:
-                            eid = int(parts[5])
-                        except Exception:
-                            eid = None
-                        if kl not in classes:
-                            classes[kl] = {}
-                        if ln not in classes[kl]:
-                            classes[kl][ln] = []
-                        classes[kl][ln].append((fn, oc, eid))
+            for s in read_students_from_db(self.db_path):
+                kl = s["klass"]
+                if not kl:
+                    continue
+                classes.setdefault(kl, {}).setdefault(s["lname"], []).append(
+                    (s["fname"], s["och"], int(s["id"]))
+                )
         except Exception as e:
-            print(f"Ошибка чтения файла учеников: {e}")
+            print(f"Ошибка чтения учеников из database.db: {e}")
         return classes
 
     def _load_classes(self):
