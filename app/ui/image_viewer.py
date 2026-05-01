@@ -4,6 +4,7 @@ from app._deps import *  # noqa: F401,F403
 from app import _state
 
 from app.core.tasks_repository import get_answer_map
+from app.core import test_history_repo
 from app.ui.toplevel_mixin import SafeCTkToplevelMixin
 from app.ui.theme import Theme
 
@@ -294,7 +295,7 @@ class TaskImageSelector(SafeCTkToplevelMixin):
         self.tasks_frame.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
     def _load_tests(self):
-        """Загрузка списка тестов ученика из statistic.txt."""
+        """Загрузка списка тестов ученика из test_history."""
 
         if self.active_variant_data:
             self._show_active_variant()
@@ -338,62 +339,59 @@ class TaskImageSelector(SafeCTkToplevelMixin):
             ).pack(pady=20)
 
     def _load_tests_from_statistic(self):
-        """Загрузка тестов из statistic.txt (резервный источник данных)."""
+        """Загрузка тестов из таблицы test_history (резервный источник данных)."""
         tests = []
-        statistic_path = os.path.join(self.filepath, "variant", "statistic.txt")
+        db_path = os.path.join(self.filepath, "database.db")
 
-        if not os.path.exists(statistic_path):
+        if not os.path.exists(db_path):
             return tests
 
         try:
 
             student_info = None
-            db_path = os.path.join(self.filepath, "database.db")
-            if os.path.exists(db_path):
-                try:
-                    conn = sqlite3.connect(db_path)
-                    c = conn.cursor()
-                    c.execute(
-                        "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, '') "
-                        "FROM students WHERE id = ? LIMIT 1",
-                        (self.student_id,),
-                    )
-                    row = c.fetchone()
-                    conn.close()
-                except Exception as ex:
-                    print(f"Ошибка чтения students из database.db: {ex}")
-                    row = None
-                if row:
-                    student_info = {
-                        'class': row[0].strip(),
-                        'lname': row[1].strip(),
-                        'fname': row[2].strip(),
-                        'och': (row[3] or '').strip(),
-                    }
+            try:
+                conn = sqlite3.connect(db_path)
+                c = conn.cursor()
+                c.execute(
+                    "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, '') "
+                    "FROM students WHERE id = ? LIMIT 1",
+                    (self.student_id,),
+                )
+                row = c.fetchone()
+                conn.close()
+            except Exception as ex:
+                print(f"Ошибка чтения students из database.db: {ex}")
+                row = None
+            if row:
+                student_info = {
+                    'class': row[0].strip(),
+                    'lname': row[1].strip(),
+                    'fname': row[2].strip(),
+                    'och': (row[3] or '').strip(),
+                }
 
             if not student_info:
                 return tests
 
-            with open(statistic_path, "r", encoding="cp1251", errors="ignore") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith("#"):
-                        continue
+            for line in test_history_repo.iter_legacy_lines(db_path):
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
 
-                    parts = line.split("|")
-                    if len(parts) < 49:
-                        continue
+                parts = line.split("|")
+                if len(parts) < 49:
+                    continue
 
 
-                    class_name = parts[3].strip()
-                    lname = parts[4].strip()
-                    fname = parts[5].strip()
-                    och = parts[6].strip()
+                class_name = parts[3].strip()
+                lname = parts[4].strip()
+                fname = parts[5].strip()
+                och = parts[6].strip()
 
-                    if (class_name == student_info['class'] and
-                        lname == student_info['lname'] and
-                        fname == student_info['fname'] and
-                        och == student_info['och']):
+                if (class_name == student_info['class'] and
+                    lname == student_info['lname'] and
+                    fname == student_info['fname'] and
+                    och == student_info['och']):
 
                         variant_number = parts[0].strip()
                         test_date = parts[2].strip()
@@ -448,7 +446,7 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                 tests = [tests[0]]
 
         except Exception as e:
-            print(f"Ошибка загрузки из statistic.txt: {e}")
+            print(f"Ошибка загрузки из test_history: {e}")
             import traceback
             traceback.print_exc()
 

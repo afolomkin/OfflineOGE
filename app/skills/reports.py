@@ -6,6 +6,7 @@ from app import _state
 
 from app.core.utils import Utils
 from app.core.data_manager import read_students_from_db
+from app.core import test_history_repo
 
 
 class SkillReports:
@@ -61,28 +62,12 @@ class SkillReports:
                 c.execute(
                     "ALTER TABLE students ADD COLUMN klass TEXT NOT NULL DEFAULT ''"
                 )
-            c.execute(
-                """
-                CREATE TABLE IF NOT EXISTS test_history (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    student_id INTEGER NOT NULL,
-                    class TEXT NOT NULL,
-                    lname TEXT NOT NULL,
-                    fname TEXT NOT NULL,
-                    och TEXT,
-                    test_date TEXT NOT NULL,
-                    variant_number TEXT,
-                    total_score INTEGER DEFAULT 0,
-                    grade INTEGER DEFAULT 0,
-                    skills TEXT DEFAULT '{}',
-                    FOREIGN KEY (student_id) REFERENCES students(id)
-                )
-                """
-            )
             conn.commit()
             conn.close()
         except Exception as e:
             print(f"[skill_report] ensure_schema: {e}")
+
+        test_history_repo.ensure_schema(db_path)
 
     def auto_sync_on_start(self, filepath: str):
         """Проверяет наличие схемы в базе при запуске."""
@@ -90,6 +75,7 @@ class SkillReports:
             self.ensure_schema(os.path.join(filepath, "database.db"))
         except Exception as e:
             print(f"[skill_report] auto_sync: {e}")
+        test_history_repo.maybe_run_initial_migration(filepath)
 
     def _get_report_data(self, student_id: int, db_path: str):
         """Получение данных о навыках ученика."""

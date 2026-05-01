@@ -6,6 +6,7 @@ from app import _state
 from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.data_manager import DataManager, read_students_from_db
+from app.core import test_history_repo
 from app.ui.image_viewer import TaskImageSelector
 
 
@@ -19,21 +20,15 @@ class TaskSummaryPanel:
         self._create_widgets()
 
     def _get_stats_dataframe(self, selected_class=None, start_date=None, end_date=None):
-        """Читает statistic.txt и возвращает список словарей."""
+        """Читает test_history и возвращает список словарей."""
         data_list = []
-        filename = self.filepath + "/variant/statistic.txt"
+        db_path = os.path.join(self.filepath, "database.db")
 
-        if not os.path.exists(filename):
+        if not os.path.exists(db_path):
             return []
 
         try:
-            lines = []
-            try:
-                with open(filename, "r", encoding="cp1251") as f:
-                    lines = f.readlines()
-            except Exception:
-                with open(filename, "r", encoding="utf-8", errors="ignore") as f:
-                    lines = f.readlines()
+            lines = test_history_repo.read_legacy_lines(db_path)
 
             for line in lines:
                 parts = line.strip().split("|")

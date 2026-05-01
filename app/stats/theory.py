@@ -6,6 +6,7 @@ from app import _state
 from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.data_manager import DataManager
+from app.core import test_history_repo
 
 
 class TheoryAnalysisPanel:
@@ -123,48 +124,47 @@ class TheoryAnalysisPanel:
 
 
         student_theory = {}
-        filename = self.filepath + "/variant/statistic.txt"
+        db_path = os.path.join(self.filepath, "database.db")
 
         try:
-            with open(filename, "r", encoding="cp1251", errors="ignore") as f:
-                for line in f:
-                    parts = line.strip().split("|")
-                    if len(parts) < 50:
-                        continue
+            for line in test_history_repo.iter_legacy_lines(db_path):
+                parts = line.strip().split("|")
+                if len(parts) < 50:
+                    continue
 
-                    class_name = parts[3].strip()
-                    if class_name != selected_class:
-                        continue
+                class_name = parts[3].strip()
+                if class_name != selected_class:
+                    continue
 
-                    try:
-                        record_date = datetime.strptime(
-                            parts[2].strip(), "%Y-%m-%d"
-                        ).date()
-                    except ValueError:
-                        continue
+                try:
+                    record_date = datetime.strptime(
+                        parts[2].strip(), "%Y-%m-%d"
+                    ).date()
+                except ValueError:
+                    continue
 
-                    fio = f"{parts[4].strip()} {parts[5].strip()}"
+                fio = f"{parts[4].strip()} {parts[5].strip()}"
 
 
-                    try:
-                        theory_count = int(parts[-1].strip())
-                    except Exception:
-                        theory_count = 0
+                try:
+                    theory_count = int(parts[50].strip())
+                except Exception:
+                    theory_count = 0
 
-                    if fio not in student_theory:
-                        student_theory[fio] = {
-                            "period1": 0,
-                            "period2": 0,
-                            "p1_sessions": 0,
-                            "p2_sessions": 0,
-                        }
+                if fio not in student_theory:
+                    student_theory[fio] = {
+                        "period1": 0,
+                        "period2": 0,
+                        "p1_sessions": 0,
+                        "p2_sessions": 0,
+                    }
 
-                    if p1_start <= record_date <= p1_end:
-                        student_theory[fio]["period1"] += theory_count
-                        student_theory[fio]["p1_sessions"] += 1
-                    elif p2_start <= record_date <= p2_end:
-                        student_theory[fio]["period2"] += theory_count
-                        student_theory[fio]["p2_sessions"] += 1
+                if p1_start <= record_date <= p1_end:
+                    student_theory[fio]["period1"] += theory_count
+                    student_theory[fio]["p1_sessions"] += 1
+                elif p2_start <= record_date <= p2_end:
+                    student_theory[fio]["period2"] += theory_count
+                    student_theory[fio]["p2_sessions"] += 1
         except Exception as e:
             messagebox.showerror("Ошибка", f"Не удалось загрузить данные: {e}")
             return
@@ -304,18 +304,10 @@ class TheoryGraphPanel:
         self.plot_container.pack(fill="both", expand=True, padx=20, pady=10)
 
     def _get_classes_from_statistic(self):
-        """Получение списка классов из statistic.txt."""
-        classes = set()
-        filename = self.filepath + "/variant/statistic.txt"
+        """Получение списка классов из истории тестов."""
+        db_path = os.path.join(self.filepath, "database.db")
         try:
-            with open(filename, "r", encoding="cp1251", errors="ignore") as f:
-                for line in f:
-                    if line.strip().startswith("#"):
-                        continue
-                    parts = [p.strip() for p in line.strip().split("|")]
-                    if len(parts) >= 4:
-                        classes.add(parts[3])
-            return sorted(list(classes))
+            return test_history_repo.existing_classes(db_path)
         except Exception:
             return []
 
@@ -518,29 +510,28 @@ class TheoryGraphPanel:
         date_used_hints_count = defaultdict(int)
         date_used_hints_sum = defaultdict(int)
 
-        filename = self.filepath + "/variant/statistic.txt"
-        with open(filename, "r", encoding="cp1251", errors="ignore") as f:
-            for line in f:
-                parts = [p.strip() for p in line.strip().split("|")]
-                if len(parts) < 51:
-                    continue
-                if parts[3] != selected_class:
+        db_path = os.path.join(self.filepath, "database.db")
+        for line in test_history_repo.iter_legacy_lines(db_path):
+            parts = [p.strip() for p in line.strip().split("|")]
+            if len(parts) < 51:
+                continue
+            if parts[3] != selected_class:
+                continue
+
+            try:
+                test_date = datetime.strptime(parts[2], "%Y-%m-%d").date()
+                if not (start_date <= test_date <= end_date):
                     continue
 
-                try:
-                    test_date = datetime.strptime(parts[2], "%Y-%m-%d").date()
-                    if not (start_date <= test_date <= end_date):
-                        continue
+                hints = int(parts[50]) if parts[50].isdigit() else 0
 
-                    hints = int(parts[50]) if parts[50].isdigit() else 0
-
-                    if hints == 0:
-                        date_nohints[test_date] += 1
-                    else:
-                        date_used_hints_count[test_date] += 1
-                        date_used_hints_sum[test_date] += hints
-                except ValueError:
-                    continue
+                if hints == 0:
+                    date_nohints[test_date] += 1
+                else:
+                    date_used_hints_count[test_date] += 1
+                    date_used_hints_sum[test_date] += hints
+            except ValueError:
+                continue
 
         dates = sorted(
             set(

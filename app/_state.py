@@ -18,6 +18,8 @@ single attribute on the ``_state`` module is shared by every importer.
 """
 from __future__ import annotations
 
+from collections import Counter
+
 
 vers: str = ""
 filepath: str = ""
@@ -48,7 +50,7 @@ task_elapsed_time: dict = {}
 task_start_times: dict = {}
 active_task = None
 start_time = None
-theory_used_tasks: set = set()
+theory_used_tasks: Counter = Counter()
 skills_updated_flag: bool = False
 
 

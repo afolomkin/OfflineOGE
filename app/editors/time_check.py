@@ -5,6 +5,7 @@ from app.ui.theme import Theme
 from app import _state
 
 from app.core.utils import Utils
+from app.core import test_history_repo
 
 
 class TimeCheckWindow:
@@ -31,14 +32,13 @@ class TimeCheckWindow:
                 )
                 return
 
-            filename = _state.filepath + "/variant/statistic.txt"
-            if not os.path.exists(filename):
-                messagebox.showerror("Ошибка", "Файл статистики не найден")
+            db_path = os.path.join(_state.filepath, "database.db")
+            if not os.path.exists(db_path):
+                messagebox.showerror("Ошибка", "База данных не найдена")
                 return
 
             try:
-                with open(filename, "r", encoding="cp1251", errors="ignore") as file:
-                    lines = file.readlines()
+                lines = test_history_repo.read_legacy_lines(db_path)
 
 
                 lines.sort(key=lambda x: x.split("|")[4] if len(x.split("|")) > 4 else "")
