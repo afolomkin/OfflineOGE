@@ -14,8 +14,8 @@ class MainPanel:
     def __init__(self):
         """Инициализирует виджет и раскладывает UI."""
 
-        bg_color = "white"
-        banner_color = "#E6F2FF"
+        bg_color = Theme.BG_PANEL
+        banner_color = Theme.PRIMARY_LIGHT
 
 
         right_frame = ctk.CTkFrame(

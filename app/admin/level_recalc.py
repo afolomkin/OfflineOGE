@@ -3,6 +3,7 @@
 from app._deps import *  # noqa: F401,F403
 from app import _state
 
+from app.ui.theme import Theme
 from app.core.utils import Utils
 
 
@@ -169,7 +170,7 @@ class LevelRecalcWindow:
         end_date_entry.pack(pady=5)
 
         recalculate_button = tk.Button(
-            root, text="Пересчитать сложность", command=call_recalculate, bg="#dddddd"
+            root, text="Пересчитать сложность", command=call_recalculate, bg=Theme.BG_HOVER
         )
         recalculate_button.pack(pady=20)
 

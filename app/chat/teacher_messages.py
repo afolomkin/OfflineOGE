@@ -61,7 +61,7 @@ class TeacherMessagesPanel:
     def _create_widgets(self):
         """Создание виджетов интерфейса"""
 
-        main_container = ctk.CTkFrame(self.parent, fg_color="white")
+        main_container = ctk.CTkFrame(self.parent, fg_color=Theme.BG_PANEL)
         main_container.pack(fill="both", expand=True)
 
 
@@ -98,30 +98,21 @@ class TeacherMessagesPanel:
         )
         self.unread_badge.pack(side="left", padx=(10, 0))
 
-        refresh_btn = ctk.CTkButton(
+        refresh_btn = Theme.secondary_button(
             header_left,
             text="⟳",
             width=40,
             height=40,
-            fg_color="transparent",
-            hover_color="#EEEEEE",
-            text_color=Theme.TEXT_PRIMARY,
-            font=ctk.CTkFont(size=18),
-            command=self._refresh_all
+            command=self._refresh_all,
         )
         refresh_btn.pack(side="right", padx=10, pady=10)
 
-
-        new_chat_btn = ctk.CTkButton(
+        new_chat_btn = Theme.success_button(
             header_left,
             text="+",
             width=40,
             height=40,
-            fg_color=Theme.SUCCESS,
-            hover_color=Theme.SUCCESS_HOVER,
-            text_color="white",
-            font=ctk.CTkFont(size=20, weight="bold"),
-            command=self._open_student_selector
+            command=self._open_student_selector,
         )
         new_chat_btn.pack(side="right", padx=5, pady=10)
 
@@ -129,11 +120,11 @@ class TeacherMessagesPanel:
         search_frame = ctk.CTkFrame(left_panel, fg_color=Theme.BG_HOVER, height=50)
         search_frame.pack(fill="x", padx=10, pady=10)
 
-        self.search_entry = ctk.CTkEntry(
+        self.search_entry = Theme.themed_entry(
             search_frame,
             placeholder_text="Поиск по ФИО, классу...",
             height=35,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=12)
+            font=Theme.CTK_NORMAL,
         )
         self.search_entry.pack(fill="x", padx=5, pady=5)
         self.search_entry.bind("<KeyRelease>", lambda e: self._filter_chat_list())
@@ -149,7 +140,12 @@ class TeacherMessagesPanel:
             values=["Все классы"] + self._get_unique_classes(),
             command=lambda _: self._filter_chat_list(),
             height=30,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=11)
+            font=Theme.CTK_SMALL,
+            fg_color=Theme.BG_PANEL,
+            border_color=Theme.BORDER,
+            button_color=Theme.PRIMARY,
+            button_hover_color=Theme.PRIMARY_HOVER,
+            text_color=Theme.TEXT_PRIMARY,
         )
         self.class_filter.pack(fill="x", padx=5)
 
@@ -178,16 +174,12 @@ class TeacherMessagesPanel:
         self.chat_title_label.pack(side="left", padx=20, pady=15)
 
 
-        refresh_chat_btn = ctk.CTkButton(
+        refresh_chat_btn = Theme.ghost_button(
             self.header_right,
             text="⟳",
             width=40,
             height=40,
-            fg_color="transparent",
-            hover_color=Theme.PRIMARY_PRESSED,
-            text_color="white",
-            font=ctk.CTkFont(size=18),
-            command=self._refresh_current_chat
+            command=self._refresh_current_chat,
         )
         refresh_chat_btn.pack(side="right", padx=10, pady=10)
 
@@ -199,7 +191,7 @@ class TeacherMessagesPanel:
         self.messages_frame.pack(fill="both", expand=True, padx=0, pady=0)
 
 
-        input_panel = ctk.CTkFrame(right_panel, fg_color="white", height=140)
+        input_panel = ctk.CTkFrame(right_panel, fg_color=Theme.BG_PANEL, height=140)
         input_panel.pack(fill="x", side="bottom")
         input_panel.pack_propagate(False)
 
@@ -217,8 +209,8 @@ class TeacherMessagesPanel:
             text="📎",
             width=45,
             height=70,
-            fg_color="#6C757D",
-            hover_color="#5A6268",
+            fg_color=Theme.TEXT_TERTIARY,
+            hover_color=Theme.TEXT_SECONDARY,
             text_color="white",
             font=ctk.CTkFont(size=18),
             corner_radius=10,
@@ -535,7 +527,7 @@ class TeacherMessagesPanel:
         else:
 
             bubble_fg = Theme.BG_PANEL
-            text_color = "#000000"
+            text_color = Theme.TEXT_PRIMARY
             anchor = "w"
             padx_left = 10
             padx_right = 100
@@ -555,7 +547,7 @@ class TeacherMessagesPanel:
             width=30,
             height=30,
             fg_color="transparent",
-            hover_color=Theme.PRIMARY_PRESSED if is_teacher else "#CCCCCC",
+            hover_color=Theme.PRIMARY_PRESSED if is_teacher else Theme.BG_ACTIVE,
             text_color=text_color if is_teacher else Theme.TEXT_TERTIARY,
             font=ctk.CTkFont(size=14),
             command=lambda: self._delete_message(msg['message_id'])

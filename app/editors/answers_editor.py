@@ -396,7 +396,7 @@ class AnswersEditorDialog:
                     text="Сохранить",
                     command=save_data,
                     font=(Theme.FONT_FAMILY_UI, 14, "bold"),
-                    bg="#4CAF50",
+                    bg=Theme.SUCCESS,
                     fg="white",
                     height=2,
                 ).pack(side="top", pady=8, fill="x")
@@ -404,7 +404,7 @@ class AnswersEditorDialog:
                 tk.Button(
                     right_frame,
                     text="➕ Добавить к задаче",
-                    bg="#4a90e2",
+                    bg=Theme.PRIMARY,
                     fg="white",
                     font=(Theme.FONT_FAMILY_UI, 11, "bold"),
                     command=add_selected_skill,
@@ -695,7 +695,7 @@ class AnswersEditorDialog:
                                 tags=("will_update",),
                             )
 
-                        tree_update.tag_configure("will_update", background="#d4edda")
+                        tree_update.tag_configure("will_update", background=Theme.SUCCESS_LIGHT)
                         tree_update.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
 
                     if affected_no_update:
@@ -749,7 +749,7 @@ class AnswersEditorDialog:
                                 tags=("no_update",),
                             )
 
-                        tree_no_update.tag_configure("no_update", background="#f8f9fa")
+                        tree_no_update.tag_configure("no_update", background=Theme.BG_SUBTLE)
                         tree_no_update.pack(fill=tk.BOTH, expand=True)
 
                     btn_frame = ttk.Frame(preview_win)

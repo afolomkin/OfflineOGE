@@ -294,11 +294,11 @@ class Utils:
         )
         style.configure(
             "Stats.Treeview.Heading",
-            background="#4a90e2",
+            background=Theme.PRIMARY,
             foreground="white",
             font=Theme.FONT_NORMAL_BOLD,
         )
-        style.map("Stats.Treeview", background=[("selected", "#357abd")])
+        style.map("Stats.Treeview", background=[("selected", Theme.PRIMARY_PRESSED)])
         return style
 
     @staticmethod
