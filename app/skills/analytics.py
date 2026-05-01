@@ -18,6 +18,16 @@ class SkillAnalyticsWindow:
         self.db_path = _state.filepath + "/database.db"
         self.txt_path = _state.filepath + "/ucheniki.txt"
         self._embedded = parent_frame is not None
+        self.action_button_style = {
+            "bg": Theme.BG_ACTIVE,
+            "fg": Theme.TEXT_PRIMARY,
+            "activebackground": Theme.BORDER_STRONG,
+            "activeforeground": Theme.TEXT_PRIMARY,
+            "font": (Theme.FONT_FAMILY_UI, 12, "bold"),
+            "relief": tk.FLAT,
+            "padx": 18,
+            "pady": 5,
+        }
 
         if self._embedded:
             self.window = parent_frame
@@ -108,12 +118,7 @@ class SkillAnalyticsWindow:
             left_frame,
             text="✅ Применить",
             command=self._refresh_all,
-            bg="#4a90e2",
-            fg="white",
-            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-            relief=tk.FLAT,
-            padx=20,
-            pady=5,
+            **self.action_button_style,
         ).pack(side=tk.LEFT, padx=20)
 
 
@@ -124,41 +129,76 @@ class SkillAnalyticsWindow:
             right_frame,
             text="💾 Сохранить PDF",
             command=self._save_to_pdf,
-            bg=Theme.SUCCESS,
-            fg="white",
-            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-            relief=tk.FLAT,
-            padx=20,
-            pady=5,
+            **self.action_button_style,
         ).pack(side=tk.LEFT, padx=8)
         tk.Button(
             right_frame,
             text="🖨 Печать",
             command=self._print_report,
-            bg="#8b5cf6",
-            fg="white",
-            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-            relief=tk.FLAT,
-            padx=20,
-            pady=5,
+            **self.action_button_style,
         ).pack(side=tk.LEFT, padx=8)
 
         return panel
 
+    def _get_db_students(self):
+        """Получить учеников из таблицы students."""
+        if not os.path.exists(self.db_path):
+            return {}
+
+        students_by_id = {}
+        try:
+            with sqlite3.connect(self.db_path) as conn:
+                c = conn.cursor()
+                c.execute("SELECT id, lname, fname, COALESCE(och, '') FROM students")
+                for sid, lname, fname, och in c.fetchall():
+                    try:
+                        students_by_id[int(sid)] = (
+                            str(lname).strip(),
+                            str(fname).strip(),
+                            str(och).strip(),
+                        )
+                    except (TypeError, ValueError):
+                        continue
+        except Exception:
+            return {}
+
+        return students_by_id
+
     def _get_current_students(self):
-        """Получить множество текущих учеников из ucheniki.txt."""
+        """Получить учеников из ucheniki.txt, которые есть в database.db."""
         current = set()
+        db_students = self._get_db_students()
+        if not db_students:
+            return current
+
         try:
             with open(self.txt_path, "r", encoding="cp1251") as f:
                 for line in f:
                     parts = line.strip().split("\t")
-                    if len(parts) >= 3:
-                        current.add(
-                            (parts[0].strip(), parts[1].strip(), parts[2].strip())
-                        )
+                    if len(parts) >= 7:
+                        try:
+                            sid = int(parts[6])
+                        except ValueError:
+                            continue
+                        student = db_students.get(sid)
+                        if student == (
+                            parts[1].strip(),
+                            parts[2].strip(),
+                            parts[3].strip(),
+                        ):
+                            current.add(
+                                (parts[0].strip(), parts[1].strip(), parts[2].strip())
+                            )
         except Exception:
             pass
+
         return current
+
+    def _get_available_classes(self):
+        """Получить классы из статистики, ограниченные актуальными учениками БД."""
+        statistic_classes = set(k[0] for k in self._get_all_students_tests().keys())
+        db_classes = set(k[0] for k in self._get_current_students())
+        return sorted(statistic_classes & db_classes)
 
     def _refresh_all(self):
         """Обновить все вкладки при изменении периода."""
@@ -339,12 +379,7 @@ class SkillAnalyticsWindow:
             ctrl_frame,
             text="📊 Загрузить",
             command=lambda: load_heatmap(),
-            bg="#4a90e2",
-            fg="white",
-            font=(Theme.FONT_FAMILY_UI, 13, "bold"),
-            relief=tk.FLAT,
-            padx=20,
-            pady=5,
+            **self.action_button_style,
         ).pack(side=tk.LEFT, padx=15)
 
         canvas = tk.Canvas(parent, bg="white", highlightthickness=0)
@@ -566,7 +601,7 @@ class SkillAnalyticsWindow:
 
         class_cb.bind("<<ComboboxSelected>>", load_heatmap)
 
-        classes = sorted(set(k[0] for k in self._get_all_students_tests().keys()))
+        classes = self._get_available_classes()
         class_cb["values"] = classes
         if classes:
             class_cb.set(classes[0])
@@ -594,12 +629,7 @@ class SkillAnalyticsWindow:
             ctrl_frame,
             text="📊 Построить рейтинг",
             command=lambda: self._build_rating(class_cb.get(), rating_canvas),
-            bg="#4a90e2",
-            fg="white",
-            font=(Theme.FONT_FAMILY_UI, 13, "bold"),
-            relief=tk.FLAT,
-            padx=20,
-            pady=5,
+            **self.action_button_style,
         ).pack(side=tk.LEFT, padx=15)
 
         canvas = tk.Canvas(parent, bg="white", highlightthickness=0)
@@ -619,7 +649,7 @@ class SkillAnalyticsWindow:
 
         canvas.bind("<MouseWheel>", _on_mousewheel)
 
-        classes = sorted(set(k[0] for k in self._get_all_students_tests().keys()))
+        classes = self._get_available_classes()
         class_cb["values"] = classes
         if classes:
             class_cb.set(classes[0])
@@ -747,12 +777,7 @@ class SkillAnalyticsWindow:
             ctrl_frame,
             text="📈 Построить",
             command=lambda: self._build_progress(class_cb.get(), progress_canvas),
-            bg=Theme.SUCCESS,
-            fg="white",
-            font=(Theme.FONT_FAMILY_UI, 13, "bold"),
-            relief=tk.FLAT,
-            padx=20,
-            pady=5,
+            **self.action_button_style,
         ).pack(side=tk.LEFT, padx=15)
 
         canvas = tk.Canvas(parent, bg="white", highlightthickness=0)
@@ -772,7 +797,7 @@ class SkillAnalyticsWindow:
 
         canvas.bind("<MouseWheel>", _on_mousewheel)
 
-        classes = sorted(set(k[0] for k in self._get_all_students_tests().keys()))
+        classes = self._get_available_classes()
         class_cb["values"] = classes
         if classes:
             class_cb.set(classes[0])
@@ -908,12 +933,7 @@ class SkillAnalyticsWindow:
             command=lambda: self._compare_students(
                 class_cb.get(), student1_cb.get(), student2_cb.get(), compare_canvas
             ),
-            bg="#8b5cf6",
-            fg="white",
-            font=(Theme.FONT_FAMILY_UI, 13, "bold"),
-            relief=tk.FLAT,
-            padx=20,
-            pady=5,
+            **self.action_button_style,
         ).pack(side=tk.LEFT, padx=15)
 
         canvas = tk.Canvas(parent, bg="white", highlightthickness=0)
@@ -956,7 +976,7 @@ class SkillAnalyticsWindow:
                     student2_cb.set(sorted(students)[1])
 
         class_cb.bind("<<ComboboxSelected>>", update_students)
-        classes = sorted(set(k[0] for k in self._get_all_students_tests().keys()))
+        classes = self._get_available_classes()
         class_cb["values"] = classes
         if classes:
             class_cb.set(classes[0])
@@ -1113,7 +1133,7 @@ class SkillAnalyticsWindow:
 
     def _print_report(self):
         """Распечатать отчёт."""
-        temp_pdf = os.path.join(_state.filepath, "temp_print.pdf")
+        temp_pdf = os.path.abspath("temp_print.pdf")
         try:
             self.window.update_idletasks()
             x = self.window.winfo_rootx()
@@ -1174,9 +1194,8 @@ class SkillAnalyticsWindow:
         except Exception as e:
             messagebox.showerror("Ошибка", f"Не удалось подготовить к печати:\n{e}")
         finally:
-            if os.path.exists(temp_pdf):
+            if sys.platform == "win32" and os.path.exists(temp_pdf):
                 try:
                     os.remove(temp_pdf)
                 except Exception:
                     pass
-
