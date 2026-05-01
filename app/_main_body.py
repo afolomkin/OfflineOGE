@@ -16,6 +16,19 @@ from app.admin.level_recalc import RecalcPasswordWindow
 from app.skills.reports import SkillReports
 
 
+def _cancel_pending_after_callbacks(window):
+    try:
+        after_ids = window.tk.eval("after info").split()
+    except Exception:
+        return
+
+    for after_id in after_ids:
+        try:
+            window.after_cancel(after_id)
+        except Exception:
+            pass
+
+
 def main():
     """Точка входа: создаёт главное окно и запускает mainloop."""
 
@@ -277,7 +290,12 @@ def main():
         except Exception as e:
             print(f"Ошибка при удалении файла: {e}")
 
-        _state.nachalo.destroy()
+        try:
+            _cancel_pending_after_callbacks(_state.nachalo)
+            _state.nachalo.quit()
+            _state.nachalo.destroy()
+        except Exception:
+            pass
 
 
         os._exit(0)
@@ -368,11 +386,6 @@ def main():
     _state.skill_manager = SkillReports(_state.filepath)
     _state.skill_manager.auto_sync_on_start(_state.filepath)
     Theme.ensure_ctk_fonts()
+    _state.nachalo.protocol("WM_DELETE_WINDOW", close_window)
 
     _state.nachalo.mainloop()
-
-    try:
-        if "nachalo" in globals():
-            _state.nachalo.protocol("WM_DELETE_WINDOW", lambda: (_state.nachalo.destroy(), os._exit(0)))
-    except Exception:
-        pass
