@@ -40,7 +40,8 @@ class SkillReports:
         """Создаёт таблицу students при её отсутствии.
 
         Таблица ``test_history`` намеренно НЕ создаётся здесь: её схема
-        управляется только скриптом ``add_scripts/migrate_statistic_to_db.py``.
+        управляется только скриптом
+        ``.any_files/add_scripts/migrate_statistic_to_db.py``.
         Если таблица была удалена, при следующем запуске приложения она
         не должна появляться сама по себе.
         """
@@ -77,7 +78,7 @@ class SkillReports:
 
         Таблица ``test_history`` намеренно не создаётся и не мигрируется
         автоматически — это делается только вручную через
-        ``add_scripts/migrate_statistic_to_db.py``.
+        ``.any_files/add_scripts/migrate_statistic_to_db.py``.
         """
         try:
             self.ensure_schema(os.path.join(filepath, "database.db"))

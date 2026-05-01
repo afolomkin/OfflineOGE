@@ -2,6 +2,11 @@
 
 Заменяет файл ``variant/statistic.txt`` единым источником истины в SQLite.
 
+Этот модуль умеет только читать и писать в уже существующую таблицу.
+Создание схемы и миграция из ``variant/statistic.txt`` делаются вручную
+скриптом ``.any_files/add_scripts/migrate_statistic_to_db.py`` — в коде
+приложения нет точки, где таблица создавалась бы автоматически.
+
 Структура таблицы::
 
     test_history (
@@ -57,77 +62,6 @@ def _table_exists(conn: sqlite3.Connection) -> bool:
     return c.fetchone() is not None
 
 
-def ensure_schema(db_path: str) -> None:
-    """Создаёт таблицу ``test_history`` с актуальной схемой и при необходимости
-    мигрирует устаревшую версию таблицы.
-
-    Старая схема имела поля ``class/lname/fname/och/variant_number/skills``
-    и ``id INTEGER PRIMARY KEY AUTOINCREMENT`` — эти данные были
-    экспериментальными и в новой схеме не нужны. Если такая таблица
-    обнаружена, она пересоздаётся.
-
-    Функция вызывается только из скрипта
-    ``add_scripts/migrate_statistic_to_db.py``: приложение никогда не создаёт
-    таблицу автоматически — если её нет, функции чтения/записи выше
-    выполняются как no-op (или сообщают об ошибке).
-    """
-    conn = _connect(db_path)
-    try:
-        c = conn.cursor()
-        if not _table_exists(conn):
-            _create_table(c)
-            conn.commit()
-            return
-
-        c.execute("PRAGMA table_info(test_history)")
-        columns = {row[1] for row in c.fetchall()}
-        required = {
-            "id",
-            "student_id",
-            "test_date",
-            "duration",
-            "total_score",
-            "grade",
-            "theory_total",
-            "computer_name",
-            "tasks",
-        }
-        if not required.issubset(columns):
-            c.execute("DROP TABLE test_history")
-            _create_table(c)
-
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def _create_table(c: sqlite3.Cursor) -> None:
-    c.execute(
-        """
-        CREATE TABLE test_history (
-            id            INTEGER PRIMARY KEY,
-            student_id    INTEGER NOT NULL,
-            test_date     TEXT NOT NULL,
-            duration      TEXT,
-            total_score   INTEGER DEFAULT 0,
-            grade         INTEGER DEFAULT 0,
-            theory_total  INTEGER DEFAULT 0,
-            computer_name TEXT,
-            tasks         TEXT NOT NULL DEFAULT '{}',
-            FOREIGN KEY (student_id) REFERENCES students(id)
-        )
-        """
-    )
-    c.execute(
-        "CREATE INDEX IF NOT EXISTS idx_test_history_student "
-        "ON test_history(student_id)"
-    )
-    c.execute(
-        "CREATE INDEX IF NOT EXISTS idx_test_history_date "
-        "ON test_history(test_date)"
-    )
-
-
 def _resolve_student_id(conn: sqlite3.Connection, klass: str, lname: str,
                        fname: str, och: str) -> int:
     """Возвращает id ученика по ФИО + классу или 0, если не найден."""
@@ -173,7 +107,7 @@ def insert_test_record(
         if not _table_exists(conn):
             raise RuntimeError(
                 "Таблица test_history отсутствует. Запустите "
-                "add_scripts/migrate_statistic_to_db.py для её создания."
+                ".any_files/add_scripts/migrate_statistic_to_db.py для её создания."
             )
         c = conn.cursor()
         candidate = explicit_id if explicit_id else random.randint(
@@ -430,81 +364,6 @@ def _parse_legacy_line(parts: list) -> dict | None:
     }
 
 
-def migrate_from_statistic_txt(db_path: str, txt_path: str) -> int:
-    """Переносит данные из ``variant/statistic.txt`` в ``test_history``.
-
-    Идемпотентно: записи с уже существующим ``id`` пропускаются. Если
-    ученик из строки не найден в ``students``, запись вставляется с
-    ``student_id = 0`` (чтобы не терять данные старых выпусков).
-
-    Возвращает количество перенесённых строк.
-    """
-    if not os.path.exists(txt_path):
-        return 0
-    ensure_schema(db_path)  # миграция явно создаёт схему
-
-    encodings = ("cp1251", "utf-8", "latin-1")
-    raw_lines: list[str] = []
-    for enc in encodings:
-        try:
-            with open(txt_path, "r", encoding=enc) as fh:
-                raw_lines = fh.readlines()
-            break
-        except UnicodeDecodeError:
-            continue
-        except OSError:
-            return 0
-    if not raw_lines:
-        return 0
-
-    conn = _connect(db_path)
-    inserted = 0
-    try:
-        c = conn.cursor()
-        c.execute("SELECT id FROM test_history")
-        existing_ids = {int(row[0]) for row in c.fetchall()}
-
-        for raw in raw_lines:
-            line = raw.strip()
-            if not line:
-                continue
-            parts = line.split("|")
-            parsed = _parse_legacy_line(parts)
-            if parsed is None:
-                continue
-            if parsed["id"] in existing_ids:
-                continue
-            student_id = _resolve_student_id(
-                conn, parsed["klass"], parsed["lname"],
-                parsed["fname"], parsed["och"],
-            )
-            try:
-                c.execute(
-                    "INSERT INTO test_history (id, student_id, test_date, "
-                    "duration, total_score, grade, theory_total, "
-                    "computer_name, tasks) VALUES (?,?,?,?,?,?,?,?,?)",
-                    (
-                        parsed["id"],
-                        student_id,
-                        parsed["test_date"],
-                        parsed["duration"],
-                        parsed["total_score"],
-                        parsed["grade"],
-                        parsed["theory_total"],
-                        parsed["computer_name"],
-                        json.dumps(parsed["tasks"], ensure_ascii=False),
-                    ),
-                )
-                existing_ids.add(parsed["id"])
-                inserted += 1
-            except sqlite3.IntegrityError:
-                continue
-        conn.commit()
-    finally:
-        conn.close()
-    return inserted
-
-
 def used_variant_ids(db_path: str) -> set:
     """Возвращает множество уже занятых идентификаторов вариантов.
 
@@ -559,7 +418,7 @@ def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
 
     Если таблицы ``test_history`` нет — возбуждает ``RuntimeError``: редактор
     не должен неявно создавать схему. Сначала выполните
-    ``add_scripts/migrate_statistic_to_db.py``.
+    ``.any_files/add_scripts/migrate_statistic_to_db.py``.
     """
     conn = _connect(db_path)
     inserted = 0
@@ -567,7 +426,7 @@ def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
         if not _table_exists(conn):
             raise RuntimeError(
                 "Таблица test_history отсутствует. Запустите "
-                "add_scripts/migrate_statistic_to_db.py для её создания."
+                ".any_files/add_scripts/migrate_statistic_to_db.py для её создания."
             )
         c = conn.cursor()
         c.execute("DELETE FROM test_history")
@@ -614,13 +473,11 @@ def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
 
 
 __all__ = [
-    "ensure_schema",
     "insert_test_record",
     "iter_records",
     "iter_legacy_lines",
     "read_legacy_lines",
     "replace_all_from_legacy_lines",
-    "migrate_from_statistic_txt",
     "used_variant_ids",
     "existing_classes",
     "VARIANT_ID_MIN",
