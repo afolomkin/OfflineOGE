@@ -6,6 +6,7 @@ from app import _state
 
 from app.ui.theme import Theme
 from app.core.utils import Utils
+from app.core import test_history_repo
 from app.skills.reports import SkillReports
 
 
@@ -186,7 +187,7 @@ class SkillDynamicsWindow:
             self.patr_cb.set("")
 
     def _get_selected_student_data(self):
-        """Получить данные выбранного ученика из statistic.txt."""
+        """Получить данные выбранного ученика из test_history."""
         kl = self.class_cb.get()
         ln = self.surname_cb.get()
         fn = self.name_cb.get()
@@ -196,88 +197,87 @@ class SkillDynamicsWindow:
             return None, None, None
 
 
-        statistic_file = self.filepath + "/variant/statistic.txt"
-        if not os.path.exists(statistic_file):
+        db_path = os.path.join(self.filepath, "database.db")
+        if not os.path.exists(db_path):
             return None, None, None
 
         try:
             student_tests = []
 
-            with open(statistic_file, "r", encoding="cp1251") as f:
-                for line in f:
-                    parts = line.strip().split("|")
-                    if len(parts) < 50:
-                        continue
+            for line in test_history_repo.iter_legacy_lines(db_path):
+                parts = line.strip().split("|")
+                if len(parts) < 50:
+                    continue
 
 
-                    if parts[0].startswith("#"):
-                        continue
+                if parts[0].startswith("#"):
+                    continue
 
 
-                    record_class = parts[3].strip()
-                    record_lname = parts[4].strip()
-                    record_fname = parts[5].strip()
+                record_class = parts[3].strip()
+                record_lname = parts[4].strip()
+                record_fname = parts[5].strip()
 
-                    if record_class != kl or record_lname != ln or record_fname != fn:
-                        continue
-
-
-                    test_date = parts[2].strip()
+                if record_class != kl or record_lname != ln or record_fname != fn:
+                    continue
 
 
-                    task_results = {}
-                    for i in range(10):
-                        val = parts[27 + i].strip()
-                        task_results[i + 1] = int(val) if val in ["0", "1"] else 0
+                test_date = parts[2].strip()
 
 
-                    theory_used_tasks = set()
-                    if len(parts) > 51:
-                        theory_field = parts[51].strip()
-                        if theory_field:
-
-                            for sep in [",", ";", " "]:
-                                if sep in theory_field:
-                                    try:
-                                        theory_used_tasks = set(
-                                            int(x.strip())
-                                            for x in theory_field.split(sep)
-                                            if x.strip().isdigit()
-                                        )
-                                        break
-                                    except Exception:
-                                        pass
-
-                            if not theory_used_tasks and theory_field.isdigit():
-                                theory_used_tasks.add(int(theory_field))
+                task_results = {}
+                for i in range(10):
+                    val = parts[27 + i].strip()
+                    task_results[i + 1] = int(val) if val in ["0", "1"] else 0
 
 
-                    if not student_tests:
-                        print(f"DEBUG: ПЕРВЫЙ ТЕСТ - date: {test_date}")
-                        print(f"DEBUG: ПЕРВЫЙ ТЕСТ - parts[27:37]: {parts[27:37]}")
-                        print(
-                            f"DEBUG: ПЕРВЫЙ ТЕСТ - parts[51] (теория): {parts[51] if len(parts) > 51 else 'НЕТ'}"
-                        )
-                        print(f"DEBUG: ПЕРВЫЙ ТЕСТ - task_results: {task_results}")
-                        print(
-                            f"DEBUG: ПЕРВЫЙ ТЕСТ - theory_used_tasks: {theory_used_tasks}"
-                        )
-                        print(f"DEBUG: ПЕРВЫЙ ТЕСТ - variant: {parts[0].strip()}")
+                theory_used_tasks = set()
+                if len(parts) > 51:
+                    theory_field = parts[51].strip()
+                    if theory_field:
 
-                    total_score = parts[48].strip() if len(parts) > 48 else "0"
-                    grade = parts[49].strip() if len(parts) > 49 else ""
-                    variant = parts[0].strip()
+                        for sep in [",", ";", " "]:
+                            if sep in theory_field:
+                                try:
+                                    theory_used_tasks = set(
+                                        int(x.strip())
+                                        for x in theory_field.split(sep)
+                                        if x.strip().isdigit()
+                                    )
+                                    break
+                                except Exception:
+                                    pass
 
-                    student_tests.append(
-                        {
-                            "date": test_date,
-                            "tasks": task_results,
-                            "theory_used": theory_used_tasks,
-                            "score": total_score,
-                            "grade": grade,
-                            "variant": variant,
-                        }
+                        if not theory_used_tasks and theory_field.isdigit():
+                            theory_used_tasks.add(int(theory_field))
+
+
+                if not student_tests:
+                    print(f"DEBUG: ПЕРВЫЙ ТЕСТ - date: {test_date}")
+                    print(f"DEBUG: ПЕРВЫЙ ТЕСТ - parts[27:37]: {parts[27:37]}")
+                    print(
+                        f"DEBUG: ПЕРВЫЙ ТЕСТ - parts[51] (теория): {parts[51] if len(parts) > 51 else 'НЕТ'}"
                     )
+                    print(f"DEBUG: ПЕРВЫЙ ТЕСТ - task_results: {task_results}")
+                    print(
+                        f"DEBUG: ПЕРВЫЙ ТЕСТ - theory_used_tasks: {theory_used_tasks}"
+                    )
+                    print(f"DEBUG: ПЕРВЫЙ ТЕСТ - variant: {parts[0].strip()}")
+
+                total_score = parts[48].strip() if len(parts) > 48 else "0"
+                grade = parts[49].strip() if len(parts) > 49 else ""
+                variant = parts[0].strip()
+
+                student_tests.append(
+                    {
+                        "date": test_date,
+                        "tasks": task_results,
+                        "theory_used": theory_used_tasks,
+                        "score": total_score,
+                        "grade": grade,
+                        "variant": variant,
+                    }
+                )
 
 
             student_tests.sort(key=lambda x: x["date"])
@@ -292,7 +292,7 @@ class SkillDynamicsWindow:
             return student_tests, ln, fn
 
         except Exception as e:
-            print(f"Ошибка чтения statistic.txt: {e}")
+            print(f"Ошибка чтения test_history: {e}")
             return None, None, None
 
     def _calculate_cumulative_skills(self, all_tests, up_to_date=None):
@@ -434,13 +434,13 @@ class SkillDynamicsWindow:
             return {}
 
     def _load_history_data(self):
-        """Загрузка и отображение динамики навыков из statistic.txt."""
+        """Загрузка и отображение динамики навыков из test_history."""
         student_tests, lname, fname = self._get_selected_student_data()
 
         if student_tests is None or not student_tests:
             messagebox.showinfo(
                 "Информация",
-                "У ученика нет пройденных тестов в statistic.txt\n\n"
+                "У ученика нет пройденных тестов в истории\n\n"
                 "Возможно, ученик еще не проходил тестирование.",
             )
             return

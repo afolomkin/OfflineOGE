@@ -2,6 +2,7 @@
 
 from app._deps import *  # noqa: F401,F403
 from app import _state
+from app.core import test_history_repo
 
 
 STUDENTS_DF_COLUMNS = [
@@ -88,27 +89,22 @@ class DataManager:
         return self._students_df
 
     def get_statistics(self, force_reload=False):
-        """Загружает statistic.txt в DataFrame и кэширует результат."""
+        """Загружает test_history в DataFrame и кэширует результат."""
         if self._stats_df is None or force_reload:
             try:
-                file_path = os.path.join(self.base_path, "variant", "statistic.txt")
-
-                with open(file_path, "r", encoding="cp1251") as f:
-                    first_line = f.readline()
-                    num_columns = len(first_line.split("|"))
-
-                self._stats_df = pd.read_csv(
-                    file_path,
-                    sep="|",
-                    header=None,
-                    names=[f"col_{i}" for i in range(num_columns)],
-                    encoding="cp1251",
-                    on_bad_lines="skip",
-                )
-            except FileNotFoundError:
-                print("Файл statistic.txt не найден. Возвращен пустой DataFrame.")
-                self._stats_df = pd.DataFrame()
+                db_path = os.path.join(self.base_path, "database.db")
+                lines = test_history_repo.read_legacy_lines(db_path)
+                if not lines:
+                    self._stats_df = pd.DataFrame()
+                else:
+                    rows = [line.split("|") for line in lines]
+                    num_columns = max(len(r) for r in rows)
+                    rows = [r + [""] * (num_columns - len(r)) for r in rows]
+                    self._stats_df = pd.DataFrame(
+                        rows,
+                        columns=[f"col_{i}" for i in range(num_columns)],
+                    )
             except Exception as e:
-                print(f"Ошибка при чтении statistic.txt: {e}")
+                print(f"Ошибка при чтении test_history: {e}")
                 self._stats_df = pd.DataFrame()
         return self._stats_df

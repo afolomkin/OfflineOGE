@@ -6,6 +6,7 @@ from app import _state
 from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.data_manager import DataManager, read_students_from_db
+from app.core import test_history_repo
 from app.ui.image_viewer import TaskImageSelector
 
 
@@ -200,61 +201,60 @@ class ClassSummaryPanel:
             return
 
 
-        filename = self.filepath + "/variant/statistic.txt"
+        db_path = os.path.join(self.filepath, "database.db")
         raw_data_list = []
 
         try:
-            with open(filename, "r", encoding="cp1251", errors="ignore") as file:
-                for line in file:
-                    line = line.strip()
-                    if not line or line.startswith("#"):
-                        continue
+            for line in test_history_repo.iter_legacy_lines(db_path):
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
 
-                    data = line.split("|")
-                    if len(data) < 49:
-                        continue
+                data = line.split("|")
+                if len(data) < 49:
+                    continue
 
-                    class_name = data[3].strip()
-                    try:
-                        student_date = datetime.strptime(
-                            data[2].strip(), "%Y-%m-%d"
-                        ).date()
-                    except ValueError:
-                        continue
+                class_name = data[3].strip()
+                try:
+                    student_date = datetime.strptime(
+                        data[2].strip(), "%Y-%m-%d"
+                    ).date()
+                except ValueError:
+                    continue
 
-                    if (
-                        class_name == selected_class
-                        and start_date <= student_date <= end_date
-                    ):
-                        fio = f"{data[4].strip()} {data[5].strip()} {data[6].strip()}"
-                        grade = data[48].strip()
-                        if not grade.isdigit():
-                            grade = "0"
+                if (
+                    class_name == selected_class
+                    and start_date <= student_date <= end_date
+                ):
+                    fio = f"{data[4].strip()} {data[5].strip()} {data[6].strip()}"
+                    grade = data[48].strip()
+                    if not grade.isdigit():
+                        grade = "0"
 
-                        raw_data_list.append(
-                            {
-                                "fio": fio,
-                                "date": student_date,
-                                "grade": int(grade),
-                                "variant": data[0].strip(),
-                                "scores": [
-                                    data[27 + i].strip() if len(data) > 27 + i else "0"
-                                    for i in range(10)
-                                ],
-                                "total": data[37].strip() if len(data) > 37 else "0",
-                                "images": [
-                                    data[7 + i].strip() if len(data) > 7 + i else ""
-                                    for i in range(10)
-                                ],
-                                "answers": [
-                                    data[17 + i].strip() if len(data) > 17 + i else "-"
-                                    for i in range(10)
-                                ],
-                                "theory_total": int(data[-1].strip())
-                                if len(data) > 50 and data[-1].strip().isdigit()
-                                else 0,
-                            }
-                        )
+                    raw_data_list.append(
+                        {
+                            "fio": fio,
+                            "date": student_date,
+                            "grade": int(grade),
+                            "variant": data[0].strip(),
+                            "scores": [
+                                data[27 + i].strip() if len(data) > 27 + i else "0"
+                                for i in range(10)
+                            ],
+                            "total": data[37].strip() if len(data) > 37 else "0",
+                            "images": [
+                                data[7 + i].strip() if len(data) > 7 + i else ""
+                                for i in range(10)
+                            ],
+                            "answers": [
+                                data[17 + i].strip() if len(data) > 17 + i else "-"
+                                for i in range(10)
+                            ],
+                            "theory_total": int(data[50].strip())
+                            if len(data) > 50 and data[50].strip().isdigit()
+                            else 0,
+                        }
+                    )
         except Exception as e:
             messagebox.showerror("Ошибка", f"Ошибка чтения данных: {e}")
             return
@@ -443,34 +443,33 @@ class ClassSummaryPanel:
 
 
         raw_data_list = []
-        filename = self.filepath + "/variant/statistic.txt"
+        db_path = os.path.join(self.filepath, "database.db")
         try:
-            with open(filename, "r", encoding="cp1251", errors="ignore") as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    data = line.split("|")
-                    if len(data) < 49:
-                        continue
-                    if data[3].strip() != selected_class:
-                        continue
-                    try:
-                        student_date = datetime.strptime(
-                            data[2].strip(), "%Y-%m-%d"
-                        ).date()
-                    except ValueError:
-                        continue
-                    if not (start_date <= student_date <= end_date):
-                        continue
+            for line in test_history_repo.iter_legacy_lines(db_path):
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                data = line.split("|")
+                if len(data) < 49:
+                    continue
+                if data[3].strip() != selected_class:
+                    continue
+                try:
+                    student_date = datetime.strptime(
+                        data[2].strip(), "%Y-%m-%d"
+                    ).date()
+                except ValueError:
+                    continue
+                if not (start_date <= student_date <= end_date):
+                    continue
 
-                    fio = f"{data[4].strip()} {data[5].strip()} {data[6].strip()}"
-                    grade = data[48].strip()
-                    if not grade.isdigit():
-                        grade = "0"
-                    raw_data_list.append(
-                        {"fio": fio, "date": student_date, "grade": int(grade)}
-                    )
+                fio = f"{data[4].strip()} {data[5].strip()} {data[6].strip()}"
+                grade = data[48].strip()
+                if not grade.isdigit():
+                    grade = "0"
+                raw_data_list.append(
+                    {"fio": fio, "date": student_date, "grade": int(grade)}
+                )
         except Exception as e:
             messagebox.showerror("Ошибка", f"Ошибка чтения данных: {e}")
             return

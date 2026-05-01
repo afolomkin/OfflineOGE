@@ -58,6 +58,7 @@ python -m app.main
 |---|---|---|
 | `core/utils.py` | `Utils` | Утилитные функции: логирование (`filelog`), проверка единственного экземпляра приложения (`check_single_instance`), расчёт оценки по баллу (`calculate_grade`), форматирование времени, вспомогательные UI-хелперы (`safe_grab_set`), работа с путями и файлами. |
 | `core/data_manager.py` | `DataManager` | Централизованная загрузка и кэширование данных: `get_students()`, `get_stats()` и т. п. Все тяжёлые чтения с диска инкапсулированы тут. |
+| `core/test_history_repo.py` | — (модуль функций) | Хранилище истории пройденных тестов в таблице `test_history` (`database.db`). Реализует генерацию случайного `id` варианта (с защитой от коллизий), запись результата теста, чтение записей и слой обратной совместимости `iter_legacy_lines()` — генератор строк в формате удалённого `variant/statistic.txt` для существующих парсеров. |
 | `core/network_guard.py` | `NetworkGuard` | Блокирует/разблокирует интернет на время теста (чтобы ученик не гуглил ответы). |
 | `core/messaging.py` | `MessageManager` | Работа с SQLite-базой переписки учитель ↔ ученики: `get_connection`, CRUD-операции над сообщениями, маркировка прочитано/не прочитано. |
 
@@ -105,8 +106,6 @@ python -m app.main
 | `skills/low_coverage.py` | `LowCoverageSkillsReportPanel` | Отчёт про «проблемные» навыки — где мало заданий в банке. |
 | `skills/dynamics.py` | `SkillDynamicsWindow` | Динамика навыков ученика между двумя датами. |
 | `skills/analytics.py` | `SkillAnalyticsWindow` | Агрегированная аналитика навыков (для учителя/администратора). |
-| `skills/history.py` | `StudentSkillHistoryWindow` | История навыков конкретного ученика (что и когда было освоено). |
-| `skills/history.py` | `ClassSkillHistoryWindow` | То же, но для всего класса. |
 | `skills/task_list.py` | `TaskListWindow` | Просмотр всех заданий выбранного `task_type`. |
 
 ---
@@ -130,7 +129,7 @@ python -m app.main
 | Модуль | Класс | Назначение |
 |---|---|---|
 | `testing/training.py` | `TrainingWindow` | Окно режима «Тестирование» — выбор класса, ученика, варианта; запускает `OgeVariantWindow` для конкретного ученика. |
-| `testing/oge_variant.py` | `OgeVariantWindow` | Полный сценарий прохождения варианта ОГЭ: рендер заданий, ввод ответов, таймер, черновик, блокировка сети через `NetworkGuard`, подсчёт балла, выставление оценки, сохранение результата в статистику. |
+| `testing/oge_variant.py` | `OgeVariantWindow` | Полный сценарий прохождения варианта ОГЭ: рендер заданий, ввод ответов, таймер, черновик, блокировка сети через `NetworkGuard`, подсчёт балла, выставление оценки, сохранение результата в таблицу `test_history` (`database.db`). |
 
 ---
 

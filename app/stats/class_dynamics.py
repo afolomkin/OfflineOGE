@@ -6,6 +6,7 @@ from app import _state
 from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.data_manager import DataManager
+from app.core import test_history_repo
 
 
 class ClassDynamicsPanel:
@@ -94,41 +95,40 @@ class ClassDynamicsPanel:
 
 
         self.student_data = {}
-        filename = self.filepath + "/variant/statistic.txt"
+        db_path = os.path.join(self.filepath, "database.db")
 
         try:
-            with open(filename, "r", encoding="cp1251", errors="ignore") as f:
-                for line in f:
-                    parts = line.strip().split("|")
-                    if len(parts) < 49:
-                        continue
+            for line in test_history_repo.iter_legacy_lines(db_path):
+                parts = line.strip().split("|")
+                if len(parts) < 49:
+                    continue
 
-                    class_name = parts[3].strip()
-                    if class_name != selected_class:
-                        continue
+                class_name = parts[3].strip()
+                if class_name != selected_class:
+                    continue
 
-                    try:
-                        record_date = datetime.strptime(
-                            parts[2].strip(), "%Y-%m-%d"
-                        ).date()
-                    except ValueError:
-                        continue
+                try:
+                    record_date = datetime.strptime(
+                        parts[2].strip(), "%Y-%m-%d"
+                    ).date()
+                except ValueError:
+                    continue
 
-                    if record_date < start_date or record_date > end_date:
-                        continue
+                if record_date < start_date or record_date > end_date:
+                    continue
 
-                    surname = parts[4].strip()
-                    name = parts[5].strip()
-                    full_name = f"{surname} {name}"
+                surname = parts[4].strip()
+                name = parts[5].strip()
+                full_name = f"{surname} {name}"
 
-                    try:
-                        score = int(parts[37].strip())
-                    except Exception:
-                        score = 0
+                try:
+                    score = int(parts[37].strip())
+                except Exception:
+                    score = 0
 
-                    if full_name not in self.student_data:
-                        self.student_data[full_name] = []
-                    self.student_data[full_name].append((record_date, score))
+                if full_name not in self.student_data:
+                    self.student_data[full_name] = []
+                self.student_data[full_name].append((record_date, score))
         except Exception as e:
             messagebox.showerror("Ошибка", f"Не удалось загрузить данные: {e}")
             return

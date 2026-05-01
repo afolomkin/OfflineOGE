@@ -6,6 +6,7 @@ from app import _state
 
 from app.ui.theme import Theme
 from app.core.utils import Utils
+from app.core import test_history_repo
 from app.skills.reports import SkillReports
 
 
@@ -208,77 +209,76 @@ class SkillAnalyticsWindow:
         self._create_compare_tab(self.compare_tab)
 
     def _get_all_students_tests(self):
-        """Загрузить все тесты всех учеников из statistic.txt (с фильтрацией по периоду)."""
-        statistic_file = self.filepath + "/variant/statistic.txt"
+        """Загрузить все тесты всех учеников из test_history (с фильтрацией по периоду)."""
+        db_path = os.path.join(self.filepath, "database.db")
         students_data = {}
 
         date_from = self.date_from_var.get()
         date_to = self.date_to_var.get()
 
-        if not os.path.exists(statistic_file):
+        if not os.path.exists(db_path):
             return students_data
 
         try:
-            with open(statistic_file, "r", encoding="cp1251") as f:
-                for line in f:
-                    parts = line.strip().split("|")
-                    if len(parts) < 50:
-                        continue
-                    if parts[0].startswith("#"):
-                        continue
+            for line in test_history_repo.iter_legacy_lines(db_path):
+                parts = line.strip().split("|")
+                if len(parts) < 50:
+                    continue
+                if parts[0].startswith("#"):
+                    continue
 
-                    kl = parts[3].strip()
-                    lname = parts[4].strip()
-                    fname = parts[5].strip()
-                    test_date = parts[2].strip()
+                kl = parts[3].strip()
+                lname = parts[4].strip()
+                fname = parts[5].strip()
+                test_date = parts[2].strip()
 
 
-                    if date_from and test_date < date_from:
-                        continue
-                    if date_to and test_date > date_to:
-                        continue
+                if date_from and test_date < date_from:
+                    continue
+                if date_to and test_date > date_to:
+                    continue
 
-                    task_results = {}
-                    for i in range(10):
-                        val = parts[27 + i].strip()
-                        task_results[i + 1] = int(val) if val in ["0", "1"] else 0
+                task_results = {}
+                for i in range(10):
+                    val = parts[27 + i].strip()
+                    task_results[i + 1] = int(val) if val in ["0", "1"] else 0
 
-                    theory_used = set()
-                    if len(parts) > 51:
-                        theory_field = parts[51].strip()
-                        if theory_field:
-                            for sep in [",", ";", " "]:
-                                if sep in theory_field:
-                                    try:
-                                        theory_used = set(
-                                            int(x.strip())
-                                            for x in theory_field.split(sep)
-                                            if x.strip().isdigit()
-                                        )
-                                        break
-                                    except Exception:
-                                        pass
-                            if not theory_used and theory_field.isdigit():
-                                theory_used.add(int(theory_field))
+                theory_used = set()
+                if len(parts) > 51:
+                    theory_field = parts[51].strip()
+                    if theory_field:
+                        for sep in [",", ";", " "]:
+                            if sep in theory_field:
+                                try:
+                                    theory_used = set(
+                                        int(x.strip())
+                                        for x in theory_field.split(sep)
+                                        if x.strip().isdigit()
+                                    )
+                                    break
+                                except Exception:
+                                    pass
+                        if not theory_used and theory_field.isdigit():
+                            theory_used.add(int(theory_field))
 
-                    key = (kl, lname, fname)
-                    if key not in students_data:
-                        students_data[key] = []
+                key = (kl, lname, fname)
+                if key not in students_data:
+                    students_data[key] = []
 
-                    students_data[key].append(
-                        {
-                            "date": test_date,
-                            "tasks": task_results,
-                            "theory_used": theory_used,
-                            "score": parts[48].strip() if len(parts) > 48 else "0",
-                        }
-                    )
+                students_data[key].append(
+                    {
+                        "date": test_date,
+                        "tasks": task_results,
+                        "theory_used": theory_used,
+                        "score": parts[48].strip() if len(parts) > 48 else "0",
+                    }
+                )
 
             for key in students_data:
                 students_data[key].sort(key=lambda x: x["date"])
 
         except Exception as e:
-            print(f"Ошибка чтения statistic.txt: {e}")
+            print(f"Ошибка чтения test_history: {e}")
 
         return students_data
 

@@ -7,6 +7,7 @@ from app.core.tasks_repository import count_tasks
 from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.data_manager import DataManager, read_students_from_db
+from app.core import test_history_repo
 
 
 class MainPanel:
@@ -60,39 +61,37 @@ class MainPanel:
         period_30_days_ago = today - timedelta(days=30)
         period_60_days_ago = today - timedelta(days=60)
 
-        def gather_solutions_statistics(filepath, date_from=None, date_to=None):
+        def gather_solutions_statistics(db_path, date_from=None, date_to=None):
             """Gather solutions statistics."""
             solved_count = [0] * 10
             total_count = [0] * 10
-            if os.path.exists(filepath):
-                try:
-                    with open(filepath, "r", encoding="cp1251", errors="ignore") as file:
-                        for line in file:
-                            parts = line.strip().split("|")
-                            if len(parts) > 37:
-                                if parts[0].startswith("#"):
+            try:
+                for line in test_history_repo.iter_legacy_lines(db_path):
+                    parts = line.strip().split("|")
+                    if len(parts) > 37:
+                        if parts[0].startswith("#"):
+                            continue
+
+                        if date_from or date_to:
+                            try:
+                                record_date = datetime.strptime(
+                                    parts[2].strip(), "%Y-%m-%d"
+                                ).date()
+                                if date_from and record_date < date_from:
                                     continue
+                                if date_to and record_date > date_to:
+                                    continue
+                            except Exception:
+                                continue
 
-                                if date_from or date_to:
-                                    try:
-                                        record_date = datetime.strptime(
-                                            parts[2].strip(), "%Y-%m-%d"
-                                        ).date()
-                                        if date_from and record_date < date_from:
-                                            continue
-                                        if date_to and record_date > date_to:
-                                            continue
-                                    except Exception:
-                                        continue
-
-                                answers = parts[27:37]
-                                for i, answer in enumerate(answers):
-                                    if answer.strip():
-                                        total_count[i] += 1
-                                    if answer == "1":
-                                        solved_count[i] += 1
-                except Exception:
-                    pass
+                        answers = parts[27:37]
+                        for i, answer in enumerate(answers):
+                            if answer.strip():
+                                total_count[i] += 1
+                            if answer == "1":
+                                solved_count[i] += 1
+            except Exception:
+                pass
             percentages = []
             for i in range(10):
                 if total_count[i] > 0:
@@ -101,11 +100,12 @@ class MainPanel:
                     percentages.append(0)
             return list(range(1, 11)), percentages
 
+        _stats_db_path = os.path.join(_state.filepath, "database.db")
         task_numbers_left, solved_count_left = gather_solutions_statistics(
-            _state.filepath + "/variant/statistic.txt", period_60_days_ago, period_30_days_ago
+            _stats_db_path, period_60_days_ago, period_30_days_ago
         )
         task_numbers_right, solved_count_right = gather_solutions_statistics(
-            _state.filepath + "/variant/statistic.txt", period_30_days_ago, today
+            _stats_db_path, period_30_days_ago, today
         )
 
         pos1 = ax1.get_position()
@@ -135,35 +135,28 @@ class MainPanel:
 
         test_counts = Counter()
         try:
-            if os.path.exists(_state.filepath + "/variant/statistic.txt"):
-                with open(
-                    _state.filepath + "/variant/statistic.txt",
-                    "r",
-                    encoding="cp1251",
-                    errors="ignore",
-                ) as f:
-                    for line in f:
-                        parts = line.strip().split("|")
-                        if len(parts) > 6:
-                            if parts[0].startswith("#"):
+            for line in test_history_repo.iter_legacy_lines(_stats_db_path):
+                parts = line.strip().split("|")
+                if len(parts) > 6:
+                    if parts[0].startswith("#"):
+                        continue
+
+                    if filter_start or filter_end:
+                        try:
+                            record_date = datetime.strptime(
+                                parts[2].strip(), "%Y-%m-%d"
+                            ).date()
+                            if filter_start and record_date < filter_start:
                                 continue
+                            if filter_end and record_date > filter_end:
+                                continue
+                        except Exception:
+                            continue
 
-                            if filter_start or filter_end:
-                                try:
-                                    record_date = datetime.strptime(
-                                        parts[2].strip(), "%Y-%m-%d"
-                                    ).date()
-                                    if filter_start and record_date < filter_start:
-                                        continue
-                                    if filter_end and record_date > filter_end:
-                                        continue
-                                except Exception:
-                                    continue
-
-                            full_name_key = (
-                                f"{parts[4].strip()} {parts[5].strip()} {parts[6].strip()}"
-                            )
-                            test_counts[full_name_key] += 1
+                    full_name_key = (
+                        f"{parts[4].strip()} {parts[5].strip()} {parts[6].strip()}"
+                    )
+                    test_counts[full_name_key] += 1
         except Exception:
             pass
 
@@ -307,7 +300,7 @@ class MainPanel:
 
 
         db_path = os.path.join(_state.filepath, "database.db")
-        class_test_counts = Utils.collect_class_test_counts(_state.filepath + "/variant/statistic.txt", db_path, filter_start, filter_end)
+        class_test_counts = Utils.collect_class_test_counts(db_path, filter_start, filter_end)
         if class_test_counts:
             sorted_classes = sorted(class_test_counts.items(), key=lambda x: x[0])
             class_names_tests = [x[0] for x in sorted_classes]
@@ -425,32 +418,29 @@ class MainPanel:
                 today = datetime.now().date()
                 month_ago = today - timedelta(days=29)
 
-                stat_file = _state.filepath + "/variant/statistic.txt"
-                if os.path.exists(stat_file):
-                    with open(stat_file, "r", encoding="cp1251", errors="ignore") as f:
-                        for line in f:
-                            parts = line.strip().split("|")
-                            if len(parts) > 50 and not parts[0].startswith("#"):
+                for line in test_history_repo.iter_legacy_lines(_stats_db_path):
+                    parts = line.strip().split("|")
+                    if len(parts) > 50 and not parts[0].startswith("#"):
+                        try:
+                            test_date = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
+                            class_name = parts[3].strip()
+
+
+                            if month_ago <= test_date <= today:
+                                date_str = test_date.strftime("%d.%m")
+                                daily_tests[date_str] = daily_tests.get(date_str, 0) + 1
+
+
+                            if month_ago <= test_date <= today:
                                 try:
-                                    test_date = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
-                                    class_name = parts[3].strip()
-
-
-                                    if month_ago <= test_date <= today:
-                                        date_str = test_date.strftime("%d.%m")
-                                        daily_tests[date_str] = daily_tests.get(date_str, 0) + 1
-
-
-                                    if month_ago <= test_date <= today:
-                                        try:
-                                            theory_count = int(parts[50].strip()) if parts[50].strip().isdigit() else 0
-                                            if class_name not in class_theory:
-                                                class_theory[class_name] = 0
-                                            class_theory[class_name] += theory_count
-                                        except Exception:
-                                            pass
+                                    theory_count = int(parts[50].strip()) if parts[50].strip().isdigit() else 0
+                                    if class_name not in class_theory:
+                                        class_theory[class_name] = 0
+                                    class_theory[class_name] += theory_count
                                 except Exception:
                                     pass
+                        except Exception:
+                            pass
 
 
                 all_dates = []
@@ -554,29 +544,28 @@ class MainPanel:
         count_z_total = 0
         count_z = 0
         try:
-            with open(_state.filepath + "/variant/statistic.txt", "r", encoding="cp1251") as file:
-                for line in file:
-                    stripped = line.strip()
-                    if not stripped:
-                        continue
-                    if not stripped.startswith("#"):
-                        count_z_total += 1
-                    if filter_start or filter_end:
-                        try:
-                            parts = line.split("|")
-                            if parts[0].startswith("#"):
-                                continue
-                            if len(parts) > 2:
-                                record_date = datetime.strptime(
-                                    parts[2].strip(), "%Y-%m-%d"
-                                ).date()
-                                if filter_start and record_date < filter_start:
-                                    continue
-                                if filter_end and record_date > filter_end:
-                                    continue
-                        except Exception:
+            for line in test_history_repo.iter_legacy_lines(_stats_db_path):
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                if not stripped.startswith("#"):
+                    count_z_total += 1
+                if filter_start or filter_end:
+                    try:
+                        parts = line.split("|")
+                        if parts[0].startswith("#"):
                             continue
-                    count_z += 1
+                        if len(parts) > 2:
+                            record_date = datetime.strptime(
+                                parts[2].strip(), "%Y-%m-%d"
+                            ).date()
+                            if filter_start and record_date < filter_start:
+                                continue
+                            if filter_end and record_date > filter_end:
+                                continue
+                    except Exception:
+                        continue
+                count_z += 1
         except Exception:
             pass
 

@@ -6,6 +6,7 @@ from app import _state
 from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.data_manager import DataManager
+from app.core import test_history_repo
 from app.core.messaging import MessageManager
 from app.skills.labeler import SkillLabeler
 from app.skills.reports import SkillReports
@@ -122,7 +123,7 @@ class AdminPanelWindow:
 
                 self.filepath = _state.filepath
 
-                self.filename = self.filepath + "/variant/statistic.txt"
+                self.db_path = os.path.join(self.filepath, "database.db")
                 self.records = []
                 self.current_record_index = -1
                 self.edited = False
@@ -158,25 +159,17 @@ class AdminPanelWindow:
             def load_records(self):
                 """Загружает records."""
                 self.records = []
-                if os.path.exists(self.filename):
-                    try:
-                        encoding = self.detect_encoding(self.filename)
-                        with open(self.filename, "r", encoding=encoding) as f:
-                            for line in f:
-                                record = [
-                                    field.strip()
-                                    for field in line.strip().split(self.delimiter)
-                                ]
-                                if record:
-                                    self.records.append(record)
-                    except Exception as e:
-                        messagebox.showerror(
-                            "Ошибка", f"Не удалось загрузить файл: {str(e)}"
-                        )
-                else:
-                    messagebox.showwarning(
-                        "Файл не найден",
-                        f"Файл {self.filename} не найден. Будет создан новый при сохранении.",
+                try:
+                    for line in test_history_repo.iter_legacy_lines(self.db_path):
+                        record = [
+                            field.strip()
+                            for field in line.strip().split(self.delimiter)
+                        ]
+                        if record:
+                            self.records.append(record)
+                except Exception as e:
+                    messagebox.showerror(
+                        "Ошибка", f"Не удалось загрузить test_history: {str(e)}"
                     )
 
             def configure_computer_tags(self):
@@ -1591,22 +1584,13 @@ class AdminPanelWindow:
                 student_data = {}
 
                 try:
-                    encodings = ["utf-8", "cp1251", "windows-1251", "latin-1"]
-                    file_content = None
+                    file_content = test_history_repo.read_legacy_lines(
+                        os.path.join(_state.filepath, "database.db")
+                    )
 
-                    for encoding in encodings:
-                        try:
-                            with open(
-                                _state.filepath + "/variant/statistic.txt", "r", encoding=encoding
-                            ) as file:
-                                file_content = file.readlines()
-                                break
-                        except (UnicodeDecodeError, UnicodeError):
-                            continue
-
-                    if file_content is None:
+                    if not file_content:
                         messagebox.showerror(
-                            "Ошибка", "Не удалось прочитать файл statistic.txt"
+                            "Ошибка", "В test_history нет записей"
                         )
                         dynamics_window.destroy()
                         return
@@ -2738,20 +2722,15 @@ class AdminPanelWindow:
                 self.root.destroy()
 
             def save_to_file(self):
-                """Сохраняет to file."""
+                """Сохраняет records в test_history."""
                 try:
-                    encoding = (
-                        self.detect_encoding(self.filename)
-                        if os.path.exists(self.filename)
-                        else "utf-8"
+                    test_history_repo.replace_all_from_legacy_lines(
+                        self.db_path, self.records
                     )
-                    with open(self.filename, "w", encoding=encoding) as f:
-                        for record in self.records:
-                            f.write(self.delimiter.join(record) + "\n")
                     self.edited = False
-                    messagebox.showinfo("Сохранение", "Файл успешно сохранен")
+                    messagebox.showinfo("Сохранение", "Записи успешно сохранены")
                 except Exception as e:
-                    messagebox.showerror("Ошибка", f"Не удалось сохранить файл: {str(e)}")
+                    messagebox.showerror("Ошибка", f"Не удалось сохранить записи: {str(e)}")
 
             def _recalculate_single_row(self, row):
                 try:
