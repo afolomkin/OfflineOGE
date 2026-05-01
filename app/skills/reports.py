@@ -6,7 +6,6 @@ from app import _state
 
 from app.core.utils import Utils
 from app.core.data_manager import read_students_from_db
-from app.core import test_history_repo
 
 
 class SkillReports:
@@ -38,7 +37,13 @@ class SkillReports:
         return classes
 
     def ensure_schema(self, db_path: str) -> None:
-        """Создаёт таблицы students и test_history при их отсутствии."""
+        """Создаёт таблицу students при её отсутствии.
+
+        Таблица ``test_history`` намеренно НЕ создаётся здесь: её схема
+        управляется только скриптом ``add_scripts/migrate_statistic_to_db.py``.
+        Если таблица была удалена, при следующем запуске приложения она
+        не должна появляться сама по себе.
+        """
         try:
             conn = sqlite3.connect(db_path)
             c = conn.cursor()
@@ -67,15 +72,17 @@ class SkillReports:
         except Exception as e:
             print(f"[skill_report] ensure_schema: {e}")
 
-        test_history_repo.ensure_schema(db_path)
-
     def auto_sync_on_start(self, filepath: str):
-        """Проверяет наличие схемы в базе при запуске."""
+        """Проверяет наличие схемы в базе при запуске.
+
+        Таблица ``test_history`` намеренно не создаётся и не мигрируется
+        автоматически — это делается только вручную через
+        ``add_scripts/migrate_statistic_to_db.py``.
+        """
         try:
             self.ensure_schema(os.path.join(filepath, "database.db"))
         except Exception as e:
             print(f"[skill_report] auto_sync: {e}")
-        test_history_repo.maybe_run_initial_migration(filepath)
 
     def _get_report_data(self, student_id: int, db_path: str):
         """Получение данных о навыках ученика."""
