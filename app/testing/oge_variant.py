@@ -6,6 +6,7 @@ from app import _state
 from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.tasks_repository import get_answer_map
+from app.core import test_history_repo
 from app.skills.labeler import SkillLabeler
 from app.core.messaging import MessageManager
 from app.chat.student_chat import StudentChatWindow
@@ -211,8 +212,8 @@ class OgeVariantWindow:
                 theory_total += 1
                 current_task_idx = _state.active_task if _state.active_task is not None else 0
                 task_num = current_task_idx + 1
-                _state.theory_used_tasks.add(
-                    task_num
+                _state.theory_used_tasks[task_num] = (
+                    _state.theory_used_tasks.get(task_num, 0) + 1
                 )
                 theory_img_path = os.path.join(_state.filepath, "teoriya", f"{task_num}.jpg")
 
@@ -696,35 +697,40 @@ class OgeVariantWindow:
                 ]
                 comp_name = os.environ.get("COMPUTERNAME", socket.gethostname())
 
-                u = (
-                    "|".join(
-                        [
-                            str(nvar),
-                            str(_state.time_prohojdenye),
-                            str(data).strip(),
-                            m[0],
-                            m[1],
-                            m[2],
-                            m[3],
-                            *image_names,
-                            *user_ans_log,
-                            *bally_list,
-                            str(_state.total_score),
-                            str(time_str),
-                            str(_state.grade),
-                            str(comp_name),
-                        ]
-                    )
-                    + "|"
-                    + str(theory_total)
-                )
+                per_task_times = []
+                for token in str(time_str).split("|"):
+                    if "-" in token:
+                        per_task_times.append(token.split("-", 1)[1])
+                    else:
+                        per_task_times.append(token)
+                while len(per_task_times) < 10:
+                    per_task_times.append("0.00")
+
+                tasks_payload = {}
+                for i in range(10):
+                    tasks_payload[str(i + 1)] = {
+                        "image": image_names[i],
+                        "answer": user_ans_log[i],
+                        "is_solved": int(bally_list[i]) if bally_list[i].isdigit() else 0,
+                        "time": per_task_times[i],
+                        "theory_used": int(_state.theory_used_tasks.get(i + 1, 0)),
+                    }
 
                 _state.utils.delete_student_session(student_key)
                 try:
-                    with open(
-                        _state.filepath + "/variant/statistic.txt", "a", encoding="cp1251"
-                    ) as f:
-                        f.write(u + "\n")
+                    student_id = _lookup_student_id(m) or 0
+                    test_history_repo.insert_test_record(
+                        os.path.join(_state.filepath, "database.db"),
+                        student_id=student_id,
+                        test_date=str(data).strip(),
+                        duration=str(_state.time_prohojdenye),
+                        total_score=_state.total_score,
+                        grade=_state.grade,
+                        theory_total=theory_total,
+                        computer_name=comp_name,
+                        tasks=tasks_payload,
+                        explicit_id=int(nvar) if str(nvar).isdigit() else None,
+                    )
                 except Exception as e:
                     print(e)
 

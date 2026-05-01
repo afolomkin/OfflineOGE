@@ -5,6 +5,7 @@ from app.ui.theme import Theme
 from app import _state
 
 from app.core.utils import Utils
+from app.core import test_history_repo
 
 
 class SkillLabeler:
@@ -57,7 +58,6 @@ class SkillLabeler:
             except Exception:
                 self.image_base = ""
 
-        self.statistic_file = os.path.join(self.image_base, "variant", "statistic.txt")
         self.db_file = os.path.join(self.image_base, "database.db")
         self.skill_stats_output = os.path.join(base_dir, "skill_stats.json")
 
@@ -254,19 +254,13 @@ class SkillLabeler:
         dlg.transient(self.root)
         Utils.safe_grab_set(dlg)
 
-        print(self.statistic_file)
         classes = ["Все классы"]
-        if os.path.exists(self.statistic_file):
-            try:
-                with open(self.statistic_file, "r", encoding="cp1251") as f:
-                    for line in f:
-                        parts = line.strip().split("|")
-                        if len(parts) >= 4:
-                            cls = parts[3].strip()
-                            if cls and cls not in classes:
-                                classes.append(cls)
-            except Exception:
-                pass
+        try:
+            for cls in test_history_repo.existing_classes(self.db_file):
+                if cls and cls not in classes:
+                    classes.append(cls)
+        except Exception:
+            pass
 
         main_frame = ttk.Frame(dlg, padding="25")
         main_frame.pack(fill="both", expand=True)
@@ -368,8 +362,8 @@ class SkillLabeler:
         if output_file is None:
             output_file = self.skill_stats_output
 
-        if not os.path.exists(self.statistic_file):
-            messagebox.showerror("Ошибка", f"Файл {self.statistic_file} не найден")
+        if not os.path.exists(self.db_file):
+            messagebox.showerror("Ошибка", f"База {self.db_file} не найдена")
             return
 
         stats = {i: {} for i in range(1, 11)}
@@ -378,18 +372,9 @@ class SkillLabeler:
         filtered_count = 0
 
         try:
-            encodings = ["cp1251", "utf-8", "latin-1"]
-            lines = None
-            for encoding in encodings:
-                try:
-                    with open(self.statistic_file, "r", encoding=encoding) as f:
-                        lines = f.readlines()
-                    break
-                except UnicodeDecodeError:
-                    continue
-
-            if lines is None:
-                raise Exception("Не удалось определить кодировку файла")
+            lines = test_history_repo.read_legacy_lines(self.db_file)
+            if not lines:
+                raise Exception("В test_history нет данных")
 
             for line in lines:
                 line = line.strip()

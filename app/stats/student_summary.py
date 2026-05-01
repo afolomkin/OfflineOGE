@@ -6,6 +6,7 @@ from app import _state
 from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.data_manager import DataManager
+from app.core import test_history_repo
 from app.ui.image_viewer import TaskImageSelector
 
 
@@ -437,7 +438,7 @@ class StudentSummaryPanel:
         for item in self.tree.get_children():
             self.tree.delete(item)
 
-        filename = self.filepath + "/variant/statistic.txt"
+        db_path = os.path.join(self.filepath, "database.db")
         selected_class = self.class_var.get()
         selected_student_fio = f"{self.surname_var.get()} {self.name_var.get()} {self.patronymic_var.get()} ".strip()
 
@@ -457,23 +458,9 @@ class StudentSummaryPanel:
 
 
         try:
-            encodings = ["utf-8", "cp1251", "windows-1251", "utf-8-sig"]
-            file_content = None
-            for encoding in encodings:
-                try:
-                    with open(filename, "r", encoding=encoding) as file:
-                        file_content = file.readlines()
-                    break
-                except (UnicodeDecodeError, UnicodeError):
-                    continue
-            if file_content is None:
-                with open(filename, "r", encoding="utf-8", errors="ignore") as file:
-                    file_content = file.readlines()
-        except FileNotFoundError:
-            messagebox.showerror("Ошибка", f"Файл не найден: {filename}")
-            return
+            file_content = test_history_repo.read_legacy_lines(db_path)
         except Exception as e:
-            messagebox.showerror("Ошибка", f"Ошибка при чтении файла: {str(e)}")
+            messagebox.showerror("Ошибка", f"Ошибка при чтении test_history: {str(e)}")
             return
 
         def parse_student(line):

@@ -75,6 +75,9 @@ def main():
     Theme.apply_global_style(_state.nachalo)
     _state.nachalo.configure(fg_color=Theme.BG_BASE)
 
+    _state.skill_manager = SkillReports(_state.filepath)
+    _state.skill_manager.auto_sync_on_start(_state.filepath)
+
     MainPanel()
 
     window_width = int(screen_width * 0.9)
@@ -383,8 +386,6 @@ def main():
         thread.daemon = True
         thread.start()
 
-    _state.skill_manager = SkillReports(_state.filepath)
-    _state.skill_manager.auto_sync_on_start(_state.filepath)
     Theme.ensure_ctk_fonts()
     _state.nachalo.protocol("WM_DELETE_WINDOW", close_window)
 

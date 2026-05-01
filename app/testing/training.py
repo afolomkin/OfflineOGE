@@ -6,6 +6,7 @@ from app import _state
 
 from app.core.tasks_repository import get_task_filenames_by_level_and_task_number
 from app.core.data_manager import read_students_from_db
+from app.core import test_history_repo
 from app.testing.oge_variant import OgeVariantWindow
 
 
@@ -16,19 +17,8 @@ class TrainingWindow:
         """Инициализирует виджет и раскладывает UI."""
         def generate_variant_number():
             """Generate variant number."""
-            used_numbers = set()
-            filename = _state.filepath + "/variant/statistic.txt"
-
-            if os.path.exists(filename):
-                with open(filename, "r", encoding="cp1251") as file:
-                    for line in file:
-                        parts = line.strip().split("|")
-                        if len(parts) > 0:
-                            try:
-                                number = int(parts[0].strip())
-                                used_numbers.add(number)
-                            except ValueError:
-                                pass
+            db_path = os.path.join(_state.filepath, "database.db")
+            used_numbers = test_history_repo.used_variant_ids(db_path)
 
             while True:
                 new_number = random.randint(1000000, 9999999)

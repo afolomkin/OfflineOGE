@@ -5,6 +5,7 @@ from app import _state
 
 from app.ui.theme import Theme
 from app.core.utils import Utils
+from app.core import test_history_repo
 from app.core.tasks_repository import (
     format_tasks_text,
     list_tasks,
@@ -493,82 +494,81 @@ class AnswersEditorDialog:
                     """Поиск учеников для каскадного обновления."""
                     affected_update = []
                     affected_no_update = []
-                    stat_file = _state.filepath + "/variant/statistic.txt"
-                    if not os.path.exists(stat_file):
+                    db_path = os.path.join(_state.filepath, "database.db")
+                    if not os.path.exists(db_path):
                         return affected_update, affected_no_update
 
                     base_name = os.path.basename(filename_val)
                     try:
-                        with open(stat_file, "r", encoding="cp1251") as f:
-                            for line in f:
-                                parts = line.strip().split("|")
-                                if len(parts) < 50 or parts[0].startswith("#"):
-                                    continue
+                        for line in test_history_repo.iter_legacy_lines(db_path):
+                            parts = line.strip().split("|")
+                            if len(parts) < 50 or parts[0].startswith("#"):
+                                continue
 
-                                found_task_idx = -1
-                                for i in range(7, 17):
-                                    if (
-                                        i < len(parts)
-                                        and os.path.basename(parts[i].strip()) == base_name
-                                    ):
-                                        found_task_idx = i - 7
-                                        break
+                            found_task_idx = -1
+                            for i in range(7, 17):
+                                if (
+                                    i < len(parts)
+                                    and os.path.basename(parts[i].strip()) == base_name
+                                ):
+                                    found_task_idx = i - 7
+                                    break
 
-                                if found_task_idx == -1:
-                                    continue
+                            if found_task_idx == -1:
+                                continue
 
-                                student_answer = (
-                                    parts[17 + found_task_idx].strip()
-                                    if 17 + found_task_idx < len(parts)
-                                    else ""
-                                )
-                                current_ball = (
-                                    parts[27 + found_task_idx]
-                                    if 27 + found_task_idx < len(parts)
-                                    else "0"
-                                )
-                                current_total = (
-                                    int(parts[37])
-                                    if 37 < len(parts) and parts[37].isdigit()
-                                    else 0
-                                )
-                                current_grade = parts[48] if 48 < len(parts) else "2"
+                            student_answer = (
+                                parts[17 + found_task_idx].strip()
+                                if 17 + found_task_idx < len(parts)
+                                else ""
+                            )
+                            current_ball = (
+                                parts[27 + found_task_idx]
+                                if 27 + found_task_idx < len(parts)
+                                else "0"
+                            )
+                            current_total = (
+                                int(parts[37])
+                                if 37 < len(parts) and parts[37].isdigit()
+                                else 0
+                            )
+                            current_grade = parts[48] if 48 < len(parts) else "2"
 
-                                student_data = {
-                                    "date": parts[2] if len(parts) > 2 else "",
-                                    "class": parts[3] if len(parts) > 3 else "",
-                                    "fio": f"{parts[4]} {parts[5]} {parts[6]}".strip()
-                                    if len(parts) > 6
-                                    else "",
-                                    "variant": parts[0] if len(parts) > 0 else "",
-                                    "task_num": found_task_idx + 1,
-                                    "student_answer": student_answer,
-                                    "old_ball": current_ball,
-                                    "old_total": str(current_total),
-                                    "old_grade": current_grade,
-                                    "line": line,
-                                }
+                            student_data = {
+                                "date": parts[2] if len(parts) > 2 else "",
+                                "class": parts[3] if len(parts) > 3 else "",
+                                "fio": f"{parts[4]} {parts[5]} {parts[6]}".strip()
+                                if len(parts) > 6
+                                else "",
+                                "variant": parts[0] if len(parts) > 0 else "",
+                                "task_num": found_task_idx + 1,
+                                "student_answer": student_answer,
+                                "old_ball": current_ball,
+                                "old_total": str(current_total),
+                                "old_grade": current_grade,
+                                "line": line,
+                            }
 
-                                if student_answer.lower() == new_answer.lower():
-                                    if current_ball == "0":
-                                        new_total = current_total + 1
-                                        student_data.update(
-                                            {
-                                                "new_ball": "1",
-                                                "new_total": str(new_total),
-                                                "new_grade": str(
-                                                    _state.utils.calculate_grade(new_total)
-                                                ),
-                                                "will_update": True,
-                                            }
-                                        )
-                                        affected_update.append(student_data)
-                                    else:
-                                        student_data.update({"will_update": False})
-                                        affected_no_update.append(student_data)
+                            if student_answer.lower() == new_answer.lower():
+                                if current_ball == "0":
+                                    new_total = current_total + 1
+                                    student_data.update(
+                                        {
+                                            "new_ball": "1",
+                                            "new_total": str(new_total),
+                                            "new_grade": str(
+                                                _state.utils.calculate_grade(new_total)
+                                            ),
+                                            "will_update": True,
+                                        }
+                                    )
+                                    affected_update.append(student_data)
                                 else:
                                     student_data.update({"will_update": False})
                                     affected_no_update.append(student_data)
+                            else:
+                                student_data.update({"will_update": False})
+                                affected_no_update.append(student_data)
                     except Exception as e:
                         messagebox.showerror(
                             "Ошибка", f"Не удалось прочитать статистику: {e}"
@@ -730,14 +730,13 @@ class AnswersEditorDialog:
                 def apply_cascade_update(filename_val, new_answer):
                     """Применение каскадного обновления."""
                     affected_update, _ = find_all_students(filename_val, new_answer)
-                    stat_file = _state.filepath + "/variant/statistic.txt"
+                    db_path = os.path.join(_state.filepath, "database.db")
 
                     if not affected_update:
                         return True
 
                     try:
-                        with open(stat_file, "r", encoding="cp1251") as f:
-                            lines = f.readlines()
+                        lines = test_history_repo.read_legacy_lines(db_path)
 
                         new_lines = []
                         for line in lines:
@@ -775,14 +774,13 @@ class AnswersEditorDialog:
                                                     _state.utils.calculate_grade(new_total)
                                                 )
 
-                                            new_lines.append("|".join(parts) + "\n")
+                                            new_lines.append("|".join(parts))
                                             modified = True
                                             break
                             if not modified:
                                 new_lines.append(line)
 
-                        with open(stat_file, "w", encoding="cp1251") as f:
-                            f.writelines(new_lines)
+                        test_history_repo.replace_all_from_legacy_lines(db_path, new_lines)
                         return True
 
                     except Exception as e:

@@ -5,6 +5,7 @@ from app import _state
 
 from app.ui.theme import Theme
 from app.core.data_manager import read_students_from_db
+from app.core import test_history_repo
 
 
 class Utils:
@@ -123,7 +124,7 @@ class Utils:
         ]
 
     def pere_stat(self):
-        """Пересчёт среднего балла учеников по statistic.txt и сохранение в students."""
+        """Пересчёт среднего балла учеников по test_history и сохранение в students."""
         db_path = self.filepath + "/database.db"
         students = read_students_from_db(db_path)
         if not students:
@@ -135,12 +136,7 @@ class Utils:
         }
         sums = {key: {"sum": 0.0, "count": 0} for key in student_index}
 
-        statistic_path = self.filepath + "/variant/statistic.txt"
-        try:
-            with open(statistic_path, "r", encoding="cp1251") as file:
-                statistic_data = file.readlines()
-        except FileNotFoundError:
-            statistic_data = []
+        statistic_data = test_history_repo.read_legacy_lines(db_path)
 
         for stat_line in statistic_data:
             fields = stat_line.strip().split("|")
@@ -196,18 +192,10 @@ class Utils:
             print(f"Ошибка при обновлении уровня учеников: {e}")
 
     def get_classes_from_statistic(self):
-        """Получение списка классов из файла статистики."""
-        classes = set()
-        filename = self.filepath + "/variant/statistic.txt"
+        """Получение списка классов из истории тестов."""
+        db_path = self.filepath + "/database.db"
         try:
-            with open(filename, "r", encoding="cp1251", errors="ignore") as f:
-                for line in f:
-                    if line.strip().startswith("#"):
-                        continue
-                    parts = [p.strip() for p in line.strip().split("|")]
-                    if len(parts) >= 4:
-                        classes.add(parts[3])
-            return sorted(list(classes))
+            return test_history_repo.existing_classes(db_path)
         except Exception:
             return []
 
@@ -347,39 +335,39 @@ class Utils:
 
         tasks_results = {}
 
-        with open(_state.filepath + "/variant/statistic.txt", "r", encoding="cp1251") as file:
-            for line in file:
-                parts = line.strip().split("|")
+        db_path = os.path.join(_state.filepath, "database.db")
+        for line in test_history_repo.iter_legacy_lines(db_path):
+            parts = line.strip().split("|")
 
-                try:
-                    date_str = parts[2]
-                    date = datetime.strptime(date_str, "%Y-%m-%d")
-                except ValueError as e:
+            try:
+                date_str = parts[2]
+                date = datetime.strptime(date_str, "%Y-%m-%d")
+            except ValueError as e:
 
-                    print(f"Ошибка в данных: {e}")
-                    continue
+                print(f"Ошибка в данных: {e}")
+                continue
 
-                if start_date <= date <= end_date:
-                    for i in range(7, 17):
-                        task = parts[i]
-                        response_index = i + 19
-                        try:
-                            response = int(parts[response_index])
-                        except ValueError as e:
+            if start_date <= date <= end_date:
+                for i in range(7, 17):
+                    task = parts[i]
+                    response_index = i + 19
+                    try:
+                        response = int(parts[response_index])
+                    except ValueError as e:
 
-                            print(f"Ошибка в данных ответа: {e}")
-                            continue
-
-
-                        if task not in tasks_results:
-                            tasks_results[task] = [0, 0]
-
-                        if response in [0, 1]:
-                            tasks_results[task][response] += 1
-                        else:
+                        print(f"Ошибка в данных ответа: {e}")
+                        continue
 
 
-                            pass
+                    if task not in tasks_results:
+                        tasks_results[task] = [0, 0]
+
+                    if response in [0, 1]:
+                        tasks_results[task][response] += 1
+                    else:
+
+
+                        pass
 
         tasks_summary = []
         for task, results in tasks_results.items():
@@ -762,7 +750,7 @@ class Utils:
         return keys, [average_scores[k] for k in keys]
 
     @staticmethod
-    def collect_class_test_counts(stat_filepath, db_path, date_from=None, date_to=None):
+    def collect_class_test_counts(db_path, date_from=None, date_to=None):
         """Собирает количество пройденных тестов по классам с учётом фильтрации по датам и только для учеников из БД."""
         class_counts = {}
 
@@ -798,41 +786,37 @@ class Utils:
             print(f"Ошибка при чтении students из database.db: {e}")
             return class_counts
 
-        if os.path.exists(stat_filepath):
-            try:
-                with open(stat_filepath, "r", encoding="cp1251", errors="ignore") as file:
-                    for line in file:
-                        parts = line.strip().split("|")
-                        if len(parts) > 6:
-                            if parts[0].startswith("#"):
+        try:
+            for line in test_history_repo.iter_legacy_lines(db_path):
+                parts = line.strip().split("|")
+                if len(parts) > 6:
+                    if parts[0].startswith("#"):
+                        continue
+
+                    if date_from or date_to:
+                        try:
+                            record_date = datetime.strptime(
+                                parts[2].strip(), "%Y-%m-%d"
+                            ).date()
+                            if date_from and record_date < date_from:
                                 continue
+                            if date_to and record_date > date_to:
+                                continue
+                        except Exception:
+                            continue
 
+                    class_name = parts[3].strip()
+                    lname = parts[4].strip()
+                    fname = parts[5].strip()
+                    och = parts[6].strip()
 
-                            if date_from or date_to:
-                                try:
-                                    record_date = datetime.strptime(
-                                        parts[2].strip(), "%Y-%m-%d"
-                                    ).date()
-                                    if date_from and record_date < date_from:
-                                        continue
-                                    if date_to and record_date > date_to:
-                                        continue
-                                except Exception:
-                                    continue
+                    key = f"{class_name}|{lname}|{fname}|{och}"
+                    student_id = student_id_map.get(key)
 
-                            class_name = parts[3].strip()
-                            lname = parts[4].strip()
-                            fname = parts[5].strip()
-                            och = parts[6].strip()
-
-
-                            key = f"{class_name}|{lname}|{fname}|{och}"
-                            student_id = student_id_map.get(key)
-
-                            if student_id and student_id in valid_student_ids:
-                                if class_name:
-                                    class_counts[class_name] = class_counts.get(class_name, 0) + 1
-            except Exception as e:
-                print(f"Ошибка при чтении statistic.txt: {e}")
+                    if student_id and student_id in valid_student_ids:
+                        if class_name:
+                            class_counts[class_name] = class_counts.get(class_name, 0) + 1
+        except Exception as e:
+            print(f"Ошибка при чтении test_history: {e}")
 
         return class_counts

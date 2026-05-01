@@ -37,7 +37,13 @@ class SkillReports:
         return classes
 
     def ensure_schema(self, db_path: str) -> None:
-        """Создаёт таблицы students и test_history при их отсутствии."""
+        """Создаёт таблицу students при её отсутствии.
+
+        Таблица ``test_history`` намеренно НЕ создаётся здесь: её схема
+        управляется только скриптом ``add_scripts/migrate_statistic_to_db.py``.
+        Если таблица была удалена, при следующем запуске приложения она
+        не должна появляться сама по себе.
+        """
         try:
             conn = sqlite3.connect(db_path)
             c = conn.cursor()
@@ -61,31 +67,18 @@ class SkillReports:
                 c.execute(
                     "ALTER TABLE students ADD COLUMN klass TEXT NOT NULL DEFAULT ''"
                 )
-            c.execute(
-                """
-                CREATE TABLE IF NOT EXISTS test_history (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    student_id INTEGER NOT NULL,
-                    class TEXT NOT NULL,
-                    lname TEXT NOT NULL,
-                    fname TEXT NOT NULL,
-                    och TEXT,
-                    test_date TEXT NOT NULL,
-                    variant_number TEXT,
-                    total_score INTEGER DEFAULT 0,
-                    grade INTEGER DEFAULT 0,
-                    skills TEXT DEFAULT '{}',
-                    FOREIGN KEY (student_id) REFERENCES students(id)
-                )
-                """
-            )
             conn.commit()
             conn.close()
         except Exception as e:
             print(f"[skill_report] ensure_schema: {e}")
 
     def auto_sync_on_start(self, filepath: str):
-        """Проверяет наличие схемы в базе при запуске."""
+        """Проверяет наличие схемы в базе при запуске.
+
+        Таблица ``test_history`` намеренно не создаётся и не мигрируется
+        автоматически — это делается только вручную через
+        ``add_scripts/migrate_statistic_to_db.py``.
+        """
         try:
             self.ensure_schema(os.path.join(filepath, "database.db"))
         except Exception as e:
