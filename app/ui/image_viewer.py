@@ -4,6 +4,7 @@ from app._deps import *  # noqa: F401,F403
 from app import _state
 
 from app.ui.toplevel_mixin import SafeCTkToplevelMixin
+from app.ui.theme import Theme
 
 
 class ImageViewer(SafeCTkToplevelMixin):
@@ -33,55 +34,36 @@ class ImageViewer(SafeCTkToplevelMixin):
     def _create_widgets(self):
         """Создание виджетов окна."""
 
-        header_frame = ctk.CTkFrame(self.window, fg_color="#0078D4", height=50, corner_radius=0)
+        header_frame = Theme.header_frame(self.window, height=50)
         header_frame.pack(fill="x", side="top")
         header_frame.pack_propagate(False)
 
-        ctk.CTkLabel(
-            header_frame,
-            text=self.title,
-            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
-            text_color="white"
-        ).pack(side="left", padx=20, pady=10)
+        Theme.header_title(header_frame, text=self.title).pack(side="left", padx=20, pady=10)
 
-        close_btn = ctk.CTkButton(
+        close_btn = Theme.ghost_button(
             header_frame,
             text="✕",
             width=40,
             height=40,
-            fg_color="transparent",
-            hover_color="#005A9E",
-            text_color="white",
-            font=ctk.CTkFont(size=20),
-            command=self._on_closing
+            command=self._on_closing,
         )
         close_btn.pack(side="right", padx=10, pady=5)
 
-
-        clear_btn = ctk.CTkButton(
+        clear_btn = Theme.danger_button(
             header_frame,
             text="Очистить",
-            width=100,
+            width=110,
             height=40,
-            fg_color="#DC3545",
-            hover_color="#C82333",
-            text_color="white",
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-            command=self._clear_drawings
+            command=self._clear_drawings,
         )
         clear_btn.pack(side="right", padx=5, pady=5)
 
-
-        save_btn = ctk.CTkButton(
+        save_btn = Theme.success_button(
             header_frame,
             text="Сохранить",
-            width=100,
+            width=110,
             height=40,
-            fg_color="#28A745",
-            hover_color="#218838",
-            text_color="white",
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-            command=self._save_image
+            command=self._save_image,
         )
         save_btn.pack(side="right", padx=5, pady=5)
 
@@ -108,9 +90,9 @@ class ImageViewer(SafeCTkToplevelMixin):
             label = tk.Label(
                 self.canvas,
                 text=f"Ошибка загрузки изображения:\n{str(e)}",
-                font=("Segoe UI", 14),
-                fg="#FF0000",
-                bg="white"
+                font=(Theme.FONT_FAMILY_UI, 14),
+                fg=Theme.DANGER,
+                bg=Theme.BG_PANEL,
             )
             self.canvas.create_window(
                 self.canvas.winfo_width() // 2,
@@ -247,69 +229,66 @@ class TaskImageSelector(SafeCTkToplevelMixin):
     def _create_widgets(self):
         """Создание виджетов окна."""
 
-        header_frame = ctk.CTkFrame(self.window, fg_color="#0078D4", height=60, corner_radius=0)
+        header_frame = Theme.header_frame(self.window, height=60)
         header_frame.pack(fill="x", side="top")
         header_frame.pack_propagate(False)
 
-        ctk.CTkLabel(
+        Theme.header_title(
             header_frame,
             text="Выберите задание из тестов ученика",
-            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
-            text_color="white"
         ).pack(side="left", padx=20, pady=15)
 
-        close_btn = ctk.CTkButton(
+        close_btn = Theme.ghost_button(
             header_frame,
             text="✕",
             width=40,
             height=40,
-            fg_color="transparent",
-            hover_color="#005A9E",
-            text_color="white",
-            font=ctk.CTkFont(size=20),
-            command=self._on_closing
+            command=self._on_closing,
         )
         close_btn.pack(side="right", padx=10, pady=10)
 
-
-        main_container = ctk.CTkFrame(self.window, fg_color="white")
+        main_container = ctk.CTkFrame(self.window, fg_color=Theme.BG_PANEL)
         main_container.pack(fill="both", expand=True)
 
-
-        left_panel = ctk.CTkFrame(main_container, fg_color="#F5F5F5", width=300)
+        left_panel = ctk.CTkFrame(main_container, fg_color=Theme.BG_HOVER, width=300)
         left_panel.pack(side="left", fill="both", padx=0, pady=0)
         left_panel.pack_propagate(False)
 
         ctk.CTkLabel(
             left_panel,
             text="Тесты ученика",
-            font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
-            text_color="#333333"
+            font=ctk.CTkFont(
+                family=Theme.FONT_FAMILY_UI,
+                size=Theme.scale_font_size(Theme.BASE_FONT_LARGE),
+                weight="bold",
+            ),
+            text_color=Theme.TEXT_PRIMARY,
         ).pack(padx=15, pady=15, anchor="w")
-
 
         self.tests_frame = ctk.CTkScrollableFrame(
             left_panel,
-            fg_color="#F5F5F5"
+            fg_color=Theme.BG_HOVER,
         )
         self.tests_frame.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
-
-        right_panel = ctk.CTkFrame(main_container, fg_color="white")
+        right_panel = ctk.CTkFrame(main_container, fg_color=Theme.BG_PANEL)
         right_panel.pack(side="right", fill="both", expand=True, padx=0, pady=0)
 
         self.tasks_label = ctk.CTkLabel(
             right_panel,
             text="Выберите тест слева",
-            font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
-            text_color="#333333"
+            font=ctk.CTkFont(
+                family=Theme.FONT_FAMILY_UI,
+                size=Theme.scale_font_size(Theme.BASE_FONT_LARGE),
+                weight="bold",
+            ),
+            text_color=Theme.TEXT_PRIMARY,
         )
         self.tasks_label.pack(padx=15, pady=15, anchor="w")
 
-
         self.tasks_frame = ctk.CTkScrollableFrame(
             right_panel,
-            fg_color="white"
+            fg_color=Theme.BG_PANEL,
         )
         self.tasks_frame.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
@@ -329,15 +308,15 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                     ctk.CTkLabel(
                         self.tests_frame,
                         text=f"Тест с вариантом {self.current_variant} не найден",
-                        font=ctk.CTkFont(family="Segoe UI", size=12),
-                        text_color="#999999"
+                        font=Theme.CTK_NORMAL,
+                        text_color=Theme.TEXT_TERTIARY,
                     ).pack(pady=20)
                 else:
                     ctk.CTkLabel(
                         self.tests_frame,
                         text="У ученика пока нет пройденных тестов",
-                        font=ctk.CTkFont(family="Segoe UI", size=12),
-                        text_color="#999999"
+                        font=Theme.CTK_NORMAL,
+                        text_color=Theme.TEXT_TERTIARY,
                     ).pack(pady=20)
                 return
 
@@ -353,8 +332,8 @@ class TaskImageSelector(SafeCTkToplevelMixin):
             ctk.CTkLabel(
                 self.tests_frame,
                 text=f"Ошибка загрузки тестов:\n{str(e)}",
-                font=ctk.CTkFont(family="Segoe UI", size=12),
-                text_color="#FF0000"
+                font=Theme.CTK_NORMAL,
+                text_color=Theme.DANGER,
             ).pack(pady=20)
 
     def _load_tests_from_statistic(self):
@@ -507,15 +486,8 @@ class TaskImageSelector(SafeCTkToplevelMixin):
 
     def _create_test_item(self, test):
         """Создание элемента списка теста."""
-        test_frame = ctk.CTkFrame(
-            self.tests_frame,
-            fg_color="white",
-            corner_radius=8,
-            border_width=1,
-            border_color="#E0E0E0"
-        )
+        test_frame = Theme.card_frame(self.tests_frame)
         test_frame.pack(fill="x", padx=5, pady=5)
-
 
         info_frame = ctk.CTkFrame(test_frame, fg_color="transparent")
         info_frame.pack(fill="x", padx=10, pady=10)
@@ -523,28 +495,23 @@ class TaskImageSelector(SafeCTkToplevelMixin):
         ctk.CTkLabel(
             info_frame,
             text=f"Вариант {test['variant_number']}",
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
-            text_color="#333333"
+            font=Theme.CTK_NORMAL_BOLD,
+            text_color=Theme.TEXT_PRIMARY,
         ).pack(anchor="w")
 
         ctk.CTkLabel(
             info_frame,
             text=test['test_date'] or "Дата неизвестна",
-            font=ctk.CTkFont(family="Segoe UI", size=11),
-            text_color="#666666"
+            font=Theme.CTK_SMALL,
+            text_color=Theme.TEXT_TERTIARY,
         ).pack(anchor="w")
 
-
-        select_btn = ctk.CTkButton(
+        select_btn = Theme.primary_button(
             test_frame,
             text="Показать задания",
-            width=120,
-            height=30,
-            fg_color="#0078D4",
-            hover_color="#005A9E",
-            text_color="white",
-            font=ctk.CTkFont(family="Segoe UI", size=11),
-            command=lambda t=test: self._show_test_tasks(t)
+            width=140,
+            height=32,
+            command=lambda t=test: self._show_test_tasks(t),
         )
         select_btn.pack(padx=10, pady=(0, 10))
 
@@ -578,15 +545,15 @@ class TaskImageSelector(SafeCTkToplevelMixin):
         from PIL import Image, ImageTk
 
 
-        border_color = "#FF0000" if task_score == 0 else "#E0E0E0"
+        border_color = Theme.DANGER if task_score == 0 else Theme.BORDER
         border_width = 3 if task_score == 0 else 1
 
         task_frame = ctk.CTkFrame(
             self.tasks_frame,
-            fg_color="#F9F9F9",
+            fg_color=Theme.BG_CARD,
             corner_radius=8,
             border_width=border_width,
-            border_color=border_color
+            border_color=border_color,
         )
         task_frame.pack(fill="x", padx=5, pady=5)
 
@@ -601,47 +568,40 @@ class TaskImageSelector(SafeCTkToplevelMixin):
         ctk.CTkLabel(
             info_frame,
             text=f"Задание {task_number}",
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-            text_color="#333333"
+            font=Theme.CTK_NORMAL_BOLD,
+            text_color=Theme.TEXT_PRIMARY,
         ).pack(anchor="w", pady=(0, 5))
 
         ctk.CTkLabel(
             info_frame,
             text=task_file,
-            font=ctk.CTkFont(family="Segoe UI", size=10),
-            text_color="#666666"
+            font=Theme.CTK_SMALL,
+            text_color=Theme.TEXT_TERTIARY,
         ).pack(anchor="w")
 
-
         if student_answer:
-            answer_color = "#FF0000" if task_score == 0 else "#28A745"
+            answer_color = Theme.DANGER if task_score == 0 else Theme.SUCCESS
             ctk.CTkLabel(
                 info_frame,
                 text=f"Ответ учащегося: {student_answer}",
-                font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-                text_color=answer_color
+                font=Theme.CTK_NORMAL_BOLD,
+                text_color=answer_color,
             ).pack(anchor="w", pady=(5, 0))
-
 
         if correct_answer:
             ctk.CTkLabel(
                 info_frame,
                 text=f"Правильный ответ: {correct_answer}",
-                font=ctk.CTkFont(family="Segoe UI", size=11),
-                text_color="#0078D4"
+                font=Theme.CTK_NORMAL,
+                text_color=Theme.PRIMARY,
             ).pack(anchor="w", pady=(2, 0))
 
-
-        select_btn = ctk.CTkButton(
+        select_btn = Theme.success_button(
             info_frame,
             text="Выбрать это задание",
-            width=150,
-            height=35,
-            fg_color="#28A745",
-            hover_color="#218838",
-            text_color="white",
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-            command=lambda: self._select_task(task_number, task_file)
+            width=180,
+            height=36,
+            command=lambda: self._select_task(task_number, task_file),
         )
         select_btn.pack(anchor="w", pady=(10, 0))
 
@@ -658,7 +618,7 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                 img.thumbnail((750, 750), Image.Resampling.LANCZOS)
 
 
-                img_container = ctk.CTkFrame(right_frame, fg_color="white", corner_radius=8)
+                img_container = ctk.CTkFrame(right_frame, fg_color=Theme.BG_PANEL, corner_radius=8)
                 img_container.pack()
 
 
@@ -666,10 +626,10 @@ class TaskImageSelector(SafeCTkToplevelMixin):
                     img_container,
                     width=img.width,
                     height=img.height,
-                    bg="white",
+                    bg=Theme.BG_PANEL,
                     highlightthickness=border_width,
                     highlightbackground=border_color,
-                    cursor="hand2"
+                    cursor="hand2",
                 )
                 canvas.pack(padx=5, pady=5)
 
@@ -706,8 +666,8 @@ class TaskImageSelector(SafeCTkToplevelMixin):
             ctk.CTkLabel(
                 self.tasks_frame,
                 text="В активном варианте нет заданий",
-                font=ctk.CTkFont(family="Segoe UI", size=12),
-                text_color="#999999"
+                font=Theme.CTK_NORMAL,
+                text_color=Theme.TEXT_TERTIARY,
             ).pack(pady=20)
             return
 

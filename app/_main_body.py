@@ -59,25 +59,8 @@ def main():
     print(f"Коэффициент масштабирования: {_state.SCALE_FACTOR:.2f}")
 
 
-    Theme.configure_matplotlib_fonts()
-
-
-    large_font = Theme.FONT_NORMAL
-    _state.nachalo.option_add("*Font", large_font)
-
-    try:
-        style = ttk.Style()
-
-        scaled_normal_size = Theme.scale_font_size(Theme.BASE_FONT_NORMAL)
-        style.configure(".", font=(Theme.FONT_FAMILY_UI, scaled_normal_size))
-
-        style.configure("Treeview", font=(Theme.FONT_FAMILY_UI, scaled_normal_size), rowheight=int(30 * _state.SCALE_FACTOR))
-        style.configure("Treeview.Heading", font=(Theme.FONT_FAMILY_UI, scaled_normal_size, "bold"))
-        style.configure("TCombobox", font=(Theme.FONT_FAMILY_UI, scaled_normal_size))
-        style.configure("TButton", font=(Theme.FONT_FAMILY_UI, scaled_normal_size))
-        style.configure("TLabel", font=(Theme.FONT_FAMILY_UI, scaled_normal_size))
-    except Exception:
-        pass
+    Theme.apply_global_style(_state.nachalo)
+    _state.nachalo.configure(fg_color=Theme.BG_BASE)
 
     MainPanel()
 
@@ -90,10 +73,10 @@ def main():
     _state.nachalo.bind("<Button-1>", start_move)
     _state.nachalo.bind("<B1-Motion>", on_move)
 
-    left_panel_color = "#3a3a3a"
-    button_hover_color = "#42a5f5"
-    button_text_color = "#ffffff"
-    menu_indicator_color = "#0078D4"
+    left_panel_color = Theme.SIDEBAR
+    button_hover_color = Theme.SIDEBAR_HOVER
+    button_text_color = Theme.SIDEBAR_TEXT
+    menu_indicator_color = Theme.SIDEBAR_INDICATOR
 
     left_frame = ctk.CTkFrame(
         master=_state.nachalo,
@@ -134,8 +117,8 @@ def main():
                 logo_container,
                 text="Оффлайн ОГЭ",
                 bg_color=left_panel_color,
-                text_color="#707070",
-                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=15, weight="bold"),
+                text_color=Theme.SIDEBAR_TEXT,
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=Theme.scale_font_size(15), weight="bold"),
             )
             label_text.pack(pady=(0, 0))
 
@@ -143,62 +126,59 @@ def main():
             def show_about():
                 about_win = tk.Toplevel(_state.nachalo)
                 about_win.title("Оффлайн ОГЭ")
-                about_win.geometry("600x350")
+                about_win.geometry("600x360")
                 about_win.resizable(False, False)
-                about_win.configure(bg="white")
+                about_win.configure(bg=Theme.BG_PANEL)
 
                 about_win.update_idletasks()
                 x = (about_win.winfo_screenwidth() // 2) - (600 // 2)
-                y = (about_win.winfo_screenheight() // 2) - (350 // 2)
-                about_win.geometry(f"600x350+{x}+{y}")
+                y = (about_win.winfo_screenheight() // 2) - (360 // 2)
+                about_win.geometry(f"600x360+{x}+{y}")
 
-
-                title_label = tk.Label(
-                    about_win,
+                header = tk.Frame(about_win, bg=Theme.PRIMARY, height=64)
+                header.pack(fill="x", side="top")
+                header.pack_propagate(False)
+                tk.Label(
+                    header,
                     text="Оффлайн ОГЭ",
-                    font=("Arial", 20, "bold"),
-                    bg="white",
-                    fg="#333333"
-                )
-                title_label.pack(pady=(20, 10))
-
+                    font=(Theme.FONT_FAMILY_UI, 18, "bold"),
+                    bg=Theme.PRIMARY,
+                    fg=Theme.TEXT_ON_PRIMARY,
+                ).pack(side="left", padx=20, pady=14)
 
                 desc_label = tk.Label(
                     about_win,
                     text="Адаптивная система персонализированной\nподготовки к ОГЭ по информатике",
-                    font=("Arial", 11),
-                    bg="white",
-                    fg="#555555",
-                    justify="center"
+                    font=(Theme.FONT_FAMILY_UI, 11),
+                    bg=Theme.BG_PANEL,
+                    fg=Theme.TEXT_SECONDARY,
+                    justify="center",
                 )
-                desc_label.pack(pady=(0, 20))
+                desc_label.pack(pady=(20, 20))
 
-
-                content_frame = tk.Frame(about_win, bg="white")
-                content_frame.pack(pady=10, padx=40)
-
+                content_frame = tk.Frame(about_win, bg=Theme.BG_PANEL)
+                content_frame.pack(pady=4, padx=40)
 
                 try:
                     logo_img = Image.open(logo_path)
                     logo_img = logo_img.resize((120, 120), Image.LANCZOS)
                     logo_tk = ImageTk.PhotoImage(logo_img)
-                    logo_label = tk.Label(content_frame, image=logo_tk, bg="white")
+                    logo_label = tk.Label(content_frame, image=logo_tk, bg=Theme.BG_PANEL)
                     logo_label.image = logo_tk
                     logo_label.pack(side="left", padx=(0, 30))
                 except Exception:
                     pass
 
-
-                authors_frame = tk.Frame(content_frame, bg="white")
+                authors_frame = tk.Frame(content_frame, bg=Theme.BG_PANEL)
                 authors_frame.pack(side="left", anchor="w")
 
                 tk.Label(
                     authors_frame,
                     text="Авторы:",
-                    font=("Arial", 13, "bold"),
-                    bg="white",
-                    fg="#333333",
-                    anchor="w"
+                    font=(Theme.FONT_FAMILY_UI, 13, "bold"),
+                    bg=Theme.BG_PANEL,
+                    fg=Theme.TEXT_PRIMARY,
+                    anchor="w",
                 ).pack(anchor="w", pady=(0, 10))
 
                 authors = ["Синицын В.", "Сарычев С.", "Фоломкин А.И."]
@@ -206,25 +186,28 @@ def main():
                     tk.Label(
                         authors_frame,
                         text=author,
-                        font=("Arial", 12),
-                        bg="white",
-                        fg="#555555",
-                        anchor="w"
+                        font=(Theme.FONT_FAMILY_UI, 12),
+                        bg=Theme.BG_PANEL,
+                        fg=Theme.TEXT_SECONDARY,
+                        anchor="w",
                     ).pack(anchor="w", pady=3)
 
                 close_btn = tk.Button(
                     about_win,
                     text="Закрыть",
                     command=about_win.destroy,
-                    bg="#4a90e2",
-                    fg="white",
-                    font=("Arial", 11, "bold"),
+                    bg=Theme.PRIMARY,
+                    fg=Theme.TEXT_ON_PRIMARY,
+                    activebackground=Theme.PRIMARY_HOVER,
+                    activeforeground=Theme.TEXT_ON_PRIMARY,
+                    font=(Theme.FONT_FAMILY_UI, 11, "bold"),
                     relief="flat",
-                    padx=20,
-                    pady=5,
-                    cursor="hand2"
+                    padx=24,
+                    pady=6,
+                    cursor="hand2",
+                    bd=0,
                 )
-                close_btn.pack(pady=(20, 20))
+                close_btn.pack(pady=(16, 16))
 
 
             label_logo.bind("<Button-1>", lambda e: show_about())
@@ -234,9 +217,9 @@ def main():
                 left_frame,
                 text="Offline OGE",
                 bg_color=left_panel_color,
-                text_color="#333333",
+                text_color=Theme.SIDEBAR_TEXT,
                 height=60,
-                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=20, weight="bold"),
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=Theme.scale_font_size(20), weight="bold"),
             )
             label_title.pack(side="top", fill="x")
     except Exception as e:
@@ -245,9 +228,9 @@ def main():
             left_frame,
             text="Offline OGE",
             bg_color=left_panel_color,
-            text_color="#333333",
+            text_color=Theme.SIDEBAR_TEXT,
             height=60,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=20, weight="bold"),
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=Theme.scale_font_size(20), weight="bold"),
         )
         label_title.pack(side="top", fill="x")
 
@@ -369,7 +352,7 @@ def main():
             left_frame,
             text=org_name,
             bg_color=left_panel_color,
-            text_color="#666666",
+            text_color=Theme.SIDEBAR_TEXT_MUTED,
             font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=Theme.scale_font_size(9)),
             wraplength=int(250 * _state.SCALE_FACTOR)
         )
