@@ -21,7 +21,7 @@ from app import _state
 from app import splash as _splash
 
 
-_state.vers = "Версия 3.1.5-290426"
+_state.vers = "Версия 3.2.1-010526"
 _splash.show(_state.vers)
 
 
