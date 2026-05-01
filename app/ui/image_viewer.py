@@ -3,6 +3,7 @@
 from app._deps import *  # noqa: F401,F403
 from app import _state
 
+from app.core.tasks_repository import get_answer_map
 from app.ui.toplevel_mixin import SafeCTkToplevelMixin
 from app.ui.theme import Theme
 
@@ -448,17 +449,12 @@ class TaskImageSelector(SafeCTkToplevelMixin):
         return tests
 
     def _load_correct_answers_for_test(self, test):
-        """Загрузка правильных ответов для заданий теста из Otvet.txt."""
+        """Загрузка правильных ответов для заданий теста из database.db."""
         correct_answers = []
 
         try:
 
-            answers_dict = {}
-            lines = _state.utils.load_encrypted(_state.filename, _state.key)
-            for line in lines:
-                parts = line.strip().split()
-                if len(parts) >= 2:
-                    answers_dict[parts[0]] = parts[1].lower()
+            answers_dict = get_answer_map(self.filepath)
 
 
             for i in range(1, 11):
@@ -673,12 +669,7 @@ class TaskImageSelector(SafeCTkToplevelMixin):
 
 
         try:
-            answers_dict = {}
-            lines = _state.utils.load_encrypted(_state.filename, _state.key)
-            for line in lines:
-                parts = line.strip().split()
-                if len(parts) >= 2:
-                    answers_dict[parts[0]] = parts[1].lower()
+            answers_dict = get_answer_map(self.filepath)
         except Exception:
             answers_dict = {}
 
@@ -701,4 +692,3 @@ class TaskImageSelector(SafeCTkToplevelMixin):
         self.callback(relative_path)
 
         self._on_closing()
-

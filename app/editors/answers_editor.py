@@ -5,6 +5,12 @@ from app import _state
 
 from app.ui.theme import Theme
 from app.core.utils import Utils
+from app.core.tasks_repository import (
+    format_tasks_text,
+    list_tasks,
+    replace_tasks_from_text,
+    upsert_task,
+)
 
 
 class AnswersEditorDialog:
@@ -12,10 +18,6 @@ class AnswersEditorDialog:
 
     def __init__(self):
         """Запуск редактора ответов с парольной защитой."""
-        key = open(_state.filepath + "/key.key", "rb").read()
-
-        fernet = Fernet(key)
-
         def check_password():
             """Проверка пароля."""
             if password_entry.get() == "oCG9NA":
@@ -26,24 +28,17 @@ class AnswersEditorDialog:
                 messagebox.showerror("Ошибка", "Пароль неверный!")
 
         def open_editor_window():
-            """Открытие редактора файла Otvet.txt."""
-            filename = _state.filepath + "/otvety/Otvet.txt"
+            """Открытие редактора таблицы tasks."""
 
             def load_data():
                 """Загружает data."""
                 try:
-                    with open(filename, "rb") as file:
-                        encrypted_data = file.read()
-                    return (
-                        fernet.decrypt(encrypted_data).decode("cp1251")
-                        if encrypted_data
-                        else " "
-                    )
-                except FileNotFoundError:
+                    return format_tasks_text(_state.filepath)
+                except Exception:
                     return " "
 
             editor_window = tk.Toplevel(root)
-            editor_window.title("Редактирование файла Otvet.txt")
+            editor_window.title("Редактирование таблицы tasks")
 
             def on_closing():
                 """Обрабатывает the closing event."""
@@ -67,25 +62,26 @@ class AnswersEditorDialog:
                 """Закрывает without saving."""
                 on_closing()
 
+            def save_text_area_changes():
+                """Сохраняет ручные правки таблицы tasks."""
+                try:
+                    replace_tasks_from_text(
+                        _state.filepath, text_area.get("1.0", tk.END)
+                    )
+                    refresh_text_area()
+                    messagebox.showinfo("Успех", "Изменения сохранены в database.db")
+                except Exception as e:
+                    messagebox.showerror("Ошибка", f"Не удалось сохранить:\n{e}")
+
             def add_task_dialog():
                 """Диалог добавления новой задачи с выбором приоритета навыков и номера задания."""
                 try:
-                    key_path = os.path.join(_state.filepath, "key.key")
-                    otvet_path = os.path.join(_state.filepath, "otvety", "Otvet.txt")
+                    db_path = os.path.join(_state.filepath, "database.db")
                 except Exception as e:
                     messagebox.showerror(
                         "Ошибка", f"Не удалось прочитать структуру папок:\n{e}"
                     )
                     return
-
-                try:
-                    with open(key_path, "rb") as f:
-                        fernet_key = f.read()
-                    fernet_task = Fernet(fernet_key)
-                except Exception as e:
-                    messagebox.showerror("Ошибка", f"Не удалось загрузить ключ:\n{e}")
-                    return
-
 
                 dialog = tk.Toplevel(editor_window)
                 dialog.title("Добавить задачу")
@@ -332,27 +328,13 @@ class AnswersEditorDialog:
 
                     try:
                         current_image_pil.convert("L").save(image_path, "JPEG", quality=95)
-
-                        try:
-                            with open(otvet_path, "rb") as f:
-                                encrypted_data = f.read()
-                            decrypted_data = (
-                                fernet_task.decrypt(encrypted_data).decode("cp1251")
-                                if encrypted_data
-                                else ""
-                            )
-                        except FileNotFoundError:
-                            decrypted_data = ""
-
-                        new_line = f"\n{task_filename} {answer} {difficulty}"
-                        updated_data = decrypted_data + new_line
-                        encrypted_updated = fernet_task.encrypt(
-                            updated_data.encode("cp1251")
+                        upsert_task(
+                            _state.filepath,
+                            f"{task_num}/{task_filename}",
+                            answer,
+                            difficulty,
+                            difficulty,
                         )
-
-                        with open(otvet_path, "wb") as f:
-                            f.write(encrypted_updated)
-
 
                         if selected_skills_data:
                             try:
@@ -506,31 +488,6 @@ class AnswersEditorDialog:
                 difficulty_spinbox.grid(row=2, column=1, sticky=tk.EW, pady=5, padx=5)
 
                 current_image = [None]
-
-                def load_answers():
-                    """Загружает answers."""
-                    try:
-                        otvet_file = _state.filepath + "/otvety/Otvet.txt"
-                        encrypted_data = open(otvet_file, "rb").read()
-                        return (
-                            fernet.decrypt(encrypted_data).decode("cp1251")
-                            if encrypted_data
-                            else " "
-                        )
-                    except FileNotFoundError:
-                        return " "
-
-                def save_answers(answers_text):
-                    """Сохранение зашифрованных ответов."""
-                    try:
-                        otvet_file = _state.filepath + "/otvety/Otvet.txt"
-                        encrypted_data = fernet.encrypt(answers_text.encode("cp1251"))
-                        with open(otvet_file, "wb") as f:
-                            f.write(encrypted_data)
-                        return True
-                    except Exception as e:
-                        messagebox.showerror("Ошибка", f"Не удалось сохранить файл:\n{e}")
-                        return False
 
                 def find_all_students(filename_val, new_answer):
                     """Поиск учеников для каскадного обновления."""
@@ -850,26 +807,18 @@ class AnswersEditorDialog:
                         messagebox.showwarning("Предупреждение", "Сложность: 0, 1, 2 или 3")
                         return
 
-                    answers = load_answers()
                     key_name = os.path.basename(filename_val)
-                    found = False
-                    new_lines = []
+                    task_path = filename_val.strip().replace("\\", "/").lstrip("/")
+                    reference_level = difficulty
+                    for task in list_tasks(_state.filepath):
+                        if os.path.basename(task["image_path"]) == key_name:
+                            task_path = task["image_path"]
+                            reference_level = task["reference_level"]
+                            break
 
-                    for line in answers.splitlines():
-                        vals = line.strip().split()
-                        if len(vals) >= 1 and vals[0] == key_name:
-                            new_lines.append(f"{key_name} {answer} {difficulty}")
-                            found = True
-                        else:
-                            new_lines.append(line)
-
-                    if not found:
-                        new_lines.append(f"{key_name} {answer} {difficulty}")
-
-                    new_answers = "\n".join([ln for ln in new_lines if ln.strip() != ""])
-                    if save_answers(new_answers):
-                        update_tree()
-                        refresh_text_area()
+                    upsert_task(_state.filepath, task_path, answer, difficulty, reference_level)
+                    update_tree()
+                    refresh_text_area()
 
                 def save_changes_errors():
                     """Сохранение с каскадным обновлением."""
@@ -892,26 +841,18 @@ class AnswersEditorDialog:
                     if not apply_cascade_update(filename_val, answer):
                         return
 
-                    answers = load_answers()
                     key_name = os.path.basename(filename_val)
-                    found = False
-                    new_lines = []
+                    task_path = filename_val.strip().replace("\\", "/").lstrip("/")
+                    reference_level = difficulty
+                    for task in list_tasks(_state.filepath):
+                        if os.path.basename(task["image_path"]) == key_name:
+                            task_path = task["image_path"]
+                            reference_level = task["reference_level"]
+                            break
 
-                    for line in answers.splitlines():
-                        vals = line.strip().split()
-                        if len(vals) >= 1 and vals[0] == key_name:
-                            new_lines.append(f"{key_name} {answer} {difficulty}")
-                            found = True
-                        else:
-                            new_lines.append(line)
-
-                    if not found:
-                        new_lines.append(f"{key_name} {answer} {difficulty}")
-
-                    new_answers = "\n".join([ln for ln in new_lines if ln.strip() != ""])
-                    if save_answers(new_answers):
-                        update_tree()
-                        refresh_text_area()
+                    upsert_task(_state.filepath, task_path, answer, difficulty, reference_level)
+                    update_tree()
+                    refresh_text_area()
 
                 def remove_selected_from_report():
                     """Удаление выбранного файла из отчёта об ошибках."""
@@ -980,14 +921,10 @@ class AnswersEditorDialog:
                     except FileNotFoundError:
                         errors = " "
 
-                    answers = load_answers()
                     ans_map = {}
-                    for line in answers.splitlines():
-                        vals = line.strip().split()
-                        if len(vals) >= 3:
-                            ans_map[vals[0]] = (vals[1], vals[2])
-                        elif len(vals) >= 2:
-                            ans_map[vals[0]] = (vals[1], "0")
+                    for task in list_tasks(_state.filepath):
+                        task_name = os.path.basename(task["image_path"])
+                        ans_map[task_name] = (task["answer"], str(task["level"]))
 
                     data_list = []
                     unique_files = set(errors.split())
@@ -1020,17 +957,14 @@ class AnswersEditorDialog:
                     filename_val = values[0]
                     current_filename.set(filename_val)
 
-                    answers = load_answers()
                     base = os.path.basename(filename_val)
                     answer = " "
                     difficulty = "0"
 
-                    for line in answers.splitlines():
-                        vals = line.strip().split()
-                        if len(vals) >= 2 and vals[0] == base:
-                            answer = vals[1]
-                            if len(vals) >= 3:
-                                difficulty = vals[2]
+                    for task in list_tasks(_state.filepath):
+                        if os.path.basename(task["image_path"]) == base:
+                            answer = task["answer"]
+                            difficulty = str(task["level"])
                             break
 
                     current_answer.set(answer)
@@ -1188,7 +1122,7 @@ class AnswersEditorDialog:
             button_frame = tk.Frame(editor_window)
             button_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=20, pady=20)
 
-            tk.Button(button_frame, text="Сохранить изменения", command=lambda: None).pack(
+            tk.Button(button_frame, text="Сохранить изменения", command=save_text_area_changes).pack(
                 side=tk.LEFT, padx=(0, 10)
             )
             tk.Button(button_frame, text="Добавить задачу", command=add_task_dialog).pack(
@@ -1214,4 +1148,3 @@ class AnswersEditorDialog:
 
         tk.Button(root, text="Войти", command=check_password).pack(pady=5)
         root.mainloop()
-

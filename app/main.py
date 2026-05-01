@@ -67,9 +67,6 @@ from PIL import Image, ImageTk, ImageGrab  # noqa: E402,F401
 from tkcalendar import DateEntry  # noqa: E402,F401
 from pandastable import Table  # noqa: E402,F401
 
-_splash.update_progress(50, "Загрузка криптографии...")
-from cryptography.fernet import Fernet  # noqa: E402,F401
-
 _splash.update_progress(55, "Загрузка PDF библиотек...")
 from reportlab.lib.pagesizes import A4  # noqa: E402,F401
 from reportlab.pdfgen import canvas as pdf_canvas  # noqa: E402,F401
@@ -158,8 +155,6 @@ Utils.check_single_instance()
 _state.utils = Utils(_state.filepath)
 
 
-_state.key = open(_state.filepath + "/key.key", "rb").read()
-_state.filename = _state.filepath + "/otvety/Otvet.txt"
 _state.max_tasks = 10
 
 

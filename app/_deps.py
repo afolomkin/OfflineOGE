@@ -74,8 +74,6 @@ from PIL import Image, ImageTk, ImageGrab
 from tkcalendar import DateEntry
 from pandastable import Table
 
-from cryptography.fernet import Fernet
-
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas as pdf_canvas
 from reportlab.pdfbase import pdfmetrics

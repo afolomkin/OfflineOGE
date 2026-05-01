@@ -3,66 +3,56 @@
 Такие дубликаты приводят к тому, что ученик решает задание верно, но балл не засчитывается.
 """
 
-from cryptography.fernet import Fernet
 from collections import defaultdict
+import os
+import sqlite3
 
 # Пути и ключ
 filepath = open("set.txt").read().strip()
-key = open(filepath + "/key.key", "rb").read()
-otvet_file = filepath + "/otvety/Otvet.txt"
+db_file = os.path.join(filepath, "database.db")
 
 
-def load_encrypted(filename, k_key):
-    """Читает файл, расшифровывает в памяти и возвращает список строк."""
+def load_tasks():
+    """Читает задания из database.db tasks."""
+    conn = sqlite3.connect(db_file)
     try:
-        f = Fernet(k_key)
-        with open(filename, "rb") as file:
-            encrypted_data = file.read()
-        decrypted_text = f.decrypt(encrypted_data).decode("cp1251")
-        return decrypted_text.splitlines(keepends=True)
-    except Exception as e:
-        print(f"Ошибка чтения файла {filename}: {e}")
-        return []
+        return conn.execute(
+            "SELECT image_path, answer, level FROM tasks ORDER BY id"
+        ).fetchall()
+    finally:
+        conn.close()
 
 
 def find_duplicate_images():
     """
     Находит картинки с одинаковыми названиями, но разными ответами.
     
-    Формат строки в Otvet.txt:
-    <картинка> <ответ> <уровень>
+    Формат строки в tasks:
+    image_path, answer, level
     """
     print("=" * 80)
-    print("ПОИСК ДУБЛИКАТОВ В Otvet.txt")
+    print("ПОИСК ДУБЛИКАТОВ В database.db tasks")
     print("=" * 80)
-    print("\nЗагружаю и расшифровываю файл Otvet.txt...")
+    print("\nЗагружаю таблицу tasks...")
     
-    lines = load_encrypted(otvet_file, key)
+    tasks = load_tasks()
     
-    if not lines:
-        print("❌ Не удалось загрузить файл Otvet.txt")
+    if not tasks:
+        print("❌ Не удалось загрузить tasks")
         return
 
-    print(f"✓ Загружено {len(lines)} строк из файла Otvet.txt")
+    print(f"✓ Загружено {len(tasks)} строк из database.db")
     
     # Словарь: название_картинки -> список записей
     image_tasks = defaultdict(list)
     
-    for line_num, line in enumerate(lines, 1):
-        parts = line.strip().split()
-        if len(parts) < 3:
-            # Пропускаем строки с недостаточным количеством полей
-            continue
-            
-        image_name = parts[0]
-        answer = parts[1]
-        level = parts[2]
-        
+    for line_num, (image_path, answer, level) in enumerate(tasks, 1):
+        image_name = os.path.basename(image_path)
         image_tasks[image_name].append({
             'line_num': line_num,
             'answer': answer,
             'level': level,
-            'full_line': line.strip()
+            'full_line': f"{image_path} {answer} {level}"
         })
     
     # Находим только проблемные дубликаты (где одинаковые картинки, но разные ответы)
@@ -109,9 +99,9 @@ def find_duplicate_images():
     report_file = filepath + "\\duplicate_report.txt"
     try:
         with open(report_file, "w", encoding="utf-8") as f:
-            f.write("ОТЧЕТ О ДУБЛИКАТАХ В Otvet.txt\n")
+            f.write("ОТЧЕТ О ДУБЛИКАТАХ В database.db tasks\n")
             f.write(f"Дата формирования: {__import__('datetime').datetime.now().strftime('%d.%m.%Y %H:%M:%S')}\n")
-            f.write(f"Всего строк в файле: {len(lines)}\n")
+            f.write(f"Всего строк в tasks: {len(tasks)}\n")
             f.write(f"Найдено проблемных дубликатов: {len(problematic_duplicates)}\n")
             f.write(f"{'=' * 80}\n\n")
             
