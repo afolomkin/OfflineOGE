@@ -1,6 +1,7 @@
 """Auto-split from start.py (classes: TimeCheckWindow)."""
 
 from app._deps import *  # noqa: F401,F403
+from app.ui.theme import Theme
 from app import _state
 
 from app.core.utils import Utils
@@ -61,9 +62,9 @@ class TimeCheckWindow:
                         text=text,
                         width=widths[col_idx],
                         relief="raised",
-                        bg="#4A90E2",
+                        bg=Theme.PRIMARY,
                         fg="white",
-                        font=("Arial", 10, "bold"),
+                        font=(Theme.FONT_FAMILY_UI, 10, "bold"),
                         pady=5,
                     )
                     lbl.grid(row=0, column=col_idx, sticky="nsew")
@@ -93,7 +94,7 @@ class TimeCheckWindow:
                         full_fio = f"{data[4]} {data[5]}"
                         base_info = [count, data[0].strip(), full_fio, data[48], data[2]]
 
-                        bg_row = "white" if row_idx % 2 == 0 else "#F2F2F2"
+                        bg_row = Theme.BG_PANEL if row_idx % 2 == 0 else Theme.BG_HOVER
 
                         for col_idx, text in enumerate(base_info):
                             tk.Label(
@@ -118,7 +119,7 @@ class TimeCheckWindow:
                                 total_time_sum += val_float
 
                                 is_too_fast = val_float < threshold
-                                cell_bg = "#E74C3C" if is_too_fast else bg_row
+                                cell_bg = Theme.DANGER if is_too_fast else bg_row
                                 cell_fg = "white" if is_too_fast else "black"
                                 font_weight = "bold" if is_too_fast else "normal"
                             except Exception:
@@ -134,7 +135,7 @@ class TimeCheckWindow:
                                 bg=cell_bg,
                                 fg=cell_fg,
                                 relief="groove",
-                                font=("Arial", 9, font_weight),
+                                font=(Theme.FONT_FAMILY_UI, 9, font_weight),
                             ).grid(row=row_idx, column=5 + i, sticky="nsew")
 
 
@@ -144,7 +145,7 @@ class TimeCheckWindow:
                             width=widths[15],
                             bg=bg_row,
                             relief="groove",
-                            font=("Arial", 9, "bold"),
+                            font=(Theme.FONT_FAMILY_UI, 9, "bold"),
                         ).grid(row=row_idx, column=15, sticky="nsew")
 
 
@@ -169,11 +170,11 @@ class TimeCheckWindow:
         window.title("Контроль времени выполнения заданий ОГЭ")
 
 
-        ctrl = tk.Frame(window, bg="#34495E", pady=10)
+        ctrl = tk.Frame(window, bg=Theme.PRIMARY, pady=10)
         ctrl.pack(side=tk.TOP, fill=tk.X)
 
         tk.Label(
-            ctrl, text="КЛАСС:", bg="#34495E", fg="white", font=("Arial", 10, "bold")
+            ctrl, text="КЛАСС:", bg=Theme.PRIMARY, fg=Theme.TEXT_ON_PRIMARY, font=(Theme.FONT_FAMILY_UI, 10, "bold")
         ).pack(side=tk.LEFT, padx=(20, 5))
         class_combobox = ttk.Combobox(
             ctrl, values=_state.utils.load_class_list(), width=12, state="readonly"
@@ -181,21 +182,21 @@ class TimeCheckWindow:
         class_combobox.pack(side=tk.LEFT, padx=5)
 
         tk.Label(
-            ctrl, text="С:", bg="#34495E", fg="white", font=("Arial", 10, "bold")
+            ctrl, text="С:", bg=Theme.PRIMARY, fg=Theme.TEXT_ON_PRIMARY, font=(Theme.FONT_FAMILY_UI, 10, "bold")
         ).pack(side=tk.LEFT, padx=(20, 5))
         start_date_entry = DateEntry(ctrl, width=12, date_pattern="yyyy-mm-dd")
         start_date_entry.pack(side=tk.LEFT, padx=5)
 
         tk.Label(
-            ctrl, text="ПО:", bg="#34495E", fg="white", font=("Arial", 10, "bold")
+            ctrl, text="ПО:", bg=Theme.PRIMARY, fg=Theme.TEXT_ON_PRIMARY, font=(Theme.FONT_FAMILY_UI, 10, "bold")
         ).pack(side=tk.LEFT, padx=(5, 5))
         end_date_entry = DateEntry(ctrl, width=12, date_pattern="yyyy-mm-dd")
         end_date_entry.pack(side=tk.LEFT, padx=5)
 
         tk.Label(
-            ctrl, text="ПОРОГ (МИН):", bg="#34495E", fg="white", font=("Arial", 10, "bold")
+            ctrl, text="ПОРОГ (МИН):", bg=Theme.PRIMARY, fg=Theme.TEXT_ON_PRIMARY, font=(Theme.FONT_FAMILY_UI, 10, "bold")
         ).pack(side=tk.LEFT, padx=(20, 5))
-        threshold_entry = tk.Entry(ctrl, width=6, font=("Arial", 10))
+        threshold_entry = tk.Entry(ctrl, width=6, font=(Theme.FONT_FAMILY_UI, 10))
         threshold_entry.insert(0, "1.0")
         threshold_entry.pack(side=tk.LEFT, padx=5)
 
@@ -203,14 +204,14 @@ class TimeCheckWindow:
             ctrl,
             text="ПОКАЗАТЬ ТАБЛИЦУ",
             command=show_statistics_grid,
-            bg="#2ECC71",
+            bg=Theme.SUCCESS,
             fg="white",
-            font=("Arial", 10, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 10, "bold"),
             padx=15,
         ).pack(side=tk.LEFT, padx=20)
 
         tk.Button(
-            ctrl, text="ЗАКРЫТЬ", command=window.destroy, bg="#E74C3C", fg="white"
+            ctrl, text="ЗАКРЫТЬ", command=window.destroy, bg=Theme.DANGER, fg="white"
         ).pack(side=tk.RIGHT, padx=20)
 
 

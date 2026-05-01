@@ -14,8 +14,8 @@ class MainPanel:
     def __init__(self):
         """Инициализирует виджет и раскладывает UI."""
 
-        bg_color = "white"
-        banner_color = "#E6F2FF"
+        bg_color = Theme.BG_PANEL
+        banner_color = Theme.PRIMARY_LIGHT
 
 
         right_frame = ctk.CTkFrame(
@@ -301,7 +301,7 @@ class MainPanel:
 
 
         ax3_top = fig.add_axes([pos3.x0, pos3.y0 + pos3.height * 0.52, pos3.width, pos3.height * 0.46])
-        ax3_top.plot(class_names, class_averages, marker="o", color='#0078D4', linewidth=2)
+        ax3_top.plot(class_names, class_averages, marker="o", color=Theme.PRIMARY, linewidth=2)
         ax3_top.set_title("Средний балл по классам", fontsize=Theme.scale_font_size(12), pad=3)
         ax3_top.set_ylabel("Средний балл", fontsize=Theme.scale_font_size(10))
         ax3_top.tick_params(axis='both', labelsize=Theme.scale_font_size(9))
@@ -614,7 +614,7 @@ class MainPanel:
         info_text = f"Заданий в тренажёре: {count_f - 1}. Самый трудолюбивый: {student_name_stat} ({test_count_stat} шт). Тестов пройдено: {count_z_total}{period_info}. {_state.vers}"
 
         info_label = tk.Label(
-            right_frame, text=info_text, bg=banner_color, font=("Arial", Theme.scale_font_size(10))
+            right_frame, text=info_text, bg=banner_color, font=(Theme.FONT_FAMILY_UI, Theme.scale_font_size(10))
         )
         info_label.pack(side="top", pady=5, fill="x", ipady=5)
 

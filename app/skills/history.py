@@ -56,7 +56,7 @@ class StudentSkillHistoryWindow:
         ttk.Label(
             control_frame,
             text="Выберите навыки для отображения:",
-            font=("Arial", 10, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 10, "bold"),
         ).pack(anchor=tk.W)
 
         skills_frame = ttk.Frame(control_frame)

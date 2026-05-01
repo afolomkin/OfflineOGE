@@ -192,7 +192,7 @@ class StudentSkillsPanel:
             text=f"{data['lname']} {data['fname']} {data['och']}",
             bg="#1e293b",
             fg="white",
-            font=("Segoe UI", 12, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
         ).pack(side="left", padx=20, pady=10)
 
         ctk.CTkButton(
@@ -210,7 +210,7 @@ class StudentSkillsPanel:
         fbar = tk.Frame(self.report_container, bg="#f1f5f9")
         fbar.pack(fill="x", pady=8, padx=10)
 
-        tk.Label(fbar, text="Задание:", bg="#f1f5f9", font=("Segoe UI", 10)).pack(
+        tk.Label(fbar, text="Задание:", bg="#f1f5f9", font=(Theme.FONT_FAMILY_UI, 10)).pack(
             side="left", padx=5
         )
         task_types = sorted({v["task_type"] for v in data["skills"].values()})
@@ -223,7 +223,7 @@ class StudentSkillsPanel:
             width=8,
         ).pack(side="left", padx=5)
 
-        tk.Label(fbar, text="Статус:", bg="#f1f5f9", font=("Segoe UI", 10)).pack(
+        tk.Label(fbar, text="Статус:", bg="#f1f5f9", font=(Theme.FONT_FAMILY_UI, 10)).pack(
             side="left", padx=15
         )
         self.status_var = StringVar(value="Все")
@@ -244,8 +244,8 @@ class StudentSkillsPanel:
         widths = (70, 450, 110, 100, 130)
 
         style = ttk.Style()
-        style.configure("Skills.Treeview", rowheight=32, font=("Segoe UI", 11))
-        style.configure("Skills.Treeview.Heading", font=("Segoe UI", 11, "bold"))
+        style.configure("Skills.Treeview", rowheight=32, font=(Theme.FONT_FAMILY_UI, 11))
+        style.configure("Skills.Treeview.Heading", font=(Theme.FONT_FAMILY_UI, 11, "bold"))
 
         self.tree = ttk.Treeview(
             tree_frame, columns=cols, show="headings", style="Skills.Treeview"
@@ -274,7 +274,7 @@ class StudentSkillsPanel:
             self.report_container,
             textvariable=self.summary_var,
             bg="white",
-            font=("Segoe UI", 11),
+            font=(Theme.FONT_FAMILY_UI, 11),
             fg="#475569",
         ).pack(pady=5)
 
@@ -385,7 +385,7 @@ class StudentSkillsPanel:
             text=f"Графики: {data['lname']} {data['fname']}",
             bg="#1e293b",
             fg="white",
-            font=("Segoe UI", 12, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
         ).pack(side="left", padx=20, pady=10)
 
         ctk.CTkButton(
@@ -445,15 +445,15 @@ class StudentSkillsPanel:
 
             fig, ax = plt.subplots(figsize=(7, 6), subplot_kw=dict(polar=True), dpi=90)
             fig.patch.set_facecolor("#f1f5f9")
-            ax.fill(plot_angles, plot_values, color="#3b82f6", alpha=0.3)
-            ax.plot(plot_angles, plot_values, color="#2563eb", linewidth=2)
+            ax.fill(plot_angles, plot_values, color=Theme.PRIMARY, alpha=0.3)
+            ax.plot(plot_angles, plot_values, color=Theme.PRIMARY, linewidth=2)
             ax.set_xticks(angles)
             ax.set_xticklabels(labels, fontsize=9)
 
             for i, label_obj in enumerate(ax.get_xticklabels()):
                 prio = str(skills_list[i].get("priority", "")).lower()
                 if "высок" in prio:
-                    label_obj.set_color("#ef4444")
+                    label_obj.set_color(Theme.DANGER)
                     label_obj.set_fontweight("bold")
                 else:
                     label_obj.set_color("#1e293b")

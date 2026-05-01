@@ -1,6 +1,7 @@
 """Auto-split from start.py (classes: SkillReports)."""
 
 from app._deps import *  # noqa: F401,F403
+from app.ui.theme import Theme
 from app import _state
 
 from app.core.utils import Utils
@@ -276,8 +277,8 @@ class SkillReports:
             fig, ax = plt.subplots(figsize=(7, 6), subplot_kw=dict(polar=True), dpi=90)
             fig.patch.set_facecolor("#f1f5f9")
 
-            ax.fill(plot_angles, plot_values, color="#3b82f6", alpha=0.3)
-            ax.plot(plot_angles, plot_values, color="#2563eb", linewidth=2)
+            ax.fill(plot_angles, plot_values, color=Theme.PRIMARY, alpha=0.3)
+            ax.plot(plot_angles, plot_values, color=Theme.PRIMARY, linewidth=2)
 
             ax.set_xticks(angles)
             ax.set_xticklabels(labels, fontsize=9)
@@ -285,7 +286,7 @@ class SkillReports:
             for i, label_obj in enumerate(ax.get_xticklabels()):
                 prio = str(skills_list[i].get("priority", "")).lower()
                 if "высок" in prio:
-                    label_obj.set_color("#ef4444")
+                    label_obj.set_color(Theme.DANGER)
                     label_obj.set_fontweight("bold")
                 else:
                     label_obj.set_color("#1e293b")
@@ -321,7 +322,7 @@ class SkillReports:
         win = tk.Toplevel(parent)
         win.title(f"Навыки — {data['lname']} {data['fname']}")
         win.geometry("950x700")
-        win.configure(bg="#f8fafc")
+        win.configure(bg=Theme.BG_BASE)
 
         hdr = tk.Frame(win, bg="#1e293b")
         hdr.pack(fill="x")
@@ -330,16 +331,16 @@ class SkillReports:
             text=f"  {data['lname']} {data['fname']} {data['och']}",
             bg="#1e293b",
             fg="white",
-            font=("Segoe UI", 13, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 13, "bold"),
             anchor="w",
         ).pack(side="left", pady=10)
 
         btn_graph = tk.Button(
             hdr,
             text="Графики по заданиям",
-            bg="#3b82f6",
+            bg=Theme.PRIMARY,
             fg="white",
-            font=("Segoe UI", 10, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 10, "bold"),
             relief="flat",
             padx=15,
             cursor="hand2",
@@ -350,7 +351,7 @@ class SkillReports:
         fbar = tk.Frame(win, bg="#f1f5f9", pady=8)
         fbar.pack(fill="x")
 
-        tk.Label(fbar, text="  Задание:", bg="#f1f5f9", font=("Segoe UI", 9)).pack(
+        tk.Label(fbar, text="  Задание:", bg="#f1f5f9", font=(Theme.FONT_FAMILY_UI, 9)).pack(
             side="left"
         )
         task_types = sorted({v["task_type"] for v in data["skills"].values()})
@@ -363,7 +364,7 @@ class SkillReports:
             width=8,
         ).pack(side="left", padx=5)
 
-        tk.Label(fbar, text="Статус:", bg="#f1f5f9", font=("Segoe UI", 9)).pack(
+        tk.Label(fbar, text="Статус:", bg="#f1f5f9", font=(Theme.FONT_FAMILY_UI, 9)).pack(
             side="left", padx=(15, 0)
         )
         status_var = tk.StringVar(value="Все")
@@ -401,8 +402,8 @@ class SkillReports:
         tk.Label(
             win,
             textvariable=summary_var,
-            bg="#f8fafc",
-            font=("Segoe UI", 10),
+            bg=Theme.BG_BASE,
+            font=(Theme.FONT_FAMILY_UI, 10),
             fg="#475569",
         ).pack(pady=5)
 
@@ -465,26 +466,26 @@ class SkillReports:
         win.geometry("280x420")
         win.resizable(False, False)
 
-        tk.Label(win, text="Анализ навыков", font=("Arial", 12, "bold")).pack(
+        tk.Label(win, text="Анализ навыков", font=(Theme.FONT_FAMILY_UI, 12, "bold")).pack(
             pady=(15, 5)
         )
 
         tk.Label(win, text="Класс:").pack()
         class_cb = ttk.Combobox(
-            win, values=sorted(classes.keys()), state="readonly", font=("Arial", 10)
+            win, values=sorted(classes.keys()), state="readonly", font=(Theme.FONT_FAMILY_UI, 10)
         )
         class_cb.pack(pady=3)
 
         tk.Label(win, text="Фамилия:").pack()
-        surname_cb = ttk.Combobox(win, state="readonly", font=("Arial", 10))
+        surname_cb = ttk.Combobox(win, state="readonly", font=(Theme.FONT_FAMILY_UI, 10))
         surname_cb.pack(pady=3)
 
         tk.Label(win, text="Имя:").pack()
-        name_cb = ttk.Combobox(win, state="readonly", font=("Arial", 10))
+        name_cb = ttk.Combobox(win, state="readonly", font=(Theme.FONT_FAMILY_UI, 10))
         name_cb.pack(pady=3)
 
         tk.Label(win, text="Отчество:").pack()
-        patr_cb = ttk.Combobox(win, state="readonly", font=("Arial", 10))
+        patr_cb = ttk.Combobox(win, state="readonly", font=(Theme.FONT_FAMILY_UI, 10))
         patr_cb.pack(pady=3)
 
         def update_surnames(e=None):

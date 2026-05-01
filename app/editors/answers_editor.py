@@ -120,19 +120,19 @@ class AnswersEditorDialog:
                 input_frame.pack(fill="x", pady=10)
 
 
-                tk.Label(input_frame, text="Префикс: ", font=("Arial", 12)).grid(
+                tk.Label(input_frame, text="Префикс: ", font=(Theme.FONT_FAMILY_UI, 12)).grid(
                     row=0, column=0, sticky="w", pady=6
                 )
-                ent1 = tk.Entry(input_frame, width=40, font=("Arial", 12))
+                ent1 = tk.Entry(input_frame, width=40, font=(Theme.FONT_FAMILY_UI, 12))
                 ent1.grid(row=0, column=1, padx=(10, 0), pady=6)
 
-                tk.Label(input_frame, text="Ответ: ", font=("Arial", 12)).grid(
+                tk.Label(input_frame, text="Ответ: ", font=(Theme.FONT_FAMILY_UI, 12)).grid(
                     row=1, column=0, sticky="w", pady=6
                 )
-                ent2 = tk.Entry(input_frame, width=40, font=("Arial", 12))
+                ent2 = tk.Entry(input_frame, width=40, font=(Theme.FONT_FAMILY_UI, 12))
                 ent2.grid(row=1, column=1, padx=(10, 0), pady=6)
 
-                tk.Label(input_frame, text="Сложность (0-2): ", font=("Arial", 12)).grid(
+                tk.Label(input_frame, text="Сложность (0-2): ", font=(Theme.FONT_FAMILY_UI, 12)).grid(
                     row=2, column=0, sticky="w", pady=6
                 )
                 difficulty_var = tk.StringVar(value="0")
@@ -142,11 +142,11 @@ class AnswersEditorDialog:
                     values=["0", "1", "2"],
                     state="readonly",
                     width=8,
-                    font=("Arial", 12),
+                    font=(Theme.FONT_FAMILY_UI, 12),
                 )
                 difficulty_combo.grid(row=2, column=1, sticky="w", padx=(10, 0), pady=6)
 
-                tk.Label(input_frame, text="Задание (1-10): ", font=("Arial", 12)).grid(
+                tk.Label(input_frame, text="Задание (1-10): ", font=(Theme.FONT_FAMILY_UI, 12)).grid(
                     row=3, column=0, sticky="w", pady=6
                 )
                 task_num_var = tk.StringVar(value="1")
@@ -156,7 +156,7 @@ class AnswersEditorDialog:
                     values=[str(i) for i in range(1, 11)],
                     state="readonly",
                     width=8,
-                    font=("Arial", 12),
+                    font=(Theme.FONT_FAMILY_UI, 12),
                 )
                 task_num_combo.grid(row=3, column=1, sticky="w", padx=(10, 0), pady=6)
 
@@ -165,7 +165,7 @@ class AnswersEditorDialog:
                 right_frame.pack(side="right", fill="both", expand=True, padx=(10, 0))
 
                 tk.Label(
-                    right_frame, text="Доступные микронавыки:", font=("Arial", 13, "bold")
+                    right_frame, text="Доступные микронавыки:", font=(Theme.FONT_FAMILY_UI, 13, "bold")
                 ).pack(anchor="w", pady=(0, 8))
 
 
@@ -173,7 +173,7 @@ class AnswersEditorDialog:
                     right_frame,
                     height=10,
                     selectmode=tk.SINGLE,
-                    font=("Segoe UI", 12),
+                    font=(Theme.FONT_FAMILY_UI, 12),
                     exportselection=False,
                 )
                 skills_listbox.pack(fill="both", expand=True, pady=5)
@@ -204,12 +204,12 @@ class AnswersEditorDialog:
                         right_frame,
                         text=f"Ошибка загрузки навыков: {e}",
                         fg="red",
-                        font=("Arial", 11),
+                        font=(Theme.FONT_FAMILY_UI, 11),
                     ).pack()
 
                 prio_frame = tk.Frame(right_frame)
                 prio_frame.pack(fill="x", pady=5)
-                tk.Label(prio_frame, text="Приоритет: ", font=("Arial", 12)).pack(
+                tk.Label(prio_frame, text="Приоритет: ", font=(Theme.FONT_FAMILY_UI, 12)).pack(
                     side="left"
                 )
                 priority_var = tk.StringVar(value="средний")
@@ -219,7 +219,7 @@ class AnswersEditorDialog:
                     values=["низкий", "средний", "высокий"],
                     state="readonly",
                     width=12,
-                    font=("Arial", 12),
+                    font=(Theme.FONT_FAMILY_UI, 12),
                 )
                 priority_combo.pack(side="left", padx=5)
 
@@ -388,15 +388,15 @@ class AnswersEditorDialog:
                     btn_frame,
                     text="Вставить изображение",
                     command=insert_image,
-                    font=("Arial", 13, "bold"),
+                    font=(Theme.FONT_FAMILY_UI, 13, "bold"),
                     height=2,
                 ).pack(side="top", pady=8, fill="x")
                 tk.Button(
                     btn_frame,
                     text="Сохранить",
                     command=save_data,
-                    font=("Arial", 14, "bold"),
-                    bg="#4CAF50",
+                    font=(Theme.FONT_FAMILY_UI, 14, "bold"),
+                    bg=Theme.SUCCESS,
                     fg="white",
                     height=2,
                 ).pack(side="top", pady=8, fill="x")
@@ -404,17 +404,17 @@ class AnswersEditorDialog:
                 tk.Button(
                     right_frame,
                     text="➕ Добавить к задаче",
-                    bg="#4a90e2",
+                    bg=Theme.PRIMARY,
                     fg="white",
-                    font=("Arial", 11, "bold"),
+                    font=(Theme.FONT_FAMILY_UI, 11, "bold"),
                     command=add_selected_skill,
                 ).pack(fill="x", pady=5)
                 tk.Button(
                     right_frame,
                     text="❌ Убрать выделенный",
-                    bg="#ef4444",
+                    bg=Theme.DANGER,
                     fg="white",
-                    font=("Arial", 10),
+                    font=(Theme.FONT_FAMILY_UI, 10),
                     command=remove_selected_skill,
                 ).pack(fill="x", pady=5)
 
@@ -487,7 +487,7 @@ class AnswersEditorDialog:
                     row=0, column=0, sticky=tk.W, pady=5
                 )
                 filename_display = ttk.Label(
-                    edit_frame, textvariable=current_filename, font=("Arial", 10, "bold")
+                    edit_frame, textvariable=current_filename, font=(Theme.FONT_FAMILY_UI, 10, "bold")
                 )
                 filename_display.grid(row=0, column=1, sticky=tk.W, pady=5, padx=5)
 
@@ -645,7 +645,7 @@ class AnswersEditorDialog:
                         ttk.Label(
                             main_frame,
                             text=f"Будут обновлены: {len(affected_update)} учеников",
-                            font=("Arial", 11, "bold"),
+                            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
                             foreground="green",
                         ).pack(fill=tk.X, pady=(0, 5))
 
@@ -695,14 +695,14 @@ class AnswersEditorDialog:
                                 tags=("will_update",),
                             )
 
-                        tree_update.tag_configure("will_update", background="#d4edda")
+                        tree_update.tag_configure("will_update", background=Theme.SUCCESS_LIGHT)
                         tree_update.pack(fill=tk.BOTH, expand=True, pady=(0, 10))
 
                     if affected_no_update:
                         ttk.Label(
                             main_frame,
                             text=f"⚠️ Не будут обновлены: {len(affected_no_update)} учеников",
-                            font=("Arial", 11, "bold"),
+                            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
                             foreground="orange",
                         ).pack(fill=tk.X, pady=(5, 5))
 
@@ -749,7 +749,7 @@ class AnswersEditorDialog:
                                 tags=("no_update",),
                             )
 
-                        tree_no_update.tag_configure("no_update", background="#f8f9fa")
+                        tree_no_update.tag_configure("no_update", background=Theme.BG_SUBTLE)
                         tree_no_update.pack(fill=tk.BOTH, expand=True)
 
                     btn_frame = ttk.Frame(preview_win)

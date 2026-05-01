@@ -1,6 +1,7 @@
 """Auto-split from start.py (classes: SkillLabeler)."""
 
 from app._deps import *  # noqa: F401,F403
+from app.ui.theme import Theme
 from app import _state
 
 from app.core.utils import Utils
@@ -10,22 +11,22 @@ class SkillLabeler:
     """Редактор для маркировки навыков заданий с визуальной аналитикой."""
 
     COLORS = {
-        "solved": "#10b981",
-        "not_solved": "#ef4444",
+        "solved": Theme.SUCCESS,
+        "not_solved": Theme.DANGER,
         "partial": "#f59e0b",
-        "primary": "#3b82f6",
+        "primary": Theme.PRIMARY,
         "secondary": "#8b5cf6",
         "accent": "#f59e0b",
-        "success": "#10b981",
-        "danger": "#ef4444",
+        "success": Theme.SUCCESS,
+        "danger": Theme.DANGER,
         "warning": "#f59e0b",
-        "info": "#3b82f6",
+        "info": Theme.PRIMARY,
         "task_colors": [
-            "#3b82f6",
+            Theme.PRIMARY,
             "#8b5cf6",
             "#ec4899",
             "#f59e0b",
-            "#10b981",
+            Theme.SUCCESS,
             "#06b6d4",
             "#6366f1",
             "#f97316",
@@ -33,7 +34,7 @@ class SkillLabeler:
             "#14b8a6",
         ],
         "success_gradient": ["#fef3c7", "#fde68a", "#fbbf24", "#f59e0b"],
-        "fail_gradient": ["#fee2e2", "#fca5a5", "#f87171", "#ef4444"],
+        "fail_gradient": ["#fee2e2", "#fca5a5", "#f87171", Theme.DANGER],
     }
 
     WEIGHT_MAP = {"низкий": 0.3, "средний": 0.6, "высокий": 0.9}
@@ -70,7 +71,7 @@ class SkillLabeler:
 
         self.root.title("Редактор навыков заданий v.4.0")
         self.root.geometry("1200x850")
-        self.root.configure(bg="#f8fafc")
+        self.root.configure(bg=Theme.BG_BASE)
 
 
         self.current_task_type = tk.StringVar()
@@ -117,15 +118,15 @@ class SkillLabeler:
 
     def create_widgets(self):
         """Создание интерфейса приложения."""
-        top_frame = tk.Frame(self.root, bg="#ffffff", relief=tk.FLAT, bd=0)
+        top_frame = tk.Frame(self.root, bg=Theme.BG_PANEL, relief=tk.FLAT, bd=0)
         top_frame.pack(fill="x", padx=15, pady=10)
 
         tk.Label(
             top_frame,
             text="№ задания:",
-            bg="#ffffff",
+            bg=Theme.BG_PANEL,
             fg="#64748b",
-            font=("Segoe UI", 9),
+            font=(Theme.FONT_FAMILY_UI, 9),
         ).pack(side="left", padx=5)
 
         self.type_combo = ttk.Combobox(
@@ -139,7 +140,7 @@ class SkillLabeler:
         self.type_combo.bind("<<ComboboxSelected>>", self.on_task_type_selected)
 
         tk.Label(
-            top_frame, text="Файл:", bg="#ffffff", fg="#64748b", font=("Segoe UI", 9)
+            top_frame, text="Файл:", bg=Theme.BG_PANEL, fg="#64748b", font=(Theme.FONT_FAMILY_UI, 9)
         ).pack(side="left", padx=(20, 5))
 
         self.file_combo = ttk.Combobox(top_frame, width=35, state="readonly")
@@ -173,22 +174,22 @@ class SkillLabeler:
         )
 
 
-        main_frame = tk.Frame(self.root, bg="#ffffff")
+        main_frame = tk.Frame(self.root, bg=Theme.BG_PANEL)
         main_frame.pack(fill="both", expand=True, padx=15, pady=10)
 
 
-        self.image_label = tk.Label(main_frame, bg="#ffffff", relief=tk.FLAT, bd=1)
+        self.image_label = tk.Label(main_frame, bg=Theme.BG_PANEL, relief=tk.FLAT, bd=1)
         self.image_label.pack(expand=True, fill="both", pady=10)
 
 
-        control_frame = tk.Frame(main_frame, bg="#ffffff")
+        control_frame = tk.Frame(main_frame, bg=Theme.BG_PANEL)
         control_frame.pack(fill="x", pady=5)
 
         tk.Label(
             control_frame,
             text="📚 Навыки задания",
-            bg="#ffffff",
-            font=("Segoe UI", 11, "bold"),
+            bg=Theme.BG_PANEL,
+            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
             fg="#1e293b",
         ).pack(side="left")
 
@@ -225,10 +226,10 @@ class SkillLabeler:
         self.status_label = tk.Label(
             status_frame,
             bg="#1e293b",
-            fg="#ffffff",
+            fg=Theme.BG_PANEL,
             anchor="w",
             padx=15,
-            font=("Segoe UI", 9),
+            font=(Theme.FONT_FAMILY_UI, 9),
         )
         self.status_label.pack(side="left", fill="x", expand=True)
 
@@ -271,7 +272,7 @@ class SkillLabeler:
         main_frame.pack(fill="both", expand=True)
 
         ttk.Label(
-            main_frame, text="📅 Период анализа", font=("Segoe UI", 11, "bold")
+            main_frame, text="📅 Период анализа", font=(Theme.FONT_FAMILY_UI, 11, "bold")
         ).pack(anchor="w", pady=(0, 10))
 
         ttk.Label(main_frame, text="Дата начала (ГГГГ-ММ-ДД):").pack(anchor="w", pady=5)
@@ -282,7 +283,7 @@ class SkillLabeler:
         ttk.Label(
             main_frame,
             text="(пусто = начало периода)",
-            font=("Segoe UI", 8),
+            font=(Theme.FONT_FAMILY_UI, 8),
             foreground="#64748b",
         ).pack(anchor="w")
 
@@ -296,11 +297,11 @@ class SkillLabeler:
         ttk.Label(
             main_frame,
             text="(пусто = конец периода)",
-            font=("Segoe UI", 8),
+            font=(Theme.FONT_FAMILY_UI, 8),
             foreground="#64748b",
         ).pack(anchor="w")
 
-        ttk.Label(main_frame, text="🎓 Класс:", font=("Segoe UI", 10, "bold")).pack(
+        ttk.Label(main_frame, text="🎓 Класс:", font=(Theme.FONT_FAMILY_UI, 10, "bold")).pack(
             anchor="w", pady=(20, 5)
         )
         class_var = tk.StringVar(value="Все классы")
@@ -312,7 +313,7 @@ class SkillLabeler:
             width=33,
         ).pack(anchor="w", pady=2)
 
-        ttk.Label(main_frame, text="📁 Имя файла:", font=("Segoe UI", 10, "bold")).pack(
+        ttk.Label(main_frame, text="📁 Имя файла:", font=(Theme.FONT_FAMILY_UI, 10, "bold")).pack(
             anchor="w", pady=(15, 5)
         )
         filename_var = tk.StringVar(value=self.skill_stats_output)
@@ -493,11 +494,11 @@ class SkillLabeler:
         main_frame.pack(fill="both", expand=True)
 
         ttk.Label(
-            main_frame, text="Параметры визуализации", font=("Segoe UI", 12, "bold")
+            main_frame, text="Параметры визуализации", font=(Theme.FONT_FAMILY_UI, 12, "bold")
         ).pack(anchor="w", pady=(0, 15))
 
 
-        ttk.Label(main_frame, text="Типы заданий:", font=("Segoe UI", 10, "bold")).pack(
+        ttk.Label(main_frame, text="Типы заданий:", font=(Theme.FONT_FAMILY_UI, 10, "bold")).pack(
             anchor="w", pady=5
         )
         task_frame = ttk.Frame(main_frame)
@@ -513,7 +514,7 @@ class SkillLabeler:
 
 
         ttk.Label(
-            main_frame, text="🎨 Тип визуализации:", font=("Segoe UI", 10, "bold")
+            main_frame, text="🎨 Тип визуализации:", font=(Theme.FONT_FAMILY_UI, 10, "bold")
         ).pack(anchor="w", pady=(15, 5))
 
         viz_type_var = tk.StringVar(value="sunburst_hierarchy")
@@ -536,7 +537,7 @@ class SkillLabeler:
 
 
         ttk.Label(
-            main_frame, text="⚙️ Дополнительно:", font=("Segoe UI", 10, "bold")
+            main_frame, text="⚙️ Дополнительно:", font=(Theme.FONT_FAMILY_UI, 10, "bold")
         ).pack(anchor="w", pady=(15, 5))
 
         show_percent_var = tk.BooleanVar(value=True)
@@ -660,14 +661,14 @@ class SkillLabeler:
 
                 success_rate = skill_data[0] / skill_total if skill_total > 0 else 0
                 if success_rate >= 0.75:
-                    colors.append("#10b981")
+                    colors.append(Theme.SUCCESS)
                 elif success_rate >= 0.5:
                     colors.append("#f59e0b")
                 else:
-                    colors.append("#ef4444")
+                    colors.append(Theme.DANGER)
 
         values.insert(0, total_all)
-        colors.insert(0, "#3b82f6")
+        colors.insert(0, Theme.PRIMARY)
 
         fig = go.Figure(
             go.Sunburst(
@@ -686,7 +687,7 @@ class SkillLabeler:
             title=dict(
                 text="ИЕРАРХИЯ: Задания -> Навыки<br><sup>Цвет навыка = успешность (Зелёный >75% Жёлтый 50-75% Красный <50%)</sup>",
                 x=0.5,
-                font=dict(size=18, family="Segoe UI"),
+                font=dict(size=18, family=Theme.FONT_FAMILY_UI),
             ),
             margin=dict(t=80, l=0, r=0, b=0),
             paper_bgcolor="white",
@@ -733,7 +734,7 @@ class SkillLabeler:
                 labels.append(f"Решено")
                 parents.append(f"Задание {task_type}")
                 values.append(task_solved)
-                colors.append("#10b981")
+                colors.append(Theme.SUCCESS)
 
 
                 for skill_id in sorted(data[str(task_type)].keys()):
@@ -749,7 +750,7 @@ class SkillLabeler:
                 labels.append(f"Не решено")
                 parents.append(f"Задание {task_type}")
                 values.append(task_not_solved)
-                colors.append("#ef4444")
+                colors.append(Theme.DANGER)
 
 
                 for skill_id in sorted(data[str(task_type)].keys()):
@@ -781,7 +782,7 @@ class SkillLabeler:
             title=dict(
                 text="СТРУКТУРА: Решено vs Не решено<br><sup>Зелёный = решено, Красный = не решено</sup>",
                 x=0.5,
-                font=dict(size=18, family="Segoe UI"),
+                font=dict(size=18, family=Theme.FONT_FAMILY_UI),
             ),
             margin=dict(t=80, l=0, r=0, b=0),
             paper_bgcolor="white",
@@ -827,11 +828,11 @@ class SkillLabeler:
 
 
                 if success_rate >= 0.75:
-                    colors_list.append("#10b981")
+                    colors_list.append(Theme.SUCCESS)
                 elif success_rate >= 0.5:
                     colors_list.append("#f59e0b")
                 else:
-                    colors_list.append("#ef4444")
+                    colors_list.append(Theme.DANGER)
 
             if labels:
                 fig.add_trace(
@@ -871,7 +872,7 @@ class SkillLabeler:
             labels = [f"Задание {task_type}"]
             parents = [""]
             values = []
-            colors = ["#3b82f6"]
+            colors = [Theme.PRIMARY]
 
             task_total = 0
 
@@ -892,13 +893,13 @@ class SkillLabeler:
                     labels.append(f"Решено - {skill_name}")
                     parents.append(f"{skill_name}")
                     values.append(skill_data[0])
-                    colors.append("#10b981")
+                    colors.append(Theme.SUCCESS)
 
                 if skill_data[1] > 0:
                     labels.append(f"Не решено - {skill_name}")
                     parents.append(f"{skill_name}")
                     values.append(skill_data[1])
-                    colors.append("#ef4444")
+                    colors.append(Theme.DANGER)
 
 
                 colors.append("rgba(0,0,0,0)")
@@ -1026,11 +1027,11 @@ class SkillLabeler:
                 x_values.append(round(success_rate, 1))
 
                 if success_rate >= 75:
-                    colors_list.append("#10b981")
+                    colors_list.append(Theme.SUCCESS)
                 elif success_rate >= 50:
                     colors_list.append("#f59e0b")
                 else:
-                    colors_list.append("#ef4444")
+                    colors_list.append(Theme.DANGER)
 
             if y_labels:
                 fig.add_trace(
@@ -1168,11 +1169,11 @@ class SkillLabeler:
 
 
                 if success_rate >= 0.75:
-                    colors.append("#10b981")
+                    colors.append(Theme.SUCCESS)
                 elif success_rate >= 0.5:
                     colors.append("#f59e0b")
                 else:
-                    colors.append("#ef4444")
+                    colors.append(Theme.DANGER)
 
         fig = go.Figure(
             go.Treemap(
@@ -1217,7 +1218,7 @@ class SkillLabeler:
         sb_labels = ["Все"]
         sb_parents = [""]
         sb_values = []
-        sb_colors = ["#3b82f6"]
+        sb_colors = [Theme.PRIMARY]
         total_all = 0
 
         for task_type in task_types[:3]:
@@ -1279,7 +1280,7 @@ class SkillLabeler:
         ]
         skill_values = [v for k, v in sorted_skills]
         skill_colors = [
-            "#10b981" if v >= 75 else "#f59e0b" if v >= 50 else "#ef4444"
+            Theme.SUCCESS if v >= 75 else "#f59e0b" if v >= 50 else Theme.DANGER
             for v in skill_values
         ]
 
@@ -1354,11 +1355,11 @@ class SkillLabeler:
                 gauge={
                     "axis": {"range": [None, 100]},
                     "bar": {
-                        "color": "#10b981"
+                        "color": Theme.SUCCESS
                         if overall_percent >= 75
                         else "#f59e0b"
                         if overall_percent >= 50
-                        else "#ef4444"
+                        else Theme.DANGER
                     },
                     "steps": [
                         {"range": [0, 50], "color": "#fee2e2"},
@@ -1366,7 +1367,7 @@ class SkillLabeler:
                         {"range": [75, 100], "color": "#d1fae5"},
                     ],
                     "threshold": {
-                        "line": {"color": "#ef4444", "width": 4},
+                        "line": {"color": Theme.DANGER, "width": 4},
                         "thickness": 0.75,
                         "value": 50,
                     },
@@ -1380,7 +1381,7 @@ class SkillLabeler:
             title=dict(
                 text="СВОДНАЯ ПАНЕЛЬ АНАЛИЗА НАВЫКОВ",
                 x=0.5,
-                font=dict(size=20, family="Segoe UI"),
+                font=dict(size=20, family=Theme.FONT_FAMILY_UI),
             ),
             height=800,
             showlegend=False,
@@ -1583,7 +1584,7 @@ class SkillLabeler:
         header_frame = ttk.Frame(dlg)
         header_frame.pack(fill="x", padx=15, pady=10)
         ttk.Label(
-            header_frame, text="Выберите навыки:", font=("Segoe UI", 11, "bold")
+            header_frame, text="Выберите навыки:", font=(Theme.FONT_FAMILY_UI, 11, "bold")
         ).pack(side="left")
 
         list_frame = ttk.Frame(dlg)
@@ -1769,7 +1770,7 @@ class SkillLabeler:
         dlg.transient(self.root)
         Utils.safe_grab_set(dlg)
 
-        ttk.Label(dlg, text=f"Навык: {skill_name}", font=("Segoe UI", 10)).pack(pady=10)
+        ttk.Label(dlg, text=f"Навык: {skill_name}", font=(Theme.FONT_FAMILY_UI, 10)).pack(pady=10)
 
         weight_var = tk.StringVar(value=current_cat)
         for cat in ["низкий", "средний", "высокий"]:
@@ -1877,7 +1878,7 @@ class SkillLabeler:
         left_frame.pack(side="left", fill="y", padx=(0, 15))
 
         ttk.Label(
-            left_frame, text="Файлы (новые сверху):", font=("Segoe UI", 10, "bold")
+            left_frame, text="Файлы (новые сверху):", font=(Theme.FONT_FAMILY_UI, 10, "bold")
         ).pack(anchor="w")
 
         listbox = tk.Listbox(left_frame, width=45, height=30)
@@ -1893,7 +1894,7 @@ class SkillLabeler:
         right_frame = ttk.Frame(main_frame)
         right_frame.pack(side="right", fill="both", expand=True)
 
-        preview_label = tk.Label(right_frame, bg="#f8fafc", relief=tk.FLAT, bd=1)
+        preview_label = tk.Label(right_frame, bg=Theme.BG_BASE, relief=tk.FLAT, bd=1)
         preview_label.pack(fill="both", expand=True)
 
         def on_select(event):

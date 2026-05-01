@@ -78,53 +78,46 @@ class StudentChatWindow(SafeCTkToplevelMixin):
     def _create_widgets(self):
         """Создание виджетов окна чата."""
 
-        header_frame = ctk.CTkFrame(self.window, fg_color="#0078D4", height=60, corner_radius=0)
+        header_frame = Theme.header_frame(self.window, height=60)
         header_frame.pack(fill="x", side="top")
         header_frame.pack_propagate(False)
 
-        ctk.CTkLabel(
+        Theme.header_title(
             header_frame,
             text="Чат с учителем",
-            font=ctk.CTkFont(family="Segoe UI", size=18, weight="bold"),
-            text_color="white"
+            font=ctk.CTkFont(
+                family=Theme.FONT_FAMILY_UI,
+                size=Theme.scale_font_size(Theme.BASE_FONT_XLARGE),
+                weight="bold",
+            ),
         ).pack(side="left", padx=20, pady=15)
 
-        close_btn = ctk.CTkButton(
+        close_btn = Theme.ghost_button(
             header_frame,
             text="✕",
             width=40,
             height=40,
-            fg_color="transparent",
-            hover_color="#005A9E",
-            text_color="white",
-            font=ctk.CTkFont(size=20),
-            command=self.window.destroy
+            command=self.window.destroy,
         )
         close_btn.pack(side="right", padx=10, pady=10)
 
-        refresh_btn = ctk.CTkButton(
+        refresh_btn = Theme.ghost_button(
             header_frame,
             text="⟳",
             width=40,
             height=40,
-            fg_color="transparent",
-            hover_color="#005A9E",
-            text_color="white",
-            font=ctk.CTkFont(size=20),
-            command=self._load_messages
+            command=self._load_messages,
         )
         refresh_btn.pack(side="right", padx=5, pady=10)
 
-
         self.messages_frame = ctk.CTkScrollableFrame(
             self.window,
-            fg_color="#F5F5F5",
-            corner_radius=0
+            fg_color=Theme.BG_BASE,
+            corner_radius=0,
         )
         self.messages_frame.pack(fill="both", expand=True, padx=0, pady=0)
 
-
-        input_frame = ctk.CTkFrame(self.window, fg_color="white", corner_radius=0, height=150)
+        input_frame = ctk.CTkFrame(self.window, fg_color=Theme.BG_PANEL, corner_radius=0, height=150)
         input_frame.pack(fill="x", side="bottom", padx=0, pady=0)
         input_frame.pack_propagate(False)
 
@@ -142,44 +135,34 @@ class StudentChatWindow(SafeCTkToplevelMixin):
         input_container = ctk.CTkFrame(input_frame, fg_color="transparent")
         input_container.pack(fill="both", expand=True, padx=15, pady=(5, 10))
 
-        attach_btn = ctk.CTkButton(
+        attach_btn = Theme.secondary_button(
             input_container,
             text="📎",
             width=45,
             height=70,
-            fg_color="#6C757D",
-            hover_color="#5A6268",
-            text_color="white",
-            font=ctk.CTkFont(size=18),
             corner_radius=10,
-            command=self._open_task_selector
+            command=self._open_task_selector,
         )
         attach_btn.pack(side="left", padx=(0, 10))
-
 
         self.input_textbox = ctk.CTkTextbox(
             input_container,
             height=70,
-            fg_color="#F9F9F9",
+            fg_color=Theme.BG_CARD,
             border_width=1,
-            border_color="#E0E0E0",
+            border_color=Theme.BORDER,
             corner_radius=10,
-            font=ctk.CTkFont(family="Segoe UI", size=12)
+            font=Theme.CTK_NORMAL,
         )
         self.input_textbox.pack(side="left", fill="both", expand=True)
 
-
-        send_btn = ctk.CTkButton(
+        send_btn = Theme.primary_button(
             input_container,
             text="Отправить",
-            width=100,
+            width=120,
             height=70,
-            fg_color="#0078D4",
-            hover_color="#005A9E",
-            text_color="white",
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
             corner_radius=10,
-            command=self._send_message
+            command=self._send_message,
         )
         send_btn.pack(side="right", padx=(10, 0))
 
@@ -209,8 +192,8 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             placeholder = ctk.CTkLabel(
                 self.messages_frame,
                 text="Пока нет сообщений\nНапишите первое сообщение учителю!",
-                font=ctk.CTkFont(family="Segoe UI", size=14),
-                text_color="#999999"
+                font=Theme.CTK_LARGE,
+                text_color=Theme.TEXT_TERTIARY,
             )
             placeholder.pack(expand=True, pady=100)
             return
@@ -232,8 +215,8 @@ class StudentChatWindow(SafeCTkToplevelMixin):
                 ctk.CTkLabel(
                     separator_frame,
                     text="— Новые сообщения —",
-                    font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-                    text_color="#FF3B30"
+                    font=Theme.CTK_NORMAL_BOLD,
+                    text_color=Theme.DANGER,
                 ).pack()
 
             self._create_message_bubble(msg)
@@ -253,15 +236,15 @@ class StudentChatWindow(SafeCTkToplevelMixin):
 
         if is_teacher:
 
-            bubble_fg = "#FFFFFF"
-            text_color = "#000000"
+            bubble_fg = Theme.BG_PANEL
+            text_color = Theme.TEXT_PRIMARY
             anchor = "w"
             padx_left = 10
             padx_right = 100
         else:
 
-            bubble_fg = "#0078D4"
-            text_color = "#FFFFFF"
+            bubble_fg = Theme.PRIMARY
+            text_color = Theme.TEXT_ON_PRIMARY
             anchor = "e"
             padx_left = 100
             padx_right = 10
@@ -287,7 +270,7 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             message_label = ctk.CTkLabel(
                 bubble,
                 text=msg['message_text'],
-                font=ctk.CTkFont(family="Segoe UI", size=12),
+                font=Theme.CTK_NORMAL,
                 text_color=text_color,
                 wraplength=400,
                 justify="left",
@@ -309,24 +292,20 @@ class StudentChatWindow(SafeCTkToplevelMixin):
         time_label = ctk.CTkLabel(
             bottom_frame,
             text=time_str,
-            font=ctk.CTkFont(family="Segoe UI", size=9),
-            text_color=text_color if not is_teacher else "#999999"
+            font=Theme.CTK_SMALL,
+            text_color=text_color if not is_teacher else Theme.TEXT_TERTIARY,
         )
         time_label.pack(side="left")
 
-
         if is_teacher:
-            reply_btn = ctk.CTkButton(
+            reply_btn = Theme.success_button(
                 bottom_frame,
                 text="Ответить",
-                width=70,
-                height=20,
-                fg_color="#28A745",
-                hover_color="#218838",
-                text_color="white",
-                font=ctk.CTkFont(family="Segoe UI", size=9),
+                width=80,
+                height=24,
                 corner_radius=5,
-                command=lambda m=msg: self._set_reply_to_message(m)
+                font=Theme.CTK_SMALL,
+                command=lambda m=msg: self._set_reply_to_message(m),
             )
             reply_btn.pack(side="right")
 
@@ -355,10 +334,10 @@ class StudentChatWindow(SafeCTkToplevelMixin):
                 img_frame,
                 width=img.width,
                 height=img.height,
-                bg="#0078D4" if is_teacher else "#FFFFFF",
+                bg=Theme.PRIMARY if is_teacher else Theme.BG_PANEL,
                 highlightthickness=1,
-                highlightbackground="#FFFFFF" if is_teacher else "#E0E0E0",
-                cursor="hand2"
+                highlightbackground=Theme.BG_PANEL if is_teacher else Theme.BORDER,
+                cursor="hand2",
             )
             canvas.pack()
 
@@ -389,19 +368,17 @@ class StudentChatWindow(SafeCTkToplevelMixin):
     def _add_reply_quote_to_bubble(self, bubble, msg, is_teacher, text_color):
         """Добавление цитаты сообщения, на которое отвечают."""
 
-        quote_bg = "#F0F0F0" if is_teacher else "#005A9E"
-        quote_text_color = "#666666" if is_teacher else "#E0E0E0"
-
+        quote_bg = Theme.BG_HOVER if is_teacher else Theme.PRIMARY_PRESSED
+        quote_text_color = Theme.TEXT_TERTIARY if is_teacher else "#E0E6F0"
 
         quote_frame = ctk.CTkFrame(
             bubble,
             fg_color=quote_bg,
-            corner_radius=8
+            corner_radius=8,
         )
         quote_frame.pack(padx=10, pady=(10, 5), fill="x")
 
-
-        left_bar = ctk.CTkFrame(quote_frame, fg_color="#0078D4", width=3)
+        left_bar = ctk.CTkFrame(quote_frame, fg_color=Theme.PRIMARY, width=3)
         left_bar.pack(side="left", fill="y", padx=(5, 0))
 
 
@@ -413,11 +390,10 @@ class StudentChatWindow(SafeCTkToplevelMixin):
         ctk.CTkLabel(
             quote_content,
             text=sender_label,
-            font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
+            font=Theme.CTK_SMALL_BOLD,
             text_color=quote_text_color,
-            anchor="w"
+            anchor="w",
         ).pack(anchor="w")
-
 
         reply_text = msg.get('reply_to_text', '')
         if len(reply_text) > 100:
@@ -427,20 +403,19 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             ctk.CTkLabel(
                 quote_content,
                 text=reply_text,
-                font=ctk.CTkFont(family="Segoe UI", size=10),
+                font=Theme.CTK_SMALL,
                 text_color=quote_text_color,
                 anchor="w",
-                wraplength=350
+                wraplength=350,
             ).pack(anchor="w")
-
 
         if msg.get('reply_to_task_image'):
             ctk.CTkLabel(
                 quote_content,
                 text="📎 Изображение",
-                font=ctk.CTkFont(family="Segoe UI", size=9),
+                font=Theme.CTK_SMALL,
                 text_color=quote_text_color,
-                anchor="w"
+                anchor="w",
             ).pack(anchor="w")
 
     def _set_reply_to_message(self, msg):
@@ -462,19 +437,17 @@ class StudentChatWindow(SafeCTkToplevelMixin):
 
         preview_container = ctk.CTkFrame(
             self.reply_preview_frame,
-            fg_color="#E8F4F8",
+            fg_color=Theme.PRIMARY_LIGHT,
             corner_radius=5,
             border_width=1,
-            border_color="#0078D4",
-            height=35
+            border_color=Theme.PRIMARY,
+            height=35,
         )
         preview_container.pack(fill="x", pady=(0, 3))
         preview_container.pack_propagate(False)
 
-
-        left_bar = ctk.CTkFrame(preview_container, fg_color="#0078D4", width=3)
+        left_bar = ctk.CTkFrame(preview_container, fg_color=Theme.PRIMARY, width=3)
         left_bar.pack(side="left", fill="y", padx=(3, 0))
-
 
         reply_text = self.reply_to_message.get('message_text', '')
         if len(reply_text) > 80:
@@ -485,22 +458,18 @@ class StudentChatWindow(SafeCTkToplevelMixin):
         ctk.CTkLabel(
             preview_container,
             text=display_text,
-            font=ctk.CTkFont(family="Segoe UI", size=10),
-            text_color="#333333",
-            anchor="w"
+            font=Theme.CTK_SMALL,
+            text_color=Theme.TEXT_PRIMARY,
+            anchor="w",
         ).pack(side="left", padx=8, pady=5, fill="x", expand=True)
 
-
-        cancel_btn = ctk.CTkButton(
+        cancel_btn = Theme.danger_button(
             preview_container,
             text="✕",
-            width=25,
-            height=25,
-            fg_color="#DC3545",
-            hover_color="#C82333",
-            text_color="white",
-            font=ctk.CTkFont(size=12),
-            command=self._cancel_reply
+            width=28,
+            height=28,
+            corner_radius=4,
+            command=self._cancel_reply,
         )
         cancel_btn.pack(side="right", padx=3, pady=5)
 
@@ -543,11 +512,11 @@ class StudentChatWindow(SafeCTkToplevelMixin):
 
             preview_container = ctk.CTkFrame(
                 self.attachment_frame,
-                fg_color="#E8F4F8",
+                fg_color=Theme.PRIMARY_LIGHT,
                 corner_radius=5,
                 border_width=1,
-                border_color="#0078D4",
-                height=35
+                border_color=Theme.PRIMARY,
+                height=35,
             )
             preview_container.pack(fill="x", pady=(0, 3))
             preview_container.pack_propagate(False)
@@ -568,8 +537,8 @@ class StudentChatWindow(SafeCTkToplevelMixin):
                     preview_container,
                     width=25,
                     height=25,
-                    bg="white",
-                    highlightthickness=0
+                    bg=Theme.PRIMARY_LIGHT,
+                    highlightthickness=0,
                 )
                 canvas.pack(side="left", padx=5, pady=5)
                 canvas.create_image(12, 12, image=photo)
@@ -580,22 +549,18 @@ class StudentChatWindow(SafeCTkToplevelMixin):
             ctk.CTkLabel(
                 preview_container,
                 text=f"📎 {os.path.basename(self.selected_task_image)}",
-                font=ctk.CTkFont(family="Segoe UI", size=10),
-                text_color="#333333",
-                anchor="w"
+                font=Theme.CTK_SMALL,
+                text_color=Theme.TEXT_PRIMARY,
+                anchor="w",
             ).pack(side="left", padx=5, pady=5, fill="x", expand=True)
 
-
-            remove_btn = ctk.CTkButton(
+            remove_btn = Theme.danger_button(
                 preview_container,
                 text="✕",
-                width=25,
-                height=25,
-                fg_color="#DC3545",
-                hover_color="#C82333",
-                text_color="white",
-                font=ctk.CTkFont(size=12),
-                command=self._remove_attachment
+                width=28,
+                height=28,
+                corner_radius=4,
+                command=self._remove_attachment,
             )
             remove_btn.pack(side="right", padx=3, pady=5)
 

@@ -69,7 +69,7 @@ class SkillAnalyticsWindow:
             text="📅 Период:",
             bg="#1e293b",
             fg="white",
-            font=("Segoe UI", 13, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 13, "bold"),
         ).pack(side=tk.LEFT, padx=12)
 
         self.date_from_var = tk.StringVar()
@@ -81,26 +81,26 @@ class SkillAnalyticsWindow:
         self.date_to_var.set(today.strftime("%Y-%m-%d"))
 
         tk.Label(
-            left_frame, text="С:", bg="#1e293b", fg="#cbd5e1", font=("Segoe UI", 12)
+            left_frame, text="С:", bg="#1e293b", fg=Theme.TEXT_DISABLED, font=(Theme.FONT_FAMILY_UI, 12)
         ).pack(side=tk.LEFT, padx=8)
         self.date_from_entry = DateEntry(
             left_frame,
             textvariable=self.date_from_var,
             width=12,
             date_pattern="yyyy-mm-dd",
-            font=("Segoe UI", 12),
+            font=(Theme.FONT_FAMILY_UI, 12),
         )
         self.date_from_entry.pack(side=tk.LEFT, padx=4)
 
         tk.Label(
-            left_frame, text="По:", bg="#1e293b", fg="#cbd5e1", font=("Segoe UI", 12)
+            left_frame, text="По:", bg="#1e293b", fg=Theme.TEXT_DISABLED, font=(Theme.FONT_FAMILY_UI, 12)
         ).pack(side=tk.LEFT, padx=8)
         self.date_to_entry = DateEntry(
             left_frame,
             textvariable=self.date_to_var,
             width=12,
             date_pattern="yyyy-mm-dd",
-            font=("Segoe UI", 12),
+            font=(Theme.FONT_FAMILY_UI, 12),
         )
         self.date_to_entry.pack(side=tk.LEFT, padx=4)
 
@@ -110,7 +110,7 @@ class SkillAnalyticsWindow:
             command=self._refresh_all,
             bg="#4a90e2",
             fg="white",
-            font=("Segoe UI", 12, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
             relief=tk.FLAT,
             padx=20,
             pady=5,
@@ -124,9 +124,9 @@ class SkillAnalyticsWindow:
             right_frame,
             text="💾 Сохранить PDF",
             command=self._save_to_pdf,
-            bg="#10b981",
+            bg=Theme.SUCCESS,
             fg="white",
-            font=("Segoe UI", 12, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
             relief=tk.FLAT,
             padx=20,
             pady=5,
@@ -137,7 +137,7 @@ class SkillAnalyticsWindow:
             command=self._print_report,
             bg="#8b5cf6",
             fg="white",
-            font=("Segoe UI", 12, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
             relief=tk.FLAT,
             padx=20,
             pady=5,
@@ -302,15 +302,15 @@ class SkillAnalyticsWindow:
         ctrl_frame.pack(fill=tk.X, padx=20, pady=15)
 
         tk.Label(
-            ctrl_frame, text="Класс:", bg="white", font=("Segoe UI", 14, "bold")
+            ctrl_frame, text="Класс:", bg="white", font=(Theme.FONT_FAMILY_UI, 14, "bold")
         ).pack(side=tk.LEFT, padx=10)
         class_cb = ttk.Combobox(
-            ctrl_frame, state="readonly", width=14, font=("Segoe UI", 13)
+            ctrl_frame, state="readonly", width=14, font=(Theme.FONT_FAMILY_UI, 13)
         )
         class_cb.pack(side=tk.LEFT, padx=10)
 
         period_info = tk.Label(
-            ctrl_frame, text="", bg="white", fg="#666", font=("Segoe UI", 12)
+            ctrl_frame, text="", bg="white", fg="#666", font=(Theme.FONT_FAMILY_UI, 12)
         )
         period_info.pack(side=tk.LEFT, padx=20)
 
@@ -323,7 +323,7 @@ class SkillAnalyticsWindow:
             text="Показать неосвоенные (0)",
             variable=self.heat_show_zero,
             bg="white",
-            font=("Segoe UI", 11),
+            font=(Theme.FONT_FAMILY_UI, 11),
             command=lambda: load_heatmap(),
         ).pack(side=tk.LEFT, padx=10)
         tk.Checkbutton(
@@ -331,7 +331,7 @@ class SkillAnalyticsWindow:
             text="Показать освоенные (1)",
             variable=self.heat_show_full,
             bg="white",
-            font=("Segoe UI", 11),
+            font=(Theme.FONT_FAMILY_UI, 11),
             command=lambda: load_heatmap(),
         ).pack(side=tk.LEFT, padx=10)
 
@@ -341,7 +341,7 @@ class SkillAnalyticsWindow:
             command=lambda: load_heatmap(),
             bg="#4a90e2",
             fg="white",
-            font=("Segoe UI", 13, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 13, "bold"),
             relief=tk.FLAT,
             padx=20,
             pady=5,
@@ -396,7 +396,7 @@ class SkillAnalyticsWindow:
                     scrollable,
                     text="Нет данных по классу за выбранный период",
                     bg="white",
-                    font=("Segoe UI", 14),
+                    font=(Theme.FONT_FAMILY_UI, 14),
                 ).pack(pady=50)
                 return
 
@@ -491,7 +491,7 @@ class SkillAnalyticsWindow:
             cmap_low = plt.cm.colors.LinearSegmentedColormap.from_list(
                 "low_prio",
                 [
-                    (0, "#f8fafc"),
+                    (0, Theme.BG_BASE),
                     (0.3, "#e2e8f0"),
                     (0.6, "#94a3b8"),
                     (0.8, "#64748b"),
@@ -524,7 +524,7 @@ class SkillAnalyticsWindow:
                     ax.add_patch(rect)
 
 
-                    text_color = "white" if val > 0.5 else "#333"
+                    text_color = "white" if val > 0.5 else Theme.TEXT_PRIMARY
                     ax.text(
                         col_idx,
                         row_idx,
@@ -578,15 +578,15 @@ class SkillAnalyticsWindow:
         ctrl_frame.pack(fill=tk.X, padx=20, pady=15)
 
         tk.Label(
-            ctrl_frame, text="Класс:", bg="white", font=("Segoe UI", 14, "bold")
+            ctrl_frame, text="Класс:", bg="white", font=(Theme.FONT_FAMILY_UI, 14, "bold")
         ).pack(side=tk.LEFT, padx=10)
         class_cb = ttk.Combobox(
-            ctrl_frame, state="readonly", width=14, font=("Segoe UI", 13)
+            ctrl_frame, state="readonly", width=14, font=(Theme.FONT_FAMILY_UI, 13)
         )
         class_cb.pack(side=tk.LEFT, padx=10)
 
         self.rating_period_info = tk.Label(
-            ctrl_frame, text="", bg="white", fg="#666", font=("Segoe UI", 12)
+            ctrl_frame, text="", bg="white", fg="#666", font=(Theme.FONT_FAMILY_UI, 12)
         )
         self.rating_period_info.pack(side=tk.RIGHT, padx=20)
 
@@ -596,7 +596,7 @@ class SkillAnalyticsWindow:
             command=lambda: self._build_rating(class_cb.get(), rating_canvas),
             bg="#4a90e2",
             fg="white",
-            font=("Segoe UI", 13, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 13, "bold"),
             relief=tk.FLAT,
             padx=20,
             pady=5,
@@ -656,7 +656,7 @@ class SkillAnalyticsWindow:
                 parent,
                 text="Нет данных за выбранный период",
                 bg="white",
-                font=("Segoe UI", 14),
+                font=(Theme.FONT_FAMILY_UI, 14),
             ).pack(pady=50)
             return
 
@@ -685,18 +685,18 @@ class SkillAnalyticsWindow:
         tk.Label(
             parent,
             text=f"Рейтинг навыков по классу {kl} (от проблемных к освоенным)",
-            font=("Segoe UI", 16, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 16, "bold"),
             bg="white",
         ).pack(pady=15)
 
         for rank, (sid, avg) in enumerate(skill_avgs, 1):
             pct = avg * 100
             if pct < 30:
-                color = "#ef4444"
+                color = Theme.DANGER
             elif pct < 60:
                 color = "#f59e0b"
             else:
-                color = "#10b981"
+                color = Theme.SUCCESS
 
             row = tk.Frame(parent, bg="white")
             row.pack(fill=tk.X, padx=30, pady=5)
@@ -705,7 +705,7 @@ class SkillAnalyticsWindow:
                 text=f"{rank}.",
                 width=4,
                 anchor=tk.W,
-                font=("Segoe UI", 13, "bold"),
+                font=(Theme.FONT_FAMILY_UI, 13, "bold"),
                 bg="white",
             ).pack(side=tk.LEFT)
             tk.Label(
@@ -713,16 +713,16 @@ class SkillAnalyticsWindow:
                 text=f"{skill_names.get(sid, 'Неизвестно')}",
                 width=60,
                 anchor=tk.W,
-                font=("Segoe UI", 13),
+                font=(Theme.FONT_FAMILY_UI, 13),
                 bg="white",
             ).pack(side=tk.LEFT)
 
-            bar_bg = tk.Frame(row, bg="#e5e7eb", width=400, height=28)
+            bar_bg = tk.Frame(row, bg=Theme.BG_ACTIVE, width=400, height=28)
             bar_bg.pack(side=tk.LEFT, padx=15)
             bar = tk.Frame(bar_bg, bg=color, width=int(pct * 4), height=28)
             bar.pack(side=tk.LEFT)
             tk.Label(
-                bar_bg, text=f"{pct:.0f}%", font=("Segoe UI", 12, "bold"), bg="#e5e7eb"
+                bar_bg, text=f"{pct:.0f}%", font=(Theme.FONT_FAMILY_UI, 12, "bold"), bg=Theme.BG_ACTIVE
             ).pack(side=tk.RIGHT, padx=10)
 
     def _create_progress_tab(self, parent):
@@ -731,15 +731,15 @@ class SkillAnalyticsWindow:
         ctrl_frame.pack(fill=tk.X, padx=20, pady=15)
 
         tk.Label(
-            ctrl_frame, text="Класс:", bg="white", font=("Segoe UI", 14, "bold")
+            ctrl_frame, text="Класс:", bg="white", font=(Theme.FONT_FAMILY_UI, 14, "bold")
         ).pack(side=tk.LEFT, padx=10)
         class_cb = ttk.Combobox(
-            ctrl_frame, state="readonly", width=14, font=("Segoe UI", 13)
+            ctrl_frame, state="readonly", width=14, font=(Theme.FONT_FAMILY_UI, 13)
         )
         class_cb.pack(side=tk.LEFT, padx=10)
 
         self.progress_period_info = tk.Label(
-            ctrl_frame, text="", bg="white", fg="#666", font=("Segoe UI", 12)
+            ctrl_frame, text="", bg="white", fg="#666", font=(Theme.FONT_FAMILY_UI, 12)
         )
         self.progress_period_info.pack(side=tk.RIGHT, padx=20)
 
@@ -747,9 +747,9 @@ class SkillAnalyticsWindow:
             ctrl_frame,
             text="📈 Построить",
             command=lambda: self._build_progress(class_cb.get(), progress_canvas),
-            bg="#10b981",
+            bg=Theme.SUCCESS,
             fg="white",
-            font=("Segoe UI", 13, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 13, "bold"),
             relief=tk.FLAT,
             padx=20,
             pady=5,
@@ -811,7 +811,7 @@ class SkillAnalyticsWindow:
                 parent,
                 text="Нет данных за выбранный период",
                 bg="white",
-                font=("Segoe UI", 14),
+                font=(Theme.FONT_FAMILY_UI, 14),
             ).pack(pady=50)
             return
 
@@ -836,7 +836,7 @@ class SkillAnalyticsWindow:
         tk.Label(
             parent,
             text=f"Прогресс освоения (класс {kl}, учеников: {total_students})",
-            font=("Segoe UI", 16, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 16, "bold"),
             bg="white",
         ).pack(pady=15)
 
@@ -851,7 +851,7 @@ class SkillAnalyticsWindow:
             pcts = [c / total_students * 100 for c in counts]
 
             colors = [
-                "#10b981" if p > 70 else "#f59e0b" if p > 40 else "#ef4444"
+                Theme.SUCCESS if p > 70 else "#f59e0b" if p > 40 else Theme.DANGER
                 for p in pcts
             ]
             ax.barh(range(len(labels)), pcts, color=colors, height=0.7)
@@ -874,31 +874,31 @@ class SkillAnalyticsWindow:
         ctrl_frame.pack(fill=tk.X, padx=20, pady=15)
 
         tk.Label(
-            ctrl_frame, text="Класс:", bg="white", font=("Segoe UI", 14, "bold")
+            ctrl_frame, text="Класс:", bg="white", font=(Theme.FONT_FAMILY_UI, 14, "bold")
         ).pack(side=tk.LEFT, padx=10)
         class_cb = ttk.Combobox(
-            ctrl_frame, state="readonly", width=14, font=("Segoe UI", 13)
+            ctrl_frame, state="readonly", width=14, font=(Theme.FONT_FAMILY_UI, 13)
         )
         class_cb.pack(side=tk.LEFT, padx=10)
 
-        tk.Label(ctrl_frame, text="Ученик 1:", bg="white", font=("Segoe UI", 12)).pack(
+        tk.Label(ctrl_frame, text="Ученик 1:", bg="white", font=(Theme.FONT_FAMILY_UI, 12)).pack(
             side=tk.LEFT, padx=8
         )
         student1_cb = ttk.Combobox(
-            ctrl_frame, state="readonly", width=28, font=("Segoe UI", 12)
+            ctrl_frame, state="readonly", width=28, font=(Theme.FONT_FAMILY_UI, 12)
         )
         student1_cb.pack(side=tk.LEFT, padx=8)
 
-        tk.Label(ctrl_frame, text="Ученик 2:", bg="white", font=("Segoe UI", 12)).pack(
+        tk.Label(ctrl_frame, text="Ученик 2:", bg="white", font=(Theme.FONT_FAMILY_UI, 12)).pack(
             side=tk.LEFT, padx=8
         )
         student2_cb = ttk.Combobox(
-            ctrl_frame, state="readonly", width=28, font=("Segoe UI", 12)
+            ctrl_frame, state="readonly", width=28, font=(Theme.FONT_FAMILY_UI, 12)
         )
         student2_cb.pack(side=tk.LEFT, padx=8)
 
         self.compare_period_info = tk.Label(
-            ctrl_frame, text="", bg="white", fg="#666", font=("Segoe UI", 12)
+            ctrl_frame, text="", bg="white", fg="#666", font=(Theme.FONT_FAMILY_UI, 12)
         )
         self.compare_period_info.pack(side=tk.RIGHT, padx=8)
 
@@ -910,7 +910,7 @@ class SkillAnalyticsWindow:
             ),
             bg="#8b5cf6",
             fg="white",
-            font=("Segoe UI", 13, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 13, "bold"),
             relief=tk.FLAT,
             padx=20,
             pady=5,
@@ -1011,7 +1011,7 @@ class SkillAnalyticsWindow:
         tk.Label(
             parent,
             text=f"Сравнение: {s1} vs {s2}",
-            font=("Segoe UI", 17, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 17, "bold"),
             bg="white",
         ).pack(pady=15)
 
@@ -1026,8 +1026,8 @@ class SkillAnalyticsWindow:
 
         x = np.arange(len(labels))
         width = 0.35
-        ax.barh(x - width / 2, v1, width, label=s1[:25], color="#3b82f6")
-        ax.barh(x + width / 2, v2, width, label=s2[:25], color="#ef4444")
+        ax.barh(x - width / 2, v1, width, label=s1[:25], color=Theme.PRIMARY)
+        ax.barh(x + width / 2, v2, width, label=s2[:25], color=Theme.DANGER)
         ax.set_yticks(x)
         ax.set_yticklabels(labels, fontsize=15)
         ax.set_xlabel("Значение навыка", fontsize=13)

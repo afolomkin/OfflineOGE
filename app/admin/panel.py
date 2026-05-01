@@ -220,13 +220,13 @@ class AdminPanelWindow:
                 """Создаёт widgets."""
 
                 main_paned = tk.PanedWindow(
-                    self.root, orient=tk.HORIZONTAL, sashwidth=3, bg="#e5e7eb"
+                    self.root, orient=tk.HORIZONTAL, sashwidth=3, bg=Theme.BG_ACTIVE
                 )
                 main_paned.pack(fill=tk.BOTH, expand=True)
 
 
                 sidebar = ctk.CTkFrame(
-                    main_paned, fg_color="#3a3a3a", border_width=0, width=260
+                    main_paned, fg_color=Theme.SIDEBAR, border_width=0, width=260
                 )
                 main_paned.add(sidebar, minsize=230)
                 sidebar.pack_propagate(False)
@@ -235,8 +235,8 @@ class AdminPanelWindow:
                 ctk.CTkLabel(
                     sidebar,
                     text="Администратор",
-                    bg_color="#3a3a3a",
-                    text_color="#ffffff",
+                    bg_color=Theme.SIDEBAR,
+                    text_color=Theme.BG_PANEL,
                     height=60,
                     font=ctk.CTkFont(
                         family=Theme.FONT_FAMILY_UI, size=20, weight="bold"
@@ -255,27 +255,27 @@ class AdminPanelWindow:
                     tk.Label(
                         sidebar,
                         text=text.upper(),
-                        bg="#3a3a3a",
-                        fg="#9ca3af",
+                        bg=Theme.SIDEBAR,
+                        fg=Theme.TEXT_MUTED,
                         font=(Theme.FONT_FAMILY_UI, 9, "bold"),
                         anchor="w",
                     ).pack(fill="x", padx=18, pady=(15, 5))
 
                 def add_nav_button(name, text, command, opens_window=False):
                     """Добавляет nav button."""
-                    btn_container = tk.Frame(sidebar, bg="#3a3a3a", height=46)
+                    btn_container = tk.Frame(sidebar, bg=Theme.SIDEBAR, height=46)
                     btn_container.pack(fill="x")
                     btn_container.pack_propagate(False)
 
-                    indicator = tk.Frame(btn_container, bg="#3a3a3a", width=4)
+                    indicator = tk.Frame(btn_container, bg=Theme.SIDEBAR, width=4)
                     indicator.pack(side="left", fill="y")
                     self._nav_indicators[name] = indicator
                     btn = ctk.CTkButton(
                         btn_container,
                         text=text + ("  ↗" if opens_window else ""),
-                        fg_color="#3a3a3a",
-                        hover_color="#42a5f5",
-                        text_color="#ffffff",
+                        fg_color=Theme.SIDEBAR,
+                        hover_color=Theme.SIDEBAR_HOVER,
+                        text_color=Theme.BG_PANEL,
                         height=46,
                         corner_radius=0,
                         anchor="w",
@@ -343,17 +343,17 @@ class AdminPanelWindow:
                 self.exit_btn = self._nav_buttons["exit"]
 
 
-                self.content_container = tk.Frame(main_paned, bg="#f8fafc")
+                self.content_container = tk.Frame(main_paned, bg=Theme.BG_BASE)
                 main_paned.add(self.content_container)
 
 
                 self.records_workspace = tk.Frame(
-                    self.content_container, bg="#f8fafc"
+                    self.content_container, bg=Theme.BG_BASE
                 )
 
 
                 action_bar = tk.Frame(
-                    self.records_workspace, bg="#ffffff", bd=0, highlightthickness=0
+                    self.records_workspace, bg=Theme.BG_PANEL, bd=0, highlightthickness=0
                 )
                 action_bar.pack(fill="x", padx=5, pady=(5, 0))
 
@@ -363,11 +363,11 @@ class AdminPanelWindow:
                     text="💾 Сохранить  (Ctrl+S)",
                     command=self.save_to_file,
                     state=tk.DISABLED,
-                    bg="#2563eb",
+                    bg=Theme.PRIMARY,
                     fg="white",
-                    activebackground="#1d4ed8",
+                    activebackground=Theme.PRIMARY_PRESSED,
                     activeforeground="white",
-                    disabledforeground="#cbd5e1",
+                    disabledforeground=Theme.TEXT_DISABLED,
                     relief="flat",
                     bd=0,
                     cursor="hand2",
@@ -382,10 +382,10 @@ class AdminPanelWindow:
                     text="🗑 Удалить",
                     command=self.delete_record,
                     state=tk.DISABLED,
-                    bg="#f3f4f6",
-                    fg="#374151",
-                    activebackground="#e5e7eb",
-                    disabledforeground="#9ca3af",
+                    bg=Theme.BG_HOVER,
+                    fg=Theme.TEXT_SECONDARY,
+                    activebackground=Theme.BG_ACTIVE,
+                    disabledforeground=Theme.TEXT_MUTED,
                     relief="flat",
                     bd=0,
                     cursor="hand2",
@@ -400,10 +400,10 @@ class AdminPanelWindow:
                     text="⚠ Подозрительная",
                     command=self.toggle_block,
                     state=tk.DISABLED,
-                    bg="#f3f4f6",
-                    fg="#374151",
-                    activebackground="#e5e7eb",
-                    disabledforeground="#9ca3af",
+                    bg=Theme.BG_HOVER,
+                    fg=Theme.TEXT_SECONDARY,
+                    activebackground=Theme.BG_ACTIVE,
+                    disabledforeground=Theme.TEXT_MUTED,
                     relief="flat",
                     bd=0,
                     cursor="hand2",
@@ -418,10 +418,10 @@ class AdminPanelWindow:
                     text="↶ Отмена",
                     command=self.cancel_changes,
                     state=tk.DISABLED,
-                    bg="#f3f4f6",
-                    fg="#374151",
-                    activebackground="#e5e7eb",
-                    disabledforeground="#9ca3af",
+                    bg=Theme.BG_HOVER,
+                    fg=Theme.TEXT_SECONDARY,
+                    activebackground=Theme.BG_ACTIVE,
+                    disabledforeground=Theme.TEXT_MUTED,
                     relief="flat",
                     bd=0,
                     cursor="hand2",
@@ -435,8 +435,8 @@ class AdminPanelWindow:
                 tk.Label(
                     action_bar,
                     text="Ctrl+S — сохранить · Ctrl+F — фильтр · F5 — обновить",
-                    bg="#ffffff",
-                    fg="#9ca3af",
+                    bg=Theme.BG_PANEL,
+                    fg=Theme.TEXT_MUTED,
                     font=(Theme.FONT_FAMILY_UI, 9),
                 ).pack(side="right", padx=8)
 
@@ -691,7 +691,7 @@ class AdminPanelWindow:
                     bg="gray95",
                     text="Двойной клик на поле задания → просмотр изображения",
                     fg="gray60",
-                    font=("Arial", 10),
+                    font=(Theme.FONT_FAMILY_UI, 10),
                 )
                 self.image_label_window = self.image_canvas.create_window(
                     0, 0, window=self.image_label, anchor="nw"
@@ -745,7 +745,7 @@ class AdminPanelWindow:
                 self._active_section = name
                 for n, indicator in self._nav_indicators.items():
                     try:
-                        indicator.configure(bg="#3b82f6" if n == name else "white")
+                        indicator.configure(bg=Theme.PRIMARY if n == name else "white")
                     except Exception:
                         pass
 
@@ -1001,14 +1001,14 @@ class AdminPanelWindow:
                     container,
                     text=title,
                     bg="white",
-                    fg="#1f2937",
+                    fg=Theme.TEXT_PRIMARY,
                     font=(Theme.FONT_FAMILY_UI, 16, "bold"),
                 ).pack(anchor="w", padx=20, pady=(20, 5))
                 tk.Label(
                     container,
                     text=text,
                     bg="white",
-                    fg="#6b7280",
+                    fg=Theme.TEXT_TERTIARY,
                     font=(Theme.FONT_FAMILY_UI, 11),
                     wraplength=600,
                     justify="left",
@@ -1049,7 +1049,7 @@ class AdminPanelWindow:
 
 
                 self.tree.tag_configure(
-                    "blocked", background="#e0e0e0", foreground="#999999"
+                    "blocked", background="#e0e0e0", foreground=Theme.TEXT_MUTED
                 )
 
 
@@ -1166,7 +1166,7 @@ class AdminPanelWindow:
                 for entry in self.field_entries:
                     entry.delete(0, tk.END)
 
-                    entry.config(background="white", foreground="black", font=("Arial", 10))
+                    entry.config(background="white", foreground="black", font=(Theme.FONT_FAMILY_UI, 10))
 
                 for idx in range(58):
                     if idx < len(record):
@@ -1186,7 +1186,7 @@ class AdminPanelWindow:
                             score = int(score_str)
                             if score == 0:
 
-                                self.field_entries[image_idx].config(foreground="red", font=("Arial", 10, "bold"))
+                                self.field_entries[image_idx].config(foreground="red", font=(Theme.FONT_FAMILY_UI, 10, "bold"))
                                 print(f"Выделено задание {task_num + 1}: файл='{record[image_idx]}', балл={score}")
                         except (ValueError, IndexError) as e:
 
@@ -1333,7 +1333,7 @@ class AdminPanelWindow:
                 lbl = ttk.Label(
                     dialog,
                     text=f"Найдено {len(affected_data)} совпадений у других учеников. Применить изменения ко всем?",
-                    font=("Arial", 11, "bold"),
+                    font=(Theme.FONT_FAMILY_UI, 11, "bold"),
                 )
                 lbl.pack(pady=10)
 
@@ -1637,7 +1637,7 @@ class AdminPanelWindow:
 
 
                 style = ttk.Style()
-                style.configure("Success.TButton", background="#28A745", foreground="white")
+                style.configure("Success.TButton", background=Theme.SUCCESS, foreground="white")
 
                 def flash(count=0):
                     """Flash."""
@@ -1656,7 +1656,7 @@ class AdminPanelWindow:
 
 
                 style = ttk.Style()
-                style.configure("Error.TButton", background="#DC3545", foreground="white")
+                style.configure("Error.TButton", background=Theme.DANGER, foreground="white")
 
                 def flash(count=0):
                     """Flash."""
@@ -1677,7 +1677,7 @@ class AdminPanelWindow:
 
 
                 tk.Label(
-                    class_selector, text="Выберите класс:", font=("Arial", 10, "bold")
+                    class_selector, text="Выберите класс:", font=(Theme.FONT_FAMILY_UI, 10, "bold")
                 ).pack(pady=10)
 
                 class_var = tk.StringVar()
@@ -1766,7 +1766,7 @@ class AdminPanelWindow:
                     f"Динамика баллов - {selected_class} класс ({period_str})"
                 )
                 dynamics_window.geometry("1400x800")
-                dynamics_window.configure(bg="#f0f0f0")
+                dynamics_window.configure(bg=Theme.BG_BASE)
 
 
                 student_data = {}
@@ -1859,8 +1859,8 @@ class AdminPanelWindow:
                 title_label = tk.Label(
                     header_frame,
                     text=f"Статистика по классу {selected_class}",
-                    font=("Arial", 18, "bold"),
-                    bg="#f0f0f0",
+                    font=(Theme.FONT_FAMILY_UI, 18, "bold"),
+                    bg=Theme.BG_BASE,
                     fg="#2c3e50",
                 )
                 title_label.pack()
@@ -1868,8 +1868,8 @@ class AdminPanelWindow:
                 info_label = tk.Label(
                     header_frame,
                     text=f"Период: {period_str} | Количество учеников: {len(student_data)}",
-                    font=("Arial", 11),
-                    bg="#f0f0f0",
+                    font=(Theme.FONT_FAMILY_UI, 11),
+                    bg=Theme.BG_BASE,
                     fg="#7f8c8d",
                 )
                 info_label.pack()
@@ -1878,7 +1878,7 @@ class AdminPanelWindow:
                 main_frame = ttk.Frame(dynamics_window)
                 main_frame.pack(fill=tk.BOTH, expand=True, padx=20, pady=10)
 
-                canvas = tk.Canvas(main_frame, bg="#f0f0f0", highlightthickness=0)
+                canvas = tk.Canvas(main_frame, bg=Theme.BG_BASE, highlightthickness=0)
                 scrollbar = ttk.Scrollbar(
                     main_frame, orient="vertical", command=canvas.yview
                 )
@@ -1908,7 +1908,7 @@ class AdminPanelWindow:
 
                 num_students = len(student_data)
                 fig = Figure(
-                    figsize=(14, max(num_students * 1.8 + 1, 7)), facecolor="#f0f0f0"
+                    figsize=(14, max(num_students * 1.8 + 1, 7)), facecolor=Theme.BG_BASE
                 )
 
 
@@ -1924,7 +1924,7 @@ class AdminPanelWindow:
                     sorted(student_data.items()), 1
                 ):
                     ax = fig.add_subplot(num_students, 1, idx)
-                    ax.set_facecolor("#ffffff")
+                    ax.set_facecolor(Theme.BG_PANEL)
 
                     dates = [item[0] for item in scores]
                     score_values = [item[1] for item in scores]
@@ -2057,28 +2057,28 @@ class AdminPanelWindow:
                 settings_window.geometry("800x550")
                 settings_window.resizable(False, False)
                 Utils.safe_grab_set(settings_window)
-                settings_window.configure(bg="#f0f0f0")
+                settings_window.configure(bg=Theme.BG_BASE)
 
                 settings_window.update_idletasks()
                 x = (settings_window.winfo_screenwidth() // 2) - (800 // 2)
                 y = (settings_window.winfo_screenheight() // 2) - (550 // 2)
                 settings_window.geometry(f"+{x}+{y}")
 
-                header_frame = tk.Frame(settings_window, bg="#0078D7", height=70)
+                header_frame = tk.Frame(settings_window, bg=Theme.PRIMARY, height=70)
                 header_frame.pack(fill=tk.X)
                 header_frame.pack_propagate(False)
 
                 header_label = tk.Label(
                     header_frame,
                     text="Настройки уровня доступа к теории",
-                    font=("Segoe UI", 18, "bold"),
-                    bg="#0078D7",
+                    font=(Theme.FONT_FAMILY_UI, 18, "bold"),
+                    bg=Theme.PRIMARY,
                     fg="white"
                 )
                 header_label.pack(expand=True)
 
 
-                main_container = tk.Frame(settings_window, bg="#f0f0f0")
+                main_container = tk.Frame(settings_window, bg=Theme.BG_BASE)
                 main_container.pack(fill=tk.BOTH, expand=True, padx=20, pady=20)
 
 
@@ -2092,9 +2092,9 @@ class AdminPanelWindow:
                 current_label = tk.Label(
                     card_frame,
                     text=f"Текущий уровень: {current_level}",
-                    font=("Segoe UI", 22, "bold"),
+                    font=(Theme.FONT_FAMILY_UI, 22, "bold"),
                     bg="white",
-                    fg="#0078D7"
+                    fg=Theme.PRIMARY
                 )
                 current_label.pack(pady=(30, 20))
 
@@ -2121,11 +2121,11 @@ class AdminPanelWindow:
                     width=30,
                     sliderlength=50,
                     bg="white",
-                    fg="#0078D7",
-                    troughcolor="#E1E1E1",
-                    activebackground="#005A9E",
+                    fg=Theme.PRIMARY,
+                    troughcolor=Theme.BORDER,
+                    activebackground=Theme.PRIMARY_PRESSED,
                     highlightthickness=0,
-                    font=("Segoe UI", 13, "bold"),
+                    font=(Theme.FONT_FAMILY_UI, 13, "bold"),
                     resolution=1,
                     showvalue=0,
                     command=on_slider_move
@@ -2145,9 +2145,9 @@ class AdminPanelWindow:
                     lbl = tk.Label(
                         labels_container,
                         text=text,
-                        font=("Segoe UI", 10, "bold"),
+                        font=(Theme.FONT_FAMILY_UI, 10, "bold"),
                         bg="white",
-                        fg="#666666"
+                        fg=Theme.TEXT_TERTIARY
                     )
                     lbl.place(x=pos, y=0, anchor="n" if i == 0 else "n" if i == 3 else "n")
 
@@ -2158,9 +2158,9 @@ class AdminPanelWindow:
                 description_label = tk.Label(
                     desc_frame,
                     text=self._get_level_description(current_level),
-                    font=("Segoe UI", 13),
+                    font=(Theme.FONT_FAMILY_UI, 13),
                     bg="#f8f9fa",
-                    fg="#333333",
+                    fg=Theme.TEXT_PRIMARY,
                     wraplength=650,
                     justify=tk.CENTER,
                     pady=15
@@ -2212,10 +2212,10 @@ class AdminPanelWindow:
                 save_btn = tk.Button(
                     button_frame,
                     text="Применить",
-                    font=("Segoe UI", 13, "bold"),
-                    bg="#0078D7",
+                    font=(Theme.FONT_FAMILY_UI, 13, "bold"),
+                    bg=Theme.PRIMARY,
                     fg="white",
-                    activebackground="#005A9E",
+                    activebackground=Theme.PRIMARY_PRESSED,
                     activeforeground="white",
                     relief=tk.FLAT,
                     padx=40,
@@ -2228,11 +2228,11 @@ class AdminPanelWindow:
                 cancel_btn = tk.Button(
                     button_frame,
                     text="Отмена",
-                    font=("Segoe UI", 13, "bold"),
-                    bg="#E1E1E1",
-                    fg="#333333",
+                    font=(Theme.FONT_FAMILY_UI, 13, "bold"),
+                    bg=Theme.BORDER,
+                    fg=Theme.TEXT_PRIMARY,
                     activebackground="#D0D0D0",
-                    activeforeground="#333333",
+                    activeforeground=Theme.TEXT_PRIMARY,
                     relief=tk.FLAT,
                     padx=40,
                     pady=12,
@@ -2281,15 +2281,15 @@ class AdminPanelWindow:
                 settings_window.after(100, lambda: settings_window.attributes('-topmost', False))
                 settings_window.focus_force()
 
-                header_frame = tk.Frame(settings_window, bg="#0078D4", height=60)
+                header_frame = tk.Frame(settings_window, bg=Theme.PRIMARY, height=60)
                 header_frame.pack(fill="x", side="top")
                 header_frame.pack_propagate(False)
 
                 tk.Label(
                     header_frame,
                     text="Настройки программы",
-                    font=("Segoe UI", 18, "bold"),
-                    bg="#0078D4",
+                    font=(Theme.FONT_FAMILY_UI, 18, "bold"),
+                    bg=Theme.PRIMARY,
                     fg="white"
                 ).pack(side="left", padx=20, pady=15)
 
@@ -2307,21 +2307,21 @@ class AdminPanelWindow:
                 tk.Label(
                     tab1,
                     text="Название организации",
-                    font=("Segoe UI", 16, "bold"),
-                    fg="#333333"
+                    font=(Theme.FONT_FAMILY_UI, 16, "bold"),
+                    fg=Theme.TEXT_PRIMARY
                 ).pack(pady=20, padx=20, anchor="w")
 
                 tk.Label(
                     tab1,
                     text="Введите название вашей организации:",
-                    font=("Segoe UI", 12),
-                    fg="#666666"
+                    font=(Theme.FONT_FAMILY_UI, 12),
+                    fg=Theme.TEXT_TERTIARY
                 ).pack(pady=(0, 10), padx=20, anchor="w")
 
                 org_name_entry = ttk.Entry(
                     tab1,
                     width=60,
-                    font=("Segoe UI", 14)
+                    font=(Theme.FONT_FAMILY_UI, 14)
                 )
                 org_name_entry.pack(pady=10, padx=20, anchor="w")
 
@@ -2337,15 +2337,15 @@ class AdminPanelWindow:
                 tk.Label(
                     tab2,
                     text="Настройка пути к данным",
-                    font=("Segoe UI", 16, "bold"),
-                    fg="#333333"
+                    font=(Theme.FONT_FAMILY_UI, 16, "bold"),
+                    fg=Theme.TEXT_PRIMARY
                 ).pack(pady=20, padx=20, anchor="w")
 
                 tk.Label(
                     tab2,
                     text="Путь к рабочей директории:",
-                    font=("Segoe UI", 12),
-                    fg="#666666"
+                    font=(Theme.FONT_FAMILY_UI, 12),
+                    fg=Theme.TEXT_TERTIARY
                 ).pack(pady=(0, 10), padx=20, anchor="w")
 
                 path_frame = tk.Frame(tab2)
@@ -2354,7 +2354,7 @@ class AdminPanelWindow:
                 path_entry = ttk.Entry(
                     path_frame,
                     width=60,
-                    font=("Segoe UI", 14)
+                    font=(Theme.FONT_FAMILY_UI, 14)
                 )
                 path_entry.pack(side="left", padx=(0, 10))
 
@@ -2372,15 +2372,15 @@ class AdminPanelWindow:
                 tk.Label(
                     tab3,
                     text="Интервал вывода данных",
-                    font=("Segoe UI", 16, "bold"),
-                    fg="#333333"
+                    font=(Theme.FONT_FAMILY_UI, 16, "bold"),
+                    fg=Theme.TEXT_PRIMARY
                 ).pack(pady=20, padx=20, anchor="w")
 
                 tk.Label(
                     tab3,
                     text="Выберите период для отображения статистики:",
-                    font=("Segoe UI", 12),
-                    fg="#666666"
+                    font=(Theme.FONT_FAMILY_UI, 12),
+                    fg=Theme.TEXT_TERTIARY
                 ).pack(pady=(0, 20), padx=20, anchor="w")
 
 
@@ -2393,8 +2393,8 @@ class AdminPanelWindow:
                 tk.Label(
                     date_start_frame,
                     text="Дата начала:",
-                    font=("Segoe UI", 12, "bold"),
-                    fg="#333333",
+                    font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                    fg=Theme.TEXT_PRIMARY,
                     width=15,
                     anchor="w"
                 ).pack(side="left", padx=(0, 10))
@@ -2406,7 +2406,7 @@ class AdminPanelWindow:
                     date_start_frame,
                     textvariable=start_date_var,
                     width=15,
-                    font=("Segoe UI", 11)
+                    font=(Theme.FONT_FAMILY_UI, 11)
                 )
                 start_date_entry.pack(side="left", padx=(0, 10))
                 start_date_entry.insert(0, start_date_str)
@@ -2426,8 +2426,8 @@ class AdminPanelWindow:
                 tk.Label(
                     date_end_frame,
                     text="Дата окончания:",
-                    font=("Segoe UI", 12, "bold"),
-                    fg="#333333",
+                    font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                    fg=Theme.TEXT_PRIMARY,
                     width=15,
                     anchor="w"
                 ).pack(side="left", padx=(0, 10))
@@ -2439,7 +2439,7 @@ class AdminPanelWindow:
                     date_end_frame,
                     textvariable=end_date_var,
                     width=15,
-                    font=("Segoe UI", 11)
+                    font=(Theme.FONT_FAMILY_UI, 11)
                 )
                 end_date_entry.pack(side="left", padx=(0, 10))
                 end_date_entry.insert(0, end_date_str)
@@ -2456,8 +2456,8 @@ class AdminPanelWindow:
                 tk.Label(
                     tab3,
                     text="Эти даты используются для фильтрации данных в статистике и отчетах.\nФормат даты: ГГГГ-ММ-ДД (например: 2026-04-24)",
-                    font=("Segoe UI", 10),
-                    fg="#999999",
+                    font=(Theme.FONT_FAMILY_UI, 10),
+                    fg=Theme.TEXT_MUTED,
                     wraplength=700,
                     justify="left"
                 ).pack(pady=(30, 10), padx=40, anchor="w")
@@ -2473,9 +2473,9 @@ class AdminPanelWindow:
                 header_label = tk.Label(
                     main_container,
                     text="Настройки уровня доступа к теории",
-                    font=("Segoe UI", 18, "bold"),
+                    font=(Theme.FONT_FAMILY_UI, 18, "bold"),
                     bg="white",
-                    fg="#0078D7"
+                    fg=Theme.PRIMARY
                 )
                 header_label.pack(pady=(20, 10))
 
@@ -2486,9 +2486,9 @@ class AdminPanelWindow:
                 current_label = tk.Label(
                     main_container,
                     text=f"Текущий уровень: {current_level}",
-                    font=("Segoe UI", 22, "bold"),
+                    font=(Theme.FONT_FAMILY_UI, 22, "bold"),
                     bg="white",
-                    fg="#0078D7"
+                    fg=Theme.PRIMARY
                 )
                 current_label.pack(pady=(20, 20))
 
@@ -2515,11 +2515,11 @@ class AdminPanelWindow:
                     width=30,
                     sliderlength=50,
                     bg="white",
-                    fg="#0078D7",
-                    troughcolor="#E1E1E1",
-                    activebackground="#005A9E",
+                    fg=Theme.PRIMARY,
+                    troughcolor=Theme.BORDER,
+                    activebackground=Theme.PRIMARY_PRESSED,
                     highlightthickness=0,
-                    font=("Segoe UI", 13, "bold"),
+                    font=(Theme.FONT_FAMILY_UI, 13, "bold"),
                     resolution=1,
                     showvalue=0,
                     command=on_slider_move
@@ -2539,9 +2539,9 @@ class AdminPanelWindow:
                     lbl = tk.Label(
                         labels_container,
                         text=text,
-                        font=("Segoe UI", 10, "bold"),
+                        font=(Theme.FONT_FAMILY_UI, 10, "bold"),
                         bg="white",
-                        fg="#666666"
+                        fg=Theme.TEXT_TERTIARY
                     )
                     lbl.place(x=pos, y=0, anchor="n")
 
@@ -2552,9 +2552,9 @@ class AdminPanelWindow:
                 description_label = tk.Label(
                     desc_frame,
                     text=self._get_level_description(current_level),
-                    font=("Segoe UI", 13),
+                    font=(Theme.FONT_FAMILY_UI, 13),
                     bg="#f8f9fa",
-                    fg="#333333",
+                    fg=Theme.TEXT_PRIMARY,
                     wraplength=650,
                     justify=tk.CENTER,
                     pady=15
@@ -2568,15 +2568,15 @@ class AdminPanelWindow:
                 tk.Label(
                     tab5,
                     text="Контроль подключения к интернету",
-                    font=("Segoe UI", 16, "bold"),
-                    fg="#333333"
+                    font=(Theme.FONT_FAMILY_UI, 16, "bold"),
+                    fg=Theme.TEXT_PRIMARY
                 ).pack(pady=20, padx=20, anchor="w")
 
                 tk.Label(
                     tab5,
                     text="Управление проверкой наличия интернет-соединения во время тестирования:",
-                    font=("Segoe UI", 12),
-                    fg="#666666"
+                    font=(Theme.FONT_FAMILY_UI, 12),
+                    fg=Theme.TEXT_TERTIARY
                 ).pack(pady=(0, 20), padx=20, anchor="w")
 
 
@@ -2586,23 +2586,23 @@ class AdminPanelWindow:
                 internet_var = tk.IntVar(master=settings_window)
 
 
-                info_frame = tk.Frame(tab5, bg="#E8F4F8", relief=tk.SOLID, bd=1)
+                info_frame = tk.Frame(tab5, bg=Theme.PRIMARY_LIGHT, relief=tk.SOLID, bd=1)
                 info_frame.pack(fill="x", padx=40, pady=(0, 20))
 
                 tk.Label(
                     info_frame,
                     text="ℹ️ Информация",
-                    font=("Segoe UI", 12, "bold"),
-                    bg="#E8F4F8",
-                    fg="#0078D4"
+                    font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                    bg=Theme.PRIMARY_LIGHT,
+                    fg=Theme.PRIMARY
                 ).pack(pady=(10, 5), padx=15, anchor="w")
 
                 tk.Label(
                     info_frame,
                     text="Когда контроль включен, программа будет отслеживать наличие интернет-соединения.\nПри обнаружении подключения к интернету программа выдаст предупреждение\nи будет ожидать отключения интернета для продолжения работы.",
-                    font=("Segoe UI", 10),
-                    bg="#E8F4F8",
-                    fg="#333333",
+                    font=(Theme.FONT_FAMILY_UI, 10),
+                    bg=Theme.PRIMARY_LIGHT,
+                    fg=Theme.TEXT_PRIMARY,
                     justify="left"
                 ).pack(pady=(0, 10), padx=15, anchor="w")
 
@@ -2613,7 +2613,7 @@ class AdminPanelWindow:
                 tk.Label(
                     current_status_frame,
                     text=f"📁 Текущее значение в файле: {'1 (Контроль включен)' if internet_control == 1 else '0 (Контроль отключен)'}",
-                    font=("Segoe UI", 11, "bold"),
+                    font=(Theme.FONT_FAMILY_UI, 11, "bold"),
                     bg="#FFF3CD",
                     fg="#856404"
                 ).pack(pady=10, padx=15, anchor="w")
@@ -2640,12 +2640,12 @@ class AdminPanelWindow:
                 internet_var.set(internet_control)
 
 
-                bottom_frame = tk.Frame(settings_window, bg="#F5F5F5", height=80)
+                bottom_frame = tk.Frame(settings_window, bg=Theme.BG_HOVER, height=80)
                 bottom_frame.pack(fill="x", side="bottom")
                 bottom_frame.pack_propagate(False)
 
 
-                buttons_frame = tk.Frame(bottom_frame, bg="#F5F5F5")
+                buttons_frame = tk.Frame(bottom_frame, bg=Theme.BG_HOVER)
                 buttons_frame.pack(side="right", padx=20, pady=20)
 
                 save_btn = tk.Button(
@@ -2653,8 +2653,8 @@ class AdminPanelWindow:
                     text="Сохранить",
                     width=15,
                     height=2,
-                    font=("Segoe UI", 12, "bold"),
-                    bg="#28A745",
+                    font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                    bg=Theme.SUCCESS,
                     fg="white",
                     relief="flat",
                     cursor="hand2",
@@ -2667,8 +2667,8 @@ class AdminPanelWindow:
                     text="Выход",
                     width=15,
                     height=2,
-                    font=("Segoe UI", 12, "bold"),
-                    bg="#DC3545",
+                    font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                    bg=Theme.DANGER,
                     fg="white",
                     relief="flat",
                     cursor="hand2",
@@ -2958,7 +2958,7 @@ class AdminPanelWindow:
                 ttk.Label(
                     dialog,
                     text=f"Найдено {len(affected_data)} совпадений по ответам. Обновить их баллы автоматически?",
-                    font=("Arial", 10, "bold"),
+                    font=(Theme.FONT_FAMILY_UI, 10, "bold"),
                 ).pack(pady=10)
 
                 cols = ("name", "class", "date", "change")

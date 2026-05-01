@@ -83,7 +83,7 @@ class ClassSummaryPanel:
             command=self._open_journal,
             bg="#4caf50",
             fg="white",
-            font=("Segoe UI", 9, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 9, "bold"),
             relief="flat",
             padx=10,
         )
@@ -92,7 +92,7 @@ class ClassSummaryPanel:
         self.count_label = ttk.Label(
             filter_frame,
             text="Учеников: 0",
-            font=("Segoe UI", 10, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 10, "bold"),
             foreground="#555",
         )
         self.count_label.grid(row=0, column=9, padx=15)
@@ -328,7 +328,7 @@ class ClassSummaryPanel:
         tk.Label(
             d_win,
             text=f"{student_info['fio']} | Вариант: {student_info['variant']} | Оценка: {student_info['grade']} | Теория: {student_info.get('theory_total', 0)}",
-            font=("Segoe UI", 12, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
             bg="#4a90e2",
             fg="white",
             pady=10,
@@ -371,7 +371,7 @@ class ClassSummaryPanel:
                 f,
                 text=f"Ответ: {ans} | Балл: {score}",
                 fg=col,
-                font=("Arial", 10, "bold"),
+                font=(Theme.FONT_FAMILY_UI, 10, "bold"),
             ).pack()
 
         d_win.bind_all(
@@ -546,7 +546,7 @@ class ClassSummaryPanel:
             f"Журнал: {selected_class} ({start_date.strftime('%d.%m')} - {end_date.strftime('%d.%m')})"
         )
         j_win.geometry("1100x600")
-        j_win.configure(bg="#f0f0f0")
+        j_win.configure(bg=Theme.BG_BASE)
 
         toolbar = tk.Frame(j_win, bg="#e1e1e1", height=40)
         toolbar.pack(fill=tk.X)
@@ -556,9 +556,9 @@ class ClassSummaryPanel:
 
         j_cols = ["fio"] + sorted_columns_str + ["avg"]
         j_style = ttk.Style()
-        j_style.configure("Journal.Treeview", rowheight=30, font=("Arial", 10))
+        j_style.configure("Journal.Treeview", rowheight=30, font=(Theme.FONT_FAMILY_UI, 10))
         j_style.configure(
-            "Journal.Treeview.Heading", font=("Arial", 10, "bold"), background="#ddd"
+            "Journal.Treeview.Heading", font=(Theme.FONT_FAMILY_UI, 10, "bold"), background="#ddd"
         )
 
         j_tree = ttk.Treeview(
@@ -588,7 +588,7 @@ class ClassSummaryPanel:
         tree_cont.grid_rowconfigure(0, weight=1)
         tree_cont.grid_columnconfigure(0, weight=1)
 
-        j_tree.tag_configure("oddrow", background="#ffffff")
+        j_tree.tag_configure("oddrow", background=Theme.BG_PANEL)
         j_tree.tag_configure("evenrow", background="#f2f6fc")
         j_tree.tag_configure("few_grades", background="#ffcccb")
 
@@ -669,7 +669,7 @@ class ClassSummaryPanel:
             fg="#2e7d32",
             relief="groove",
             padx=10,
-            font=("Segoe UI", 9, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 9, "bold"),
         )
         btn_excel.pack(side=tk.LEFT, padx=5, pady=5)
 

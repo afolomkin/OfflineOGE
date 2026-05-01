@@ -36,7 +36,7 @@ class ClassSkillsPanel:
             text="Навыки класса",
             bg="#475569",
             fg="white",
-            font=("Segoe UI", 16, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 16, "bold"),
         ).pack(side="left", padx=20, pady=15)
 
 
@@ -44,7 +44,7 @@ class ClassSkillsPanel:
         filter_frame.pack(fill="x", pady=10, padx=10)
 
         tk.Label(
-            filter_frame, text="Класс:", bg="#f1f5f9", font=("Segoe UI", 11)
+            filter_frame, text="Класс:", bg="#f1f5f9", font=(Theme.FONT_FAMILY_UI, 11)
         ).pack(side="left", padx=5)
 
         self.class_cb = ttk.Combobox(filter_frame, state="readonly", width=15)
@@ -74,9 +74,9 @@ class ClassSkillsPanel:
         widths = (250, 100, 100, 120, 120, 180)
 
         style = ttk.Style()
-        style.configure("ClassSkills.Treeview", rowheight=32, font=("Segoe UI", 11))
+        style.configure("ClassSkills.Treeview", rowheight=32, font=(Theme.FONT_FAMILY_UI, 11))
         style.configure(
-            "ClassSkills.Treeview.Heading", font=("Segoe UI", 11, "bold")
+            "ClassSkills.Treeview.Heading", font=(Theme.FONT_FAMILY_UI, 11, "bold")
         )
 
         self.tree = ttk.Treeview(
@@ -103,7 +103,7 @@ class ClassSkillsPanel:
             self.parent,
             textvariable=self.summary_var,
             bg="white",
-            font=("Segoe UI", 11),
+            font=(Theme.FONT_FAMILY_UI, 11),
             fg="#475569",
         ).pack(pady=5)
 
@@ -408,7 +408,7 @@ class ClassSkillsPanel:
             tk.Label(
                 self.graph_frame,
                 text="Нет данных для отображения графиков.\nВыберите класс с учениками, у которых есть начатые навыки.",
-                font=("Segoe UI", 14),
+                font=(Theme.FONT_FAMILY_UI, 14),
                 fg="#666"
             ).pack(pady=50)
             return
@@ -472,7 +472,7 @@ class ClassSkillsPanel:
                 tk.Label(
                     parent,
                     text="Нет навыков с прогрессом > 0",
-                    font=("Segoe UI", 14),
+                    font=(Theme.FONT_FAMILY_UI, 14),
                     fg="#666"
                 ).pack(pady=50)
                 return
@@ -515,7 +515,7 @@ class ClassSkillsPanel:
             frame = tk.LabelFrame(
                 parent,
                 text=f"📊 Столбчатая диаграмма прогресса по навыкам",
-                font=("Segoe UI", 12, "bold"),
+                font=(Theme.FONT_FAMILY_UI, 12, "bold"),
                 bg="white",
                 fg="#2c3e50"
             )

@@ -52,7 +52,7 @@ class StatisticsHubWindow(BaseWindow):
             left_menu_frame,
             text="Статистика",
             bg_color="white",
-            text_color="#333333",
+            text_color=Theme.TEXT_PRIMARY,
             height=60,
             font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=20, weight="bold"),
         )
@@ -62,7 +62,7 @@ class StatisticsHubWindow(BaseWindow):
         button_height = 50
         button_color = "white"
         button_hover_color = "#e5e5e5"
-        button_text_color = "#333333"
+        button_text_color = Theme.TEXT_PRIMARY
         button_active_color = "#cce8ff"
 
         menu_buttons = [
@@ -138,7 +138,7 @@ class StatisticsHubWindow(BaseWindow):
 
 
         if indicator:
-            indicator.configure(bg="#0078d4")
+            indicator.configure(bg=Theme.PRIMARY)
 
 
         command()
@@ -240,7 +240,7 @@ class StatisticsHubWindow(BaseWindow):
         header = Label(
             self.current_content_frame,
             text="⏱️ Проверка времени",
-            font=("Arial", 18, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 18, "bold"),
             bg="white",
             fg="#2c3e50",
         )
@@ -249,7 +249,7 @@ class StatisticsHubWindow(BaseWindow):
         placeholder = Label(
             self.current_content_frame,
             text="Здесь будет контроль времени тестирования\n\n(В разработке - встраивание TimeCheckWindow())",
-            font=("Arial", 14),
+            font=(Theme.FONT_FAMILY_UI, 14),
             bg="#f8f9fa",
             fg="#6c757d",
             padx=50,
@@ -266,7 +266,7 @@ class StatisticsHubWindow(BaseWindow):
         header = Label(
             self.current_content_frame,
             text="📊 Аналитика",
-            font=("Arial", 18, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 18, "bold"),
             bg="white",
             fg="#2c3e50",
         )
@@ -275,7 +275,7 @@ class StatisticsHubWindow(BaseWindow):
         placeholder = Label(
             self.current_content_frame,
             text="Здесь будет расширенная аналитика\n\n(В разработке)",
-            font=("Arial", 14),
+            font=(Theme.FONT_FAMILY_UI, 14),
             bg="#f8f9fa",
             fg="#6c757d",
             padx=50,
@@ -292,7 +292,7 @@ class StatisticsHubWindow(BaseWindow):
         header = Label(
             self.current_content_frame,
             text="⚙️ Настройки доступа к теории",
-            font=("Arial", 18, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 18, "bold"),
             bg="white",
             fg="#2c3e50",
         )
@@ -318,7 +318,7 @@ class StatisticsHubWindow(BaseWindow):
             slider_container,
             text=f"Текущий уровень: {current_level}",
             font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=24, weight="bold"),
-            text_color="#1976D2"
+            text_color=Theme.PRIMARY
         )
         self.theory_level_label.pack(pady=(30, 20))
 
@@ -330,10 +330,10 @@ class StatisticsHubWindow(BaseWindow):
             number_of_steps=3,
             width=500,
             height=25,
-            button_color="#1976D2",
-            button_hover_color="#1565C0",
+            button_color=Theme.PRIMARY,
+            button_hover_color=Theme.PRIMARY_PRESSED,
             progress_color="#64B5F6",
-            fg_color="#E3F2FD",
+            fg_color=Theme.PRIMARY_LIGHT,
             command=self._on_theory_slider_change
         )
         self.theory_slider.set(current_level)
@@ -377,7 +377,7 @@ class StatisticsHubWindow(BaseWindow):
             height=50,
             font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
             fg_color="#28a745",
-            hover_color="#218838",
+            hover_color=Theme.SUCCESS_HOVER,
             corner_radius=10,
             command=self._save_theory_level
         )
@@ -392,7 +392,7 @@ class StatisticsHubWindow(BaseWindow):
         header = Label(
             self.current_content_frame,
             text="Панель администратора",
-            font=("Arial", 18, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 18, "bold"),
             bg="white",
             fg="#2c3e50",
         )
@@ -408,10 +408,10 @@ class StatisticsHubWindow(BaseWindow):
             text="Переписка с учениками",
             width=300,
             height=80,
-            fg_color="#0078D4",
-            hover_color="#005A9E",
+            fg_color=Theme.PRIMARY,
+            hover_color=Theme.PRIMARY_PRESSED,
             text_color="white",
-            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
             corner_radius=10,
             command=self._show_correspondence
         )
@@ -421,9 +421,9 @@ class StatisticsHubWindow(BaseWindow):
         desc_label = Label(
             buttons_frame,
             text="Просмотр и управление перепиской с учениками",
-            font=("Arial", 11),
+            font=(Theme.FONT_FAMILY_UI, 11),
             bg="white",
-            fg="#666666",
+            fg=Theme.TEXT_TERTIARY,
         )
         desc_label.pack(pady=(0, 30))
 
