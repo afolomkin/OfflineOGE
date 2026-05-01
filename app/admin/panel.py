@@ -15,8 +15,6 @@ from app.skills.low_coverage import LowCoverageSkillsReportPanel
 from app.skills.class_panel import ClassSkillsPanel
 from app.skills.dynamics import SkillDynamicsWindow
 from app.skills.analytics import SkillAnalyticsWindow
-from app.skills.history import StudentSkillHistoryWindow
-from app.skills.history import ClassSkillHistoryWindow
 from app.skills.task_list import TaskListWindow
 from app.chat.student_picker import StudentPickerWindow
 from app.chat.teacher_messages import TeacherMessagesPanel
@@ -311,16 +309,6 @@ class AdminPanelWindow:
                 add_nav_button(
                     "analytics", "Аналитика навыков", self._show_analytics_view
                 )
-                add_nav_button(
-                    "class_history", "История класса", self._show_class_history_view
-                )
-                add_nav_button(
-                    "student_history",
-                    "История ученика",
-                    self._show_student_history_view,
-                )
-
-
                 add_section_label("Прочее")
                 add_nav_button(
                     "messages", "Переписка", self._show_correspondence_view
@@ -824,170 +812,6 @@ class AdminPanelWindow:
                     self._show_view_error(container, "Аналитика навыков", e)
                 self._set_active_section("analytics")
 
-            def _show_class_history_view(self):
-                """История навыков класса с встраиваемым выбором класса."""
-                container = self._make_other_view_container()
-                self._set_active_section("class_history")
-                classes = _state.utils.get_classes_from_statistic()
-                if not classes:
-                    self._show_view_message(
-                        container,
-                        "История навыков класса",
-                        "Нет данных о классах в statistic.txt.",
-                    )
-                    return
-
-                picker = tk.Frame(container, bg="white")
-                picker.pack(fill="x", padx=20, pady=20)
-                tk.Label(
-                    picker,
-                    text="Выберите класс:",
-                    bg="white",
-                    font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-                ).pack(side="left", padx=(0, 10))
-                class_var = tk.StringVar(value=classes[0])
-                class_cb = ttk.Combobox(
-                    picker,
-                    textvariable=class_var,
-                    values=classes,
-                    state="readonly",
-                    width=12,
-                )
-                class_cb.pack(side="left")
-
-                history_holder = tk.Frame(container, bg="white")
-                history_holder.pack(fill="both", expand=True)
-
-                def _load(*_):
-                    for w in history_holder.winfo_children():
-                        w.destroy()
-                    inner = tk.Frame(history_holder, bg="white")
-                    inner.pack(fill="both", expand=True)
-                    try:
-                        ClassSkillHistoryWindow(
-                            parent_frame=inner, class_name=class_var.get()
-                        )
-                    except Exception as e:
-                        self._show_view_error(inner, "История класса", e)
-
-                ttk.Button(picker, text="Показать", command=_load).pack(
-                    side="left", padx=10
-                )
-                _load()
-
-            def _show_student_history_view(self):
-                """История навыков ученика с встраиваемым выбором ученика."""
-                container = self._make_other_view_container()
-                self._set_active_section("student_history")
-
-                picker = tk.Frame(container, bg="white")
-                picker.pack(fill="x", padx=20, pady=20)
-                tk.Label(
-                    picker,
-                    text="Класс:",
-                    bg="white",
-                    font=(Theme.FONT_FAMILY_UI, 11, "bold"),
-                ).pack(side="left", padx=(0, 6))
-                class_var = tk.StringVar()
-                class_cb = ttk.Combobox(
-                    picker, textvariable=class_var, state="readonly", width=10
-                )
-                class_cb.pack(side="left", padx=(0, 12))
-
-                tk.Label(
-                    picker,
-                    text="Ученик:",
-                    bg="white",
-                    font=(Theme.FONT_FAMILY_UI, 11, "bold"),
-                ).pack(side="left", padx=(0, 6))
-                student_var = tk.StringVar()
-                student_cb = ttk.Combobox(
-                    picker, textvariable=student_var, state="readonly", width=40
-                )
-                student_cb.pack(side="left")
-
-                holder = tk.Frame(container, bg="white")
-                holder.pack(fill="both", expand=True)
-
-
-                students_by_class = {}
-                ucheniki_path = _state.filepath + "/ucheniki.txt"
-                try:
-                    if os.path.exists(ucheniki_path):
-                        with open(ucheniki_path, "r", encoding="cp1251") as f:
-                            for line in f:
-                                parts = line.strip().split("\t")
-                                if len(parts) >= 7:
-                                    cls = parts[0].strip()
-                                    lname = parts[1].strip()
-                                    fname = parts[2].strip()
-                                    och = parts[3].strip()
-                                    try:
-                                        sid = int(parts[6])
-                                    except ValueError:
-                                        continue
-                                    disp = f"{lname} {fname} {och}".strip()
-                                    students_by_class.setdefault(cls, []).append(
-                                        (disp, sid, lname, fname, och)
-                                    )
-                except Exception as e:
-                    _state.utils.filelog(f"Student history loader: {e}")
-
-                classes = sorted(students_by_class.keys())
-                class_cb["values"] = classes
-
-                def _on_class_change(*_):
-                    cls = class_var.get()
-                    items = students_by_class.get(cls, [])
-                    student_cb["values"] = [it[0] for it in items]
-                    if items:
-                        student_var.set(items[0][0])
-
-                def _load(*_):
-                    for w in holder.winfo_children():
-                        w.destroy()
-                    cls = class_var.get()
-                    disp = student_var.get()
-                    items = students_by_class.get(cls, [])
-                    match = next((it for it in items if it[0] == disp), None)
-                    if not match:
-                        self._show_view_message(
-                            holder,
-                            "История ученика",
-                            "Выберите класс и ученика, затем нажмите «Показать».",
-                        )
-                        return
-                    _disp, sid, lname, fname, och = match
-                    inner = tk.Frame(holder, bg="white")
-                    inner.pack(fill="both", expand=True)
-                    try:
-                        StudentSkillHistoryWindow(
-                            parent_frame=inner,
-                            student_id=sid,
-                            student_name=f"{lname} {fname} {och}".strip(),
-                            class_name=cls,
-                        )
-                    except Exception as e:
-                        self._show_view_error(inner, "История ученика", e)
-
-                class_cb.bind("<<ComboboxSelected>>", _on_class_change)
-                ttk.Button(picker, text="Показать", command=_load).pack(
-                    side="left", padx=10
-                )
-
-                if classes:
-                    class_var.set(classes[0])
-                    _on_class_change()
-
-                    if students_by_class[classes[0]]:
-                        _load()
-                else:
-                    self._show_view_message(
-                        holder,
-                        "История ученика",
-                        "В ucheniki.txt не найдено учеников.",
-                    )
-
             def _show_correspondence_view(self):
                 container = self._make_other_view_container()
                 try:
@@ -1033,12 +857,6 @@ class AdminPanelWindow:
 
             def _show_skill_analytics(self):
                 self._show_analytics_view()
-
-            def _show_class_skill_history(self):
-                self._show_class_history_view()
-
-            def _show_student_skill_history(self):
-                self._show_student_history_view()
 
             def _open_correspondence(self):
                 self._show_correspondence_view()
@@ -3010,4 +2828,3 @@ class AdminPanelWindow:
             root.mainloop()
         else:
             root.destroy()
-
