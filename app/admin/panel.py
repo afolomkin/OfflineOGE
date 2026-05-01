@@ -1392,22 +1392,23 @@ class AdminPanelWindow:
 
 
                     student_id = None
-                    ucheniki_path = os.path.join(self.filepath, "ucheniki.txt")
-
-                    if os.path.exists(ucheniki_path):
-                        with open(ucheniki_path, "r", encoding="cp1251") as f:
-                            for line in f:
-                                parts = line.strip().split("\t")
-                                if len(parts) >= 7:
-                                    if (parts[0].strip() == class_name and
-                                        parts[1].strip() == lname and
-                                        parts[2].strip() == fname and
-                                        parts[3].strip() == och):
-                                        try:
-                                            student_id = int(parts[6])
-                                            break
-                                        except ValueError:
-                                            continue
+                    db_path_lookup = os.path.join(self.filepath, "database.db")
+                    if os.path.exists(db_path_lookup):
+                        try:
+                            lookup_conn = sqlite3.connect(db_path_lookup)
+                            lookup_cur = lookup_conn.cursor()
+                            lookup_cur.execute(
+                                "SELECT id FROM students "
+                                "WHERE COALESCE(klass, '') = ? AND lname = ? "
+                                "AND fname = ? AND COALESCE(och, '') = ? LIMIT 1",
+                                (class_name, lname, fname, och),
+                            )
+                            row = lookup_cur.fetchone()
+                            lookup_conn.close()
+                            if row:
+                                student_id = int(row[0])
+                        except Exception as ex:
+                            print(f"Ошибка поиска student_id: {ex}")
 
                     if student_id is None:
                         return

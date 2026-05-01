@@ -5,6 +5,7 @@ from app.ui.theme import Theme
 from app import _state
 
 from app.core.tasks_repository import get_task_filenames_by_level_and_task_number
+from app.core.data_manager import read_students_from_db
 from app.testing.oge_variant import OgeVariantWindow
 
 
@@ -53,32 +54,23 @@ class TrainingWindow:
                 selected_date,
             )
 
-        def read_classes_from_file(file_path):
-            """Read classes from file."""
+        def read_classes_from_db(db_path):
+            """Читает учеников из таблицы students и группирует их по классам и фамилиям."""
             classes = {}
-            if os.path.exists(file_path):
-                with open(file_path, "r", encoding="cp1251") as file:
-                    for line in file:
-                        parts = line.strip().split("\t")
-                        if len(parts) >= 6:
-                            class_number, surname, name, patronymic = (
-                                parts[0],
-                                parts[1],
-                                parts[2],
-                                parts[3],
-                            )
-                            if class_number not in classes:
-                                classes[class_number] = {}
-                            if surname not in classes[class_number]:
-                                classes[class_number][surname] = []
-                            classes[class_number][surname].append((name, patronymic))
+            for s in read_students_from_db(db_path):
+                kl = s["klass"]
+                if not kl:
+                    continue
+                classes.setdefault(kl, {}).setdefault(s["lname"], []).append(
+                    (s["fname"], s["och"])
+                )
             return classes
 
         vibor = tk.Toplevel()
         vibor.title("Выбор класса, фамилии, имени и отчества")
         vibor.geometry("250x550")
 
-        classes = read_classes_from_file(_state.filepath + "/ucheniki.txt")
+        classes = read_classes_from_db(_state.filepath + "/database.db")
 
         def update_surname_list(event):
             """Обновляет surname list."""
@@ -188,31 +180,27 @@ class TrainingWindow:
 
         def ty(a, b, c, d, e, f):
             """Ty."""
-            def find_uch_level(uch_info, ucheniki_file_path):
-                """Находит uch level."""
-                if os.path.exists(ucheniki_file_path):
-                    with open(ucheniki_file_path, "r", encoding="cp1251") as file:
-                        for line in file:
-                            parts = line.strip().split("\t")
-                            if len(parts) == 7:
-                                (
-                                    class_number,
-                                    last_name,
-                                    first_name,
-                                    middle_name,
-                                    avg_grade,
-                                    level,
-                                    _id,
-                                ) = parts
-                                curr_uch_info = (
-                                    class_number,
-                                    last_name,
-                                    first_name,
-                                    middle_name,
-                                )
-                                if uch_info == curr_uch_info:
-                                    return level
-                return None
+            def find_uch_record(uch_info, db_path):
+                """Ищет ученика в таблице students и возвращает (level, id)."""
+                if not os.path.exists(db_path):
+                    return None, None
+                try:
+                    conn = sqlite3.connect(db_path)
+                    c = conn.cursor()
+                    c.execute(
+                        "SELECT level, id FROM students "
+                        "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
+                        "AND COALESCE(och, '') = ? LIMIT 1",
+                        uch_info,
+                    )
+                    row = c.fetchone()
+                    conn.close()
+                except Exception as ex:
+                    print(f"Ошибка поиска ученика: {ex}")
+                    return None, None
+                if not row:
+                    return None, None
+                return row[0], int(row[1])
 
             def get_student_skills(student_id, db_path):
                 """Получить навыки ученика из БД в формате {skill_id: value}"""
@@ -322,37 +310,10 @@ class TrainingWindow:
                 return file_scores[-1][0]
 
             uch_info = (a, b, c, d)
-            ucheniki_file_path = _state.filepath + "/ucheniki.txt"
             db_path = _state.filepath + "/database.db"
 
-            uch_level = find_uch_level(uch_info, ucheniki_file_path)
-            print(ucheniki_file_path, db_path, uch_level, sep="\n")
-
-
-            student_id = None
-            if os.path.exists(ucheniki_file_path):
-                with open(ucheniki_file_path, "r", encoding="cp1251") as file:
-                    for line in file:
-                        parts = line.strip().split("\t")
-                        if len(parts) == 7:
-                            (
-                                class_number,
-                                last_name,
-                                first_name,
-                                middle_name,
-                                avg_grade,
-                                level,
-                                _id,
-                            ) = parts
-                            curr_uch_info = (
-                                class_number,
-                                last_name,
-                                first_name,
-                                middle_name,
-                            )
-                            if uch_info == curr_uch_info:
-                                student_id = int(_id)
-                                break
+            uch_level, student_id = find_uch_record(uch_info, db_path)
+            print(db_path, uch_level, sep="\n")
 
 
             student_skills = {}

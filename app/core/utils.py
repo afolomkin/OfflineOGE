@@ -4,6 +4,7 @@ from app._deps import *  # noqa: F401,F403
 from app import _state
 
 from app.ui.theme import Theme
+from app.core.data_manager import read_students_from_db
 
 
 class Utils:
@@ -73,17 +74,23 @@ class Utils:
             self.save_sessions(sessions)
 
     def load_class_list(self):
-        """Загрузка списка классов из файла учеников."""
+        """Загрузка списка классов из таблицы students в database.db."""
+        db_path = self.filepath + "/database.db"
+        if not os.path.exists(db_path):
+            return ["Нет данных"]
         try:
-            with open(self.filepath + "/ucheniki.txt", "r", encoding="cp1251") as file:
-                lines = file.readlines()
-                classes = set()
-                for line in lines:
-                    parts = line.strip().split()
-                    if len(parts) > 0:
-                        classes.add(parts[0])
-                return sorted(list(classes))
-        except FileNotFoundError:
+            conn = sqlite3.connect(db_path)
+            c = conn.cursor()
+            c.execute(
+                "SELECT DISTINCT klass FROM students "
+                "WHERE klass IS NOT NULL AND TRIM(klass) <> '' "
+                "ORDER BY klass"
+            )
+            classes = [row[0] for row in c.fetchall()]
+            conn.close()
+            return classes if classes else ["Нет данных"]
+        except Exception as e:
+            print(f"Ошибка при чтении классов из database.db: {e}")
             return ["Нет данных"]
 
     @staticmethod
@@ -99,119 +106,94 @@ class Utils:
             return 2
 
     def load_student_data(self):
-        """Загрузка данных об учениках."""
-        try:
-            with open(self.filepath + "/ucheniki.txt", "r", encoding="cp1251") as file:
-                return [line.strip().split() for line in file if line.strip()]
-        except FileNotFoundError:
-            return []
+        """Загрузка данных об учениках из таблицы students в database.db."""
+        db_path = self.filepath + "/database.db"
+        students = read_students_from_db(db_path)
+        return [
+            [
+                s["klass"],
+                s["lname"],
+                s["fname"],
+                s["och"],
+                f"{s['avg']:g}",
+                str(s["level"]),
+                str(s["id"]),
+            ]
+            for s in students
+        ]
 
     def pere_stat(self):
-        """Пересчёт среднего балла учеников."""
+        """Пересчёт среднего балла учеников по statistic.txt и сохранение в students."""
+        db_path = self.filepath + "/database.db"
+        students = read_students_from_db(db_path)
+        if not students:
+            return
 
-        def read_file(filename):
-            """Read file."""
-            with open(filename, "r", encoding="cp1251") as file:
-                return file.readlines()
+        student_index = {
+            f"{s['klass']} {s['lname']} {s['fname']} {s['och']}": s
+            for s in students
+        }
+        sums = {key: {"sum": 0.0, "count": 0} for key in student_index}
 
-        def write_to_file(filename, data):
-            """Write to file."""
-            with open(filename, "w", encoding="cp1251") as file:
-                for line in data:
-                    file.write(line)
+        statistic_path = self.filepath + "/variant/statistic.txt"
+        try:
+            with open(statistic_path, "r", encoding="cp1251") as file:
+                statistic_data = file.readlines()
+        except FileNotFoundError:
+            statistic_data = []
 
-        ucheniki_data = read_file(self.filepath + "/ucheniki.txt")
-        ucheniki_dict = {}
-        for line in ucheniki_data:
-            fields = line.strip().split("\t")
-            if len(fields) >= 5:
-                key = f"{fields[0].strip()} {fields[1].strip()} {fields[2].strip()} {fields[3].strip()}"
-                ucheniki_dict[key] = {"line": line, "sum": 0, "count": 0}
-
-        statistic_data = read_file(self.filepath + "/variant/statistic.txt")
         for stat_line in statistic_data:
             fields = stat_line.strip().split("|")
             if len(fields) >= 49:
-                student_key = f"{fields[3].strip()} {fields[4].strip()} {fields[5].strip()} {fields[6].strip()}"
+                student_key = (
+                    f"{fields[3].strip()} {fields[4].strip()} "
+                    f"{fields[5].strip()} {fields[6].strip()}"
+                )
                 try:
                     mark = float(fields[48])
-                    if student_key in ucheniki_dict:
-                        ucheniki_dict[student_key]["sum"] += mark
-                        ucheniki_dict[student_key]["count"] += 1
                 except ValueError:
-                    pass
+                    continue
+                if student_key in sums:
+                    sums[student_key]["sum"] += mark
+                    sums[student_key]["count"] += 1
 
-        updated_lines = []
-        for key, value in ucheniki_dict.items():
-            original_line = value["line"].strip().split("\t")
-            avg_mark = (
-                round(value["sum"] / value["count"], 2) if value["count"] > 0 else 3.0
-            )
-            original_line[4] = str(avg_mark)
-            updated_lines.append("\t".join(original_line) + "\n")
-
-        write_to_file(self.filepath + "/ucheniki.txt", updated_lines)
+        try:
+            conn = sqlite3.connect(db_path)
+            c = conn.cursor()
+            for key, totals in sums.items():
+                avg_mark = (
+                    round(totals["sum"] / totals["count"], 2)
+                    if totals["count"] > 0
+                    else 3.0
+                )
+                c.execute(
+                    "UPDATE students SET avg = ? WHERE id = ?",
+                    (avg_mark, student_index[key]["id"]),
+                )
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            print(f"Ошибка при обновлении среднего балла в database.db: {e}")
 
     def update_uchenik_progress(self):
-        """Обновление прогресса учеников (уровень)."""
-        filename = self.filepath + "/ucheniki.txt"
-        lock_filename = self.filepath + "/ucheniki.lock"
-        backup_filename = filename + ".bak"
-
-        if os.path.exists(lock_filename):
-            print("Файл занят другим процессом!")
+        """Обновление уровня учеников по среднему баллу в таблице students."""
+        db_path = self.filepath + "/database.db"
+        if not os.path.exists(db_path):
             return
 
         try:
-            with open(lock_filename, "w") as lock:
-                lock.write("LOCKED")
-        except OSError:
-            return
-
-        try:
-            if os.path.exists(filename) and os.path.getsize(filename) == 0:
-                if (
-                    os.path.exists(backup_filename)
-                    and os.path.getsize(backup_filename) > 0
-                ):
-                    shutil.copy(backup_filename, filename)
-                else:
-                    return
-
-            updated_lines = []
-            if os.path.exists(filename):
-                with open(filename, "r", encoding="cp1251") as file:
-                    for line in file:
-                        line_clean = line.strip()
-                        if not line_clean:
-                            continue
-                        parts = line_clean.split("\t")
-                        if len(parts) < 6:
-                            updated_lines.append(line_clean)
-                            continue
-                        try:
-                            average_score = float(parts[4])
-                            level = (
-                                0
-                                if average_score <= 4
-                                else (1 if average_score <= 4.5 else 2)
-                            )
-                            parts[5] = str(level)
-                            updated_lines.append("\t".join(parts))
-                        except ValueError:
-                            updated_lines.append(line_clean)
-
-            if updated_lines:
-                if os.path.exists(filename):
-                    shutil.copy(filename, backup_filename)
-                with open(filename, "w", encoding="cp1251") as file:
-                    for line in updated_lines:
-                        file.write(line + "\n")
+            conn = sqlite3.connect(db_path)
+            c = conn.cursor()
+            c.execute(
+                "UPDATE students SET level = CASE "
+                "WHEN COALESCE(avg, 0) <= 4 THEN 0 "
+                "WHEN COALESCE(avg, 0) <= 4.5 THEN 1 "
+                "ELSE 2 END"
+            )
+            conn.commit()
+            conn.close()
         except Exception as e:
-            print(f"Ошибка при обновлении: {e}")
-        finally:
-            if os.path.exists(lock_filename):
-                os.remove(lock_filename)
+            print(f"Ошибка при обновлении уровня учеников: {e}")
 
     def get_classes_from_statistic(self):
         """Получение списка классов из файла статистики."""
@@ -622,23 +604,22 @@ class Utils:
 
 
         student_id = None
-        ucheniki_path = filepath + "/ucheniki.txt"
-        if os.path.exists(ucheniki_path):
-            with open(ucheniki_path, "r", encoding="cp1251") as f:
-                for line in f:
-                    line_parts = line.strip().split("\t")
-                    if len(line_parts) >= 7:
-                        if (
-                            line_parts[0] == class_number
-                            and line_parts[1] == surname
-                            and line_parts[2] == name
-                            and line_parts[3] == patronymic
-                        ):
-                            try:
-                                student_id = int(line_parts[6])
-                                break
-                            except ValueError:
-                                continue
+        if os.path.exists(db_path):
+            try:
+                lookup_conn = sqlite3.connect(db_path)
+                lookup_cur = lookup_conn.cursor()
+                lookup_cur.execute(
+                    "SELECT id FROM students "
+                    "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
+                    "AND COALESCE(och, '') = ? LIMIT 1",
+                    (class_number, surname, name, patronymic),
+                )
+                row = lookup_cur.fetchone()
+                lookup_conn.close()
+                if row:
+                    student_id = int(row[0])
+            except Exception as e:
+                print(f"Ошибка поиска ID ученика {student_key}: {e}")
 
         if student_id is None:
             print(f"Не удалось найти ID ученика {student_key}")
@@ -748,29 +729,37 @@ class Utils:
             print(f"Ошибка обновления навыков ученика: {ex}")
 
     @staticmethod
-    def collect_class_averages(filename):
-        """Возвращает (class_names, class_averages) — средние баллы по классам."""
+    def collect_class_averages(db_path):
+        """Возвращает (class_names, class_averages) — средние баллы по классам.
+
+        Источник данных — таблица ``students`` из ``database.db``. Аргумент
+        ``db_path`` указывает либо на сам файл базы, либо на каталог,
+        содержащий ``database.db``.
+        """
+        if os.path.isdir(db_path):
+            db_path = os.path.join(db_path, "database.db")
+
         class_scores = defaultdict(list)
-        with open(filename, "r", encoding="cp1251") as file:
-            for line in file:
-                parts = line.strip().split("\t")
-                if len(parts) < 5:
-                    continue
-                class_name = parts[0].strip()
-                try:
-                    score = float(parts[4].replace(",", "."))
-                except ValueError:
-                    print(
-                        f"Ошибка в данных: строка '{line.strip()}' содержит неверный средний балл."
-                    )
-                    continue
-                class_scores[class_name].append(score)
+        try:
+            conn = sqlite3.connect(db_path)
+            c = conn.cursor()
+            c.execute(
+                "SELECT COALESCE(klass, ''), COALESCE(avg, 0.0) FROM students "
+                "WHERE klass IS NOT NULL AND TRIM(klass) <> ''"
+            )
+            for class_name, avg in c.fetchall():
+                class_scores[class_name].append(float(avg))
+            conn.close()
+        except Exception as e:
+            print(f"Ошибка при чтении средних баллов из database.db: {e}")
+            return [], []
 
         average_scores = {
             cls: round(sum(scores) / len(scores), 2)
             for cls, scores in class_scores.items()
         }
-        return list(average_scores.keys()), list(average_scores.values())
+        keys = sorted(average_scores.keys())
+        return keys, [average_scores[k] for k in keys]
 
     @staticmethod
     def collect_class_test_counts(stat_filepath, db_path, date_from=None, date_to=None):
@@ -794,24 +783,19 @@ class Utils:
 
 
         student_id_map = {}
-        ucheniki_path = os.path.join(os.path.dirname(stat_filepath), "..", "ucheniki.txt")
         try:
-            with open(ucheniki_path, "r", encoding="cp1251") as f:
-                for line in f:
-                    parts = line.strip().split("\t")
-                    if len(parts) >= 7:
-                        try:
-                            class_name = parts[0].strip()
-                            lname = parts[1].strip()
-                            fname = parts[2].strip()
-                            och = parts[3].strip()
-                            student_id = int(parts[6].strip())
-                            key = f"{class_name}|{lname}|{fname}|{och}"
-                            student_id_map[key] = student_id
-                        except (ValueError, IndexError):
-                            continue
+            conn = sqlite3.connect(db_path)
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT id, COALESCE(klass, ''), lname, fname, COALESCE(och, '') "
+                "FROM students"
+            )
+            for sid, class_name, lname, fname, och in cursor.fetchall():
+                key = f"{class_name}|{lname}|{fname}|{och}"
+                student_id_map[key] = int(sid)
+            conn.close()
         except Exception as e:
-            print(f"Ошибка при чтении ucheniki.txt: {e}")
+            print(f"Ошибка при чтении students из database.db: {e}")
             return class_counts
 
         if os.path.exists(stat_filepath):

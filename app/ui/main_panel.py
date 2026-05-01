@@ -6,7 +6,7 @@ from app import _state
 from app.core.tasks_repository import count_tasks
 from app.ui.theme import Theme
 from app.core.utils import Utils
-from app.core.data_manager import DataManager
+from app.core.data_manager import DataManager, read_students_from_db
 
 
 class MainPanel:
@@ -169,28 +169,19 @@ class MainPanel:
 
         students = []
         try:
-            if os.path.exists(_state.filepath + "/ucheniki.txt"):
-                with open(_state.filepath + "/ucheniki.txt", "r", encoding="cp1251") as f:
-                    for line in f:
-                        parts = line.strip().split("\t")
-                        if len(parts) >= 5:
-                            full_name_key = (
-                                f"{parts[1].strip()} {parts[2].strip()} {parts[3].strip()}"
-                            )
-                            short_name = f"{parts[1]} {parts[2]}"
-                            class_name = parts[0].strip()
-                            try:
-                                avg_score = float(parts[4].replace(",", "."))
-                            except ValueError:
-                                avg_score = 0.0
-                            try:
-                                level = int(parts[5])
-                            except (ValueError, IndexError):
-                                level = 0
-                            cnt = test_counts.get(full_name_key, 0)
-                            students.append(
-                                {"name": short_name, "class": class_name, "avg": avg_score, "count": cnt, "level": level}
-                            )
+            for s in read_students_from_db(os.path.join(_state.filepath, "database.db")):
+                full_name_key = f"{s['lname']} {s['fname']} {s['och']}".strip()
+                short_name = f"{s['lname']} {s['fname']}".strip()
+                cnt = test_counts.get(full_name_key, 0)
+                students.append(
+                    {
+                        "name": short_name,
+                        "class": s["klass"],
+                        "avg": float(s["avg"]),
+                        "count": cnt,
+                        "level": int(s["level"]),
+                    }
+                )
         except Exception:
             pass
 
@@ -292,7 +283,7 @@ class MainPanel:
         ax5.tick_params(axis='both', labelsize=Theme.scale_font_size(9))
         ax5.set_facecolor(bg_color)
 
-        class_names, class_averages = Utils.collect_class_averages(_state.filepath + "/ucheniki.txt")
+        class_names, class_averages = Utils.collect_class_averages(_state.filepath)
 
 
         pos3 = ax3.get_position()
@@ -350,23 +341,13 @@ class MainPanel:
             class_skills = {}
             try:
                 db_path = os.path.join(_state.filepath, "database.db")
-                txt_path = os.path.join(_state.filepath, "ucheniki.txt")
-
 
                 all_students = {}
-                with open(txt_path, "r", encoding="cp1251") as f:
-                    for line in f:
-                        parts = line.strip().split("\t")
-                        if len(parts) >= 7:
-                            class_name = parts[0].strip()
-                            try:
-                                student_id = int(parts[6].strip())
-                            except (ValueError, IndexError):
-                                continue
-                            if class_name not in all_students:
-                                all_students[class_name] = []
-                            all_students[class_name].append(student_id)
-
+                for s in read_students_from_db(db_path):
+                    class_name = s["klass"]
+                    if not class_name:
+                        continue
+                    all_students.setdefault(class_name, []).append(int(s["id"]))
 
                 conn = sqlite3.connect(db_path)
                 cursor = conn.cursor()

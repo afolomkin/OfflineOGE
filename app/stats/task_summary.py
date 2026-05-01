@@ -5,7 +5,7 @@ from app import _state
 
 from app.ui.theme import Theme
 from app.core.utils import Utils
-from app.core.data_manager import DataManager
+from app.core.data_manager import DataManager, read_students_from_db
 from app.ui.image_viewer import TaskImageSelector
 
 
@@ -243,27 +243,17 @@ class TaskSummaryPanel:
         ).pack(fill="x", padx=10, pady=10)
 
     def _update_students_list(self, choice):
-        """Обновить список учеников."""
+        """Обновить список учеников из таблицы students."""
         cls = self.cb_class_student.get()
         s_list = []
         try:
-            with open(self.filepath + "/ucheniki.txt", "r", encoding="cp1251") as f:
-                for line in f:
-                    p = line.split("\t")
-                    if len(p) >= 3 and p[0] == cls:
-                        s_list.append(f"{p[1]} {p[2]} {p[3]}")
+            for s in read_students_from_db(self.filepath + "/database.db"):
+                if s["klass"] == cls:
+                    s_list.append(
+                        f"{s['lname']} {s['fname']} {s['och']}".strip()
+                    )
         except Exception:
             pass
-
-        if not s_list:
-            try:
-                with open(self.filepath + "/ucheniki.txt", "r", encoding="cp1251") as f:
-                    for line in f:
-                        p = line.split()
-                        if len(p) > 3 and p[0] == cls:
-                            s_list.append(f"{p[1]} {p[2]} {p[3]}")
-            except Exception:
-                pass
 
         self.cb_student.configure(values=sorted(s_list))
         if s_list:

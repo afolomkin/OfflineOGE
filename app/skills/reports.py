@@ -5,6 +5,7 @@ from app.ui.theme import Theme
 from app import _state
 
 from app.core.utils import Utils
+from app.core.data_manager import read_students_from_db
 
 
 class SkillReports:
@@ -17,143 +18,78 @@ class SkillReports:
         """Инициализация менеджера отчётов."""
         self.filepath = filepath
         self.db_path = os.path.join(filepath, "database.db")
-        self.txt_path = os.path.join(filepath, "ucheniki.txt")
 
-    def _read_ucheniki(self, txt_path: str) -> list:
-        """Чтение данных об учениках из файла."""
-        result = []
-        for enc in ("cp1251", "utf-8", "utf-8-sig"):
-            try:
-                with open(txt_path, "r", encoding=enc) as f:
-                    lines = f.readlines()
-                break
-            except (UnicodeDecodeError, FileNotFoundError):
-                continue
-        else:
-            return result
+    def _read_students(self, db_path: str) -> list:
+        """Чтение данных об учениках из таблицы students в database.db."""
+        return read_students_from_db(db_path)
 
-        for line in lines:
-            line = line.strip()
-            if not line:
-                continue
-            parts = line.split("\t")
-            if len(parts) < 7:
-                continue
-            try:
-                result.append(
-                    {
-                        "klass": parts[0].strip(),
-                        "lname": parts[1].strip(),
-                        "fname": parts[2].strip(),
-                        "och": parts[3].strip(),
-                        "avg": float(parts[4].replace(",", ".")),
-                        "level": int(parts[5]),
-                        "id": int(parts[6]),
-                    }
-                )
-            except (ValueError, IndexError):
-                continue
-        return result
-
-    def _read_classes(self, txt_path: str) -> dict:
+    def _read_classes(self, db_path: str) -> dict:
         """Группировка учеников по классам и фамилиям."""
         classes = {}
-        for s in self._read_ucheniki(txt_path):
+        for s in self._read_students(db_path):
             kl = s["klass"]
             ln = s["lname"]
-            if kl not in classes:
-                classes[kl] = {}
-            if ln not in classes[kl]:
-                classes[kl][ln] = []
-            classes[kl][ln].append((s["fname"], s["och"], s["id"]))
+            if not kl or not ln:
+                continue
+            classes.setdefault(kl, {}).setdefault(ln, []).append(
+                (s["fname"], s["och"], s["id"])
+            )
         return classes
 
-    def sync_ucheniki_to_db(self, txt_path: str, db_path: str) -> tuple:
-        """Синхронизация ucheniki.txt с базой данных."""
-        students = self._read_ucheniki(txt_path)
-        if not students:
-            return 0, 0
-
-        conn = sqlite3.connect(db_path)
-        c = conn.cursor()
-
-        c.execute("""
-			CREATE TABLE IF NOT EXISTS students (
-				id     INTEGER PRIMARY KEY AUTOINCREMENT,
-				lname  TEXT NOT NULL,
-				fname  TEXT NOT NULL,
-				och    TEXT,
-				avg    REAL    DEFAULT 0.0,
-				level  INTEGER DEFAULT 0,
-				skills TEXT    DEFAULT '{}'
-			)
-		""")
-
-
-        c.execute("""
-            CREATE TABLE IF NOT EXISTS test_history (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                student_id INTEGER NOT NULL,
-                class TEXT NOT NULL,
-                lname TEXT NOT NULL,
-                fname TEXT NOT NULL,
-                och TEXT,
-                test_date TEXT NOT NULL,
-                variant_number TEXT,
-                total_score INTEGER DEFAULT 0,
-                grade INTEGER DEFAULT 0,
-                skills TEXT DEFAULT '{}',
-                FOREIGN KEY (student_id) REFERENCES students(id)
+    def ensure_schema(self, db_path: str) -> None:
+        """Создаёт таблицы students и test_history при их отсутствии."""
+        try:
+            conn = sqlite3.connect(db_path)
+            c = conn.cursor()
+            c.execute(
+                """
+                CREATE TABLE IF NOT EXISTS students (
+                    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+                    klass  TEXT    NOT NULL DEFAULT '',
+                    lname  TEXT    NOT NULL,
+                    fname  TEXT    NOT NULL,
+                    och    TEXT,
+                    avg    REAL    DEFAULT 0.0,
+                    level  INTEGER DEFAULT 0,
+                    skills TEXT    DEFAULT '{}'
+                )
+                """
             )
-        """)
-
-        conn.commit()
-
-        inserted = updated = 0
-        for s in students:
-            c.execute("SELECT id FROM students WHERE id = ?", (s["id"],))
-            if c.fetchone():
+            c.execute("PRAGMA table_info(students)")
+            existing_cols = {row[1] for row in c.fetchall()}
+            if "klass" not in existing_cols:
                 c.execute(
-                    "UPDATE students SET lname=?, fname=?, och=?, avg=?, level=? WHERE id=?",
-                    (s["lname"], s["fname"], s["och"], s["avg"], s["level"], s["id"]),
+                    "ALTER TABLE students ADD COLUMN klass TEXT NOT NULL DEFAULT ''"
                 )
-                updated += 1
-            else:
-                c.execute(
-                    "INSERT INTO students (id, lname, fname, och, avg, level, skills) "
-                    "VALUES (?, ?, ?, ?, ?, ?, '{}')",
-                    (s["id"], s["lname"], s["fname"], s["och"], s["avg"], s["level"]),
+            c.execute(
+                """
+                CREATE TABLE IF NOT EXISTS test_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    student_id INTEGER NOT NULL,
+                    class TEXT NOT NULL,
+                    lname TEXT NOT NULL,
+                    fname TEXT NOT NULL,
+                    och TEXT,
+                    test_date TEXT NOT NULL,
+                    variant_number TEXT,
+                    total_score INTEGER DEFAULT 0,
+                    grade INTEGER DEFAULT 0,
+                    skills TEXT DEFAULT '{}',
+                    FOREIGN KEY (student_id) REFERENCES students(id)
                 )
-                inserted += 1
-
-        conn.commit()
-        conn.close()
-        return inserted, updated
+                """
+            )
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            print(f"[skill_report] ensure_schema: {e}")
 
     def auto_sync_on_start(self, filepath: str):
-        """Автоматическая синхронизация при запуске."""
+        """Проверяет наличие схемы в базе при запуске."""
         try:
-            self.sync_ucheniki_to_db(
-                os.path.join(filepath, "ucheniki.txt"),
-                os.path.join(filepath, "database.db"),
-            )
+            self.ensure_schema(os.path.join(filepath, "database.db"))
         except Exception as e:
             print(f"[skill_report] auto_sync: {e}")
-
-    def sync_and_notify(self, filepath: str, parent=None):
-        """Синхронизация с уведомлением пользователя."""
-        try:
-            ins, upd = self.sync_ucheniki_to_db(
-                os.path.join(filepath, "ucheniki.txt"),
-                os.path.join(filepath, "database.db"),
-            )
-            messagebox.showinfo(
-                "Синхронизация завершена",
-                f"Добавлено новых учеников: {ins}\nОбновлено записей: {upd}",
-                parent=parent,
-            )
-        except Exception as e:
-            messagebox.showerror("Ошибка синхронизации", str(e), parent=parent)
 
     def _get_report_data(self, student_id: int, db_path: str):
         """Получение данных о навыках ученика."""
@@ -450,15 +386,17 @@ class SkillReports:
 
     def show_skill_report(self, parent):
         """Запуск интерфейса выбора ученика для отчёта."""
-        if not os.path.exists(self.db_path) or not os.path.exists(self.txt_path):
+        if not os.path.exists(self.db_path):
             messagebox.showerror(
-                "Ошибка", "Файлы данных (database.db или ucheniki.txt) не найдены."
+                "Ошибка", "Файл данных database.db не найден."
             )
             return
 
-        classes = self._read_classes(self.txt_path)
+        classes = self._read_classes(self.db_path)
         if not classes:
-            messagebox.showinfo("Нет данных", "ucheniki.txt пуст или формат неверный.")
+            messagebox.showinfo(
+                "Нет данных", "Таблица students пуста или недоступна."
+            )
             return
 
         win = tk.Toplevel(parent)

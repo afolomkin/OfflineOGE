@@ -348,22 +348,28 @@ class TaskImageSelector(SafeCTkToplevelMixin):
         try:
 
             student_info = None
-            ucheniki_path = os.path.join(self.filepath, "ucheniki.txt")
-            with open(ucheniki_path, "r", encoding="cp1251") as f:
-                for line in f:
-                    parts = line.strip().split("\t")
-                    if len(parts) >= 7:
-                        try:
-                            if int(parts[6]) == self.student_id:
-                                student_info = {
-                                    'class': parts[0].strip(),
-                                    'lname': parts[1].strip(),
-                                    'fname': parts[2].strip(),
-                                    'och': parts[3].strip()
-                                }
-                                break
-                        except (ValueError, IndexError):
-                            continue
+            db_path = os.path.join(self.filepath, "database.db")
+            if os.path.exists(db_path):
+                try:
+                    conn = sqlite3.connect(db_path)
+                    c = conn.cursor()
+                    c.execute(
+                        "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, '') "
+                        "FROM students WHERE id = ? LIMIT 1",
+                        (self.student_id,),
+                    )
+                    row = c.fetchone()
+                    conn.close()
+                except Exception as ex:
+                    print(f"Ошибка чтения students из database.db: {ex}")
+                    row = None
+                if row:
+                    student_info = {
+                        'class': row[0].strip(),
+                        'lname': row[1].strip(),
+                        'fname': row[2].strip(),
+                        'och': (row[3] or '').strip(),
+                    }
 
             if not student_info:
                 return tests
