@@ -48,6 +48,15 @@ def _connect(db_path: str) -> sqlite3.Connection:
     return sqlite3.connect(db_path)
 
 
+def _table_exists(conn: sqlite3.Connection) -> bool:
+    """Проверяет наличие таблицы ``test_history`` в базе."""
+    c = conn.cursor()
+    c.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='test_history'"
+    )
+    return c.fetchone() is not None
+
+
 def ensure_schema(db_path: str) -> None:
     """Создаёт таблицу ``test_history`` с актуальной схемой и при необходимости
     мигрирует устаревшую версию таблицы.
@@ -56,14 +65,16 @@ def ensure_schema(db_path: str) -> None:
     и ``id INTEGER PRIMARY KEY AUTOINCREMENT`` — эти данные были
     экспериментальными и в новой схеме не нужны. Если такая таблица
     обнаружена, она пересоздаётся.
+
+    Функция вызывается только из скрипта
+    ``add_scripts/migrate_statistic_to_db.py``: приложение никогда не создаёт
+    таблицу автоматически — если её нет, функции чтения/записи выше
+    выполняются как no-op (или сообщают об ошибке).
     """
     conn = _connect(db_path)
     try:
         c = conn.cursor()
-        c.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='test_history'"
-        )
-        if c.fetchone() is None:
+        if not _table_exists(conn):
             _create_table(c)
             conn.commit()
             return
@@ -152,12 +163,18 @@ def insert_test_record(
     Если передан ``explicit_id`` — пытается использовать его, при коллизии
     также перегенерируется.
 
-    Возвращает выбранный ``id``.
+    Возвращает выбранный ``id``. Если таблицы ``test_history`` в базе нет
+    (например, миграция ещё не была запущена), возбуждает
+    ``RuntimeError`` — приложение не создаёт таблицу автоматически.
     """
-    ensure_schema(db_path)
     payload = json.dumps(tasks, ensure_ascii=False)
     conn = _connect(db_path)
     try:
+        if not _table_exists(conn):
+            raise RuntimeError(
+                "Таблица test_history отсутствует. Запустите "
+                "add_scripts/migrate_statistic_to_db.py для её создания."
+            )
         c = conn.cursor()
         candidate = explicit_id if explicit_id else random.randint(
             VARIANT_ID_MIN, VARIANT_ID_MAX
@@ -227,12 +244,16 @@ def _row_to_record(row: tuple) -> dict:
 
 
 def iter_records(db_path: str) -> Iterator[dict]:
-    """Итерирует записи как словари (с подстановкой ФИО/класса из ``students``)."""
+    """Итерирует записи как словари (с подстановкой ФИО/класса из ``students``).
+
+    Если базы или таблицы ``test_history`` нет — возвращает пустой итератор.
+    """
     if not os.path.exists(db_path):
         return iter(())
-    ensure_schema(db_path)
     conn = _connect(db_path)
     try:
+        if not _table_exists(conn):
+            return iter(())
         c = conn.cursor()
         c.execute(
             "SELECT th.id, th.student_id, th.test_date, th.duration, "
@@ -420,7 +441,7 @@ def migrate_from_statistic_txt(db_path: str, txt_path: str) -> int:
     """
     if not os.path.exists(txt_path):
         return 0
-    ensure_schema(db_path)
+    ensure_schema(db_path)  # миграция явно создаёт схему
 
     encodings = ("cp1251", "utf-8", "latin-1")
     raw_lines: list[str] = []
@@ -485,12 +506,16 @@ def migrate_from_statistic_txt(db_path: str, txt_path: str) -> int:
 
 
 def used_variant_ids(db_path: str) -> set:
-    """Возвращает множество уже занятых идентификаторов вариантов."""
+    """Возвращает множество уже занятых идентификаторов вариантов.
+
+    Если таблицы нет — возвращает пустое множество (без создания схемы).
+    """
     if not os.path.exists(db_path):
         return set()
-    ensure_schema(db_path)
     conn = _connect(db_path)
     try:
+        if not _table_exists(conn):
+            return set()
         c = conn.cursor()
         c.execute("SELECT id FROM test_history")
         return {int(row[0]) for row in c.fetchall() if row[0] is not None}
@@ -499,12 +524,16 @@ def used_variant_ids(db_path: str) -> set:
 
 
 def existing_classes(db_path: str) -> list:
-    """Список классов, для которых есть записи в test_history."""
+    """Список классов, для которых есть записи в test_history.
+
+    Если таблицы нет — возвращает пустой список (без создания схемы).
+    """
     if not os.path.exists(db_path):
         return []
-    ensure_schema(db_path)
     conn = _connect(db_path)
     try:
+        if not _table_exists(conn):
+            return []
         c = conn.cursor()
         c.execute(
             "SELECT DISTINCT COALESCE(s.klass,'') AS kl "
@@ -527,11 +556,19 @@ def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
 
     Принимает либо список ``list[str]`` (полей), либо ``list[str]``-строк
     с разделителем ``|``. Возвращает количество вставленных записей.
+
+    Если таблицы ``test_history`` нет — возбуждает ``RuntimeError``: редактор
+    не должен неявно создавать схему. Сначала выполните
+    ``add_scripts/migrate_statistic_to_db.py``.
     """
-    ensure_schema(db_path)
     conn = _connect(db_path)
     inserted = 0
     try:
+        if not _table_exists(conn):
+            raise RuntimeError(
+                "Таблица test_history отсутствует. Запустите "
+                "add_scripts/migrate_statistic_to_db.py для её создания."
+            )
         c = conn.cursor()
         c.execute("DELETE FROM test_history")
         seen_ids: set = set()
@@ -576,26 +613,6 @@ def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
     return inserted
 
 
-def maybe_run_initial_migration(filepath: str) -> None:
-    """Удобная обёртка для вызова при старте приложения.
-
-    Создаёт схему и запускает миграцию ``variant/statistic.txt`` →
-    ``test_history``, если файл ещё существует. Идемпотентно.
-    """
-    if not filepath:
-        return
-    db_path = os.path.join(filepath, "database.db")
-    if not os.path.exists(db_path):
-        return
-    try:
-        ensure_schema(db_path)
-        txt_path = os.path.join(filepath, "variant", "statistic.txt")
-        if os.path.exists(txt_path):
-            migrate_from_statistic_txt(db_path, txt_path)
-    except Exception as exc:  # pragma: no cover — защита от падения старта
-        print(f"[test_history_repo] init migration failed: {exc}")
-
-
 __all__ = [
     "ensure_schema",
     "insert_test_record",
@@ -606,7 +623,6 @@ __all__ = [
     "migrate_from_statistic_txt",
     "used_variant_ids",
     "existing_classes",
-    "maybe_run_initial_migration",
     "VARIANT_ID_MIN",
     "VARIANT_ID_MAX",
 ]
