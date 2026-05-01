@@ -226,6 +226,7 @@ def replace_tasks_from_text(base_path, tasks_text):
     conn = sqlite3.connect(db_path)
     try:
         conn.execute("DELETE FROM tasks")
+        conn.execute("DELETE FROM sqlite_sequence WHERE name = 'tasks'")
         conn.executemany(
             """
             INSERT OR REPLACE INTO tasks (image_path, answer, level, reference_level)
@@ -240,20 +241,23 @@ def replace_tasks_from_text(base_path, tasks_text):
 
 def migrate_lines_to_tasks(base_path, lines):
     """Переносит строки старого формата Otvet.txt в таблицу tasks."""
-    rows = []
+    rows_by_image_path = {}
     for line in lines:
         parsed = parse_task_line(line)
         if not parsed:
             continue
 
         image_path, answer, level, _ = parsed
-        rows.append((find_image_path(base_path, image_path), answer, level, level))
+        task_path = find_image_path(base_path, image_path)
+        rows_by_image_path[task_path] = (task_path, answer, level, level)
+    rows = list(rows_by_image_path.values())
 
     db_path = get_database_path(base_path)
     ensure_tasks_table(db_path)
     conn = sqlite3.connect(db_path)
     try:
         conn.execute("DELETE FROM tasks")
+        conn.execute("DELETE FROM sqlite_sequence WHERE name = 'tasks'")
         conn.executemany(
             """
             INSERT OR REPLACE INTO tasks (image_path, answer, level, reference_level)
