@@ -72,7 +72,7 @@ class OgeVariantWindow:
 
 
         loading_label = ctk.CTkLabel(
-            glavnoe, text="Загрузка теста...", font=("Segoe UI", 24)
+            glavnoe, text="Загрузка теста...", font=(Theme.FONT_FAMILY_UI, 24)
         )
         loading_label.pack(expand=True)
         glavnoe.update()
@@ -87,7 +87,7 @@ class OgeVariantWindow:
             glavnoe.grid_rowconfigure(0, weight=1)
 
 
-            left_frame = ctk.CTkFrame(glavnoe, fg_color="#FAFAFA")
+            left_frame = ctk.CTkFrame(glavnoe, fg_color=Theme.BG_CARD)
             left_frame.grid(row=0, column=0, sticky="nsew", padx=10, pady=10)
 
             task_header = ctk.CTkFrame(
@@ -97,24 +97,24 @@ class OgeVariantWindow:
             task_header.pack_propagate(False)
 
             task_title_label = ctk.CTkLabel(
-                task_header, text="Задание № 1", font=Theme.CTK_LARGE, text_color="#333"
+                task_header, text="Задание № 1", font=Theme.CTK_LARGE, text_color=Theme.TEXT_PRIMARY
             )
             task_title_label.pack(side="left", padx=20, pady=10)
 
             timer_frame = ctk.CTkFrame(
                 task_header,
-                fg_color="#F5F5F5",
+                fg_color=Theme.BG_HOVER,
                 corner_radius=12,
                 border_width=2,
-                border_color="#E0E0E0",
+                border_color=Theme.BORDER,
             )
             timer_frame.pack(side="left", padx=40)
 
             timer_label = ctk.CTkLabel(
                 timer_frame,
                 text="00:00",
-                font=("Segoe UI", 28, "bold"),
-                text_color="#333",
+                font=(Theme.FONT_FAMILY_UI, 28, "bold"),
+                text_color=Theme.TEXT_PRIMARY,
             )
             timer_label.pack(padx=15, pady=8)
 
@@ -123,8 +123,8 @@ class OgeVariantWindow:
                 text="Черновик",
                 width=120,
                 height=40,
-                fg_color="#D32F2F",
-                hover_color="#B71C1C",
+                fg_color=Theme.DANGER,
+                hover_color=Theme.DANGER_HOVER,
                 text_color="white",
                 font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
                 corner_radius=10,
@@ -203,8 +203,8 @@ class OgeVariantWindow:
                 text="Почта",
                 width=120,
                 height=40,
-                fg_color="#0078D4",
-                hover_color="#005A9E",
+                fg_color=Theme.PRIMARY,
+                hover_color=Theme.PRIMARY_PRESSED,
                 text_color="white",
                 font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
                 corner_radius=10,
@@ -304,8 +304,8 @@ class OgeVariantWindow:
                     text="Теория",
                     width=120,
                     height=40,
-                    fg_color="#1976D2",
-                    hover_color="#1565C0",
+                    fg_color=Theme.PRIMARY,
+                    hover_color=Theme.PRIMARY_PRESSED,
                     text_color="white",
                     font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
                     corner_radius=10,
@@ -321,7 +321,7 @@ class OgeVariantWindow:
 
 
             right_sidebar = ctk.CTkFrame(
-                glavnoe, width=320, fg_color="#F5F5F5", corner_radius=0
+                glavnoe, width=320, fg_color=Theme.BG_HOVER, corner_radius=0
             )
             right_sidebar.grid(row=0, column=1, sticky="nsew")
             right_sidebar.grid_propagate(False)
@@ -330,13 +330,13 @@ class OgeVariantWindow:
             info_frame.pack(fill="x", padx=10, pady=10)
 
             ctk.CTkLabel(
-                info_frame, text=f"{m[1]} {m[2]}", font=Theme.CTK_LARGE, text_color="#333"
+                info_frame, text=f"{m[1]} {m[2]}", font=Theme.CTK_LARGE, text_color=Theme.TEXT_PRIMARY
             ).pack(anchor="w", padx=15, pady=(10, 0))
             ctk.CTkLabel(
                 info_frame,
                 text=f"Класс: {m[0]} | Вариант: {nvar}",
                 font=Theme.CTK_NORMAL,
-                text_color="#666",
+                text_color=Theme.TEXT_TERTIARY,
             ).pack(anchor="w", padx=15, pady=(0, 10))
 
             answers_scroll = ctk.CTkScrollableFrame(right_sidebar, fg_color="transparent")
@@ -354,9 +354,9 @@ class OgeVariantWindow:
                     text=f"{i + 1}",
                     width=40,
                     height=40,
-                    fg_color="#E0E0E0",
-                    text_color="#333",
-                    hover_color="#D6D6D6",
+                    fg_color=Theme.BORDER,
+                    text_color=Theme.TEXT_PRIMARY,
+                    hover_color=Theme.BG_ACTIVE,
                     font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
                     corner_radius=10,
                 )
@@ -368,21 +368,21 @@ class OgeVariantWindow:
                     placeholder_text="Ответ",
                     height=35,
                     border_width=0,
-                    fg_color="#F9F9F9",
+                    fg_color=Theme.BG_CARD,
                 )
                 entry.pack(side="left", fill="x", expand=True, padx=5, pady=5)
                 Theme.fix_cyrillic_input(entry)
                 inputs.append(entry)
 
-            bottom_frame = ctk.CTkFrame(right_sidebar, fg_color="#F5F5F5")
+            bottom_frame = ctk.CTkFrame(right_sidebar, fg_color=Theme.BG_HOVER)
             bottom_frame.pack(side="bottom", fill="x", padx=10, pady=15)
 
             btn_later = ctk.CTkButton(
                 bottom_frame,
                 text="Отложить",
                 command=lambda: save_for_later(),
-                fg_color="#FF9800",
-                hover_color="#FB8C00",
+                fg_color=Theme.WARNING,
+                hover_color=Theme.WARNING_HOVER,
                 height=45,
                 font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
                 corner_radius=10,
@@ -393,8 +393,8 @@ class OgeVariantWindow:
                 bottom_frame,
                 text="Сдать работу",
                 command=lambda: (save_to_file(), check_answers()),
-                fg_color="#43A047",
-                hover_color="#388E3C",
+                fg_color=Theme.SUCCESS,
+                hover_color=Theme.SUCCESS,
                 height=55,
                 font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=18, weight="bold"),
                 corner_radius=10,
@@ -467,11 +467,11 @@ class OgeVariantWindow:
                     idx = int(n) - 1
                     for i, btn in enumerate(buttons_ui):
                         if i == idx:
-                            btn.configure(fg_color="#2196F3", text_color="white")
+                            btn.configure(fg_color=Theme.PRIMARY, text_color=Theme.TEXT_ON_PRIMARY)
                         elif inputs[i].get().strip():
-                            btn.configure(fg_color="#C8E6C9", text_color="#2E7D32")
+                            btn.configure(fg_color=Theme.SUCCESS_LIGHT, text_color=Theme.SUCCESS)
                         else:
-                            btn.configure(fg_color="#E0E0E0", text_color="#333")
+                            btn.configure(fg_color=Theme.BORDER, text_color=Theme.TEXT_PRIMARY)
                 except Exception:
                     pass
                 resize_image()
@@ -500,11 +500,11 @@ class OgeVariantWindow:
                 timer_label.configure(text=timer_text)
 
                 if elapsed >= 3000:
-                    timer_label.configure(text_color="#D32F2F")
+                    timer_label.configure(text_color=Theme.DANGER)
                 elif elapsed >= 1800:
-                    timer_label.configure(text_color="#FF9800")
+                    timer_label.configure(text_color=Theme.WARNING)
                 else:
-                    timer_label.configure(text_color="#333")
+                    timer_label.configure(text_color=Theme.TEXT_PRIMARY)
 
                 glavnoe.after(1000, update_timer)
 
@@ -554,7 +554,7 @@ class OgeVariantWindow:
                             line_y,
                             canvas_w - 50,
                             line_y,
-                            fill="#CCCCCC",
+                            fill=Theme.BORDER,
                             width=2,
                             dash=(5, 5),
                         )
@@ -562,8 +562,8 @@ class OgeVariantWindow:
                             canvas_w // 2,
                             line_y + 15,
                             text="↓ Место для вашей рекламы ↓",
-                            fill="#999999",
-                            font=("Segoe UI", 12),
+                            fill=Theme.TEXT_MUTED,
+                            font=(Theme.FONT_FAMILY_UI, 12),
                         )
 
                     _state.chernovik.after(100, draw_scaled_image)
@@ -751,46 +751,46 @@ class OgeVariantWindow:
                 res_win.attributes("-topmost", True)
                 res_win.lift()
                 res_win.focus_force()
-                color = "#43A047" if _state.grade >= 4 else "#D32F2F"
+                color = Theme.SUCCESS if _state.grade >= 4 else Theme.DANGER
                 header_frame = ctk.CTkFrame(res_win, fg_color="white")
                 header_frame.pack(fill="x", pady=(0, 10))
                 ctk.CTkLabel(
                     header_frame,
                     text=f"Оценка: {_state.grade}",
-                    font=("Segoe UI", 42, "bold"),
+                    font=(Theme.FONT_FAMILY_UI, 42, "bold"),
                     text_color=color,
                 ).pack(pady=(25, 5))
                 ctk.CTkLabel(
                     header_frame,
                     text=f"Правильных ответов: {_state.total_score} из 10",
-                    font=("Segoe UI", 16),
-                    text_color="#555",
+                    font=(Theme.FONT_FAMILY_UI, 16),
+                    text_color=Theme.TEXT_SECONDARY,
                 ).pack(pady=(0, 5))
                 ctk.CTkLabel(
                     header_frame,
                     text=f"Время: {_state.time_prohojdenye}",
-                    font=("Segoe UI", 12),
-                    text_color="#777",
+                    font=(Theme.FONT_FAMILY_UI, 12),
+                    text_color=Theme.TEXT_TERTIARY,
                 ).pack(pady=(0, 15))
 
                 fig = Figure(figsize=(7, 3.5), dpi=100, facecolor="white")
                 ax = fig.add_subplot(111)
                 ax.set_facecolor("white")
                 display_s = _state.s if (_state.s and len(_state.s) == 10) else [0] * 10
-                colors = ["#4CAF50" if val == 1 else "#F44336" for val in display_s]
+                colors = [Theme.SUCCESS if val == 1 else Theme.DANGER for val in display_s]
                 x_positions = list(range(1, 11))
                 bars = ax.bar(
                     x_positions,
                     [1] * 10,
                     width=0.7,
                     color=colors,
-                    edgecolor="#333",
+                    edgecolor=Theme.TEXT_PRIMARY,
                     linewidth=2,
                     alpha=0.85,
                 )
                 for i, (bar, val) in enumerate(zip(bars, display_s)):
                     symbol = "✓" if val == 1 else "✗"
-                    color_text = "#2E7D32" if val == 1 else "#C62828"
+                    color_text = Theme.SUCCESS_HOVER if val == 1 else Theme.DANGER_HOVER
                     ax.text(
                         bar.get_x() + bar.get_width() / 2,
                         1.15,
@@ -823,9 +823,9 @@ class OgeVariantWindow:
                     res_win,
                     text="Вернуться в меню",
                     command=close_all,
-                    fg_color="#333",
+                    fg_color=Theme.TEXT_PRIMARY,
                     height=50,
-                    font=("Segoe UI", 14, "bold"),
+                    font=(Theme.FONT_FAMILY_UI, 14, "bold"),
                     corner_radius=10,
                 ).pack(pady=(0, 20), padx=40, fill="x")
                 res_win.protocol("WM_DELETE_WINDOW", close_all)

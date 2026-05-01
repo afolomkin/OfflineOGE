@@ -40,13 +40,13 @@ class StudentSummaryPanel:
             foreground="black",
             fieldbackground="white",
             rowheight=25,
-            font=("Arial", 9),
+            font=(Theme.FONT_FAMILY_UI, 9),
         )
         self.style.configure(
             "Custom.Treeview.Heading",
             background="#4a90e2",
             foreground="white",
-            font=("Arial", 10, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 10, "bold"),
         )
         self.style.map(
             "Custom.Treeview",
@@ -255,9 +255,9 @@ class StudentSummaryPanel:
         self.refresh_button.grid(row=1, column=10, padx=5, pady=5)
 
 
-        self.count_label1 = ttk.Label(filter_frame, text="П1: 0", font=("Arial", 8))
+        self.count_label1 = ttk.Label(filter_frame, text="П1: 0", font=(Theme.FONT_FAMILY_UI, 8))
         self.count_label1.grid(row=1, column=11, padx=5, pady=5)
-        self.count_label2 = ttk.Label(filter_frame, text="П2: 0", font=("Arial", 8))
+        self.count_label2 = ttk.Label(filter_frame, text="П2: 0", font=(Theme.FONT_FAMILY_UI, 8))
         self.count_label2.grid(row=1, column=12, padx=5, pady=5)
 
 
@@ -583,7 +583,7 @@ class StudentSummaryPanel:
             ttk.Label(
                 self.chart_frame,
                 text="Нет данных для отображения графика",
-                font=("Arial", 12),
+                font=(Theme.FONT_FAMILY_UI, 12),
             ).pack(expand=True)
             return
 
@@ -615,8 +615,8 @@ class StudentSummaryPanel:
 
 
         color_correct1 = "#4a90e2"
-        color_correct2 = "#1976D2"
-        color_incorrect = "#E0E0E0"
+        color_correct2 = Theme.PRIMARY
+        color_incorrect = Theme.BORDER
 
 
         ax.bar(
@@ -688,7 +688,7 @@ class StudentSummaryPanel:
 
         ax.set_xticks(task_numbers)
         ax.set_xticklabels([f"№{i}" for i in task_numbers], fontsize=9)
-        ax.set_ylabel("Ученики", fontsize=10, fontweight="bold", color="#333")
+        ax.set_ylabel("Ученики", fontsize=10, fontweight="bold", color=Theme.TEXT_PRIMARY)
 
 
         ax.yaxis.grid(True, linestyle="--", alpha=0.3, color="gray")

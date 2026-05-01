@@ -22,7 +22,7 @@ class TheoryAnalysisPanel:
         header = Label(
             self.parent,
             text="Анализ использования теории",
-            font=("Arial", 18, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 18, "bold"),
             bg="white",
             fg="#2c3e50",
         )
@@ -173,7 +173,7 @@ class TheoryAnalysisPanel:
             Label(
                 self.results_container,
                 text=f"Нет данных для класса {selected_class}",
-                font=("Arial", 14),
+                font=(Theme.FONT_FAMILY_UI, 14),
                 bg="white",
                 fg="#6c757d",
             ).pack(pady=50)
@@ -187,8 +187,8 @@ class TheoryAnalysisPanel:
         tree = ttk.Treeview(table_frame, columns=columns, show="headings", height=20)
 
         style = ttk.Style()
-        style.configure("Theory.Treeview", font=("Segoe UI", 12), rowheight=35)
-        style.configure("Theory.Treeview.Heading", font=("Segoe UI", 12, "bold"))
+        style.configure("Theory.Treeview", font=(Theme.FONT_FAMILY_UI, 12), rowheight=35)
+        style.configure("Theory.Treeview.Heading", font=(Theme.FONT_FAMILY_UI, 12, "bold"))
 
         tree.configure(style="Theory.Treeview")
 
@@ -247,7 +247,7 @@ class TheoryAnalysisPanel:
                 f"Итого: Период 1 — {total_p1} открытий, Период 2 — {total_p2} открытий | "
                 f"Рост: {growth_count}, Снижение: {decline_count}, Без изменений: {len(student_theory) - growth_count - decline_count}"
             ),
-            font=("Arial", 13, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 13, "bold"),
             bg="white",
             fg="#2c3e50",
             pady=15,

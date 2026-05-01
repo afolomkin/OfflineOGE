@@ -44,7 +44,7 @@ class TaskListWindow:
             text=f"Навык: {self.skill_name} (ID: {self.skill_id})",
             bg="#475569",
             fg="white",
-            font=("Segoe UI", 16, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 16, "bold"),
         ).pack(side="left", padx=20, pady=15)
 
         tk.Label(
@@ -52,7 +52,7 @@ class TaskListWindow:
             text=f"Всего заданий: ",
             bg="#475569",
             fg="white",
-            font=("Segoe UI", 12),
+            font=(Theme.FONT_FAMILY_UI, 12),
         ).pack(side="right", padx=(0, 5), pady=15)
 
         self.count_label = tk.Label(
@@ -60,20 +60,20 @@ class TaskListWindow:
             text="0",
             bg="#475569",
             fg="#60a5fa",
-            font=("Segoe UI", 12, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
         )
         self.count_label.pack(side="right", padx=(0, 20), pady=15)
 
 
-        self.container = tk.Frame(self.window, bg="#f8fafc")
+        self.container = tk.Frame(self.window, bg=Theme.BG_BASE)
         self.container.pack(fill="both", expand=True, padx=10, pady=10)
 
 
-        self.canvas = tk.Canvas(self.container, bg="#f8fafc", highlightthickness=0)
+        self.canvas = tk.Canvas(self.container, bg=Theme.BG_BASE, highlightthickness=0)
         scrollbar = ttk.Scrollbar(
             self.container, orient="vertical", command=self.canvas.yview
         )
-        self.scrollable_frame = tk.Frame(self.canvas, bg="#f8fafc")
+        self.scrollable_frame = tk.Frame(self.canvas, bg=Theme.BG_BASE)
 
         self.scrollable_frame.bind(
             "<Configure>",
@@ -118,9 +118,9 @@ class TaskListWindow:
                 tk.Label(
                     self.scrollable_frame,
                     text="Нет заданий этого типа",
-                    bg="#f8fafc",
-                    fg="#ef4444",
-                    font=("Segoe UI", 14),
+                    bg=Theme.BG_BASE,
+                    fg=Theme.DANGER,
+                    font=(Theme.FONT_FAMILY_UI, 14),
                 ).pack(pady=50)
                 return
 
@@ -131,9 +131,9 @@ class TaskListWindow:
             tk.Label(
                 self.scrollable_frame,
                 text=f"Ошибка загрузки данных: {e}",
-                bg="#f8fafc",
-                fg="#ef4444",
-                font=("Segoe UI", 12),
+                bg=Theme.BG_BASE,
+                fg=Theme.DANGER,
+                font=(Theme.FONT_FAMILY_UI, 12),
             ).pack(pady=50)
             import traceback
 
@@ -198,8 +198,8 @@ class TaskListWindow:
                         task_container,
                         text="❌ Файл не найден",
                         bg="white",
-                        fg="#ef4444",
-                        font=("Segoe UI", 10),
+                        fg=Theme.DANGER,
+                        font=(Theme.FONT_FAMILY_UI, 10),
                     ).pack(padx=10, pady=20)
             except Exception as e:
                 error_msg = f"⚠️ {type(e).__name__}\n{str(e)[:30]}"
@@ -208,7 +208,7 @@ class TaskListWindow:
                     text=error_msg,
                     bg="white",
                     fg="#f59e0b",
-                    font=("Segoe UI", 8),
+                    font=(Theme.FONT_FAMILY_UI, 8),
                     justify="center",
                 ).pack(padx=10, pady=20)
                 print(f"Ошибка загрузки {task_path}: {e}")
@@ -222,7 +222,7 @@ class TaskListWindow:
                 text=task_id,
                 bg="white",
                 fg="#334155",
-                font=("Segoe UI", 11),
+                font=(Theme.FONT_FAMILY_UI, 11),
                 wraplength=900,
             ).pack(padx=5, pady=(0, 10))
 

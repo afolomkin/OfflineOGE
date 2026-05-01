@@ -137,7 +137,7 @@ class ClassDynamicsPanel:
             Label(
                 self.chart_container,
                 text=f"Нет данных для класса {selected_class} за выбранный период",
-                font=("Arial", 14),
+                font=(Theme.FONT_FAMILY_UI, 14),
                 bg="white",
                 fg="#6c757d",
             ).pack(pady=50)
@@ -153,7 +153,7 @@ class ClassDynamicsPanel:
         header = Label(
             self.chart_container,
             text=f"Динамика оценок: {selected_class} класс ({period_str})",
-            font=("Arial", 16, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 16, "bold"),
             bg="white",
             fg="#2c3e50",
         )
@@ -162,7 +162,7 @@ class ClassDynamicsPanel:
         info = Label(
             self.chart_container,
             text=f"Количество учеников: {len(self.student_data)}",
-            font=("Arial", 11),
+            font=(Theme.FONT_FAMILY_UI, 11),
             bg="white",
             fg="#7f8c8d",
         )
@@ -206,7 +206,7 @@ class ClassDynamicsPanel:
             sorted(self.student_data.items()), 1
         ):
             ax = fig.add_subplot(num_students, 1, idx)
-            ax.set_facecolor("#ffffff")
+            ax.set_facecolor(Theme.BG_PANEL)
 
             dates = [item[0].strftime("%d.%m") for item in scores]
             score_values = [item[1] for item in scores]

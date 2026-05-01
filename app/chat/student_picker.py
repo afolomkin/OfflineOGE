@@ -59,41 +59,33 @@ class StudentPickerWindow(SafeCTkToplevelMixin):
     def _create_widgets(self):
         """Создание виджетов окна"""
 
-        header_frame = ctk.CTkFrame(self.window, fg_color="#0078D4", height=60, corner_radius=0)
+        header_frame = Theme.header_frame(self.window, height=60)
         header_frame.pack(fill="x", side="top")
         header_frame.pack_propagate(False)
 
-        ctk.CTkLabel(
+        Theme.header_title(
             header_frame,
             text="Выберите ученика для переписки",
-            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
-            text_color="white"
         ).pack(side="left", padx=20, pady=15)
 
-        close_btn = ctk.CTkButton(
+        close_btn = Theme.ghost_button(
             header_frame,
             text="✕",
             width=40,
             height=40,
-            fg_color="transparent",
-            hover_color="#005A9E",
-            text_color="white",
-            font=ctk.CTkFont(size=20),
-            command=self.window.destroy
+            command=self.window.destroy,
         )
         close_btn.pack(side="right", padx=10, pady=10)
 
-
-        filter_frame = ctk.CTkFrame(self.window, fg_color="#F5F5F5", height=80)
+        filter_frame = ctk.CTkFrame(self.window, fg_color=Theme.BG_HOVER, height=80, corner_radius=8)
         filter_frame.pack(fill="x", padx=10, pady=10)
         filter_frame.pack_propagate(False)
-
 
         ctk.CTkLabel(
             filter_frame,
             text="Класс:",
-            font=ctk.CTkFont(family="Segoe UI", size=12),
-            text_color="#333333"
+            font=Theme.CTK_NORMAL,
+            text_color=Theme.TEXT_PRIMARY,
         ).pack(side="left", padx=(10, 5), pady=20)
 
         self.class_filter_var = ctk.StringVar(value="Все классы")
@@ -105,32 +97,35 @@ class StudentPickerWindow(SafeCTkToplevelMixin):
             command=lambda _: self._filter_students(),
             width=150,
             height=35,
-            font=ctk.CTkFont(family="Segoe UI", size=12)
+            font=Theme.CTK_NORMAL,
+            fg_color=Theme.BG_PANEL,
+            border_color=Theme.BORDER,
+            button_color=Theme.PRIMARY,
+            button_hover_color=Theme.PRIMARY_HOVER,
+            text_color=Theme.TEXT_PRIMARY,
         )
         self.class_filter.pack(side="left", padx=5, pady=20)
-
 
         ctk.CTkLabel(
             filter_frame,
             text="Поиск:",
-            font=ctk.CTkFont(family="Segoe UI", size=12),
-            text_color="#333333"
+            font=Theme.CTK_NORMAL,
+            text_color=Theme.TEXT_PRIMARY,
         ).pack(side="left", padx=(20, 5), pady=20)
 
-        self.search_entry = ctk.CTkEntry(
+        self.search_entry = Theme.themed_entry(
             filter_frame,
             placeholder_text="Введите ФИО...",
             width=300,
             height=35,
-            font=ctk.CTkFont(family="Segoe UI", size=12)
+            font=Theme.CTK_NORMAL,
         )
         self.search_entry.pack(side="left", padx=5, pady=20)
         self.search_entry.bind("<KeyRelease>", lambda e: self._filter_students())
 
-
         self.students_frame = ctk.CTkScrollableFrame(
             self.window,
-            fg_color="white"
+            fg_color=Theme.BG_PANEL,
         )
         self.students_frame.pack(fill="both", expand=True, padx=10, pady=(0, 10))
 
@@ -169,8 +164,8 @@ class StudentPickerWindow(SafeCTkToplevelMixin):
             placeholder = ctk.CTkLabel(
                 self.students_frame,
                 text="Ничего не найдено",
-                font=ctk.CTkFont(family="Segoe UI", size=14),
-                text_color="#999999"
+                font=Theme.CTK_LARGE,
+                text_color=Theme.TEXT_TERTIARY,
             )
             placeholder.pack(expand=True, pady=50)
         else:
@@ -180,56 +175,41 @@ class StudentPickerWindow(SafeCTkToplevelMixin):
     def _create_student_item(self, student):
         """Создание элемента списка ученика"""
 
-        student_frame = ctk.CTkFrame(
-            self.students_frame,
-            fg_color="#F9F9F9",
-            corner_radius=8,
-            border_width=1,
-            border_color="#E0E0E0"
-        )
+        student_frame = Theme.card_frame(self.students_frame, fg_color=Theme.BG_CARD)
         student_frame.pack(fill="x", padx=5, pady=5)
-
 
         inner_frame = ctk.CTkFrame(student_frame, fg_color="transparent")
         inner_frame.pack(fill="x", padx=15, pady=10)
 
-
         info_frame = ctk.CTkFrame(inner_frame, fg_color="transparent")
         info_frame.pack(side="left", fill="both", expand=True)
-
 
         fio = f"{student['lname']} {student['fname']} {student['och']}"
         fio_label = ctk.CTkLabel(
             info_frame,
             text=fio,
-            font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
-            text_color="#333333",
-            anchor="w"
+            font=Theme.CTK_LARGE,
+            text_color=Theme.TEXT_PRIMARY,
+            anchor="w",
         )
         fio_label.pack(anchor="w")
-
 
         details = f"Класс: {student['class']} | Средний балл: {student['avg_score']}"
         details_label = ctk.CTkLabel(
             info_frame,
             text=details,
-            font=ctk.CTkFont(family="Segoe UI", size=11),
-            text_color="#666666",
-            anchor="w"
+            font=Theme.CTK_SMALL,
+            text_color=Theme.TEXT_TERTIARY,
+            anchor="w",
         )
         details_label.pack(anchor="w", pady=(5, 0))
 
-
-        select_btn = ctk.CTkButton(
+        select_btn = Theme.primary_button(
             inner_frame,
             text="Выбрать",
-            width=120,
+            width=130,
             height=40,
-            fg_color="#0078D4",
-            hover_color="#005A9E",
-            text_color="white",
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-            command=lambda: self._select_student(student['id'])
+            command=lambda: self._select_student(student['id']),
         )
         select_btn.pack(side="right", padx=(10, 0))
 

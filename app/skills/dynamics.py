@@ -72,7 +72,7 @@ class SkillDynamicsWindow:
         self.patr_cb.grid(row=0, column=7, padx=5, pady=5)
 
 
-        ttk.Label(filter_frame, text="Дата (с):", font=("Arial", 10, "bold")).grid(
+        ttk.Label(filter_frame, text="Дата (с):", font=(Theme.FONT_FAMILY_UI, 10, "bold")).grid(
             row=1, column=0, sticky=tk.W, padx=5, pady=5
         )
         self.date_from_entry = DateEntry(
@@ -83,7 +83,7 @@ class SkillDynamicsWindow:
         )
         self.date_from_entry.grid(row=1, column=1, padx=5, pady=5)
 
-        ttk.Label(filter_frame, text="Дата (по):", font=("Arial", 10, "bold")).grid(
+        ttk.Label(filter_frame, text="Дата (по):", font=(Theme.FONT_FAMILY_UI, 10, "bold")).grid(
             row=1, column=2, sticky=tk.W, padx=10, pady=5
         )
         self.date_to_entry = DateEntry(
@@ -651,7 +651,7 @@ class SkillDynamicsWindow:
         title_label = tk.Label(
             scrollable_frame,
             text=f"Динамика навыков: {student_name} ({class_name} класс)",
-            font=("Arial", 16, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 16, "bold"),
             bg="white",
         )
         title_label.pack(pady=(10, 5))
@@ -659,7 +659,7 @@ class SkillDynamicsWindow:
         period_label = tk.Label(
             scrollable_frame,
             text=f"Период: {date_from} → {date_to}  |  Пройдено тестов: {len(tests_in_period)}  |  Навыков с изменениями: {len(nonzero_skills)}",
-            font=("Arial", 12),
+            font=(Theme.FONT_FAMILY_UI, 12),
             bg="white",
         )
         period_label.pack(pady=(0, 15))
@@ -678,18 +678,18 @@ class SkillDynamicsWindow:
 
 
         for idx, (skill_id, skill_data) in enumerate(sorted_skills):
-            card = tk.Frame(scrollable_frame, bg="#f8fafc", relief=tk.RAISED, bd=1)
+            card = tk.Frame(scrollable_frame, bg=Theme.BG_BASE, relief=tk.RAISED, bd=1)
             card.pack(fill=tk.X, padx=15, pady=4)
 
 
-            header = tk.Frame(card, bg="#f8fafc")
+            header = tk.Frame(card, bg=Theme.BG_BASE)
             header.pack(fill=tk.X, padx=8, pady=4)
 
             tk.Label(
                 header,
                 text=f"Зад.{skill_data['type']}: {skill_data['name']}",
-                font=("Arial", 11, "bold"),
-                bg="#f8fafc",
+                font=(Theme.FONT_FAMILY_UI, 11, "bold"),
+                bg=Theme.BG_BASE,
                 anchor=tk.W,
             ).pack(side=tk.LEFT, fill=tk.X, expand=True)
 
@@ -698,25 +698,25 @@ class SkillDynamicsWindow:
             diff = end_val - start_val
 
             if diff > 0.01:
-                color, arrow_s = "#10b981", "▲"
+                color, arrow_s = Theme.SUCCESS, "▲"
             elif diff < -0.01:
-                color, arrow_s = "#ef4444", "▼"
+                color, arrow_s = Theme.DANGER, "▼"
             else:
-                color, arrow_s = "#6b7280", "▶"
+                color, arrow_s = Theme.TEXT_TERTIARY, "▶"
 
             tk.Label(
                 header,
                 text=f"{start_val:.2f} → {end_val:.2f} ({arrow_s}{diff:+.2f})",
-                font=("Arial", 11, "bold"),
+                font=(Theme.FONT_FAMILY_UI, 11, "bold"),
                 fg=color,
-                bg="#f8fafc",
+                bg=Theme.BG_BASE,
             ).pack(side=tk.RIGHT)
 
 
             fig = Figure(figsize=(8.5, 1.6), dpi=85)
-            fig.patch.set_facecolor("#f8fafc")
+            fig.patch.set_facecolor(Theme.BG_BASE)
             ax = fig.add_subplot(111)
-            ax.set_facecolor("#f8fafc")
+            ax.set_facecolor(Theme.BG_BASE)
 
             dates = [d for d, v in skill_data["values"]]
             values = [v for d, v in skill_data["values"]]
@@ -774,7 +774,7 @@ class SkillDynamicsWindow:
         tk.Label(
             stats_frame,
             text=f"Улучшено: {improved}  |  Ухудшено: {declined}  |  Без изменений: {unchanged}",
-            font=("Arial", 13, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 13, "bold"),
             fg="#2c3e50",
             bg="white",
         ).pack(pady=10)

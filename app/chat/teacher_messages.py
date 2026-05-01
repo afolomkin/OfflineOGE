@@ -65,12 +65,12 @@ class TeacherMessagesPanel:
         main_container.pack(fill="both", expand=True)
 
 
-        left_panel = ctk.CTkFrame(main_container, fg_color="#F5F5F5", width=350)
+        left_panel = ctk.CTkFrame(main_container, fg_color=Theme.BG_HOVER, width=350)
         left_panel.pack(side="left", fill="both", padx=0, pady=0)
         left_panel.pack_propagate(False)
 
 
-        header_left = ctk.CTkFrame(left_panel, fg_color="#FFFFFF", height=60)
+        header_left = ctk.CTkFrame(left_panel, fg_color=Theme.BG_PANEL, height=60)
         header_left.pack(fill="x", side="top")
         header_left.pack_propagate(False)
 
@@ -81,17 +81,17 @@ class TeacherMessagesPanel:
         ctk.CTkLabel(
             title_container,
             text="Переписка",
-            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
-            text_color="#333333"
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
+            text_color=Theme.TEXT_PRIMARY
         ).pack(side="left")
 
 
         self.unread_badge = ctk.CTkLabel(
             title_container,
             text="",
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=12, weight="bold"),
             text_color="white",
-            fg_color="#FF3B30",
+            fg_color=Theme.DANGER,
             width=0,
             height=24,
             corner_radius=12
@@ -105,7 +105,7 @@ class TeacherMessagesPanel:
             height=40,
             fg_color="transparent",
             hover_color="#EEEEEE",
-            text_color="#333333",
+            text_color=Theme.TEXT_PRIMARY,
             font=ctk.CTkFont(size=18),
             command=self._refresh_all
         )
@@ -117,8 +117,8 @@ class TeacherMessagesPanel:
             text="+",
             width=40,
             height=40,
-            fg_color="#28A745",
-            hover_color="#218838",
+            fg_color=Theme.SUCCESS,
+            hover_color=Theme.SUCCESS_HOVER,
             text_color="white",
             font=ctk.CTkFont(size=20, weight="bold"),
             command=self._open_student_selector
@@ -126,20 +126,20 @@ class TeacherMessagesPanel:
         new_chat_btn.pack(side="right", padx=5, pady=10)
 
 
-        search_frame = ctk.CTkFrame(left_panel, fg_color="#F5F5F5", height=50)
+        search_frame = ctk.CTkFrame(left_panel, fg_color=Theme.BG_HOVER, height=50)
         search_frame.pack(fill="x", padx=10, pady=10)
 
         self.search_entry = ctk.CTkEntry(
             search_frame,
             placeholder_text="Поиск по ФИО, классу...",
             height=35,
-            font=ctk.CTkFont(family="Segoe UI", size=12)
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=12)
         )
         self.search_entry.pack(fill="x", padx=5, pady=5)
         self.search_entry.bind("<KeyRelease>", lambda e: self._filter_chat_list())
 
 
-        filter_frame = ctk.CTkFrame(left_panel, fg_color="#F5F5F5", height=40)
+        filter_frame = ctk.CTkFrame(left_panel, fg_color=Theme.BG_HOVER, height=40)
         filter_frame.pack(fill="x", padx=10, pady=(0, 10))
 
         self.class_filter_var = ctk.StringVar(value="Все классы")
@@ -149,30 +149,30 @@ class TeacherMessagesPanel:
             values=["Все классы"] + self._get_unique_classes(),
             command=lambda _: self._filter_chat_list(),
             height=30,
-            font=ctk.CTkFont(family="Segoe UI", size=11)
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=11)
         )
         self.class_filter.pack(fill="x", padx=5)
 
 
         self.chat_list_frame = ctk.CTkScrollableFrame(
             left_panel,
-            fg_color="#F5F5F5"
+            fg_color=Theme.BG_HOVER
         )
         self.chat_list_frame.pack(fill="both", expand=True, padx=0, pady=0)
 
 
-        right_panel = ctk.CTkFrame(main_container, fg_color="#FFFFFF")
+        right_panel = ctk.CTkFrame(main_container, fg_color=Theme.BG_PANEL)
         right_panel.pack(side="right", fill="both", expand=True, padx=0, pady=0)
 
 
-        self.header_right = ctk.CTkFrame(right_panel, fg_color="#0078D4", height=60)
+        self.header_right = ctk.CTkFrame(right_panel, fg_color=Theme.PRIMARY, height=60)
         self.header_right.pack(fill="x", side="top")
         self.header_right.pack_propagate(False)
 
         self.chat_title_label = ctk.CTkLabel(
             self.header_right,
             text="Выберите чат",
-            font=ctk.CTkFont(family="Segoe UI", size=16, weight="bold"),
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
             text_color="white"
         )
         self.chat_title_label.pack(side="left", padx=20, pady=15)
@@ -184,7 +184,7 @@ class TeacherMessagesPanel:
             width=40,
             height=40,
             fg_color="transparent",
-            hover_color="#005A9E",
+            hover_color=Theme.PRIMARY_PRESSED,
             text_color="white",
             font=ctk.CTkFont(size=18),
             command=self._refresh_current_chat
@@ -194,7 +194,7 @@ class TeacherMessagesPanel:
 
         self.messages_frame = ctk.CTkScrollableFrame(
             right_panel,
-            fg_color="#F5F5F5"
+            fg_color=Theme.BG_HOVER
         )
         self.messages_frame.pack(fill="both", expand=True, padx=0, pady=0)
 
@@ -229,11 +229,11 @@ class TeacherMessagesPanel:
         self.input_textbox = ctk.CTkTextbox(
             input_container,
             height=70,
-            fg_color="#F9F9F9",
+            fg_color=Theme.BG_CARD,
             border_width=1,
-            border_color="#E0E0E0",
+            border_color=Theme.BORDER,
             corner_radius=10,
-            font=ctk.CTkFont(family="Segoe UI", size=12)
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=12)
         )
         self.input_textbox.pack(side="left", fill="both", expand=True)
 
@@ -242,10 +242,10 @@ class TeacherMessagesPanel:
             text="Отправить",
             width=100,
             height=70,
-            fg_color="#0078D4",
-            hover_color="#005A9E",
+            fg_color=Theme.PRIMARY,
+            hover_color=Theme.PRIMARY_PRESSED,
             text_color="white",
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=13, weight="bold"),
             corner_radius=10,
             command=self._send_message
         )
@@ -276,8 +276,8 @@ class TeacherMessagesPanel:
             placeholder = ctk.CTkLabel(
                 self.chat_list_frame,
                 text="Нет чатов\n\nСообщения появятся здесь,\nкогда ученики напишут вам",
-                font=ctk.CTkFont(family="Segoe UI", size=12),
-                text_color="#999999"
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=12),
+                text_color=Theme.TEXT_MUTED
             )
             placeholder.pack(expand=True, pady=50)
             self.all_chats = []
@@ -346,8 +346,8 @@ class TeacherMessagesPanel:
             placeholder = ctk.CTkLabel(
                 self.chat_list_frame,
                 text="Ничего не найдено",
-                font=ctk.CTkFont(family="Segoe UI", size=12),
-                text_color="#999999"
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=12),
+                text_color=Theme.TEXT_MUTED
             )
             placeholder.pack(expand=True, pady=50)
         else:
@@ -361,7 +361,7 @@ class TeacherMessagesPanel:
 
         chat_item = ctk.CTkFrame(
             self.chat_list_frame,
-            fg_color="#FFFFFF",
+            fg_color=Theme.BG_PANEL,
             height=100,
             corner_radius=0
         )
@@ -386,8 +386,8 @@ class TeacherMessagesPanel:
         fio_label = ctk.CTkLabel(
             top_row,
             text=fio,
-            font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
-            text_color="#333333",
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14, weight="bold"),
+            text_color=Theme.TEXT_PRIMARY,
             anchor="w"
         )
         fio_label.pack(side="left")
@@ -403,8 +403,8 @@ class TeacherMessagesPanel:
         time_label = ctk.CTkLabel(
             top_row,
             text=time_str,
-            font=ctk.CTkFont(family="Segoe UI", size=9),
-            text_color="#999999",
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=9),
+            text_color=Theme.TEXT_MUTED,
             anchor="e"
         )
         time_label.pack(side="right")
@@ -414,8 +414,8 @@ class TeacherMessagesPanel:
         class_label = ctk.CTkLabel(
             inner_frame,
             text=chat['class'],
-            font=ctk.CTkFont(family="Segoe UI", size=11),
-            text_color="#666666",
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=11),
+            text_color=Theme.TEXT_TERTIARY,
             anchor="w"
         )
         class_label.pack(fill="x", pady=(2, 5))
@@ -431,8 +431,8 @@ class TeacherMessagesPanel:
         preview_label = ctk.CTkLabel(
             bottom_row,
             text=preview,
-            font=ctk.CTkFont(family="Segoe UI", size=11),
-            text_color="#666666",
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=11),
+            text_color=Theme.TEXT_TERTIARY,
             anchor="w"
         )
         preview_label.pack(side="left", fill="x", expand=True)
@@ -443,9 +443,9 @@ class TeacherMessagesPanel:
             badge = ctk.CTkLabel(
                 bottom_row,
                 text=str(chat['unread_count']),
-                font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=10, weight="bold"),
                 text_color="white",
-                fg_color="#FF3B30",
+                fg_color=Theme.DANGER,
                 width=24,
                 height=24,
                 corner_radius=12
@@ -453,7 +453,7 @@ class TeacherMessagesPanel:
             badge.pack(side="right", padx=(5, 0))
 
 
-        separator = ctk.CTkFrame(self.chat_list_frame, fg_color="#E0E0E0", height=1)
+        separator = ctk.CTkFrame(self.chat_list_frame, fg_color=Theme.BORDER, height=1)
         separator.pack(fill="x", padx=0, pady=0)
 
         self.chat_list_items[student_id] = chat_item
@@ -479,9 +479,9 @@ class TeacherMessagesPanel:
 
         for sid, item in self.chat_list_items.items():
             if sid == student_id:
-                item.configure(fg_color="#E3F2FD")
+                item.configure(fg_color=Theme.PRIMARY_LIGHT)
             else:
-                item.configure(fg_color="#FFFFFF")
+                item.configure(fg_color=Theme.BG_PANEL)
 
     def _load_messages(self):
         """Загрузка сообщений текущего чата"""
@@ -502,8 +502,8 @@ class TeacherMessagesPanel:
             placeholder = ctk.CTkLabel(
                 self.messages_frame,
                 text="Нет сообщений\nНапишите первое сообщение ученику!",
-                font=ctk.CTkFont(family="Segoe UI", size=14),
-                text_color="#999999"
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14),
+                text_color=Theme.TEXT_MUTED
             )
             placeholder.pack(expand=True, pady=100)
             return
@@ -527,14 +527,14 @@ class TeacherMessagesPanel:
 
         if is_teacher:
 
-            bubble_fg = "#0078D4"
-            text_color = "#FFFFFF"
+            bubble_fg = Theme.PRIMARY
+            text_color = Theme.BG_PANEL
             anchor = "e"
             padx_left = 100
             padx_right = 10
         else:
 
-            bubble_fg = "#FFFFFF"
+            bubble_fg = Theme.BG_PANEL
             text_color = "#000000"
             anchor = "w"
             padx_left = 10
@@ -555,8 +555,8 @@ class TeacherMessagesPanel:
             width=30,
             height=30,
             fg_color="transparent",
-            hover_color="#005A9E" if is_teacher else "#CCCCCC",
-            text_color=text_color if is_teacher else "#666666",
+            hover_color=Theme.PRIMARY_PRESSED if is_teacher else "#CCCCCC",
+            text_color=text_color if is_teacher else Theme.TEXT_TERTIARY,
             font=ctk.CTkFont(size=14),
             command=lambda: self._delete_message(msg['message_id'])
         )
@@ -571,7 +571,7 @@ class TeacherMessagesPanel:
             message_label = ctk.CTkLabel(
                 bubble,
                 text=msg['message_text'],
-                font=ctk.CTkFont(family="Segoe UI", size=12),
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=12),
                 text_color=text_color,
                 wraplength=400,
                 justify="left",
@@ -589,8 +589,8 @@ class TeacherMessagesPanel:
         time_label = ctk.CTkLabel(
             bubble,
             text=time_str,
-            font=ctk.CTkFont(family="Segoe UI", size=9),
-            text_color=text_color if is_teacher else "#999999"
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=9),
+            text_color=text_color if is_teacher else Theme.TEXT_MUTED
         )
         time_label.pack(padx=15, pady=(0, 8), anchor="e")
 
@@ -619,9 +619,9 @@ class TeacherMessagesPanel:
                 img_frame,
                 width=img.width,
                 height=img.height,
-                bg="#0078D4" if is_teacher else "#FFFFFF",
+                bg=Theme.PRIMARY if is_teacher else Theme.BG_PANEL,
                 highlightthickness=1,
-                highlightbackground="#FFFFFF" if is_teacher else "#E0E0E0",
+                highlightbackground=Theme.BG_PANEL if is_teacher else Theme.BORDER,
                 cursor="hand2"
             )
             canvas.pack()
@@ -679,10 +679,10 @@ class TeacherMessagesPanel:
 
             preview_container = ctk.CTkFrame(
                 self.attachment_frame,
-                fg_color="#E8F4F8",
+                fg_color=Theme.PRIMARY_LIGHT,
                 corner_radius=8,
                 border_width=1,
-                border_color="#0078D4"
+                border_color=Theme.PRIMARY
             )
             preview_container.pack(fill="x", pady=5)
 
@@ -714,8 +714,8 @@ class TeacherMessagesPanel:
             ctk.CTkLabel(
                 preview_container,
                 text=f"Прикреплено: {self.selected_task_image}",
-                font=ctk.CTkFont(family="Segoe UI", size=11),
-                text_color="#333333"
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=11),
+                text_color=Theme.TEXT_PRIMARY
             ).pack(side="left", padx=5, pady=5)
 
 
@@ -724,8 +724,8 @@ class TeacherMessagesPanel:
                 text="✕",
                 width=30,
                 height=30,
-                fg_color="#DC3545",
-                hover_color="#C82333",
+                fg_color=Theme.DANGER,
+                hover_color=Theme.DANGER_HOVER,
                 text_color="white",
                 font=ctk.CTkFont(size=14),
                 command=self._remove_attachment
@@ -750,8 +750,8 @@ class TeacherMessagesPanel:
         placeholder = ctk.CTkLabel(
             self.messages_frame,
             text="Выберите чат из списка слева",
-            font=ctk.CTkFont(family="Segoe UI", size=14),
-            text_color="#999999"
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14),
+            text_color=Theme.TEXT_MUTED
         )
         placeholder.pack(expand=True, pady=100)
 

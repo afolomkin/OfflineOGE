@@ -39,7 +39,7 @@ class LowCoverageSkillsReportPanel:
             text="Проблемные микронавыки",
             bg="#475569",
             fg="white",
-            font=("Segoe UI", 16, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 16, "bold"),
         ).pack(side="left", padx=20, pady=15)
 
         tk.Button(
@@ -48,7 +48,7 @@ class LowCoverageSkillsReportPanel:
             command=self._export_csv,
             bg="#34d399",
             fg="white",
-            font=("Segoe UI", 12, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
             relief="flat",
             padx=15,
             cursor="hand2",
@@ -60,21 +60,21 @@ class LowCoverageSkillsReportPanel:
             command=self._load_report,
             bg="#60a5fa",
             fg="white",
-            font=("Segoe UI", 12, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
             relief="flat",
             padx=15,
             cursor="hand2",
         ).pack(side="right", padx=20, pady=10)
 
-        filter_frame = tk.Frame(self.parent, bg="#f8fafc")
+        filter_frame = tk.Frame(self.parent, bg=Theme.BG_BASE)
         filter_frame.pack(fill="x", padx=10, pady=(10, 0))
 
         tk.Label(
             filter_frame,
             text="Не более заданий:",
-            bg="#f8fafc",
+            bg=Theme.BG_BASE,
             fg="#334155",
-            font=("Segoe UI", 11, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
         ).pack(side="left", padx=(0, 8))
 
         threshold_spinbox = tk.Spinbox(
@@ -84,7 +84,7 @@ class LowCoverageSkillsReportPanel:
             width=5,
             textvariable=self.max_tasks_var,
             command=self._load_report,
-            font=("Segoe UI", 11),
+            font=(Theme.FONT_FAMILY_UI, 11),
         )
         threshold_spinbox.pack(side="left")
 
@@ -96,21 +96,21 @@ class LowCoverageSkillsReportPanel:
             text="Показывать только проблемные",
             variable=self.only_problem_var,
             command=self._load_report,
-            bg="#f8fafc",
+            bg=Theme.BG_BASE,
             fg="#334155",
-            font=("Segoe UI", 11),
+            font=(Theme.FONT_FAMILY_UI, 11),
         ).pack(side="left", padx=20)
 
         self.summary_label = tk.Label(
             filter_frame,
             text="",
-            bg="#f8fafc",
+            bg=Theme.BG_BASE,
             fg="#475569",
-            font=("Segoe UI", 11),
+            font=(Theme.FONT_FAMILY_UI, 11),
         )
         self.summary_label.pack(side="left", padx=10)
 
-        self.container = tk.Frame(self.parent, bg="#f8fafc")
+        self.container = tk.Frame(self.parent, bg=Theme.BG_BASE)
         self.container.pack(fill="both", expand=True, padx=10, pady=10)
 
     def _load_report(self):
@@ -129,9 +129,9 @@ class LowCoverageSkillsReportPanel:
             tk.Label(
                 self.container,
                 text=f"Ошибка загрузки данных: {e}",
-                bg="#f8fafc",
-                fg="#ef4444",
-                font=("Segoe UI", 12),
+                bg=Theme.BG_BASE,
+                fg=Theme.DANGER,
+                font=(Theme.FONT_FAMILY_UI, 12),
             ).pack(pady=50)
             import traceback
 
@@ -153,9 +153,9 @@ class LowCoverageSkillsReportPanel:
             tk.Label(
                 self.container,
                 text="Проблемные микронавыки не найдены",
-                bg="#f8fafc",
+                bg=Theme.BG_BASE,
                 fg="#16a34a",
-                font=("Segoe UI", 14, "bold"),
+                font=(Theme.FONT_FAMILY_UI, 14, "bold"),
             ).pack(pady=50)
             return
 
@@ -185,8 +185,8 @@ class LowCoverageSkillsReportPanel:
         widths = (140, 80, 120, 650, 130)
 
         style = ttk.Style()
-        style.configure("LowCoverage.Treeview", rowheight=32, font=("Segoe UI", 12))
-        style.configure("LowCoverage.Treeview.Heading", font=("Segoe UI", 12, "bold"))
+        style.configure("LowCoverage.Treeview", rowheight=32, font=(Theme.FONT_FAMILY_UI, 12))
+        style.configure("LowCoverage.Treeview.Heading", font=(Theme.FONT_FAMILY_UI, 12, "bold"))
 
         self.tree = ttk.Treeview(
             tree_frame, columns=cols, show="headings", style="LowCoverage.Treeview"

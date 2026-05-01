@@ -34,7 +34,7 @@ class SkillsUsageReportPanel:
             text="Отчёт по использованию микронавыков",
             bg="#475569",
             fg="white",
-            font=("Segoe UI", 16, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 16, "bold"),
         ).pack(side="left", padx=20, pady=15)
 
         tk.Button(
@@ -43,7 +43,7 @@ class SkillsUsageReportPanel:
             command=self._load_report,
             bg="#60a5fa",
             fg="white",
-            font=("Segoe UI", 12, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
             relief="flat",
             padx=15,
             cursor="hand2",
@@ -55,14 +55,14 @@ class SkillsUsageReportPanel:
             command=self._export_csv,
             bg="#34d399",
             fg="white",
-            font=("Segoe UI", 12, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
             relief="flat",
             padx=15,
             cursor="hand2",
         ).pack(side="right", padx=10, pady=10)
 
 
-        self.container = tk.Frame(self.parent, bg="#f8fafc")
+        self.container = tk.Frame(self.parent, bg=Theme.BG_BASE)
         self.container.pack(fill="both", expand=True, padx=10, pady=10)
 
     def _load_report(self):
@@ -92,9 +92,9 @@ class SkillsUsageReportPanel:
                 tk.Label(
                     self.container,
                     text="Нет данных о навыках в базе",
-                    bg="#f8fafc",
-                    fg="#ef4444",
-                    font=("Segoe UI", 14),
+                    bg=Theme.BG_BASE,
+                    fg=Theme.DANGER,
+                    font=(Theme.FONT_FAMILY_UI, 14),
                 ).pack(pady=50)
                 return
 
@@ -110,9 +110,9 @@ class SkillsUsageReportPanel:
             tk.Label(
                 self.container,
                 text=f"Ошибка загрузки данных: {e}",
-                bg="#f8fafc",
-                fg="#ef4444",
-                font=("Segoe UI", 12),
+                bg=Theme.BG_BASE,
+                fg=Theme.DANGER,
+                font=(Theme.FONT_FAMILY_UI, 12),
             ).pack(pady=50)
             import traceback
 
@@ -131,8 +131,8 @@ class SkillsUsageReportPanel:
 
 
         style = ttk.Style()
-        style.configure("Report.Treeview", rowheight=32, font=("Segoe UI", 12))
-        style.configure("Report.Treeview.Heading", font=("Segoe UI", 12, "bold"))
+        style.configure("Report.Treeview", rowheight=32, font=(Theme.FONT_FAMILY_UI, 12))
+        style.configure("Report.Treeview.Heading", font=(Theme.FONT_FAMILY_UI, 12, "bold"))
 
 
         self.tree = ttk.Treeview(

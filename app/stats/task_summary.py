@@ -195,7 +195,7 @@ class TaskSummaryPanel:
         filter_panel.pack(side="left", fill="y", padx=10, pady=10)
 
         ctk.CTkLabel(
-            filter_panel, text="1. Выберите класс:", font=("Arial", 12, "bold")
+            filter_panel, text="1. Выберите класс:", font=(Theme.FONT_FAMILY_UI, 12, "bold")
         ).pack(anchor="w", padx=10, pady=(10, 0))
         self.cb_class_student = ctk.CTkComboBox(
             filter_panel, values=_state.utils.load_class_list()
@@ -206,7 +206,7 @@ class TaskSummaryPanel:
             self.cb_class_student.set(student_classes[0])
 
         ctk.CTkLabel(
-            filter_panel, text="2. Выберите ученика:", font=("Arial", 12, "bold")
+            filter_panel, text="2. Выберите ученика:", font=(Theme.FONT_FAMILY_UI, 12, "bold")
         ).pack(anchor="w", padx=10, pady=(10, 0))
         self.cb_student = ctk.CTkComboBox(
             filter_panel, values=["Сначала выберите класс"]
@@ -216,7 +216,7 @@ class TaskSummaryPanel:
         self.cb_class_student.configure(command=self._update_students_list)
 
         ctk.CTkLabel(
-            filter_panel, text="3. Задания (через запятую):", font=("Arial", 12, "bold")
+            filter_panel, text="3. Задания (через запятую):", font=(Theme.FONT_FAMILY_UI, 12, "bold")
         ).pack(anchor="w", padx=10, pady=(10, 0))
         self.entry_tasks_student = ctk.CTkEntry(
             filter_panel, placeholder_text="Например: 1, 5, 8"
@@ -224,7 +224,7 @@ class TaskSummaryPanel:
         self.entry_tasks_student.pack(fill="x", padx=10, pady=5)
         Theme.fix_cyrillic_input(self.entry_tasks_student)
 
-        ctk.CTkLabel(filter_panel, text="4. Период:", font=("Arial", 12, "bold")).pack(
+        ctk.CTkLabel(filter_panel, text="4. Период:", font=(Theme.FONT_FAMILY_UI, 12, "bold")).pack(
             anchor="w", padx=10, pady=(10, 0)
         )
         self.de_s_student = DateEntry(filter_panel, width=12, date_pattern="yyyy-mm-dd")
@@ -302,7 +302,7 @@ class TaskSummaryPanel:
             ctk.CTkLabel(
                 self.scroll_charts,
                 text="Нет данных по этому ученику за выбранный период",
-                font=("Arial", 16),
+                font=(Theme.FONT_FAMILY_UI, 16),
             ).pack(pady=20)
             return
 
@@ -329,7 +329,7 @@ class TaskSummaryPanel:
 
             fig, ax = plt.subplots(figsize=(10, 4), dpi=80)
             fig.patch.set_facecolor("#f8f9fa")
-            ax.set_facecolor("#f0f0f0")
+            ax.set_facecolor(Theme.BG_BASE)
 
 
             x_pos = range(len(sorted_dates))
