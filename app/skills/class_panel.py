@@ -1,6 +1,7 @@
 """Auto-split from start.py (classes: ClassSkillsPanel)."""
 
 from app._deps import *  # noqa: F401,F403
+from app.core.data_manager import read_students_from_db
 from app import _state
 
 from app.ui.theme import Theme
@@ -16,7 +17,6 @@ class ClassSkillsPanel:
         self.parent = parent_frame
         self.filepath = _state.filepath
         self.db_path = os.path.join(_state.filepath, "database.db")
-        self.txt_path = os.path.join(_state.filepath, "ucheniki.txt")
         self.all_students = {}
         self._sort_directions = {}
         self.showing_graphs = False
@@ -108,37 +108,24 @@ class ClassSkillsPanel:
         ).pack(pady=5)
 
     def _load_data(self):
-        """Загрузка данных учеников и классов."""
+        """Загрузка данных учеников из таблицы students в database.db."""
         try:
-
             classes = set()
             self.all_students = {}
 
-            with open(self.txt_path, "r", encoding="cp1251") as f:
-                for line in f:
-                    parts = line.strip().split("\t")
-                    if len(parts) >= 7:
-                        class_name = parts[0].strip()
-                        last_name = parts[1].strip()
-                        first_name = parts[2].strip()
-                        middle_name = parts[3].strip()
-                        try:
-                            student_id = int(parts[6].strip())
-                        except (ValueError, IndexError):
-                            continue
-
-                        classes.add(class_name)
-                        if class_name not in self.all_students:
-                            self.all_students[class_name] = []
-                        self.all_students[class_name].append(
-                            {
-                                "id": student_id,
-                                "last_name": last_name,
-                                "first_name": first_name,
-                                "middle_name": middle_name,
-                            }
-                        )
-
+            for s in read_students_from_db(self.db_path):
+                class_name = s["klass"]
+                if not class_name:
+                    continue
+                classes.add(class_name)
+                self.all_students.setdefault(class_name, []).append(
+                    {
+                        "id": int(s["id"]),
+                        "last_name": s["lname"],
+                        "first_name": s["fname"],
+                        "middle_name": s["och"],
+                    }
+                )
 
             self.class_cb["values"] = sorted(classes)
             if classes:

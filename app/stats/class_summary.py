@@ -5,7 +5,7 @@ from app import _state
 
 from app.ui.theme import Theme
 from app.core.utils import Utils
-from app.core.data_manager import DataManager
+from app.core.data_manager import DataManager, read_students_from_db
 from app.ui.image_viewer import TaskImageSelector
 
 
@@ -495,19 +495,13 @@ class ClassSummaryPanel:
 
 
         try:
-            uch_path = os.path.join(self.filepath, "ucheniki.txt")
+            db_path = os.path.join(self.filepath, "database.db")
             all_classes = {}
-            if os.path.exists(uch_path):
-                with open(uch_path, "r", encoding="cp1251") as file:
-                    for line in file:
-                        parts = line.strip().split("\t")
-                        if len(parts) >= 6:
-                            kl, ln, fn, oc = parts[0], parts[1], parts[2], parts[3]
-                            if kl not in all_classes:
-                                all_classes[kl] = {}
-                            if ln not in all_classes[kl]:
-                                all_classes[kl][ln] = []
-                            all_classes[kl][ln].append((fn, oc))
+            for s in read_students_from_db(db_path):
+                kl, ln, fn, oc = s["klass"], s["lname"], s["fname"], s["och"]
+                if not kl:
+                    continue
+                all_classes.setdefault(kl, {}).setdefault(ln, []).append((fn, oc))
 
             target_students = None
             if selected_class in all_classes:
@@ -525,7 +519,7 @@ class ClassSummaryPanel:
                         full_name = f"{surname} {name} {patronymic}".strip()
                         journal_data[full_name] = {}
         except Exception as e:
-            print(f"Ошибка чтения ucheniki.txt: {e}")
+            print(f"Ошибка чтения учеников из database.db: {e}")
 
 
         for item in raw_data_list:

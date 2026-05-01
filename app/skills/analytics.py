@@ -1,6 +1,7 @@
 """Auto-split from start.py (classes: SkillAnalyticsWindow)."""
 
 from app._deps import *  # noqa: F401,F403
+from app.core.data_manager import read_students_from_db
 from app import _state
 
 from app.ui.theme import Theme
@@ -16,7 +17,6 @@ class SkillAnalyticsWindow:
         self.parent = parent
         self.filepath = _state.filepath
         self.db_path = _state.filepath + "/database.db"
-        self.txt_path = _state.filepath + "/ucheniki.txt"
         self._embedded = parent_frame is not None
         self.action_button_style = {
             "bg": Theme.BG_ACTIVE,
@@ -165,30 +165,21 @@ class SkillAnalyticsWindow:
         return students_by_id
 
     def _get_current_students(self):
-        """Получить учеников из ucheniki.txt, которые есть в database.db."""
+        """Получить учеников из таблицы students в database.db."""
         current = set()
         db_students = self._get_db_students()
         if not db_students:
             return current
 
         try:
-            with open(self.txt_path, "r", encoding="cp1251") as f:
-                for line in f:
-                    parts = line.strip().split("\t")
-                    if len(parts) >= 7:
-                        try:
-                            sid = int(parts[6])
-                        except ValueError:
-                            continue
-                        student = db_students.get(sid)
-                        if student == (
-                            parts[1].strip(),
-                            parts[2].strip(),
-                            parts[3].strip(),
-                        ):
-                            current.add(
-                                (parts[0].strip(), parts[1].strip(), parts[2].strip())
-                            )
+            for s in read_students_from_db(self.db_path):
+                klass = s["klass"]
+                if not klass:
+                    continue
+                sid = int(s["id"])
+                expected = db_students.get(sid)
+                if expected == (s["lname"], s["fname"], s["och"]):
+                    current.add((klass, s["lname"], s["fname"]))
         except Exception:
             pass
 

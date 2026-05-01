@@ -7,6 +7,7 @@ from app.ui.toplevel_mixin import SafeCTkToplevelMixin
 from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.messaging import MessageManager
+from app.core.data_manager import read_students_from_db
 
 
 class StudentPickerWindow(SafeCTkToplevelMixin):
@@ -34,25 +35,17 @@ class StudentPickerWindow(SafeCTkToplevelMixin):
         self._create_widgets()
 
     def _load_students(self):
-        """Загрузка списка учеников из ucheniki.txt"""
+        """Загрузка списка учеников из таблицы students в database.db."""
         try:
-            ucheniki_path = os.path.join(self.filepath, "ucheniki.txt")
-            with open(ucheniki_path, "r", encoding="cp1251") as f:
-                for line in f:
-                    parts = line.strip().split("\t")
-                    if len(parts) >= 7:
-                        try:
-                            student_id = int(parts[6])
-                            self.students_data.append({
-                                'id': student_id,
-                                'class': parts[0].strip(),
-                                'lname': parts[1].strip(),
-                                'fname': parts[2].strip(),
-                                'och': parts[3].strip(),
-                                'avg_score': parts[4].strip()
-                            })
-                        except (ValueError, IndexError):
-                            continue
+            for s in read_students_from_db(os.path.join(self.filepath, "database.db")):
+                self.students_data.append({
+                    'id': int(s['id']),
+                    'class': s['klass'],
+                    'lname': s['lname'],
+                    'fname': s['fname'],
+                    'och': s['och'],
+                    'avg_score': f"{s['avg']:g}",
+                })
         except Exception as e:
             print(f"Ошибка загрузки учеников: {e}")
 
