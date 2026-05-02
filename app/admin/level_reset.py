@@ -352,10 +352,18 @@ class LevelResetWindow:
         tree.heading("arrow", text="")
         tree.heading("reference", text="Эталонный")
 
-        tree.column("image_path", width=320, anchor="w", stretch=True)
-        tree.column("current", width=110, anchor="center", stretch=False)
-        tree.column("arrow", width=30, anchor="center", stretch=False)
-        tree.column("reference", width=110, anchor="center", stretch=False)
+        tree.column(
+            "image_path", width=140, minwidth=120, anchor="w", stretch=True
+        )
+        tree.column(
+            "current", width=110, minwidth=100, anchor="center", stretch=False
+        )
+        tree.column(
+            "arrow", width=24, minwidth=24, anchor="center", stretch=False
+        )
+        tree.column(
+            "reference", width=120, minwidth=110, anchor="center", stretch=False
+        )
 
         vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=vsb.set)
