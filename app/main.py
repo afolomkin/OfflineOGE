@@ -23,7 +23,7 @@ from app import splash as _splash
 from app.core import settings_repo as _settings_repo
 
 
-_state.vers = "Версия 3.2.2-010526"
+_state.vers = "Версия 3.2.6-020526"
 _splash.show(_state.vers)
 
 
