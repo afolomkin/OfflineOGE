@@ -115,12 +115,11 @@ class LevelResetWindow:
 
     def _build_header(self):
         """Шапка с заголовком и счётчиками."""
-        header = tk.Frame(self.window, bg=Theme.PRIMARY, height=72)
-        header.pack(fill="x", side="top")
-        header.pack_propagate(False)
+        header = tk.Frame(self.window, bg=Theme.PRIMARY)
+        header.pack(fill="x", side="top", ipady=14)
 
         title_box = tk.Frame(header, bg=Theme.PRIMARY)
-        title_box.pack(side="left", fill="y", padx=24, pady=10)
+        title_box.pack(side="left", fill="y", padx=24, pady=4)
 
         tk.Label(
             title_box,
@@ -129,7 +128,7 @@ class LevelResetWindow:
             fg="white",
             font=(Theme.FONT_FAMILY_UI, 18, "bold"),
             anchor="w",
-        ).pack(anchor="w")
+        ).pack(anchor="w", pady=(0, 2))
 
         tk.Label(
             title_box,
@@ -138,10 +137,10 @@ class LevelResetWindow:
             fg="#E6F1FB",
             font=(Theme.FONT_FAMILY_UI, 11),
             anchor="w",
-        ).pack(anchor="w")
+        ).pack(anchor="w", pady=(0, 2))
 
         chips = tk.Frame(header, bg=Theme.PRIMARY)
-        chips.pack(side="right", padx=24, pady=10)
+        chips.pack(side="right", padx=24, pady=4)
 
         self._add_chip(
             chips,
@@ -295,15 +294,14 @@ class LevelResetWindow:
             padx=(0 if column == 0 else 8, 0 if column == 1 else 8),
         )
 
-        head = tk.Frame(card, bg=accent_bg, height=52)
-        head.pack(fill="x", side="top")
-        head.pack_propagate(False)
+        head = tk.Frame(card, bg=accent_bg)
+        head.pack(fill="x", side="top", ipady=10)
 
         marker = tk.Frame(head, bg=accent, width=4)
         marker.pack(side="left", fill="y")
 
         title_box = tk.Frame(head, bg=accent_bg)
-        title_box.pack(side="left", fill="y", padx=12, pady=8)
+        title_box.pack(side="left", fill="y", padx=12, pady=2)
 
         tk.Label(
             title_box,
@@ -312,7 +310,7 @@ class LevelResetWindow:
             fg=Theme.TEXT_PRIMARY,
             font=(Theme.FONT_FAMILY_UI, 13, "bold"),
             anchor="w",
-        ).pack(anchor="w")
+        ).pack(anchor="w", pady=(0, 2))
 
         tk.Label(
             title_box,
@@ -321,7 +319,7 @@ class LevelResetWindow:
             fg=Theme.TEXT_TERTIARY,
             font=(Theme.FONT_FAMILY_UI, 10),
             anchor="w",
-        ).pack(anchor="w")
+        ).pack(anchor="w", pady=(0, 2))
 
         count_label = tk.Label(
             head,
