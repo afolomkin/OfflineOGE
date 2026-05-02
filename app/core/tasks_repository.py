@@ -118,6 +118,40 @@ def update_task_level(base_path, image_path, level):
         conn.close()
 
 
+def list_tasks_with_level_diff(base_path):
+    """Возвращает задания, у которых текущий уровень отличается от эталонного.
+
+    Каждый элемент содержит ``image_path``, ``answer``, ``level`` и
+    ``reference_level``. Используется окном сброса уровней, чтобы показать
+    пользователю предварительный список изменений до их применения.
+    """
+    return [
+        task
+        for task in list_tasks(base_path)
+        if int(task["level"]) != int(task["reference_level"])
+    ]
+
+
+def reset_all_levels_to_reference(base_path):
+    """Сбрасывает уровень всех заданий обратно к эталонному.
+
+    Возвращает количество фактически изменённых строк (то есть тех заданий,
+    у которых ``level`` действительно отличался от ``reference_level``).
+    """
+    db_path = get_database_path(base_path)
+    ensure_tasks_table(db_path)
+    conn = sqlite3.connect(db_path)
+    try:
+        cursor = conn.execute(
+            "UPDATE tasks SET level = reference_level WHERE level != reference_level"
+        )
+        changed = cursor.rowcount if cursor.rowcount is not None else 0
+        conn.commit()
+    finally:
+        conn.close()
+    return int(changed)
+
+
 def list_tasks(base_path):
     """Возвращает все задания из таблицы tasks."""
     db_path = get_database_path(base_path)

@@ -25,6 +25,7 @@ from app.editors.time_check import TimeCheckWindow
 from app.editors.answers_editor import AnswersEditorDialog
 from app.admin.level_recalc import RecalcPasswordWindow
 from app.admin.level_recalc import LevelRecalcWindow
+from app.admin.level_reset import LevelResetWindow
 from app.testing.oge_variant import OgeVariantWindow
 from app.testing.training import TrainingWindow
 from app.stats.hub import StatisticsHubWindow
@@ -310,6 +311,12 @@ class AdminPanelWindow:
                     "skill_labeler",
                     "Редактор навыков",
                     lambda: SkillLabeler(parent=_state.nachalo, base_path=_state.filepath).run(),
+                    opens_window=True,
+                )
+                add_nav_button(
+                    "level_reset",
+                    "Сброс уровней",
+                    self._open_level_reset,
                     opens_window=True,
                 )
                 add_nav_button(
@@ -2065,6 +2072,10 @@ class AdminPanelWindow:
                     2: "Доступ для всех уровней (все студенты)"
                 }
                 return descriptions.get(int(level), "Неизвестный уровень")
+
+            def _open_level_reset(self):
+                """Открыть окно сброса уровней заданий к эталонным."""
+                LevelResetWindow(parent=self.root)
 
             def _open_settings(self):
                 """Открыть окно настроек."""
