@@ -47,6 +47,37 @@ class TheoryUsageReportPanel:
         self._classes = sorted(classes_set)
         self._students_map = {k: sorted(v) for k, v in classes_set.items()}
 
+    @staticmethod
+    def _extract_per_task_theory(rec: dict) -> dict[int, int]:
+        """Извлечь кол-во открытий теории по каждому заданию из записи.
+
+        Сначала пытается взять ``theory_used`` из JSON-поля ``tasks``.
+        Если per-task данные пусты (все 0), но ``theory_total`` > 0,
+        распределяет ``theory_total`` равномерно по заданиям (1 каждому,
+        остаток — с первого), чтобы не терять агрегат.
+        """
+        tasks = rec.get("tasks") or {}
+        per_task: dict[int, int] = {}
+        for i in range(1, 11):
+            slot = tasks.get(str(i)) or {}
+            if not isinstance(slot, dict):
+                per_task[i] = 0
+                continue
+            try:
+                per_task[i] = int(slot.get("theory_used", 0) or 0)
+            except (TypeError, ValueError):
+                per_task[i] = 0
+
+        per_task_sum = sum(per_task.values())
+        theory_total = int(rec.get("theory_total", 0) or 0)
+
+        if per_task_sum == 0 and theory_total > 0:
+            base, extra = divmod(theory_total, 10)
+            for i in range(1, 11):
+                per_task[i] = base + (1 if i <= extra else 0)
+
+        return per_task
+
     # ------------------------------------------------------------------
     # UI skeleton
     # ------------------------------------------------------------------
@@ -128,6 +159,9 @@ class TheoryUsageReportPanel:
         for w in self._filter_frame.winfo_children():
             w.destroy()
 
+        today = datetime.now().date()
+        month_ago = today - timedelta(days=30)
+
         tk.Label(
             self._filter_frame,
             text="Класс:",
@@ -161,6 +195,42 @@ class TheoryUsageReportPanel:
             self._on_class_changed()
         else:
             self._student_cb = None
+
+        tk.Label(
+            self._filter_frame,
+            text="С:",
+            bg=Theme.BG_BASE,
+            font=(Theme.FONT_FAMILY_UI, 12),
+        ).pack(side="left", padx=(10, 3))
+
+        self._date_from = DateEntry(
+            self._filter_frame,
+            width=12,
+            background="#4a90e2",
+            foreground="white",
+            borderwidth=2,
+            date_pattern="yyyy-mm-dd",
+        )
+        self._date_from.set_date(month_ago)
+        self._date_from.pack(side="left", padx=(0, 5))
+
+        tk.Label(
+            self._filter_frame,
+            text="По:",
+            bg=Theme.BG_BASE,
+            font=(Theme.FONT_FAMILY_UI, 12),
+        ).pack(side="left", padx=(5, 3))
+
+        self._date_to = DateEntry(
+            self._filter_frame,
+            width=12,
+            background="#4a90e2",
+            foreground="white",
+            borderwidth=2,
+            date_pattern="yyyy-mm-dd",
+        )
+        self._date_to.set_date(today)
+        self._date_to.pack(side="left", padx=(0, 10))
 
         tk.Button(
             self._filter_frame,
@@ -196,6 +266,26 @@ class TheoryUsageReportPanel:
             else:
                 self._student_cb.set("")
 
+    def _parse_period(self):
+        """Получить границы выбранного периода (date, date) или None при ошибке."""
+        try:
+            d_from = datetime.strptime(self._date_from.get(), "%Y-%m-%d").date()
+            d_to = datetime.strptime(self._date_to.get(), "%Y-%m-%d").date()
+            return d_from, d_to
+        except (ValueError, AttributeError):
+            messagebox.showerror("Ошибка", "Некорректный формат даты")
+            return None
+
+    def _record_in_period(self, rec: dict, d_from, d_to) -> bool:
+        """Проверить, попадает ли запись в выбранный период."""
+        try:
+            rec_date = datetime.strptime(
+                rec.get("test_date", "").strip(), "%Y-%m-%d"
+            ).date()
+        except (ValueError, TypeError):
+            return False
+        return d_from <= rec_date <= d_to
+
     # ------------------------------------------------------------------
     # Report logic
     # ------------------------------------------------------------------
@@ -212,7 +302,11 @@ class TheoryUsageReportPanel:
         if not klass:
             return
 
-        # task_num -> {total_used, students_set}
+        period = self._parse_period()
+        if period is None:
+            return
+        d_from, d_to = period
+
         agg: dict[int, dict] = {
             i: {"total": 0, "students": set(), "sessions": 0}
             for i in range(1, self.TASK_COUNT + 1)
@@ -223,22 +317,20 @@ class TheoryUsageReportPanel:
         for rec in self._records:
             if rec.get("klass", "").strip() != klass:
                 continue
+            if not self._record_in_period(rec, d_from, d_to):
+                continue
             fio = f"{rec.get('lname', '')} {rec.get('fname', '')}".strip()
-            tasks = rec.get("tasks") or {}
             total_sessions += 1
+            theory_total_rec = int(rec.get("theory_total", 0) or 0)
+            total_theory += theory_total_rec
+
+            per_task = self._extract_per_task_theory(rec)
             for i in range(1, self.TASK_COUNT + 1):
-                slot = tasks.get(str(i)) or {}
-                if not isinstance(slot, dict):
-                    continue
-                try:
-                    used = int(slot.get("theory_used", 0) or 0)
-                except (TypeError, ValueError):
-                    used = 0
+                used = per_task[i]
                 if used > 0:
                     agg[i]["total"] += used
                     agg[i]["students"].add(fio)
                     agg[i]["sessions"] += 1
-                    total_theory += used
 
         self._build_class_table(agg, klass, total_theory, total_sessions)
 
@@ -248,6 +340,11 @@ class TheoryUsageReportPanel:
         student_fio = (self._student_cb.get().strip() if self._student_cb else "")
         if not klass or not student_fio:
             return
+
+        period = self._parse_period()
+        if period is None:
+            return
+        d_from, d_to = period
 
         agg: dict[int, dict] = {
             i: {"total": 0, "sessions": 0}
@@ -262,20 +359,18 @@ class TheoryUsageReportPanel:
             fio = f"{rec.get('lname', '')} {rec.get('fname', '')}".strip()
             if fio != student_fio:
                 continue
-            tasks = rec.get("tasks") or {}
+            if not self._record_in_period(rec, d_from, d_to):
+                continue
             total_sessions += 1
+            theory_total_rec = int(rec.get("theory_total", 0) or 0)
+            total_theory += theory_total_rec
+
+            per_task = self._extract_per_task_theory(rec)
             for i in range(1, self.TASK_COUNT + 1):
-                slot = tasks.get(str(i)) or {}
-                if not isinstance(slot, dict):
-                    continue
-                try:
-                    used = int(slot.get("theory_used", 0) or 0)
-                except (TypeError, ValueError):
-                    used = 0
+                used = per_task[i]
                 if used > 0:
                     agg[i]["total"] += used
                     agg[i]["sessions"] += 1
-                    total_theory += used
 
         self._build_student_table(agg, student_fio, total_theory, total_sessions)
 
