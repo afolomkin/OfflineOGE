@@ -30,6 +30,7 @@ from app.admin.level_reset import LevelResetWindow
 from app.testing.oge_variant import OgeVariantWindow
 from app.testing.training import TrainingWindow
 from app.stats.hub import StatisticsHubWindow
+from app.stats.theory_report import TheoryUsageReportPanel
 
 
 class AdminPanelWindow:
@@ -303,6 +304,11 @@ class AdminPanelWindow:
                 add_nav_button("dynamics", "Динамика", self._show_dynamics_view)
                 add_nav_button(
                     "analytics", "Аналитика навыков", self._show_analytics_view
+                )
+                add_nav_button(
+                    "theory_report",
+                    "Отчёт по теории",
+                    self._show_theory_report_view,
                 )
                 add_section_label("Прочее")
                 add_nav_button(
@@ -812,6 +818,14 @@ class AdminPanelWindow:
                 except Exception as e:
                     self._show_view_error(container, "Аналитика навыков", e)
                 self._set_active_section("analytics")
+
+            def _show_theory_report_view(self):
+                container = self._make_other_view_container()
+                try:
+                    TheoryUsageReportPanel(container)
+                except Exception as e:
+                    self._show_view_error(container, "Отчёт по теории", e)
+                self._set_active_section("theory_report")
 
             def _show_correspondence_view(self):
                 container = self._make_other_view_container()
