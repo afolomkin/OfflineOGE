@@ -7,6 +7,7 @@ from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.tasks_repository import get_answer_map
 from app.core import test_history_repo
+from app.core import settings_repo
 from app.skills.labeler import SkillLabeler
 from app.core.messaging import MessageManager
 from app.chat.student_chat import StudentChatWindow
@@ -44,23 +45,18 @@ class OgeVariantWindow:
         ctk.set_appearance_mode("Light")
         ctk.set_default_color_theme("blue")
 
-        if not os.path.exists(_state.filepath + "/test_uchenik.txt"):
+        pending = _state.pending_test_data
+        if not pending:
             return
 
         _state.utils.filelog("Формирую вариант")
         _state.students_data = []
         s = []
-        p = []
 
-        with open(_state.filepath + "/test_uchenik.txt", "r", encoding="cp1251") as file:
-            first_line = file.readline().strip()
-            second_line = file.readline().strip()
-            m = first_line.split(",")
-            p = second_line.split(",")
-            m = [x.strip() for x in m]
+        m = [str(x).strip() for x in pending.get("student", [])]
+        p = list(pending.get("images", []))
 
-        if os.path.exists(_state.filepath + "/test_uchenik.txt"):
-            os.remove(_state.filepath + "/test_uchenik.txt")
+        _state.pending_test_data = None
 
         nvar = m[4].strip()
 
@@ -284,10 +280,9 @@ class OgeVariantWindow:
 
             permission_level = -1
             try:
-                perm_path = os.path.join(_state.filepath, "teoriya", "perm.txt")
-                if os.path.exists(perm_path):
-                    with open(perm_path, "r", encoding="utf-8") as p_file:
-                        permission_level = int(p_file.read().strip())
+                permission_level = settings_repo.get_int_setting(
+                    _state.filepath, "theory_perm_level", -1
+                )
             except Exception:
                 permission_level = -1
 

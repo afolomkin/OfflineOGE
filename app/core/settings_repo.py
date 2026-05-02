@@ -1,0 +1,118 @@
+"""Хранилище ключ-значение настроек в таблице ``settings`` базы ``database.db``.
+
+Заменяет собой текстовые файлы ``settings.txt``, ``internet.txt`` и
+``teoriya/perm.txt`` — все их значения переезжают в одну таблицу
+вида ``(key TEXT PRIMARY KEY, value TEXT)``. Функции снизу — тонкие
+обёртки над SQLite, которые умеют только читать/писать. Если таблицы
+ещё нет, она создаётся при первом обращении (``CREATE TABLE IF NOT
+EXISTS``) — это совместимо с текущим поведением админ-панели, которая
+сама создаёт ту же таблицу для ``organization_name``.
+
+Ключи, которые сейчас использует приложение::
+
+    graph_start_date    "YYYY-MM-DD"   — нижняя граница интервала графиков
+    graph_end_date      "YYYY-MM-DD"   — верхняя граница интервала графиков
+    internet_control    "0" / "1"      — флаг блокировки интернета
+    theory_perm_level   "-1" / "0" / "1" / "2" — уровень доступа к теории
+    organization_name   произвольный текст (создаётся в админ-панели)
+
+Скрипт первичной миграции из старых .txt лежит в
+``.any_files/add_scripts/migrate_txt_to_db.py``.
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+
+
+SETTINGS_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+)
+"""
+
+
+def get_database_path(base_path: str) -> str:
+    """Возвращает путь к ``database.db`` в каталоге ``base_path``."""
+    return os.path.join(base_path, "database.db")
+
+
+def ensure_settings_table(db_path: str) -> None:
+    """Создаёт таблицу ``settings``, если её ещё нет."""
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(SETTINGS_TABLE_SQL)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_setting(base_path: str, key: str, default: str | None = None) -> str | None:
+    """Читает значение ключа ``key`` из таблицы ``settings``.
+
+    Возвращает строку, либо ``default`` если ключа в таблице нет
+    или таблица отсутствует. Любые ошибки SQLite превращаются в ``default``,
+    чтобы сбой БД не валил приложение целиком.
+    """
+    db_path = get_database_path(base_path)
+    if not os.path.exists(db_path):
+        return default
+    try:
+        conn = sqlite3.connect(db_path)
+        try:
+            row = conn.execute(
+                "SELECT value FROM settings WHERE key = ?", (key,)
+            ).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.OperationalError:
+        return default
+    if row is None:
+        return default
+    value = row[0]
+    return default if value is None else str(value)
+
+
+def set_setting(base_path: str, key: str, value) -> None:
+    """Записывает (или перезаписывает) значение ``key`` в таблице ``settings``."""
+    db_path = get_database_path(base_path)
+    ensure_settings_table(db_path)
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+            (key, "" if value is None else str(value)),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def get_int_setting(base_path: str, key: str, default: int) -> int:
+    """Читает значение ключа как ``int``; при ошибке возвращает ``default``."""
+    raw = get_setting(base_path, key, None)
+    if raw is None:
+        return default
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def get_date_range(base_path: str, default_start: str, default_end: str) -> tuple[str, str]:
+    """Возвращает пару (graph_start_date, graph_end_date) из таблицы ``settings``.
+
+    Если хотя бы один ключ отсутствует, на его место подставляется
+    соответствующий default. Формат значений — ``"YYYY-MM-DD"``.
+    """
+    start = get_setting(base_path, "graph_start_date", default_start) or default_start
+    end = get_setting(base_path, "graph_end_date", default_end) or default_end
+    return start, end
+
+
+def set_date_range(base_path: str, start_date, end_date) -> None:
+    """Записывает интервал дат графиков в таблицу ``settings``."""
+    set_setting(base_path, "graph_start_date", start_date)
+    set_setting(base_path, "graph_end_date", end_date)

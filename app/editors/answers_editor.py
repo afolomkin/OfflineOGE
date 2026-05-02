@@ -6,6 +6,7 @@ from app import _state
 from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core import test_history_repo
+from app.core import log_repo
 from app.core.tasks_repository import (
     format_tasks_text,
     list_tasks,
@@ -864,20 +865,9 @@ class AnswersEditorDialog:
                         return
 
                     filename_val = values[0]
-                    oshibki_file = _state.filepath + "/oshibki.txt"
 
                     try:
-                        if not os.path.exists(oshibki_file):
-                            return
-
-                        with open(oshibki_file, "r", encoding="cp1251") as f:
-                            errors = f.read()
-
-                        error_list = errors.split()
-                        new_error_list = [err for err in error_list if err != filename_val]
-
-                        with open(oshibki_file, "w", encoding="cp1251") as f:
-                            f.write("  ".join(new_error_list))
+                        log_repo.delete_mistakes_by_path(_state.filepath, filename_val)
 
                         update_tree()
                         current_filename.set("")
@@ -890,16 +880,11 @@ class AnswersEditorDialog:
 
                 def remove_all_errors_global():
                     """Удаление всех ошибок из отчёта."""
-                    oshibki_file = _state.filepath + "/oshibki.txt"
-                    if not os.path.exists(oshibki_file):
-                        return
-
                     if not messagebox.askyesno("Подтверждение", "Удалить ВСЕ ошибки?"):
                         return
 
                     try:
-                        with open(oshibki_file, "w", encoding="cp1251") as f:
-                            f.write("")
+                        log_repo.delete_all_mistakes(_state.filepath)
                         update_tree()
                         current_filename.set("")
                         current_answer.set("")
@@ -913,11 +898,7 @@ class AnswersEditorDialog:
                     for item in tree.get_children():
                         tree.delete(item)
 
-                    oshibki_file = _state.filepath + "/oshibki.txt"
-                    try:
-                        errors = open(oshibki_file).read()
-                    except FileNotFoundError:
-                        errors = " "
+                    mistakes = log_repo.count_mistakes_per_task(_state.filepath)
 
                     ans_map = {}
                     for task in list_tasks(_state.filepath):
@@ -925,11 +906,9 @@ class AnswersEditorDialog:
                         ans_map[task_name] = (task["answer"], str(task["level"]))
 
                     data_list = []
-                    unique_files = set(errors.split())
-                    for filename_val in unique_files:
+                    for filename_val, count_errors in mistakes:
                         base = os.path.basename(filename_val)
                         answer = ans_map.get(base, ("Данного файла нет в ответах", " "))[0]
-                        count_errors = errors.split().count(filename_val)
                         data_list.append((filename_val, answer, count_errors))
 
                     data_list.sort(key=lambda x: x[2], reverse=True)
