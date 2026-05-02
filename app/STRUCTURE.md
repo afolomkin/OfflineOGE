@@ -91,6 +91,7 @@ python -m app.main
 | `stats/class_dynamics.py` | `ClassDynamicsPanel` | Динамика оценок класса за выбранный период. |
 | `stats/theory.py` | `TheoryAnalysisPanel` | Анализ использования теории за 2 периода. |
 | `stats/theory.py` | `TheoryGraphPanel` | График использования теории (сравнение 2 периодов). |
+| `stats/theory_report.py` | `TheoryUsageReportPanel` | Отчёт по использованию теории по заданиям — сводка для класса и индивидуальная для ученика. Встраивается в админ-панель. |
 
 ---
 
