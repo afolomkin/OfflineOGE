@@ -6,6 +6,7 @@ from app import _state
 from app.ui.theme import Theme
 from app.ui.main_panel import MainPanel
 from app.core.network_guard import NetworkGuard
+from app.core import settings_repo
 from app.stats.hub import StatisticsHubWindow
 from app.editors.students_editor import StudentsEditorWindow
 from app.editors.time_check import TimeCheckWindow
@@ -285,13 +286,9 @@ def main():
         try:
             NetworkGuard.unblock_internet()
 
-            if os.path.exists("started.txt"):
-                os.remove("started.txt")
-
-            _state.utils.filelog("Файл проверки на запуск нескольких копий удалён")
             _state.utils.filelog("Выход из программы")
         except Exception as e:
-            print(f"Ошибка при удалении файла: {e}")
+            print(f"Ошибка при выходе: {e}")
 
         try:
             _cancel_pending_after_callbacks(_state.nachalo)
@@ -354,18 +351,7 @@ def main():
 
     def load_organization_name():
         """Загрузка названия организации из БД."""
-        try:
-            db_path = os.path.join(_state.filepath, "database.db")
-            if os.path.exists(db_path):
-                conn = sqlite3.connect(db_path)
-                cursor = conn.cursor()
-                cursor.execute("SELECT value FROM settings WHERE key = 'organization_name'")
-                result = cursor.fetchone()
-                conn.close()
-                return result[0] if result else ""
-            return ""
-        except Exception:
-            return ""
+        return settings_repo.get_setting(_state.filepath, "organization_name", "") or ""
 
     org_name = load_organization_name()
     if org_name:
@@ -380,8 +366,7 @@ def main():
         org_label.pack(side="bottom", padx=10, pady=10)
 
 
-    inet = open(_state.filepath + "/internet.txt", "r", encoding="utf-8").read()
-    if int(inet) == 1:
+    if settings_repo.get_int_setting(_state.filepath, "internet_control", 0) == 1:
         thread = threading.Thread(target=NetworkGuard.check_internet)
         thread.daemon = True
         thread.start()

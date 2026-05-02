@@ -6,6 +6,7 @@ from app import _state
 from app.ui.theme import Theme
 from app.core.data_manager import read_students_from_db
 from app.core import test_history_repo
+from app.core import log_repo
 
 
 class Utils:
@@ -16,7 +17,7 @@ class Utils:
         self.filepath = filepath
 
     def filelog(self, messagelog):
-        """Запись события в лог-файл."""
+        """Запись события в журнал (таблица ``app_log`` в database.db)."""
         computer_name = os.environ.get(
             "COMPUTERNAME", os.uname().nodename if hasattr(os, "uname") else "unknown"
         )
@@ -29,19 +30,27 @@ class Utils:
             username = getpass.getuser()
         except Exception:
             username = "unknown"
-        current_time = datetime.now()
-        log_message = (
-            f"{current_time}: Действие — {messagelog}, "
-            f"Имя компьютера — {computer_name}, Сетевое имя — {hostname}, "
-            f"IP-адрес — {ip_address}, Учетная запись — {username}\n"
+        log_repo.append_log(
+            self.filepath,
+            messagelog,
+            computer_name=computer_name,
+            hostname=hostname,
+            ip_address=ip_address,
+            username=username,
         )
-        with open(self.filepath + "/log.txt", "a", encoding="utf-8") as log_file:
-            log_file.write(log_message)
 
     def oshibki(self, kartinka):
-        """Запись ошибки в лог-файл."""
-        with open(self.filepath + "/oshibki.txt", "a") as log_file:
-            log_file.write(kartinka)
+        """Регистрирует одну ошибку ученика (таблица ``task_mistakes``).
+
+        Принимает строку формата ``"/N/img_name.ext\\n"`` (как раньше писалось
+        в ``oshibki.txt``); ведущие/завершающие пробелы и переводы строк
+        отбрасываются. Несколько токенов в одной строке тоже поддерживаются —
+        записываются по одному.
+        """
+        if not kartinka:
+            return
+        for token in str(kartinka).split():
+            log_repo.append_mistake(self.filepath, token)
 
     def open_image(self, image_path):
         """Открывает изображение с помощью стандартного приложения."""

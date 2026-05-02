@@ -2,6 +2,7 @@
 
 from app._deps import *  # noqa: F401,F403
 from app import _state
+from app.core import settings_repo
 
 
 class NetworkGuard:
@@ -9,7 +10,7 @@ class NetworkGuard:
 
     Все методы — статические; `NetworkGuard.block_internet` / `NetworkGuard.unblock_internet` вызываются
     при запуске и завершении программы, `NetworkGuard.check_internet` крутится в фоне как
-    демон-поток если в `internet.txt` записана единица.
+    демон-поток если в таблице ``settings`` (ключ ``internet_control``) записана единица.
     """
 
     @staticmethod
@@ -61,13 +62,7 @@ class NetworkGuard:
         """
         try:
 
-            internet_path = os.path.join(_state.filepath, "internet.txt")
-            if os.path.exists(internet_path):
-                with open(internet_path, "r", encoding="utf-8") as f:
-                    value = f.read().strip()
-                    if value != '1':
-                        return
-            else:
+            if settings_repo.get_int_setting(_state.filepath, "internet_control", 0) != 1:
                 return
 
             if sys.platform != "win32":

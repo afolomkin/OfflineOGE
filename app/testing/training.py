@@ -148,14 +148,17 @@ class TrainingWindow:
                 ):
                     saved = sessions[student_key]
 
-                    line1 = f"{s_class}, {s_fam}, {s_name}, {s_otch}, {saved['variant']}, {saved['date']}\n"
-                    line2 = ",".join(saved["images"]) + ","
-
-                    with open(
-                        _state.filepath + "/test_uchenik.txt", "w", encoding="cp1251"
-                    ) as file:
-                        file.write(line1)
-                        file.write(line2)
+                    _state.pending_test_data = {
+                        "student": [
+                            s_class,
+                            s_fam,
+                            s_name,
+                            s_otch,
+                            str(saved["variant"]),
+                            str(saved["date"]),
+                        ],
+                        "images": list(saved["images"]),
+                    }
 
                     _state.utils.filelog(f"Возобновление теста для {student_key}")
                     vibor.withdraw()
@@ -355,12 +358,10 @@ class TrainingWindow:
                     if selected_file:
                         p.append(selected_file)
 
-                temp_filename_compat = _state.filepath + "/test_uchenik.txt"
-
-                with open(temp_filename_compat, "w", encoding="cp1251") as file:
-                    file.write(f"{a}, {b}, {c}, {d}, {e}, {f}\n")
-                    for item in p:
-                        file.write(item + ",")
+                _state.pending_test_data = {
+                    "student": [str(a), str(b), str(c), str(d), str(e), str(f)],
+                    "images": list(p),
+                }
             else:
                 print(f"Ученик {' '.join(uch_info[1:])} не найден.")
 

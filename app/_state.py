@@ -80,3 +80,6 @@ s = None
 
 
 selected_student = None
+
+
+pending_test_data: dict | None = None
