@@ -26,9 +26,9 @@ python -m app.main
 
 | Файл | Что внутри |
 |---|---|
-| `main.py` | **Точка входа.** Показывает splash, читает `set.txt`, загружает тяжёлые зависимости (tkinter, customtkinter, matplotlib, PIL, pandas, plotly, reportlab, cryptography, …), инициализирует `_state.utils` и карту кириллических keysym, после чего зовёт `_main_body.main()`. Запуск: `python -m app.main`. |
+| `main.py` | **Точка входа.** Показывает splash, читает `set.txt` (путь к рабочему каталогу), поднимает интервал дат графиков (`graph_start_date`/`graph_end_date`) из таблицы `settings` базы `database.db`, загружает тяжёлые зависимости (tkinter, customtkinter, matplotlib, PIL, pandas, plotly, reportlab, cryptography, …), инициализирует `_state.utils` и карту кириллических keysym, после чего зовёт `_main_body.main()`. Запуск: `python -m app.main`. |
 | `_main_body.py` | Функция `main()` — строит главное окно `nachalo` (`ctk.CTk()`), размещает боковые кнопки (Тестирование / Статистика / Пользователи / Задания / Проверка времени / Пересчёт уровня / Администратор), задаёт `on_button_click` с проверкой активного теста и подключает `MainPanel`. |
-| `_state.py` | **Единственный источник истины для мутируемых глобалов.** Хранит `filepath`, `key`, `filename`, `vers`, `utils`, `nachalo`, `skill_manager`, `SCALE_FACTOR`, `CYRILLIC_KEYSYM_TO_CHAR`, рантайм-состояние тестов (`active_task`, `start_time`, `task_elapsed_time`, `total_score`, `grade`, …) и поля формы ввода ученика. Все модули обращаются сюда как `from app import _state`. |
+| `_state.py` | **Единственный источник истины для мутируемых глобалов.** Хранит `filepath`, `key`, `filename`, `vers`, `utils`, `nachalo`, `skill_manager`, `SCALE_FACTOR`, `CYRILLIC_KEYSYM_TO_CHAR`, рантайм-состояние тестов (`active_task`, `start_time`, `task_elapsed_time`, `total_score`, `grade`, …), `pending_test_data` (передача параметров запускаемого варианта между `training.py` и `oge_variant.py`) и поля формы ввода ученика. Все модули обращаются сюда как `from app import _state`. |
 | `_deps.py` | Единая точка `from … import *` для всех внешних библиотек, чтобы каждый класс-модуль не повторял по 30 импортов. |
 | `splash.py` | Окно загрузки + `update_progress(percent, text)` — вызывается из `main.py` между группами импортов. |
 
@@ -56,10 +56,12 @@ python -m app.main
 
 | Модуль | Класс | Назначение |
 |---|---|---|
-| `core/utils.py` | `Utils` | Утилитные функции: логирование (`filelog`), проверка единственного экземпляра приложения (`check_single_instance`), расчёт оценки по баллу (`calculate_grade`), форматирование времени, вспомогательные UI-хелперы (`safe_grab_set`), работа с путями и файлами. |
+| `core/utils.py` | `Utils` | Утилитные функции: логирование действий (`filelog` — пишет в таблицу `app_log` в `database.db`), регистрация ошибок ученика (`oshibki` — пишет в таблицу `task_mistakes`), проверка единственного экземпляра приложения (`check_single_instance`), расчёт оценки по баллу (`calculate_grade`), форматирование времени, вспомогательные UI-хелперы (`safe_grab_set`), работа с путями и файлами. |
 | `core/data_manager.py` | `DataManager` | Централизованная загрузка и кэширование данных: `get_students()`, `get_stats()` и т. п. Все тяжёлые чтения с диска инкапсулированы тут. |
+| `core/settings_repo.py` | — (модуль функций) | Тонкие обёртки над таблицей `settings` (ключ → значение) в `database.db`: `get_setting`, `set_setting`, `get_int_setting`, `get_date_range`, `set_date_range`, `ensure_settings_table`. Заменяет собой бывшие текстовые `settings.txt`, `internet.txt`, `teoriya/perm.txt`. |
+| `core/log_repo.py` | — (модуль функций) | Журнал и накопитель ошибок ученика в SQLite. Таблицы `app_log` (заменяет `log.txt`, пишется через `Utils.filelog`) и `task_mistakes` (заменяет `oshibki.txt`, пишется через `Utils.oshibki` и читается редактором ответов через `count_mistakes_per_task`/`delete_mistakes_by_path`/`delete_all_mistakes`). |
 | `core/test_history_repo.py` | — (модуль функций) | Хранилище истории пройденных тестов в таблице `test_history` (`database.db`). Реализует генерацию случайного `id` варианта (с защитой от коллизий), запись результата теста, чтение записей и слой обратной совместимости `iter_legacy_lines()` — генератор строк в формате удалённого `variant/statistic.txt` для существующих парсеров. |
-| `core/network_guard.py` | `NetworkGuard` | Блокирует/разблокирует интернет на время теста (чтобы ученик не гуглил ответы). |
+| `core/network_guard.py` | `NetworkGuard` | Блокирует/разблокирует интернет на время теста (чтобы ученик не гуглил ответы). Флаг включения читается из таблицы `settings` (`internet_control`). |
 | `core/messaging.py` | `MessageManager` | Работа с SQLite-базой переписки учитель ↔ ученики: `get_connection`, CRUD-операции над сообщениями, маркировка прочитано/не прочитано. |
 
 ---

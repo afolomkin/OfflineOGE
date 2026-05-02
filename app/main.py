@@ -3,7 +3,8 @@
 This mirrors the startup sequence at the top of start.py:
 
 1. Create the splash window.
-2. Read user settings (``set.txt`` / ``<filepath>/settings.txt``).
+2. Read ``set.txt`` (путь к рабочей папке) и поднять интервал дат графиков
+   из таблицы ``settings`` в ``database.db``.
 3. Import heavy third-party libraries, stepping the splash progress
    bar between groups so the user sees the same UX as before.
 4. Wire the long-lived singletons into :mod:`app._state` (``utils``,
@@ -19,6 +20,7 @@ import sys as _sys
 
 from app import _state
 from app import splash as _splash
+from app.core import settings_repo as _settings_repo
 
 
 _state.vers = "Версия 3.2.2-010526"
@@ -27,10 +29,11 @@ _splash.show(_state.vers)
 
 _splash.update_progress(5, "Чтение настроек...")
 _state.filepath = open("set.txt").read().strip()
-(
-    _state.GRAPH_START_DATE,
-    _state.GRAPH_END_DATE,
-) = open(_state.filepath + "/settings.txt").read().split("\n")[0].split(" ")
+_state.GRAPH_START_DATE, _state.GRAPH_END_DATE = _settings_repo.get_date_range(
+    _state.filepath,
+    default_start="2022-09-01",
+    default_end="2026-12-31",
+)
 
 
 _splash.update_progress(10, "Загрузка базовых модулей...")

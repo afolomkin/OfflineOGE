@@ -7,6 +7,7 @@ from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.data_manager import DataManager
 from app.core import test_history_repo
+from app.core import settings_repo
 from app.core.messaging import MessageManager
 from app.skills.labeler import SkillLabeler
 from app.skills.reports import SkillReports
@@ -1987,20 +1988,18 @@ class AdminPanelWindow:
                         new_level = slider_var.get()
 
 
-                        perm_path = os.path.join(self.filepath, "teoriya", "perm.txt")
+                        old_level = settings_repo.get_int_setting(
+                            self.filepath, "theory_perm_level", -999
+                        )
+
+                        settings_repo.set_setting(
+                            self.filepath, "theory_perm_level", new_level
+                        )
 
 
-                        old_level = -999
-                        if os.path.exists(perm_path):
-                            with open(perm_path, "r", encoding="utf-8") as f:
-                                old_level = int(f.read().strip())
-
-                        with open(perm_path, "w", encoding="utf-8") as f:
-                            f.write(str(new_level))
-
-
-                        with open(perm_path, "r", encoding="utf-8") as f:
-                            saved_value = int(f.read().strip())
+                        saved_value = settings_repo.get_int_setting(
+                            self.filepath, "theory_perm_level", new_level - 1
+                        )
 
                         if saved_value != new_level:
                             raise Exception(f"Ошибка записи: сохранено {saved_value}, ожидалось {new_level}")
@@ -2052,13 +2051,11 @@ class AdminPanelWindow:
                 cancel_btn.pack(side=tk.LEFT, padx=10)
 
             def _read_theory_level(self):
-                """Читает текущий уровень доступа к теории из perm.txt."""
+                """Читает текущий уровень доступа к теории из таблицы ``settings``."""
                 try:
-                    perm_path = os.path.join(self.filepath, "teoriya", "perm.txt")
-                    if os.path.exists(perm_path):
-                        with open(perm_path, "r", encoding="utf-8") as f:
-                            return int(f.read().strip())
-                    return 1
+                    return settings_repo.get_int_setting(
+                        self.filepath, "theory_perm_level", 1
+                    )
                 except Exception as e:
                     print(f"Ошибка чтения уровня теории: {e}")
                     return 1
@@ -2545,51 +2542,41 @@ class AdminPanelWindow:
                 ttk.Button(btn_frame, text="Отмена", command=cal_window.destroy).pack(side="left", padx=5)
 
             def _load_internet_control(self):
-                """Загрузка настройки контроля интернета из internet.txt."""
+                """Загрузка настройки контроля интернета из таблицы ``settings``."""
                 try:
-                    internet_path = os.path.join(self.filepath, "internet.txt")
-                    if os.path.exists(internet_path):
-                        with open(internet_path, "r", encoding="utf-8") as f:
-                            value = f.read().strip()
-                            return int(value) if value in ['0', '1'] else 0
-                    return 0
+                    return settings_repo.get_int_setting(
+                        self.filepath, "internet_control", 0
+                    )
                 except Exception as e:
                     print(f"Ошибка загрузки настройки контроля интернета: {e}")
                     return 0
 
             def _save_internet_control(self, value):
-                """Сохранение настройки контроля интернета в internet.txt."""
+                """Сохранение настройки контроля интернета в таблицу ``settings``."""
                 try:
-                    internet_path = os.path.join(self.filepath, "internet.txt")
-                    with open(internet_path, "w", encoding="utf-8") as f:
-                        f.write(str(value))
+                    settings_repo.set_setting(self.filepath, "internet_control", int(value))
                 except Exception as e:
                     raise Exception(f"Не удалось сохранить настройку контроля интернета: {e}")
 
             def _load_date_interval(self):
-                """Загрузка интервала дат из settings.txt."""
+                """Загрузка интервала дат из таблицы ``settings``."""
                 try:
-                    settings_path = os.path.join(self.filepath, "settings.txt")
-                    if os.path.exists(settings_path):
-                        with open(settings_path, "r", encoding="utf-8") as f:
-                            content = f.read().strip()
-                            dates = content.split()
-                            if len(dates) >= 2:
-                                start_date = datetime.strptime(dates[0], "%Y-%m-%d").date()
-                                end_date = datetime.strptime(dates[1], "%Y-%m-%d").date()
-                                return start_date, end_date
-
-                    return datetime(2023, 9, 1).date(), datetime(2026, 12, 31).date()
+                    start_str, end_str = settings_repo.get_date_range(
+                        self.filepath,
+                        default_start="2023-09-01",
+                        default_end="2026-12-31",
+                    )
+                    start_date = datetime.strptime(start_str, "%Y-%m-%d").date()
+                    end_date = datetime.strptime(end_str, "%Y-%m-%d").date()
+                    return start_date, end_date
                 except Exception as e:
                     print(f"Ошибка загрузки интервала дат: {e}")
                     return datetime(2023, 9, 1).date(), datetime(2026, 12, 31).date()
 
             def _save_date_interval(self, start_date, end_date):
-                """Сохранение интервала дат в settings.txt."""
+                """Сохранение интервала дат в таблицу ``settings``."""
                 try:
-                    settings_path = os.path.join(self.filepath, "settings.txt")
-                    with open(settings_path, "w", encoding="utf-8") as f:
-                        f.write(f"{start_date} {end_date}")
+                    settings_repo.set_date_range(self.filepath, start_date, end_date)
                 except Exception as e:
                     raise Exception(f"Не удалось сохранить интервал дат: {e}")
 
@@ -2597,33 +2584,16 @@ class AdminPanelWindow:
                 """Создание таблицы настроек в БД, если её нет."""
                 try:
                     db_path = os.path.join(self.filepath, "database.db")
-                    conn = sqlite3.connect(db_path)
-                    cursor = conn.cursor()
-
-                    cursor.execute("""
-                        CREATE TABLE IF NOT EXISTS settings (
-                            key TEXT PRIMARY KEY,
-                            value TEXT
-                        )
-                    """)
-
-                    conn.commit()
-                    conn.close()
+                    settings_repo.ensure_settings_table(db_path)
                 except Exception as e:
                     print(f"Ошибка создания таблицы настроек: {e}")
 
             def _load_organization_name(self):
                 """Загрузка названия организации из БД."""
                 try:
-                    db_path = os.path.join(self.filepath, "database.db")
-                    conn = sqlite3.connect(db_path)
-                    cursor = conn.cursor()
-
-                    cursor.execute("SELECT value FROM settings WHERE key = 'organization_name'")
-                    result = cursor.fetchone()
-                    conn.close()
-
-                    return result[0] if result else ""
+                    return settings_repo.get_setting(
+                        self.filepath, "organization_name", ""
+                    ) or ""
                 except Exception as e:
                     print(f"Ошибка загрузки названия организации: {e}")
                     return ""
@@ -2631,39 +2601,24 @@ class AdminPanelWindow:
             def _save_organization_name(self, org_name):
                 """Сохранение названия организации в БД."""
                 try:
-                    db_path = os.path.join(self.filepath, "database.db")
-                    conn = sqlite3.connect(db_path)
-                    cursor = conn.cursor()
-
-                    cursor.execute("""
-                        INSERT OR REPLACE INTO settings (key, value)
-                        VALUES ('organization_name', ?)
-                    """, (org_name,))
-
-                    conn.commit()
-                    conn.close()
+                    settings_repo.set_setting(self.filepath, "organization_name", org_name)
                 except Exception as e:
                     print(f"Ошибка сохранения названия организации: {e}")
 
             def _read_theory_level(self):
-                """Читает текущий уровень доступа к теории из perm.txt."""
+                """Читает текущий уровень доступа к теории из таблицы ``settings``."""
                 try:
-                    perm_path = os.path.join(self.filepath, "teoriya", "perm.txt")
-                    if os.path.exists(perm_path):
-                        with open(perm_path, "r", encoding="utf-8") as f:
-                            return int(f.read().strip())
-                    return 1
+                    return settings_repo.get_int_setting(
+                        self.filepath, "theory_perm_level", 1
+                    )
                 except Exception as e:
                     print(f"Ошибка чтения уровня теории: {e}")
                     return 1
 
             def _save_theory_level(self, level):
-                """Сохраняет уровень доступа к теории в perm.txt."""
+                """Сохраняет уровень доступа к теории в таблицу ``settings``."""
                 try:
-                    perm_path = os.path.join(self.filepath, "teoriya", "perm.txt")
-                    os.makedirs(os.path.dirname(perm_path), exist_ok=True)
-                    with open(perm_path, "w", encoding="utf-8") as f:
-                        f.write(str(level))
+                    settings_repo.set_setting(self.filepath, "theory_perm_level", int(level))
                 except Exception as e:
                     print(f"Ошибка сохранения уровня теории: {e}")
 

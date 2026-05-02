@@ -7,6 +7,7 @@ from app.ui.toplevel_mixin import BaseWindow
 from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.data_manager import DataManager
+from app.core import settings_repo
 from app.stats.class_summary import ClassSummaryPanel
 from app.stats.student_summary import StudentSummaryPanel
 from app.stats.task_summary import TaskSummaryPanel
@@ -428,13 +429,9 @@ class StatisticsHubWindow(BaseWindow):
         desc_label.pack(pady=(0, 30))
 
     def _read_theory_level(self):
-        """Читает текущий уровень доступа к теории из perm.txt."""
+        """Читает текущий уровень доступа к теории из таблицы ``settings``."""
         try:
-            perm_path = os.path.join(_state.filepath, "teoriya", "perm.txt")
-            if os.path.exists(perm_path):
-                with open(perm_path, "r", encoding="utf-8") as f:
-                    return int(f.read().strip())
-            return 1
+            return settings_repo.get_int_setting(_state.filepath, "theory_perm_level", 1)
         except Exception as e:
             print(f"Ошибка чтения уровня теории: {e}")
             return 1
@@ -462,9 +459,7 @@ class StatisticsHubWindow(BaseWindow):
             old_level = self._read_theory_level()
 
 
-            perm_path = os.path.join(_state.filepath, "teoriya", "perm.txt")
-            with open(perm_path, "w", encoding="utf-8") as f:
-                f.write(str(new_level))
+            settings_repo.set_setting(_state.filepath, "theory_perm_level", new_level)
 
 
             _state.utils.filelog(f"Изменен уровень доступа к теории: {old_level} → {new_level}")
