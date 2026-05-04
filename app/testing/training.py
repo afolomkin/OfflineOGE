@@ -211,31 +211,42 @@ class TrainingWindow:
                     print(f"Ошибка получения навыков ученика: {ex}")
                 return {}
 
-            def get_task_skills_for_file(filename, task_type, db_path):
-                """Получить навыки для конкретного файла задания с приоритетами"""
+            def batch_get_task_skills(filenames, task_type, db_path):
+                """Получить навыки для списка файлов заданий за один запрос"""
                 if not os.path.exists(db_path):
+                    return {}
+                if not filenames:
                     return {}
                 try:
                     conn = sqlite3.connect(db_path)
                     c = conn.cursor()
-                    task_id = f"{task_type}/{filename}"
+                    task_ids = [f"{task_type}/{fn}" for fn in filenames]
+                    placeholders = ",".join(["?"] * len(task_ids))
 
                     c.execute(
-                        """
-    					SELECT ts.skill_id, ts.weight, s.priority
-    					FROM task_skills ts
-    					JOIN skills s ON ts.skill_id = s.skill_id
-    					WHERE ts.task_id = ?
-    				""",
-                        (task_id,),
+                        f"""
+                        SELECT ts.task_id, ts.skill_id, ts.weight, s.priority
+                        FROM task_skills ts
+                        JOIN skills s ON ts.skill_id = s.skill_id
+                        WHERE ts.task_id IN ({placeholders})
+                    """,
+                        task_ids,
                     )
                     rows = c.fetchall()
                     conn.close()
 
-                    return rows
+                    result = {}
+                    for task_id, skill_id, weight, priority in rows:
+                        result.setdefault(task_id, []).append((skill_id, weight, priority))
+                    return result
                 except Exception as ex:
-                    print(f"Ошибка получения навыков задания: {ex}")
+                    print(f"Ошибка получения навыков заданий: {ex}")
                 return {}
+
+            def get_task_skills_for_file(filename, task_type, preloaded_skills, db_path):
+                """Получить навыки для конкретного файла из предзагруженных данных"""
+                task_id = f"{task_type}/{filename}"
+                return preloaded_skills.get(task_id, [])
 
 
             PRIORITY_COEFFICIENTS = {
@@ -245,7 +256,7 @@ class TrainingWindow:
             }
 
             def weighted_choice_with_skills(
-                files_with_weights, student_skills, db_path, task_type
+                files_with_weights, student_skills, db_path, task_type, preloaded_skills
             ):
                 """
                 Взвешенный выбор файла задания с учётом микронавыков ученика и приоритета.
@@ -261,7 +272,7 @@ class TrainingWindow:
                 file_scores = []
                 for filepath_item, filename in files_with_weights:
 
-                    task_skills = get_task_skills_for_file(filename, task_type, db_path)
+                    task_skills = get_task_skills_for_file(filename, task_type, preloaded_skills, db_path)
 
                     if not task_skills:
 
@@ -329,6 +340,7 @@ class TrainingWindow:
                         ]
                     return []
 
+                all_files_by_task = {}
                 for i in range(1, 11):
                     directory_path = os.path.join(_state.filepath, str(i))
                     files_list = list_files_in_directory(directory_path)
@@ -336,6 +348,16 @@ class TrainingWindow:
                         _state.filepath, level, i
                     )
                     z1 = list(set(f_zad) & set(files_list))
+                    all_files_by_task[i] = (directory_path, z1, files_list)
+
+                all_filenames = []
+                for i, (_, z1, _) in all_files_by_task.items():
+                    all_filenames.extend(z1)
+
+                preloaded_skills = batch_get_task_skills(all_filenames, level, db_path)
+
+                for i in range(1, 11):
+                    directory_path, z1, files_list = all_files_by_task[i]
 
                     if not z1:
                         if files_list:
@@ -353,7 +375,7 @@ class TrainingWindow:
 
 
                     selected_file = weighted_choice_with_skills(
-                        files_with_weights, student_skills, db_path, i
+                        files_with_weights, student_skills, db_path, i, preloaded_skills
                     )
                     if selected_file:
                         p.append(selected_file)
