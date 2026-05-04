@@ -7,8 +7,8 @@ from collections import defaultdict
 import os
 import sqlite3
 
-# Пути и ключ
-filepath = open("set.txt").read().strip()
+REPO_ROOT = os.path.join(os.path.dirname(__file__), "..")
+filepath = os.path.join(REPO_ROOT, open(os.path.join(REPO_ROOT, "set.txt")).read().strip())
 db_file = os.path.join(filepath, "database.db")
 
 

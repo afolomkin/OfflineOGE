@@ -37,9 +37,9 @@ from pathlib import Path
 from typing import Iterable
 
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_TXT = REPO_ROOT / "fle" / "variant" / "statistic.txt"
-DEFAULT_DB = REPO_ROOT / "fle" / "database.db"
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent / open(Path(__file__).resolve().parent.parent.parent / "set.txt").read().strip()
+DEFAULT_TXT = REPO_ROOT / "variant/statistic.txt"
+DEFAULT_DB = REPO_ROOT / "database.db"
 
 
 TEST_HISTORY_CREATE_SQL = """
@@ -379,6 +379,18 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         _reset_test_history(args.db)
         print("Таблица test_history очищена.")
+
+    if args.reset:
+        confirm = input(
+            f"Очистить таблицу test_history в {args.db}? [yes/NO]: ",
+        ).strip().lower()
+        if confirm != "yes":
+            print("Отмена.")
+            return 1
+        _reset_test_history(args.db)
+        print("Таблица test_history очищена.")
+    else:
+        print("(используйте --reset для очистки и полного пересоздания)")
 
     ensure_schema(args.db)
     inserted = migrate_from_statistic_txt(args.db, args.txt)

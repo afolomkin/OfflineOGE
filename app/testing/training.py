@@ -365,36 +365,36 @@ class TrainingWindow:
             else:
                 print(f"Ученик {' '.join(uch_info[1:])} не найден.")
 
-        class_label = tk.Label(vibor, text="Выберите класс:", font=(Theme.FONT_FAMILY_UI, 10))
+        class_label = tk.Label(vibor, text="Выберите класс:", font=(Theme.FONT_FAMILY_UI, 12))
         class_label.pack(pady=5)
 
         class_combobox = ttk.Combobox(
-            vibor, values=list(classes.keys()), state="readonly", font=(Theme.FONT_FAMILY_UI, 10)
+            vibor, values=list(classes.keys()), state="readonly", font=(Theme.FONT_FAMILY_UI, 12)
         )
         class_combobox.pack(pady=5)
         class_combobox.bind("<<ComboboxSelected>>", update_surname_list)
 
-        surname_label = tk.Label(vibor, text="Фамилия:", font=(Theme.FONT_FAMILY_UI, 10))
+        surname_label = tk.Label(vibor, text="Фамилия:", font=(Theme.FONT_FAMILY_UI, 12))
         surname_label.pack(pady=5)
 
-        surname_combobox = ttk.Combobox(vibor, state="readonly", font=(Theme.FONT_FAMILY_UI, 10))
+        surname_combobox = ttk.Combobox(vibor, state="readonly", font=(Theme.FONT_FAMILY_UI, 12))
         surname_combobox.pack(pady=5)
         surname_combobox.bind("<<ComboboxSelected>>", update_name_list)
 
-        name_label = tk.Label(vibor, text="Имя:", font=(Theme.FONT_FAMILY_UI, 10))
+        name_label = tk.Label(vibor, text="Имя:", font=(Theme.FONT_FAMILY_UI, 12))
         name_label.pack(pady=5)
 
-        name_combobox = ttk.Combobox(vibor, state="readonly", font=(Theme.FONT_FAMILY_UI, 10))
+        name_combobox = ttk.Combobox(vibor, state="readonly", font=(Theme.FONT_FAMILY_UI, 12))
         name_combobox.pack(pady=5)
         name_combobox.bind("<<ComboboxSelected>>", update_patronymic_list)
 
-        patronymic_label = tk.Label(vibor, text="Отчество:", font=(Theme.FONT_FAMILY_UI, 10))
+        patronymic_label = tk.Label(vibor, text="Отчество:", font=(Theme.FONT_FAMILY_UI, 12))
         patronymic_label.pack(pady=5)
 
-        patronymic_combobox = ttk.Combobox(vibor, state="readonly", font=(Theme.FONT_FAMILY_UI, 10))
+        patronymic_combobox = ttk.Combobox(vibor, state="readonly", font=(Theme.FONT_FAMILY_UI, 12))
         patronymic_combobox.pack(pady=5)
 
-        calendar_label = tk.Label(vibor, text="Дата теста:", font=(Theme.FONT_FAMILY_UI, 10))
+        calendar_label = tk.Label(vibor, text="Дата теста:", font=(Theme.FONT_FAMILY_UI, 12))
         calendar_label.pack(pady=5)
 
         calendar = DateEntry(

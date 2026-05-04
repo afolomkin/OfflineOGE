@@ -584,7 +584,7 @@ class MainPanel:
         info_text = f"Заданий в тренажёре: {count_f - 1}. Самый трудолюбивый: {student_name_stat} ({test_count_stat} шт). Тестов пройдено: {count_z_total}{period_info}. {_state.vers}"
 
         info_label = tk.Label(
-            right_frame, text=info_text, bg=banner_color, font=(Theme.FONT_FAMILY_UI, Theme.scale_font_size(10))
+            right_frame, text=info_text, bg=banner_color, font=(Theme.FONT_FAMILY_UI, Theme.scale_font_size(12))
         )
         info_label.pack(side="top", pady=5, fill="x", ipady=5)
 

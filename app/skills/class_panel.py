@@ -47,7 +47,7 @@ class ClassSkillsPanel:
             filter_frame, text="Класс:", bg="#f1f5f9", font=(Theme.FONT_FAMILY_UI, 11)
         ).pack(side="left", padx=5)
 
-        self.class_cb = ttk.Combobox(filter_frame, state="readonly", width=15)
+        self.class_cb = ttk.Combobox(filter_frame, state="readonly", width=15, font=(Theme.FONT_FAMILY_UI, 11))
         self.class_cb.pack(side="left", padx=5)
         self.class_cb.bind("<<ComboboxSelected>>", self._on_class_selected)
 

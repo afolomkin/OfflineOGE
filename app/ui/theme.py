@@ -36,11 +36,11 @@ class Theme:
     FONT_FAMILY_UI = "Segoe UI"
     FONT_FAMILY_MONO = "Consolas" if not IS_LINUX else "DejaVu Sans Mono"
 
-    BASE_FONT_SMALL = 9
-    BASE_FONT_NORMAL = 11
-    BASE_FONT_LARGE = 14
-    BASE_FONT_XLARGE = 18
-    BASE_FONT_XXLARGE = 24
+    BASE_FONT_SMALL = 10
+    BASE_FONT_NORMAL = 12
+    BASE_FONT_LARGE = 13
+    BASE_FONT_XLARGE = 17
+    BASE_FONT_XXLARGE = 22
 
     FONT_SMALL = (FONT_FAMILY_UI, BASE_FONT_SMALL)
     FONT_SMALL_BOLD = (FONT_FAMILY_UI, BASE_FONT_SMALL, "bold")
@@ -223,13 +223,13 @@ class Theme:
     def configure_matplotlib_fonts():
         """Глобальные параметры matplotlib (шрифты, сетки, оси)."""
         plt.rcParams["font.family"] = Theme.FONT_FAMILY_UI
-        plt.rcParams["font.size"] = Theme.scale_font_size(10)
-        plt.rcParams["axes.titlesize"] = Theme.scale_font_size(12)
-        plt.rcParams["axes.labelsize"] = Theme.scale_font_size(10)
-        plt.rcParams["xtick.labelsize"] = Theme.scale_font_size(9)
-        plt.rcParams["ytick.labelsize"] = Theme.scale_font_size(9)
-        plt.rcParams["legend.fontsize"] = Theme.scale_font_size(9)
-        plt.rcParams["figure.titlesize"] = Theme.scale_font_size(14)
+        plt.rcParams["font.size"] = Theme.scale_font_size(11)
+        plt.rcParams["axes.titlesize"] = Theme.scale_font_size(14)
+        plt.rcParams["axes.labelsize"] = Theme.scale_font_size(12)
+        plt.rcParams["xtick.labelsize"] = Theme.scale_font_size(10)
+        plt.rcParams["ytick.labelsize"] = Theme.scale_font_size(10)
+        plt.rcParams["legend.fontsize"] = Theme.scale_font_size(10)
+        plt.rcParams["figure.titlesize"] = Theme.scale_font_size(16)
         plt.rcParams["axes.edgecolor"] = Theme.CHART_AXIS
         plt.rcParams["axes.labelcolor"] = Theme.TEXT_SECONDARY
         plt.rcParams["xtick.color"] = Theme.TEXT_SECONDARY

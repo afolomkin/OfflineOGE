@@ -156,6 +156,7 @@ class StudentSummaryPanel:
             width=10,
             values=class_values,
             state="readonly",
+            font=(Theme.FONT_FAMILY_UI, 11),
         )
         self.class_combobox.grid(row=0, column=1, padx=5)
         if class_values:
@@ -165,34 +166,26 @@ class StudentSummaryPanel:
             row=0, column=2, sticky=tk.W, padx=5
         )
         self.surname_combobox = ttk.Combobox(
-            filter_frame, textvariable=self.surname_var, width=12, state="readonly"
+            filter_frame, textvariable=self.surname_var, width=12, state="readonly",
+            font=(Theme.FONT_FAMILY_UI, 11)
         )
-        self.surname_combobox.grid(row=0, column=3, padx=5)
 
         ttk.Label(filter_frame, text="Имя:").grid(row=0, column=4, sticky=tk.W, padx=5)
         self.name_combobox = ttk.Combobox(
-            filter_frame, textvariable=self.name_var, width=12, state="readonly"
+            filter_frame, textvariable=self.name_var, width=12, state="readonly",
+            font=(Theme.FONT_FAMILY_UI, 11)
         )
-        self.name_combobox.grid(row=0, column=5, padx=5)
 
         ttk.Label(filter_frame, text="Отчество:").grid(
             row=0, column=6, sticky=tk.W, padx=5
         )
         self.patronymic_combobox = ttk.Combobox(
-            filter_frame, textvariable=self.patronymic_var, width=12, state="readonly"
-        )
-        self.patronymic_combobox.grid(row=0, column=7, padx=5)
-
-
-        self.class_combobox.bind("<<ComboboxSelected>>", self._on_class_changed)
-        self.surname_combobox.bind("<<ComboboxSelected>>", self._on_surname_changed)
-        self.name_combobox.bind("<<ComboboxSelected>>", self._on_name_changed)
-        self.patronymic_combobox.bind(
-            "<<ComboboxSelected>>", self._load_and_display_data
+            filter_frame, textvariable=self.patronymic_var, width=12, state="readonly",
+            font=(Theme.FONT_FAMILY_UI, 11)
         )
 
 
-        period_font = ("Arial", 8)
+        period_font = (Theme.FONT_FAMILY_UI, 10)
 
         ttk.Label(filter_frame, text="Период 1:", font=period_font).grid(
             row=1, column=0, sticky=tk.W, padx=2, pady=5
@@ -256,9 +249,9 @@ class StudentSummaryPanel:
         self.refresh_button.grid(row=1, column=10, padx=5, pady=5)
 
 
-        self.count_label1 = ttk.Label(filter_frame, text="П1: 0", font=(Theme.FONT_FAMILY_UI, 8))
+        self.count_label1 = ttk.Label(filter_frame, text="П1: 0", font=(Theme.FONT_FAMILY_UI, 10))
         self.count_label1.grid(row=1, column=11, padx=5, pady=5)
-        self.count_label2 = ttk.Label(filter_frame, text="П2: 0", font=(Theme.FONT_FAMILY_UI, 8))
+        self.count_label2 = ttk.Label(filter_frame, text="П2: 0", font=(Theme.FONT_FAMILY_UI, 10))
         self.count_label2.grid(row=1, column=12, padx=5, pady=5)
 
 

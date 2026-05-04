@@ -14,12 +14,11 @@ add_skils.py - Скрипт для расчёта и заполнения мик
 import sqlite3
 import json
 import os
+from pathlib import Path
 from collections import defaultdict
 
-# ============================================================================
-# КОНФИГУРАЦИЯ
-# ============================================================================
-FILEPATH = open("set.txt").read().strip()
+REPO_ROOT = Path(__file__).resolve().parents[2]
+FILEPATH = (REPO_ROOT / open(REPO_ROOT / "set.txt").read().strip()).resolve()
 STATISTIC_FILE = os.path.join(FILEPATH, 'variant', 'statistic.txt')
 DATABASE_FILE = os.path.join(FILEPATH, 'database.db')
 
