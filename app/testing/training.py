@@ -10,6 +10,23 @@ from app.core import test_history_repo
 from app.testing.oge_variant import OgeVariantWindow
 
 
+style = ttk.Style()
+style.configure(
+    "Custom.TCombobox",
+    fieldbackground="white",
+    background="white",
+    foreground="black",
+    selectbackground="#1E5AA8",
+    selectforeground="white",
+)
+style.map(
+    "Custom.TCombobox",
+    fieldbackground=[("readonly", "white")],
+    background=[("readonly", "white")],
+    foreground=[("readonly", "black")],
+)
+
+
 class TrainingWindow:
     """Окно режима «Тестирование» — выбор класса/ученика, варианта и запуск :class:`OgeVariantWindow` для конкретного ученика."""
 
@@ -32,7 +49,7 @@ class TrainingWindow:
             selected_surname = surname_combobox.get()
             selected_name = name_combobox.get()
             selected_patronymic = patronymic_combobox.get()
-            selected_date = calendar.get_date()
+            selected_date = datetime.strptime(calendar.get(), "%Y-%m-%d").date()
             variant_number = generate_variant_number()
 
             ty(
@@ -56,9 +73,12 @@ class TrainingWindow:
                 )
             return classes
 
-        vibor = tk.Toplevel()
+        vibor = ctk.CTkToplevel()
         vibor.title("Выбор класса, фамилии, имени и отчества")
         vibor.geometry("250x550")
+
+        main_frame = ctk.CTkFrame(vibor, fg_color="#FFFFFF", corner_radius=0)
+        main_frame.pack(fill="both", expand=True)
 
         classes = read_classes_from_db(_state.filepath + "/database.db")
 
@@ -129,8 +149,7 @@ class TrainingWindow:
 
         def clos():
             """Clos."""
-
-            info_btn.config(state="disabled")
+            info_btn.configure(state="disabled")
 
             s_class = class_combobox.get()
             s_fam = surname_combobox.get()
@@ -387,43 +406,42 @@ class TrainingWindow:
             else:
                 print(f"Ученик {' '.join(uch_info[1:])} не найден.")
 
-        class_label = tk.Label(vibor, text="Выберите класс:", font=(Theme.FONT_FAMILY_UI, 12))
+        Theme.ensure_ctk_fonts()
+
+        class_label = ctk.CTkLabel(main_frame, text="Выберите класс:", font=Theme.CTK_NORMAL)
         class_label.pack(pady=5)
 
-        class_combobox = ttk.Combobox(
-            vibor, values=list(classes.keys()), state="readonly", font=(Theme.FONT_FAMILY_UI, 12)
-        )
+        class_combobox = ttk.Combobox(main_frame, values=list(classes.keys()), state="readonly", style="Custom.TCombobox")
         class_combobox.pack(pady=5)
         class_combobox.bind("<<ComboboxSelected>>", update_surname_list)
 
-        surname_label = tk.Label(vibor, text="Фамилия:", font=(Theme.FONT_FAMILY_UI, 12))
+        surname_label = ctk.CTkLabel(main_frame, text="Фамилия:", font=Theme.CTK_NORMAL)
         surname_label.pack(pady=5)
 
-        surname_combobox = ttk.Combobox(vibor, state="readonly", font=(Theme.FONT_FAMILY_UI, 12))
+        surname_combobox = ttk.Combobox(main_frame, state="readonly", style="Custom.TCombobox")
         surname_combobox.pack(pady=5)
         surname_combobox.bind("<<ComboboxSelected>>", update_name_list)
 
-        name_label = tk.Label(vibor, text="Имя:", font=(Theme.FONT_FAMILY_UI, 12))
+        name_label = ctk.CTkLabel(main_frame, text="Имя:", font=Theme.CTK_NORMAL)
         name_label.pack(pady=5)
 
-        name_combobox = ttk.Combobox(vibor, state="readonly", font=(Theme.FONT_FAMILY_UI, 12))
+        name_combobox = ttk.Combobox(main_frame, state="readonly", style="Custom.TCombobox")
         name_combobox.pack(pady=5)
         name_combobox.bind("<<ComboboxSelected>>", update_patronymic_list)
 
-        patronymic_label = tk.Label(vibor, text="Отчество:", font=(Theme.FONT_FAMILY_UI, 12))
+        patronymic_label = ctk.CTkLabel(main_frame, text="Отчество:", font=Theme.CTK_NORMAL)
         patronymic_label.pack(pady=5)
 
-        patronymic_combobox = ttk.Combobox(vibor, state="readonly", font=(Theme.FONT_FAMILY_UI, 12))
+        patronymic_combobox = ttk.Combobox(main_frame, state="readonly", style="Custom.TCombobox")
         patronymic_combobox.pack(pady=5)
 
-        calendar_label = tk.Label(vibor, text="Дата теста:", font=(Theme.FONT_FAMILY_UI, 12))
+        calendar_label = ctk.CTkLabel(main_frame, text="Дата теста:", font=Theme.CTK_NORMAL)
         calendar_label.pack(pady=5)
 
-        calendar = DateEntry(
-            vibor, width=12, background="darkblue", foreground="white", borderwidth=2
-        )
+        calendar = ctk.CTkEntry(main_frame, placeholder_text="Выберите дату")
+        calendar.insert(0, datetime.now().strftime("%Y-%m-%d"))
         calendar.pack(pady=5)
 
-        info_btn = ttk.Button(vibor, text="Приступить к тесту", command=clos)
+        info_btn = Theme.primary_button(main_frame, text="Приступить к тесту", command=clos)
         info_btn.pack(pady=10)
 

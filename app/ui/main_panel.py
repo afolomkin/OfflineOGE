@@ -134,12 +134,18 @@ class MainPanel:
         ax1.axis('off')
 
         test_counts = Counter()
+        test_counts_all = Counter()
         try:
             for line in test_history_repo.iter_legacy_lines(_stats_db_path):
                 parts = line.strip().split("|")
                 if len(parts) > 6:
                     if parts[0].startswith("#"):
                         continue
+
+                    full_name_key = (
+                        f"{parts[4].strip()} {parts[5].strip()} {parts[6].strip()}"
+                    )
+                    test_counts_all[full_name_key] += 1
 
                     if filter_start or filter_end:
                         try:
@@ -153,9 +159,6 @@ class MainPanel:
                         except Exception:
                             continue
 
-                    full_name_key = (
-                        f"{parts[4].strip()} {parts[5].strip()} {parts[6].strip()}"
-                    )
                     test_counts[full_name_key] += 1
         except Exception:
             pass
@@ -524,14 +527,14 @@ class MainPanel:
         student_name_stat = "Нет данных"
         test_count_stat = 0
         try:
-            if test_counts:
-                most_common = test_counts.most_common(1)[0]
-                parts_n = most_common[0].split()
-                student_name_stat = (
-                    f"{parts_n[0]} {parts_n[1]}" if len(parts_n) >= 2 else most_common[0]
-                )
+            filtered_counts = {k: v for k, v in test_counts_all.items() if k.strip()}
+            if filtered_counts:
+                most_common = max(filtered_counts.items(), key=lambda x: x[1])
+                parts = most_common[0].split()
+                student_name_stat = f"{parts[0]} {parts[1]}" if len(parts) >= 2 else most_common[0]
                 test_count_stat = most_common[1]
-        except Exception:
+        except Exception as e:
+            print(f"DEBUG error: {e}")
             pass
 
         count_f = 0
