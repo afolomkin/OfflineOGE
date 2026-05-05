@@ -75,6 +75,7 @@ class StatisticsHubWindow(BaseWindow):
             ("График использования теории", self._show_theory_graph),
             ("Навыки ученика", self._show_student_skills),
             ("Навыки класса", self._show_class_skills),
+            ("Проверка времени", self._show_time_check),
         ]
 
         self.menu_buttons = []
@@ -233,30 +234,8 @@ class StatisticsHubWindow(BaseWindow):
         TeacherMessagesPanel(self.current_content_frame)
 
     def _show_time_check(self):
-        """Показать проверку времени."""
-        self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
-        self.current_content_frame.pack(fill=BOTH, expand=True)
-
-        header = Label(
-            self.current_content_frame,
-            text="⏱️ Проверка времени",
-            font=(Theme.FONT_FAMILY_UI, 18, "bold"),
-            bg="white",
-            fg="#2c3e50",
-        )
-        header.pack(fill=X, padx=20, pady=(15, 10))
-
-        placeholder = Label(
-            self.current_content_frame,
-            text="Здесь будет контроль времени тестирования\n\n(В разработке - встраивание TimeCheckWindow())",
-            font=(Theme.FONT_FAMILY_UI, 14),
-            bg="#f8f9fa",
-            fg="#6c757d",
-            padx=50,
-            pady=100,
-        )
-        placeholder.pack(fill=BOTH, expand=True, padx=20, pady=20)
+        """Открыть окно «Проверка времени» поверх центра статистики."""
+        TimeCheckWindow()
 
     def _show_analytics(self):
         """Показать аналитику."""

@@ -24,7 +24,6 @@ from app.chat.student_chat import StudentChatWindow
 from app.editors.students_editor import StudentsEditorWindow
 from app.editors.time_check import TimeCheckWindow
 from app.editors.answers_editor import AnswersEditorDialog
-from app.admin.level_recalc import RecalcPasswordWindow
 from app.admin.level_recalc import LevelRecalcWindow
 from app.admin.level_reset import LevelResetWindow
 from app.testing.oge_variant import OgeVariantWindow
@@ -284,6 +283,12 @@ class AdminPanelWindow:
 
                 add_section_label("Основные")
                 add_nav_button("records", "Записи", self._show_records_view)
+                add_nav_button(
+                    "students",
+                    "Пользователи",
+                    lambda: StudentsEditorWindow(),
+                    opens_window=True,
+                )
 
 
                 add_section_label("Навыки")
@@ -318,6 +323,18 @@ class AdminPanelWindow:
                     "skill_labeler",
                     "Редактор навыков",
                     lambda: SkillLabeler(parent=_state.nachalo, base_path=_state.filepath).run(),
+                    opens_window=True,
+                )
+                add_nav_button(
+                    "answers_editor",
+                    "Задания для тестов",
+                    lambda: AnswersEditorDialog(),
+                    opens_window=True,
+                )
+                add_nav_button(
+                    "level_recalc",
+                    "Пересчёт уровня заданий",
+                    lambda: LevelRecalcWindow(),
                     opens_window=True,
                 )
                 add_nav_button(
