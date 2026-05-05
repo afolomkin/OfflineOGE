@@ -12,6 +12,8 @@
 """
 from __future__ import annotations
 
+import math
+
 import flet as ft
 import flet_charts as fc
 
@@ -209,11 +211,11 @@ def _ranking_panel(
     Каждый столбик — простой ``ft.Container`` с цветом из ``bar_colors``,
     высота пропорциональна ``getattr(s, value_key) / max_y``.
 
-    На столбике вертикально (поворот -90°) выведено ``ФИО (класс)`` —
-    точно как в старом matplotlib-варианте через ``rotation="vertical"``.
-    Над столбиком — компактная подпись ``top_label_fn(s)`` (например,
-    «Ур.5 · 15 шт» или «4.5 · 15 шт»). Под столбиком — позиция
-    («1 место», «2 место», …).
+    На столбике вертикально (поворот -90°, читается снизу вверх)
+    выведено ``ФИО (класс)`` одной строкой — точно как в старом
+    matplotlib-варианте через ``rotation="vertical"``. Над столбиком —
+    компактная подпись ``top_label_fn(s)`` (например, «Ур.5 · 15 шт» или
+    «4.5 · 15 шт»). Под столбиком — позиция («1 место», «2 место», …).
 
     Используем самописную раскладку вместо ``flet_charts.BarChart``,
     потому что ``BarChart`` не умеет inline-метки на столбцах, а из-за
@@ -234,50 +236,43 @@ def _ranking_panel(
         klass = f" ({s.klass})" if s.klass else ""
         full_name = f"{s.name}{klass}"
 
-        # Имя ученика на столбике — точно как в старом matplotlib-варианте
-        # (`ax2.text(..., rotation="vertical")`). В Flet `rotate` — это
-        # визуальный transform, layout-bbox считается по нерезультирующему
-        # размеру; аккуратно отцентрировать без артефактов муторно.
-        # Поэтому рисуем имя «лесенкой» — ``ft.Column`` односимвольных
-        # `Text`'ов сверху вниз. Читается похоже на старый UI и сама собой
-        # обрезается высотой столбика (за счёт `clip_behavior=HARD_EDGE`
-        # на `bar_box`).
-        #
-        # Длина адаптивная: если полная ФИО+класс не влезает по высоте,
-        # пробуем сокращение «Фамилия И. (9А)»; если и оно не лезет —
-        # только «Фамилия», обрезанная по длине столбика.
-        char_height = 11
-        # Эмпирическая высота строки в Flet: ~13 px у `Text(size=11)` со
-        # `spacing=-2`. Берём ~12, тогда «Иванов Иван (9А)» (16 знаков)
-        # уверенно лезет в столбик высоты ≈200 px.
-        char_step = 12
-        max_chars = max(3, int((bar_h - 6) / char_step))
+        # Адаптивная длина строки. У `Text(size=11)` ширина символа в среднем
+        # ~6.5 px (кириллица), межстрочного интервала здесь нет — это одна
+        # строка, повёрнутая на -90°. После поворота её визуальная «высота»
+        # равна натуральной ширине, поэтому ограничиваем количество
+        # символов высотой столбика минус небольшие поля сверху/снизу.
+        char_px = 6.5
+        margin = 12
+        max_chars = max(3, int((bar_h - margin) / char_px))
         parts = s.name.split()
         if len(full_name) <= max_chars:
             display_name = full_name
         elif len(parts) >= 2 and len(f"{parts[0]} {parts[1][0]}.{klass}") <= max_chars:
             display_name = f"{parts[0]} {parts[1][0]}.{klass}"
+        elif parts and len(parts[0] + klass) <= max_chars:
+            display_name = parts[0] + klass
+        elif parts:
+            display_name = parts[0][:max_chars]
         else:
-            base = parts[0] if parts else full_name
-            display_name = base[:max_chars]
+            display_name = full_name[:max_chars]
 
-        name_chars = [
-            ft.Text(
-                ch if ch != " " else "·",
-                size=char_height,
-                color="#1F1F1F",
-                weight=ft.FontWeight.W_500,
-                text_align=ft.TextAlign.CENTER,
-                no_wrap=True,
-            )
-            for ch in display_name
-        ]
-        name_inside = ft.Column(
-            name_chars,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            alignment=ft.MainAxisAlignment.CENTER,
-            spacing=-2,
-            tight=True,
+        # Развёрнутый текст на столбике — точный аналог matplotlib
+        # `rotation="vertical"` (читается снизу вверх). В Flet `rotate`
+        # это визуальный transform: layout-bbox у `Text` остаётся
+        # горизонтальным (`W ≈ len * 6.5`, `H ≈ 14`), но рисуется текст
+        # повёрнутым на -π/2 относительно собственного центра. Поэтому
+        # внешний `bar_box` ставим с `alignment=CENTER` (центр Text
+        # совпадает с центром столбика) и `clip_behavior=HARD_EDGE`
+        # (срезаем хвосты, если адаптивная оценка ширины оказалась мала
+        # на конкретном шрифте/локали).
+        name_text = ft.Text(
+            display_name,
+            size=11,
+            color="#1F1F1F",
+            weight=ft.FontWeight.W_500,
+            no_wrap=True,
+            text_align=ft.TextAlign.CENTER,
+            rotate=ft.Rotate(angle=-math.pi / 2, alignment=ft.Alignment.CENTER),
         )
 
         bar_box = ft.Container(
@@ -288,7 +283,7 @@ def _ranking_panel(
                 top_left=4, top_right=4, bottom_left=0, bottom_right=0
             ),
             alignment=ft.Alignment.CENTER,
-            content=name_inside,
+            content=name_text,
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
             tooltip=tooltip_fn(s) if tooltip_fn else None,
         )
