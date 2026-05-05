@@ -236,13 +236,13 @@ def _ranking_panel(
         klass = f" ({s.klass})" if s.klass else ""
         full_name = f"{s.name}{klass}"
 
-        # Адаптивная длина строки. У `Text(size=11)` ширина символа в среднем
-        # ~6.5 px (кириллица), межстрочного интервала здесь нет — это одна
+        # Адаптивная длина строки. У `Text(size=14)` ширина символа в среднем
+        # ~8 px (кириллица), межстрочного интервала здесь нет — это одна
         # строка, повёрнутая на -90°. После поворота её визуальная «высота»
         # равна натуральной ширине, поэтому ограничиваем количество
         # символов высотой столбика минус небольшие поля сверху/снизу.
-        char_px = 6.5
-        margin = 12
+        char_px = 8.0
+        margin = 16
         max_chars = max(3, int((bar_h - margin) / char_px))
         parts = s.name.split()
         if len(full_name) <= max_chars:
@@ -257,22 +257,47 @@ def _ranking_panel(
             display_name = full_name[:max_chars]
 
         # Развёрнутый текст на столбике — точный аналог matplotlib
-        # `rotation="vertical"` (читается снизу вверх). В Flet `rotate`
-        # это визуальный transform: layout-bbox у `Text` остаётся
-        # горизонтальным (`W ≈ len * 6.5`, `H ≈ 14`), но рисуется текст
-        # повёрнутым на -π/2 относительно собственного центра. Поэтому
-        # внешний `bar_box` ставим с `alignment=CENTER` (центр Text
-        # совпадает с центром столбика) и `clip_behavior=HARD_EDGE`
-        # (срезаем хвосты, если адаптивная оценка ширины оказалась мала
-        # на конкретном шрифте/локали).
+        # `rotation="vertical"` (читается снизу вверх).
+        #
+        # Тонкость layout'а: `rotate` в Flet — визуальный transform
+        # на этапе paint, а layout проходит ДО поворота. Если положить
+        # `Text` напрямую в `Container(width=56)`, родитель ограничит
+        # его натуральную ширину 56 пикселями, и длинная строка вроде
+        # «Кушко Матвей (9А)» будет обрезана ещё горизонтально (видно
+        # как «Кушко Ма» после поворота — пользовательский баг 1.4.2).
+        #
+        # Поэтому Text сидит во внутреннем `Container` явной ширины
+        # `text_natural_w` (по числу символов × 8 px + запас) внутри
+        # `Stack`. Stack-positioned-child получает свои собственные
+        # constraint'ы и не «сжимается» до ширины Stack — Text может
+        # рендериться полностью. После rotate его визуальный bbox
+        # становится 20 × text_natural_w, и `clip_behavior=HARD_EDGE`
+        # на внешнем `bar_box` срезает хвосты, выходящие за пределы
+        # столбика по высоте.
+        text_natural_w = max(40, int(len(display_name) * char_px) + 16)
+        text_natural_h = 20
+
         name_text = ft.Text(
             display_name,
-            size=11,
+            size=14,
             color="#1F1F1F",
             weight=ft.FontWeight.W_500,
             no_wrap=True,
             text_align=ft.TextAlign.CENTER,
+        )
+
+        # Inner container — задаёт явный bbox для Text (чтобы родитель
+        # не cap'нул ширину), плюс держит rotate. Position в Stack
+        # отрицательный по `left`, потому что центр inner должен
+        # совпадать с центром bar_box (28 px по X).
+        rotated_inner = ft.Container(
+            width=text_natural_w,
+            height=text_natural_h,
+            alignment=ft.Alignment.CENTER,
+            content=name_text,
             rotate=ft.Rotate(angle=-math.pi / 2, alignment=ft.Alignment.CENTER),
+            left=(_RANKING_BAR_WIDTH - text_natural_w) / 2,
+            top=(bar_h - text_natural_h) / 2,
         )
 
         bar_box = ft.Container(
@@ -282,8 +307,11 @@ def _ranking_panel(
             border_radius=ft.BorderRadius(
                 top_left=4, top_right=4, bottom_left=0, bottom_right=0
             ),
-            alignment=ft.Alignment.CENTER,
-            content=name_text,
+            content=ft.Stack(
+                controls=[rotated_inner],
+                width=_RANKING_BAR_WIDTH,
+                height=bar_h,
+            ),
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
             tooltip=tooltip_fn(s) if tooltip_fn else None,
         )

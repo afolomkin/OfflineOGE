@@ -154,8 +154,14 @@ def compute_top_bar_stats(filepath: str) -> TopBarStats:
     try:
         if filepath:
             # ``count_tasks`` сама ленится, если БД нет — создаст пустую
-            # таблицу. Минус 1 как в старом info-баннере.
-            task_count = max(0, int(count_tasks(filepath)) - 1)
+            # таблицу. В старом ``MainPanel`` тут было ``count_f - 1`` —
+            # это легаси из ещё более ранней версии, где задания читались
+            # из текстового файла ``Otvet.txt`` с одной служебной строкой
+            # сверху. После миграции на таблицу ``tasks`` (commit ea67726)
+            # никаких служебных строк нет — каждая запись это реальное
+            # задание, поэтому вычитание -1 даёт заниженный (а на пустой
+            # БД — отрицательный) результат. Берём count_tasks как есть.
+            task_count = max(0, int(count_tasks(filepath)))
     except Exception:
         task_count = 0
 
