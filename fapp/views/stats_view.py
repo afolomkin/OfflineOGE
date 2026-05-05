@@ -1,15 +1,25 @@
 """Хаб «Статистика» на Flet (зеркало ``app.stats.hub.StatisticsHubWindow``).
 
 Слева — узкий вертикальный сайдбар с 9 пунктами меню; справа — область
-контента, которая меняется по клику. На Этапе 1.0 миграции реально
-переехали 2 панели:
+контента, которая меняется по клику. После Этапа 1.0 + текущего PR все
+9 панелей переехали на Flet и больше не зависят от ``app/stats/`` UI:
 
+* «Статистика класса» (``stats.class_summary``)
+* «Статистика по заданиям» (``stats.task_summary``)
 * «Динамика класса» (``stats.class_dynamics``)
+* «Индивидуальный анализ» (``stats.student_summary``)
+* «Анализ использования теории» (``stats.theory_analysis``)
+* «График использования теории» (``stats.theory_graph``)
 * «Навыки ученика» (``stats.student_skills``)
+* «Навыки класса» (``stats.class_skills``)
+* «Проверка времени» (``stats.time_check``)
 
-Остальные пункты показывают placeholder и направляют на
-``python start.py``. По мере миграции каждый ``build_stub_panel`` будет
-заменяться на полноценный билдер.
+Реализация всех панелей идёт через единые помощники:
+``stats._form`` (стилизованные дропдауны/кнопки), ``fapp.services.db``
+(чтение settings/database), ``fapp.theme.Theme`` (цвета/шрифты).
+Тяжёлые матплот-визуализации (heatmap, теория-графики) рендерятся в
+PNG и встраиваются как ``ft.Image`` — нативные Flet-чарты используются
+везде, где это возможно (LineChart/BarChart).
 """
 from __future__ import annotations
 
@@ -19,11 +29,14 @@ from typing import Callable
 import flet as ft
 
 from fapp.theme import Theme
-from fapp.views.stats._stub import build_stub_panel
 from fapp.views.stats.class_dynamics import build_class_dynamics_panel
 from fapp.views.stats.class_skills import build_class_skills_panel
+from fapp.views.stats.class_summary import build_class_summary_panel
 from fapp.views.stats.student_skills import build_student_skills_panel
+from fapp.views.stats.student_summary import build_student_summary_panel
+from fapp.views.stats.task_summary import build_task_summary_panel
 from fapp.views.stats.theory_analysis import build_theory_analysis_panel
+from fapp.views.stats.theory_graph import build_theory_graph_panel
 from fapp.views.stats.time_check import build_time_check_panel
 
 
@@ -42,18 +55,12 @@ def _menu_items() -> list[_MenuItem]:
         _MenuItem(
             key="class_summary",
             label="Статистика класса",
-            builder=lambda _p: build_stub_panel(
-                "Статистика класса",
-                "Сводка успеваемости класса (heatmap, средние, рост).",
-            ),
+            builder=build_class_summary_panel,
         ),
         _MenuItem(
             key="task_summary",
             label="Статистика по заданиям",
-            builder=lambda _p: build_stub_panel(
-                "Статистика по заданиям",
-                "Карта проблем, разбор по ученику, рост класса.",
-            ),
+            builder=build_task_summary_panel,
         ),
         _MenuItem(
             key="class_dynamics",
@@ -63,10 +70,7 @@ def _menu_items() -> list[_MenuItem]:
         _MenuItem(
             key="student_summary",
             label="Индивидуальный анализ",
-            builder=lambda _p: build_stub_panel(
-                "Индивидуальный анализ",
-                "Подробная сводка по конкретному ученику.",
-            ),
+            builder=build_student_summary_panel,
         ),
         _MenuItem(
             key="theory_analysis",
@@ -76,10 +80,7 @@ def _menu_items() -> list[_MenuItem]:
         _MenuItem(
             key="theory_graph",
             label="График использования теории",
-            builder=lambda _p: build_stub_panel(
-                "График использования теории",
-                "Динамика обращений к теории во времени.",
-            ),
+            builder=build_theory_graph_panel,
         ),
         _MenuItem(
             key="student_skills",
