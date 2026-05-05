@@ -62,8 +62,29 @@ INDICATOR_WIDTH = 4
 BUTTON_HEIGHT = 52  # явная высота — без неё в новых Flet кнопка схлопывается
 BUTTON_HPAD = 20
 BUTTON_FLASH_MS = 220
+HOVER_ANIM_MS = 220  # длительность ховер-перехода (Win11-«fluent» 200-250 мс)
 
 TOP_BAR_HEIGHT = 40
+
+
+def _hover_state(e: ft.ControlEvent) -> bool:
+    """Достаём ``hovering``-флаг из ``HoverEvent`` совместимо с двумя API.
+
+    * **Flet ≤ 0.24**: ``e.data`` — строка ``"true"`` / ``"false"``.
+    * **Flet ≥ 0.27 / 1.x**: ``e.data`` — bool ``True`` / ``False``
+      (см. ``flet/controls/material/text_button.py``: «The ``data``
+      property of the event handler argument is ``True`` when cursor
+      enters and ``False`` when it exits»).
+
+    Без этой нормализации ``e.data == "true"`` на новых Flet
+    **всегда False**, и ховер визуально не срабатывает — ровно та
+    регрессия, которую видно у пользователя на скрине Этапа 1.3.1.
+    """
+    if isinstance(e.data, bool):
+        return e.data
+    if isinstance(e.data, str):
+        return e.data.strip().lower() == "true"
+    return bool(e.data)
 
 
 def _build_logo(page: ft.Page) -> ft.Control:
@@ -149,7 +170,9 @@ def _sidebar_button(
         width=INDICATOR_WIDTH,
         bgcolor=Theme.SIDEBAR,
         # Анимация смены цвета — приятный fluent-вкус.
-        animate=ft.Animation(duration=160, curve=ft.AnimationCurve.EASE_OUT),
+        animate=ft.Animation(
+            duration=HOVER_ANIM_MS, curve=ft.AnimationCurve.EASE_OUT
+        ),
     )
 
     # NB: ft.Icon в новых Flet принимает иконку как позиционный аргумент
@@ -176,7 +199,9 @@ def _sidebar_button(
         ),
         padding=ft.padding.only(left=BUTTON_HPAD, right=BUTTON_HPAD),
         bgcolor=Theme.SIDEBAR,
-        animate=ft.Animation(duration=160, curve=ft.AnimationCurve.EASE_OUT),
+        animate=ft.Animation(
+            duration=HOVER_ANIM_MS, curve=ft.AnimationCurve.EASE_OUT
+        ),
         expand=True,
         # Текст центрируем по вертикали через alignment, без vertical=padding.
         alignment=ft.Alignment.CENTER_LEFT,
@@ -204,12 +229,21 @@ def _sidebar_button(
         _flash_indicator()
         on_click(e)
 
-    def _on_hover(e: ft.HoverEvent) -> None:
-        hovering = e.data == "true"
+    def _on_hover(e: ft.ControlEvent) -> None:
+        hovering = _hover_state(e)
+        # Body: мягкий Win11-style ``#3D3D3D`` overlay поверх базового
+        # ``#2B2B2B`` — заметно, но не «кричит» как полная заливка blue.
         body.bgcolor = Theme.SIDEBAR_HOVER if hovering else Theme.SIDEBAR
-        # Индикатор подсвечивается blue при наведении (не warning) —
-        # warning только мгновенный flash при клике.
+        # Indicator: синий акцент при наведении (он же ``warning``-flash
+        # при клике — оранжевый, см. ``_flash_indicator``).
         indicator.bgcolor = Theme.SIDEBAR_INDICATOR if hovering else Theme.SIDEBAR
+        # Иконка слегка перекрашивается в синий при наведении — даёт
+        # тот самый «fluent»-glow, который пользователь видел в Win11/Chrome.
+        try:
+            icon_widget.color = Theme.PRIMARY if hovering else Theme.SIDEBAR_TEXT
+            icon_widget.update()
+        except Exception:
+            pass
         body.update()
         indicator.update()
 
@@ -319,9 +353,9 @@ def _window_button(
     """
     hover_bg = Theme.DANGER if danger else "#3A3A3A"
 
-    def _on_hover(e: ft.HoverEvent) -> None:
+    def _on_hover(e: ft.ControlEvent) -> None:
         cont: ft.Container = e.control  # type: ignore[assignment]
-        cont.bgcolor = hover_bg if e.data == "true" else "transparent"
+        cont.bgcolor = hover_bg if _hover_state(e) else "transparent"
         cont.update()
 
     return ft.Container(

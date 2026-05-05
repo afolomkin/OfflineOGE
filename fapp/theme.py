@@ -51,9 +51,12 @@ class Theme:
     BG_SUBTLE = "#F8F9FA"
 
     # Sidebar (тёмный навигационный рельс).
+    # ``SIDEBAR_HOVER`` — мягкий серый «overlay» на ховер (Win11-стиль).
+    # ``SIDEBAR_PRESSED`` — более тёмный для активного нажатия.
+    # ``SIDEBAR_INDICATOR`` — синий акцент полоски-индикатора слева.
     SIDEBAR = "#2B2B2B"
-    SIDEBAR_HOVER = "#0078D4"
-    SIDEBAR_PRESSED = "#005A9E"
+    SIDEBAR_HOVER = "#3D3D3D"
+    SIDEBAR_PRESSED = "#0078D4"
     SIDEBAR_TEXT = "#FFFFFF"
     SIDEBAR_TEXT_MUTED = "#B0B0B0"
     SIDEBAR_INDICATOR = "#0078D4"
