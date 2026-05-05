@@ -51,7 +51,14 @@ from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import show_snackbar
 from fapp.views.about_dialog import show_about
-from fapp.views.charts_panel import build_charts_panel
+from fapp.views.main_charts import (
+    build_class_averages_chart,
+    build_class_skills_chart,
+    build_dynamics_chart,
+    build_solutions_chart,
+    build_top_avg_chart,
+    build_top_rating_chart,
+)
 
 
 # ----------------------------------------------------------------------- sidebar
@@ -93,6 +100,13 @@ def _build_logo(page: ft.Page) -> ft.Control:
     Картинка ``logo.png`` грузится из ``state.filepath``; если файла
     нет — рисуем кружок-плейсхолдер, чтобы вертикальный ритм сайдбара
     не «прыгал».
+
+    Лого + подпись центрированы по горизонтали через внешний ``Row`` с
+    ``MainAxisAlignment.CENTER`` — без этого контейнер берёт натуральную
+    ширину лого (180 px) и визуально съезжает в левый край 320-пиксельного
+    сайдбара и смотрится «слева» относительно кнопок (баг этапа 1.3.2,
+    жалоба пользователя). Версию под лого больше не пишем — она уже есть
+    в info-полосе сверху.
     """
     logo_path = os.path.join(state.filepath, "logo.png") if state.filepath else ""
     if logo_path and os.path.exists(logo_path):
@@ -118,36 +132,36 @@ def _build_logo(page: ft.Page) -> ft.Control:
             alignment=ft.Alignment.CENTER,
         )
 
-    children: list[ft.Control] = [
-        logo_widget,
-        ft.Text(
-            "Оффлайн ОГЭ",
-            size=Theme.SIZE_XLARGE,
-            weight=ft.FontWeight.BOLD,
-            color=Theme.SIDEBAR_TEXT,
-            text_align=ft.TextAlign.CENTER,
-        ),
-    ]
-    if state.vers:
-        children.append(
-            ft.Text(
-                state.vers,
-                size=Theme.SIZE_SMALL,
-                color=Theme.SIDEBAR_TEXT_MUTED,
-                text_align=ft.TextAlign.CENTER,
-            )
-        )
-
-    return ft.Container(
+    clickable = ft.Container(
         content=ft.Column(
-            children,
+            [
+                logo_widget,
+                ft.Text(
+                    "Оффлайн ОГЭ",
+                    size=Theme.SIZE_XLARGE,
+                    weight=ft.FontWeight.BOLD,
+                    color=Theme.SIDEBAR_TEXT,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+            ],
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             spacing=4,
+            tight=True,
         ),
         on_click=lambda _e: show_about(page),
         ink=True,
-        padding=ft.padding.symmetric(vertical=14),
+        padding=ft.padding.symmetric(vertical=14, horizontal=10),
         tooltip="О программе",
+        border_radius=8,
+    )
+
+    # Row растягивается на всю ширину сайдбара и центрирует кликабельный
+    # блок с лого+подписью по MainAxis (горизонталь) — этого достаточно и в
+    # старых, и в новых Flet, даже если родительский Column по дефолту
+    # лево-выравнивает детей (CrossAxisAlignment.START).
+    return ft.Row(
+        [clickable],
+        alignment=ft.MainAxisAlignment.CENTER,
     )
 
 
@@ -516,79 +530,48 @@ def _chart_card(
     )
 
 
-def _placeholder_body(text: str) -> ft.Control:
-    """Тело placeholder-карточки: иконка стройки + текст + подсказка."""
-    return ft.Column(
-        [
-            ft.Container(expand=True),
-            ft.Icon(
-                ft.Icons.CONSTRUCTION,
-                size=42,
-                color=Theme.TEXT_MUTED,
-            ),
-            ft.Text(
-                text,
-                size=Theme.SIZE_NORMAL,
-                color=Theme.TEXT_SECONDARY,
-                text_align=ft.TextAlign.CENTER,
-            ),
-            ft.Text(
-                "Появится в следующем PR (matplotlib → Flet).",
-                size=Theme.SIZE_SMALL,
-                color=Theme.TEXT_MUTED,
-                italic=True,
-                text_align=ft.TextAlign.CENTER,
-            ),
-            ft.Container(expand=True),
-        ],
-        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        alignment=ft.MainAxisAlignment.CENTER,
-        spacing=6,
-        expand=True,
-    )
-
-
 def _build_charts_grid() -> ft.Control:
     """Собирает 2×3 сетку карточек правой панели.
 
-    Топ-левая ячейка — живой ``BarChart`` (из ``charts_panel``); пять
-    оставшихся — placeholder-карточки в едином стиле.
+    Все 6 ячеек — живые графики (см. ``fapp.views.main_charts``).
+    Логика 1:1 с оригинальным «Старым MainPanel» (``ax1``..``ax6``),
+    но отрисовка нативная через ``flet_charts``.
     """
     cells: list[ft.Control] = [
         _chart_card(
             "Решаемость заданий",
             ft.Icons.BAR_CHART,
-            build_charts_panel(),
+            build_solutions_chart(),
             accent=Theme.PRIMARY,
         ),
         _chart_card(
             "Топ учеников (рейтинг)",
             ft.Icons.EMOJI_EVENTS,
-            _placeholder_body("Топ-5 учеников по комплексному рейтингу"),
+            build_top_rating_chart(),
             accent=Theme.SUCCESS,
         ),
         _chart_card(
-            "Средний балл по классам",
+            "Средний балл / тесты по классам",
             ft.Icons.SCHOOL,
-            _placeholder_body("Средний балл по каждому классу"),
+            build_class_averages_chart(),
             accent=Theme.INFO,
         ),
         _chart_card(
             "Навыки по классам",
             ft.Icons.PSYCHOLOGY,
-            _placeholder_body("Средний % прогресса по навыкам"),
+            build_class_skills_chart(),
             accent=Theme.PRIMARY,
         ),
         _chart_card(
             "Топ учеников (средний балл)",
             ft.Icons.STAR_OUTLINE,
-            _placeholder_body("Топ-5 учеников по среднему баллу за тесты"),
+            build_top_avg_chart(),
             accent=Theme.WARNING,
         ),
         _chart_card(
-            "Динамика тестирования",
+            "Динамика тестирования / теория",
             ft.Icons.TIMELINE,
-            _placeholder_body("Тестов и теории по дням"),
+            build_dynamics_chart(),
             accent=Theme.INFO,
         ),
     ]
