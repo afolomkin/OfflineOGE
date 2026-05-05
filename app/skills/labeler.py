@@ -176,6 +176,9 @@ class SkillLabeler:
         ttk.Button(top_frame, text="🚪 Выход", command=self.on_closing).pack(
             side="right", padx=5
         )
+        ttk.Button(
+            top_frame, text="📋 Диагностика путей", command=self.show_path_diagnostics
+        ).pack(side="right", padx=5)
 
 
         main_frame = tk.Frame(self.root, bg=Theme.BG_PANEL)
@@ -1412,41 +1415,50 @@ class SkillLabeler:
             text = "Нет файлов"
         self.status_label.config(text=text)
 
+    IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".bmp")
+
+    def _list_task_images(self, task_type):
+        """Прочитать содержимое папки <image_base>/<task_type>.
+
+        Возвращает (path, all_entries_or_None, error_text). При ошибках
+        ``all_entries`` равно ``None`` и в ``error_text`` лежит описание.
+        """
+        path = os.path.normpath(os.path.join(self.image_base, task_type))
+        if not os.path.isdir(path):
+            return path, None, f"Папка не найдена: {path}"
+        try:
+            return path, os.listdir(path), None
+        except OSError as exc:
+            return path, None, f"Не удалось прочитать папку:\n{path}\n\n{exc}"
+
     def on_task_type_selected(self, event=None):
         """Обработка выбора типа задания."""
         task_type = str(self.current_task_type.get()).strip()
         if not task_type:
             return
 
-        path = os.path.normpath(os.path.join(self.image_base, task_type))
+        path, all_entries, error = self._list_task_images(task_type)
+        self.task_files = []
+        self.file_combo["values"] = []
 
-        if not os.path.isdir(path):
-            messagebox.showerror(
-                "Ошибка",
-                f"Папка не найдена:\n{path}\n\n"
-                f"Базовый каталог: {self.image_base!r}\n"
-                f"Тип задания: {task_type!r}",
-            )
-            self.task_files = []
-            self.file_combo["values"] = []
+        if error is not None:
             self.file_combo.set("")
             self.clear_image()
+            self.image_label.config(
+                image="",
+                text=(
+                    f"{error}\n\n"
+                    f"Базовый каталог: {self.image_base!r}\n"
+                    f"Тип задания: {task_type!r}\n\n"
+                    "Откройте «📋 Диагностика путей» сверху, чтобы\n"
+                    "увидеть состояние всех 10 папок задания."
+                ),
+            )
             self.update_status()
             return
 
-        try:
-            all_entries = os.listdir(path)
-        except OSError as exc:
-            messagebox.showerror(
-                "Ошибка",
-                f"Не удалось прочитать папку:\n{path}\n\n{exc}",
-            )
-            return
-
         files = [
-            f
-            for f in all_entries
-            if f.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".bmp"))
+            f for f in all_entries if f.lower().endswith(self.IMAGE_EXTENSIONS)
         ]
         self.task_files = sorted(files)
         self.file_combo["values"] = self.task_files
@@ -1457,16 +1469,100 @@ class SkillLabeler:
         else:
             self.file_combo.set("")
             self.clear_image()
+            sample = ", ".join(all_entries[:5]) if all_entries else "(пусто)"
             self.image_label.config(
                 image="",
                 text=(
                     "В папке нет картинок\n"
                     f"{path}\n"
-                    f"всего файлов: {len(all_entries)}"
+                    f"всего файлов: {len(all_entries)}\n"
+                    f"первые: {sample}\n\n"
+                    "Поддерживаемые расширения: "
+                    + ", ".join(self.IMAGE_EXTENSIONS)
                 ),
             )
 
         self.update_status()
+
+    def show_path_diagnostics(self):
+        """Показать диагностику путей в одном окне (для отладки сетевых шар)."""
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Диагностика путей SkillLabeler")
+        dlg.geometry("900x600")
+        dlg.transient(self.root)
+        Utils.safe_grab_set(dlg)
+
+        text = tk.Text(dlg, wrap="word", font=("Consolas", 10))
+        text.pack(fill="both", expand=True, padx=10, pady=10)
+
+        try:
+            cwd = os.getcwd()
+        except OSError as exc:
+            cwd = f"<ошибка: {exc}>"
+
+        info = []
+        info.append("=== SkillLabeler — диагностика путей ===\n")
+        info.append(f"sys.platform        : {sys.platform}")
+        info.append(f"sys.executable      : {sys.executable}")
+        info.append(f"os.getcwd()         : {cwd!r}")
+        info.append(f"sys.argv[0]         : {sys.argv[0]!r}")
+        info.append(f"frozen              : {bool(getattr(sys, 'frozen', False))}")
+        info.append("")
+        info.append(f"image_base (repr)   : {self.image_base!r}")
+        info.append(
+            f"image_base (длина)  : {len(self.image_base)} симв."
+            f" / {len(self.image_base.encode('utf-8', errors='replace'))} байт UTF-8"
+        )
+        info.append(
+            "image_base (hex 0..16): "
+            + " ".join(f"{ord(c):04x}" for c in self.image_base[:16])
+        )
+        info.append(f"image_base (isabs)  : {os.path.isabs(self.image_base)}")
+        info.append(
+            f"image_base (isdir)  : {os.path.isdir(self.image_base)}"
+        )
+        try:
+            base_entries = os.listdir(self.image_base)
+            info.append(
+                f"listdir(image_base) : OK, {len(base_entries)} элементов; "
+                f"первые: {base_entries[:8]}"
+            )
+        except OSError as exc:
+            info.append(f"listdir(image_base) : ОШИБКА — {exc}")
+        info.append("")
+
+        info.append("=== Папки заданий 1..10 ===")
+        for n in range(1, 11):
+            path, entries, error = self._list_task_images(str(n))
+            if error:
+                info.append(f"  {n:>2}: {path!r} → {error}")
+            else:
+                images = [f for f in entries if f.lower().endswith(self.IMAGE_EXTENSIONS)]
+                info.append(
+                    f"  {n:>2}: {path!r} → "
+                    f"всего {len(entries)}, картинок {len(images)}; "
+                    f"первые: {entries[:3]}"
+                )
+
+        info.append("")
+        info.append("=== Что искать ===")
+        info.append(
+            "• image_base должен начинаться с '\\\\\\\\' (UNC) или 'C:\\\\' (диск)."
+        )
+        info.append(
+            "• Если в (hex 0..16) первый символ ufeff — в set.txt лишний BOM,"
+            " пересохраните файл как 'UTF-8 без BOM' или 'ANSI'."
+        )
+        info.append(
+            "• Если listdir(image_base) выдал ошибку или 0 элементов, но"
+            " отдельные картинки в тестировании при этом открываются — у вашей"
+            " учётной записи нет права 'List folder contents' на сетевой шаре."
+        )
+
+        text.insert("1.0", "\n".join(info))
+        text.config(state="disabled")
+
+        ttk.Button(dlg, text="Закрыть", command=dlg.destroy).pack(pady=8)
 
     def on_file_selected(self, event=None):
         """Обработка выбора файла задания."""
