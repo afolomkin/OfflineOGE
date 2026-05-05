@@ -8,12 +8,8 @@ from app.ui.main_panel import MainPanel
 from app.core.network_guard import NetworkGuard
 from app.core import settings_repo
 from app.stats.hub import StatisticsHubWindow
-from app.editors.students_editor import StudentsEditorWindow
-from app.editors.time_check import TimeCheckWindow
-from app.editors.answers_editor import AnswersEditorDialog
 from app.testing.training import TrainingWindow
 from app.admin.panel import AdminPanelWindow
-from app.admin.level_recalc import RecalcPasswordWindow
 from app.skills.reports import SkillReports
 
 
@@ -257,30 +253,18 @@ def main():
     button_names = [
         "Тестирование									",
         "Статистика									  ",
-        "Пользователи									",
-        "Задания для тестов							",
-        "Проверка времени						 ",
-        "Пересчёт уровня заданий				",
         "Администратор							  ",
         "Выход",
     ]
 
 
     def on_button_click(number):
-        if number == 2:
+        if number == 1:
+            TrainingWindow()
+        elif number == 2:
             StatisticsHubWindow(_state.nachalo)
         elif number == 3:
-            StudentsEditorWindow()
-        elif number == 1:
-            TrainingWindow()
-        elif number == 4:
-            AnswersEditorDialog()
-        elif number == 5:
-            TimeCheckWindow()
-        elif number == 7:
             AdminPanelWindow()
-        elif number == 6:
-            RecalcPasswordWindow()
 
     def close_window():
         try:

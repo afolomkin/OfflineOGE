@@ -39,6 +39,8 @@ class SkillLabeler:
     }
 
     WEIGHT_MAP = {"низкий": 0.3, "средний": 0.6, "высокий": 0.9}
+    PRIORITY_VALUES = list(WEIGHT_MAP.keys())
+    DEFAULT_PRIORITY = "средний"
 
     def __init__(self, parent=None, base_path=None):
         """Инициализация редактора."""
@@ -49,14 +51,16 @@ class SkillLabeler:
             base_dir = os.path.dirname(__file__)
 
         if base_path:
-            self.image_base = base_path.rstrip("/") + "/"
+            self.image_base = base_path
         else:
             try:
                 self.image_base = (
-                    open(os.path.join(base_dir, "set.txt")).read().strip() + "/"
+                    open(os.path.join(base_dir, "set.txt")).read().strip()
                 )
             except Exception:
                 self.image_base = ""
+
+        self.image_base = self.image_base.rstrip("/").rstrip("\\")
 
         self.db_file = os.path.join(self.image_base, "database.db")
         self.skill_stats_output = os.path.join(base_dir, "skill_stats.json")
@@ -199,6 +203,11 @@ class SkillLabeler:
         ttk.Button(
             control_frame, text="Удалить", command=self.delete_selected_skill
         ).pack(side="left", padx=5)
+        ttk.Button(
+            control_frame,
+            text="📝 Справочник навыков",
+            command=self.manage_skills_dialog,
+        ).pack(side="left", padx=15)
 
 
         columns = ("skill_id", "skill_name", "weight")
@@ -1405,19 +1414,38 @@ class SkillLabeler:
 
     def on_task_type_selected(self, event=None):
         """Обработка выбора типа задания."""
-        task_type = self.current_task_type.get()
+        task_type = str(self.current_task_type.get()).strip()
         if not task_type:
             return
 
-        path = os.path.join(self.image_base, task_type)
+        path = os.path.normpath(os.path.join(self.image_base, task_type))
 
-        if not os.path.exists(path):
-            messagebox.showerror("Ошибка", f"Папка {path} не найдена")
+        if not os.path.isdir(path):
+            messagebox.showerror(
+                "Ошибка",
+                f"Папка не найдена:\n{path}\n\n"
+                f"Базовый каталог: {self.image_base!r}\n"
+                f"Тип задания: {task_type!r}",
+            )
+            self.task_files = []
+            self.file_combo["values"] = []
+            self.file_combo.set("")
+            self.clear_image()
+            self.update_status()
+            return
+
+        try:
+            all_entries = os.listdir(path)
+        except OSError as exc:
+            messagebox.showerror(
+                "Ошибка",
+                f"Не удалось прочитать папку:\n{path}\n\n{exc}",
+            )
             return
 
         files = [
             f
-            for f in os.listdir(path)
+            for f in all_entries
             if f.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".bmp"))
         ]
         self.task_files = sorted(files)
@@ -1429,6 +1457,14 @@ class SkillLabeler:
         else:
             self.file_combo.set("")
             self.clear_image()
+            self.image_label.config(
+                image="",
+                text=(
+                    "В папке нет картинок\n"
+                    f"{path}\n"
+                    f"всего файлов: {len(all_entries)}"
+                ),
+            )
 
         self.update_status()
 
@@ -1601,17 +1637,17 @@ class SkillLabeler:
             lbl.bind("<Button-1>", lambda e, var=var_selected: var.set(not var.get()))
 
             priority_var = tk.StringVar(
-                value=default_priority if default_priority else "средний"
+                value=default_priority or self.DEFAULT_PRIORITY
             )
             ttk.Combobox(
                 frame,
                 textvariable=priority_var,
-                values=["низкий", "средний", "высокий"],
+                values=self.PRIORITY_VALUES,
                 width=12,
                 state="readonly",
             ).pack(side="right", padx=5)
 
-            self.skill_vars[skill_id] = (var_selected, priority_var)
+            self.skill_vars[skill_id] = (var_selected, priority_var, skill_name)
 
         if not all_skills:
             ttk.Label(scrollable_frame, text="Нет навыков. Создайте новый.").pack(
@@ -1621,20 +1657,14 @@ class SkillLabeler:
         bottom_frame = ttk.Frame(dlg)
         bottom_frame.pack(fill="x", padx=15, pady=10)
 
-        def select_all():
-            """Выбирает all."""
-            for var, _ in self.skill_vars.values():
-                var.set(True)
+        def set_all(value):
+            for var, _, _ in self.skill_vars.values():
+                var.set(value)
 
-        def deselect_all():
-            """Снимает выбор с all."""
-            for var, _ in self.skill_vars.values():
-                var.set(False)
-
-        ttk.Button(bottom_frame, text="Все", command=select_all).pack(
+        ttk.Button(bottom_frame, text="Все", command=lambda: set_all(True)).pack(
             side="left", padx=5
         )
-        ttk.Button(bottom_frame, text="Снять все", command=deselect_all).pack(
+        ttk.Button(bottom_frame, text="Снять все", command=lambda: set_all(False)).pack(
             side="left", padx=5
         )
         ttk.Button(
@@ -1644,15 +1674,14 @@ class SkillLabeler:
         ).pack(side="left", padx=20)
 
         def add_selected():
-            """Добавляет selected."""
+            """Добавляет выбранные навыки в текущее задание."""
             added = 0
             existing = {
                 int(self.tree.item(c)["values"][0]) for c in self.tree.get_children()
             }
 
-            for skill_id, (var_sel, prio_var) in self.skill_vars.items():
+            for skill_id, (var_sel, prio_var, name) in self.skill_vars.items():
                 if var_sel.get() and skill_id not in existing:
-                    name = self.get_skill_name_by_id(skill_id)
                     self.tree.insert("", "end", values=(skill_id, name, prio_var.get()))
                     existing.add(skill_id)
                     added += 1
@@ -1670,54 +1699,27 @@ class SkillLabeler:
         )
 
     def new_skill_dialog(self, parent, task_type):
-        """Диалог создания нового навыка."""
-        ndlg = tk.Toplevel(parent)
-        ndlg.title("Новый навык")
-        ndlg.geometry("450x220")
-        ndlg.transient(parent)
-        Utils.safe_grab_set(ndlg)
+        """Диалог создания нового навыка из add_skill_dialog."""
 
-        ttk.Label(ndlg, text="Название:").pack(pady=10)
-        name_entry = ttk.Entry(ndlg, width=50)
-        name_entry.pack(pady=5)
-
-        ttk.Label(ndlg, text="Приоритет:").pack(pady=10)
-        priority_var = tk.StringVar(value="средний")
-        ttk.Combobox(
-            ndlg,
-            textvariable=priority_var,
-            values=["низкий", "средний", "высокий"],
-            width=20,
-            state="readonly",
-        ).pack(pady=5)
-
-        def do_create():
-            """Do create."""
-            name = name_entry.get().strip()
-            if not name:
-                messagebox.showwarning("Внимание", "Введите название")
-                return
-
-            self.c.execute(
-                "SELECT skill_id FROM skills WHERE task_type = ? AND skill_name = ?",
-                (task_type, name),
-            )
-            if self.c.fetchone():
-                messagebox.showerror("Ошибка", "Уже существует")
-                return
-
+        def submit(name, priority):
+            if self._skill_name_taken(name, task_type=task_type):
+                messagebox.showerror("Ошибка", "Уже существует", parent=parent)
+                return False
             self.c.execute(
                 "INSERT INTO skills (task_type, skill_name, priority) VALUES (?, ?, ?)",
-                (task_type, name, priority_var.get()),
+                (task_type, name, priority),
             )
             self.conn.commit()
-
-            messagebox.showinfo("Готово", "Создан! Откройте диалог снова.")
-            ndlg.destroy()
             parent.destroy()
             self.add_skill_dialog()
+            return True
 
-        ttk.Button(ndlg, text="Создать", command=do_create).pack(pady=15)
+        self._skill_form_dialog(
+            parent,
+            title="Новый навык",
+            button_text="Создать",
+            on_submit=submit,
+        )
 
     def get_skill_name_by_id(self, skill_id):
         """Получение названия навыка по ID."""
@@ -1758,7 +1760,7 @@ class SkillLabeler:
         ttk.Label(dlg, text=f"Навык: {skill_name}", font=(Theme.FONT_FAMILY_UI, 10)).pack(pady=10)
 
         weight_var = tk.StringVar(value=current_cat)
-        for cat in ["низкий", "средний", "высокий"]:
+        for cat in self.PRIORITY_VALUES:
             ttk.Radiobutton(
                 dlg, text=cat.capitalize(), variable=weight_var, value=cat
             ).pack(anchor="w", padx=40, pady=3)
@@ -1780,6 +1782,249 @@ class SkillLabeler:
         if messagebox.askyesno("Подтверждение", "Удалить навык?"):
             self.tree.delete(selected[0])
             self.unsaved_changes = True
+
+    def manage_skills_dialog(self):
+        """Справочник навыков: переименование, смена приоритета, удаление."""
+        current_type = self.current_task_type.get()
+        if not current_type:
+            messagebox.showwarning("Внимание", "Сначала выберите номер задания")
+            return
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title(f"Справочник навыков задания № {current_type}")
+        dlg.geometry("780x520")
+        dlg.transient(self.root)
+        Utils.safe_grab_set(dlg)
+
+        info = ttk.Label(
+            dlg,
+            text=(
+                "Здесь можно изменить название навыка, его приоритет по умолчанию "
+                "или удалить его из справочника. При удалении навыка он также "
+                "будет отвязан от всех заданий."
+            ),
+            wraplength=740,
+            justify="left",
+        )
+        info.pack(fill="x", padx=15, pady=(15, 5))
+
+        tree_frame = ttk.Frame(dlg)
+        tree_frame.pack(fill="both", expand=True, padx=15, pady=10)
+
+        columns = ("skill_id", "skill_name", "priority", "usage")
+        skills_tree = ttk.Treeview(
+            tree_frame, columns=columns, show="headings", height=14
+        )
+        skills_tree.heading("skill_id", text="ID")
+        skills_tree.heading("skill_name", text="Название")
+        skills_tree.heading("priority", text="Приоритет")
+        skills_tree.heading("usage", text="В заданиях")
+        skills_tree.column("skill_id", width=60, anchor=tk.CENTER)
+        skills_tree.column("skill_name", width=420)
+        skills_tree.column("priority", width=110, anchor=tk.CENTER)
+        skills_tree.column("usage", width=100, anchor=tk.CENTER)
+        skills_tree.pack(side="left", fill="both", expand=True)
+
+        sb = ttk.Scrollbar(tree_frame, orient="vertical", command=skills_tree.yview)
+        sb.pack(side="right", fill="y")
+        skills_tree.configure(yscrollcommand=sb.set)
+
+        def refresh_skills():
+            for row in skills_tree.get_children():
+                skills_tree.delete(row)
+            self.c.execute(
+                """
+                SELECT s.skill_id, s.skill_name, s.priority,
+                    (SELECT COUNT(*) FROM task_skills ts WHERE ts.skill_id = s.skill_id)
+                FROM skills s
+                WHERE s.task_type = ?
+                ORDER BY s.skill_name
+                """,
+                (current_type,),
+            )
+            for skill_id, skill_name, priority, usage in self.c.fetchall():
+                skills_tree.insert(
+                    "",
+                    "end",
+                    values=(skill_id, skill_name, priority or "средний", usage),
+                )
+
+        refresh_skills()
+
+        def edit_selected():
+            sel = skills_tree.selection()
+            if not sel:
+                messagebox.showwarning("Внимание", "Выберите навык", parent=dlg)
+                return
+            values = skills_tree.item(sel[0])["values"]
+            skill_id, skill_name, priority = values[0], values[1], values[2]
+            self._edit_skill_dialog(dlg, skill_id, skill_name, priority, refresh_skills)
+
+        def delete_selected():
+            sel = skills_tree.selection()
+            if not sel:
+                messagebox.showwarning("Внимание", "Выберите навык", parent=dlg)
+                return
+            values = skills_tree.item(sel[0])["values"]
+            skill_id, skill_name, _, usage = values
+            msg = f"Удалить навык «{skill_name}» из справочника?"
+            if usage:
+                msg += (
+                    f"\n\nОн привязан к {usage} заданиям — связи также будут удалены."
+                )
+            if not messagebox.askyesno("Подтверждение", msg, parent=dlg):
+                return
+            self.c.execute(
+                "DELETE FROM task_skills WHERE skill_id = ?", (skill_id,)
+            )
+            self.c.execute(
+                "DELETE FROM skills WHERE skill_id = ?", (skill_id,)
+            )
+            self.conn.commit()
+            refresh_skills()
+            self.load_task_skills()
+
+        def create_new():
+            self._new_skill_in_manager(dlg, current_type, refresh_skills)
+
+        skills_tree.bind("<Double-1>", lambda e: edit_selected())
+
+        btn_frame = ttk.Frame(dlg)
+        btn_frame.pack(fill="x", padx=15, pady=10)
+
+        ttk.Button(btn_frame, text="➕ Создать", command=create_new).pack(
+            side="left", padx=5
+        )
+        ttk.Button(btn_frame, text="✏ Изменить", command=edit_selected).pack(
+            side="left", padx=5
+        )
+        ttk.Button(btn_frame, text="🗑 Удалить", command=delete_selected).pack(
+            side="left", padx=5
+        )
+        ttk.Button(btn_frame, text="Закрыть", command=dlg.destroy).pack(
+            side="right", padx=5
+        )
+
+    def _skill_form_dialog(
+        self,
+        parent,
+        title,
+        button_text,
+        initial_name="",
+        initial_priority=None,
+        on_submit=None,
+    ):
+        """Универсальная форма для создания/редактирования навыка.
+
+        ``on_submit(name, priority)`` должен вернуть ``True``, если запись
+        прошла успешно (тогда диалог закрывается); ``False`` — оставить открытым.
+        """
+        dlg = tk.Toplevel(parent)
+        dlg.title(title)
+        dlg.geometry("480x230")
+        dlg.transient(parent)
+        Utils.safe_grab_set(dlg)
+
+        ttk.Label(dlg, text="Название:").pack(anchor="w", padx=20, pady=(15, 0))
+        name_var = tk.StringVar(value=initial_name)
+        name_entry = ttk.Entry(dlg, textvariable=name_var, width=55)
+        name_entry.pack(padx=20, pady=5)
+        name_entry.focus_set()
+
+        ttk.Label(dlg, text="Приоритет по умолчанию:").pack(
+            anchor="w", padx=20, pady=(10, 0)
+        )
+        priority_var = tk.StringVar(value=initial_priority or self.DEFAULT_PRIORITY)
+        ttk.Combobox(
+            dlg,
+            textvariable=priority_var,
+            values=self.PRIORITY_VALUES,
+            width=20,
+            state="readonly",
+        ).pack(padx=20, pady=5, anchor="w")
+
+        def submit():
+            name = name_var.get().strip()
+            if not name:
+                messagebox.showwarning("Внимание", "Введите название", parent=dlg)
+                return
+            if on_submit and on_submit(name, priority_var.get()):
+                dlg.destroy()
+
+        btns = ttk.Frame(dlg)
+        btns.pack(fill="x", pady=15)
+        ttk.Button(btns, text=button_text, command=submit).pack(
+            side="right", padx=15
+        )
+        ttk.Button(btns, text="Отмена", command=dlg.destroy).pack(
+            side="right", padx=5
+        )
+        dlg.bind("<Return>", lambda _e: submit())
+
+    def _skill_name_taken(self, name, *, task_type=None, exclude_skill_id=None):
+        """Проверка уникальности названия навыка."""
+        if task_type is not None:
+            query = "SELECT skill_id FROM skills WHERE task_type = ? AND skill_name = ?"
+            params = (task_type, name)
+        else:
+            query = "SELECT skill_id FROM skills WHERE skill_name = ?"
+            params = (name,)
+        if exclude_skill_id is not None:
+            query += " AND skill_id != ?"
+            params = params + (exclude_skill_id,)
+        self.c.execute(query, params)
+        return self.c.fetchone() is not None
+
+    def _edit_skill_dialog(self, parent, skill_id, skill_name, priority, on_saved):
+        """Диалог редактирования одного навыка из справочника."""
+
+        def submit(new_name, new_priority):
+            if self._skill_name_taken(new_name, exclude_skill_id=skill_id):
+                messagebox.showerror(
+                    "Ошибка",
+                    "Навык с таким названием уже существует",
+                    parent=parent,
+                )
+                return False
+            self.c.execute(
+                "UPDATE skills SET skill_name = ?, priority = ? WHERE skill_id = ?",
+                (new_name, new_priority, skill_id),
+            )
+            self.conn.commit()
+            on_saved()
+            self.load_task_skills()
+            return True
+
+        self._skill_form_dialog(
+            parent,
+            title="Изменить навык",
+            button_text="Сохранить",
+            initial_name=skill_name,
+            initial_priority=priority,
+            on_submit=submit,
+        )
+
+    def _new_skill_in_manager(self, parent, task_type, on_saved):
+        """Создание нового навыка из справочника."""
+
+        def submit(name, priority):
+            if self._skill_name_taken(name, task_type=task_type):
+                messagebox.showerror("Ошибка", "Уже существует", parent=parent)
+                return False
+            self.c.execute(
+                "INSERT INTO skills (task_type, skill_name, priority) VALUES (?, ?, ?)",
+                (task_type, name, priority),
+            )
+            self.conn.commit()
+            on_saved()
+            return True
+
+        self._skill_form_dialog(
+            parent,
+            title="Новый навык",
+            button_text="Создать",
+            on_submit=submit,
+        )
 
     def copy_skills_from_previous(self, quiet=False):
         """Копирование навыков из предыдущего файла."""

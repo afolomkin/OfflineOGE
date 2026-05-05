@@ -19,16 +19,7 @@ class AnswersEditorDialog:
     """Большой редактор содержимого банка ответов и заданий ОГЭ. Объединяет таблицу ответов, редактор изображений, импорт/экспорт."""
 
     def __init__(self):
-        """Запуск редактора ответов с парольной защитой."""
-        def check_password():
-            """Проверка пароля."""
-            if password_entry.get() == "oCG9NA":
-                password_entry.delete(0, tk.END)
-                open_editor_window()
-                root.withdraw()
-            else:
-                messagebox.showerror("Ошибка", "Пароль неверный!")
-
+        """Запуск редактора ответов."""
         def open_editor_window():
             """Открытие редактора таблицы tasks."""
 
@@ -48,6 +39,10 @@ class AnswersEditorDialog:
                     if isinstance(child, tk.Toplevel):
                         child.destroy()
                 editor_window.destroy()
+                try:
+                    root.destroy()
+                except Exception:
+                    pass
 
             editor_window.protocol("WM_DELETE_WINDOW", on_closing)
 
@@ -1116,12 +1111,7 @@ class AnswersEditorDialog:
             ).pack(side=tk.RIGHT)
 
         root = tk.Tk()
-        root.title("Вход в систему")
-
-        tk.Label(root, text="Введите пароль:").pack(pady=5)
-        password_entry = tk.Entry(root, show="*")
-        password_entry.pack(pady=5)
-        Theme.fix_cyrillic_input(password_entry)
-
-        tk.Button(root, text="Войти", command=check_password).pack(pady=5)
+        root.title("Редактор заданий")
+        root.withdraw()
+        open_editor_window()
         root.mainloop()
