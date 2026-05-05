@@ -10,21 +10,37 @@ from app.core import test_history_repo
 from app.testing.oge_variant import OgeVariantWindow
 
 
-style = ttk.Style()
-style.configure(
-    "Custom.TCombobox",
-    fieldbackground="white",
-    background="white",
-    foreground="black",
-    selectbackground="#1E5AA8",
-    selectforeground="white",
-)
-style.map(
-    "Custom.TCombobox",
-    fieldbackground=[("readonly", "white")],
-    background=[("readonly", "white")],
-    foreground=[("readonly", "black")],
-)
+_custom_combobox_style_configured = False
+
+
+def _configure_custom_combobox_style():
+    """Настраивает стиль 'Custom.TCombobox'.
+
+    Стиль регистрируется лениво при первом открытии окна, чтобы не вынуждать
+    Tk создавать корневой root на этапе импорта модуля (когда главного окна
+    ещё нет). Иначе ``ttk.Style()`` через ``_get_default_root()`` создаёт
+    лишний фантомный ``Tk()``-root, в который потом утекают изображения,
+    создаваемые через ``ImageTk.PhotoImage`` без явного master.
+    """
+    global _custom_combobox_style_configured
+    if _custom_combobox_style_configured:
+        return
+    style = ttk.Style()
+    style.configure(
+        "Custom.TCombobox",
+        fieldbackground="white",
+        background="white",
+        foreground="black",
+        selectbackground="#1E5AA8",
+        selectforeground="white",
+    )
+    style.map(
+        "Custom.TCombobox",
+        fieldbackground=[("readonly", "white")],
+        background=[("readonly", "white")],
+        foreground=[("readonly", "black")],
+    )
+    _custom_combobox_style_configured = True
 
 
 class TrainingWindow:
@@ -32,6 +48,7 @@ class TrainingWindow:
 
     def __init__(self):
         """Инициализирует виджет и раскладывает UI."""
+        _configure_custom_combobox_style()
         def generate_variant_number():
             """Generate variant number."""
             db_path = os.path.join(_state.filepath, "database.db")
