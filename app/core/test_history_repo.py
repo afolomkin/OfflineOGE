@@ -177,10 +177,23 @@ def _row_to_record(row: tuple) -> dict:
     }
 
 
-def iter_records(db_path: str) -> Iterator[dict]:
+def iter_records(
+    db_path: str,
+    *,
+    klass: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+) -> Iterator[dict]:
     """Итерирует записи как словари (с подстановкой ФИО/класса из ``students``).
 
     Если базы или таблицы ``test_history`` нет — возвращает пустой итератор.
+
+    Опциональные фильтры ``klass`` / ``date_from`` / ``date_to`` применяются
+    в SQL — это критично для производительности «Проверки времени» на
+    больших БД (этап 1.7): без них пришлось бы вычитывать всю таблицу,
+    парсить JSON задач для каждой строки и фильтровать в Python.
+    Индексы ``idx_test_history_date`` и поиск по primary key students
+    позволяют SQLite проложить эффективный план.
     """
     if not os.path.exists(db_path):
         return iter(())
@@ -189,15 +202,31 @@ def iter_records(db_path: str) -> Iterator[dict]:
         if not _table_exists(conn):
             return iter(())
         c = conn.cursor()
-        c.execute(
+
+        sql = (
             "SELECT th.id, th.student_id, th.test_date, th.duration, "
             "th.total_score, th.grade, th.theory_total, th.computer_name, "
             "th.tasks, COALESCE(s.klass,''), COALESCE(s.lname,''), "
             "COALESCE(s.fname,''), COALESCE(s.och,'') "
             "FROM test_history th "
-            "LEFT JOIN students s ON s.id = th.student_id "
-            "ORDER BY th.test_date, th.id"
+            "LEFT JOIN students s ON s.id = th.student_id"
         )
+        where: list[str] = []
+        params: list = []
+        if klass is not None:
+            where.append("COALESCE(s.klass,'') = ?")
+            params.append(klass)
+        if date_from is not None:
+            where.append("th.test_date >= ?")
+            params.append(date_from)
+        if date_to is not None:
+            where.append("th.test_date <= ?")
+            params.append(date_to)
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY th.test_date, th.id"
+
+        c.execute(sql, params)
         rows = c.fetchall()
     finally:
         conn.close()
