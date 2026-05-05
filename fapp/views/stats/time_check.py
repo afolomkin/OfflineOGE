@@ -96,48 +96,57 @@ def build_time_check_panel(page: ft.Page) -> ft.Control:
     )
 
     def show(_e: ft.ControlEvent) -> None:
-        sel_class = (class_dropdown.value or "").strip()
-        if not sel_class or sel_class == "Нет данных":
-            _set_result(result_holder, _placeholder("Не выбран класс."))
-            return
+        # Этап 1.7.1: каждый клик строит таблицу с нуля. Никаких
+        # фоновых таймеров/scroll-handler'ов от предыдущей итерации
+        # не остаётся — обработчик «Показать ещё» живёт на новых
+        # объектах внутри ``_build_table_view``, старые объекты
+        # отсоединяются вместе с подменой ``result_holder.controls``.
         try:
-            start_d = datetime.strptime(start_field.value or "", "%Y-%m-%d").date()
-            end_d = datetime.strptime(end_field.value or "", "%Y-%m-%d").date()
-            threshold = float(threshold_field.value or "1.0")
-        except ValueError:
+            sel_class = (class_dropdown.value or "").strip()
+            if not sel_class or sel_class == "Нет данных":
+                _set_result(result_holder, _placeholder("Не выбран класс."))
+                return
+            try:
+                start_d = datetime.strptime(start_field.value or "", "%Y-%m-%d").date()
+                end_d = datetime.strptime(end_field.value or "", "%Y-%m-%d").date()
+                threshold = float(threshold_field.value or "1.0")
+            except ValueError:
+                _set_result(
+                    result_holder,
+                    _placeholder("Проверьте формат даты (YYYY-MM-DD) и числовой порог."),
+                )
+                return
+
+            rows = _load_rows(db_path, sel_class, start_d, end_d)
+            if not rows:
+                _set_result(
+                    result_holder,
+                    _placeholder(f"Нет записей для класса {sel_class} в выбранный период."),
+                )
+                return
+
+            period_label = (
+                f"{start_d.strftime('%d.%m.%Y')} — {end_d.strftime('%d.%m.%Y')}"
+            )
+            header = ft.Container(
+                content=ft.Text(
+                    f"Класс {sel_class} · {period_label} · записей: {len(rows)}",
+                    size=Theme.SIZE_LARGE,
+                    weight=ft.FontWeight.BOLD,
+                    color=Theme.TEXT_PRIMARY,
+                ),
+                padding=ft.padding.symmetric(horizontal=4, vertical=6),
+            )
+            table_view = _build_table_view(rows, threshold)
+            _set_result(result_holder, header, table_view)
+        except Exception as exc:  # pragma: no cover — defensive
+            # Любые неожиданные ошибки показываем пользователю
+            # текстом, чтобы не подвешивать остальную навигацию.
+            print(f"[fapp] time_check show error: {exc}")
             _set_result(
                 result_holder,
-                _placeholder("Проверьте формат даты (YYYY-MM-DD) и числовой порог."),
+                _placeholder(f"Ошибка построения таблицы: {exc}"),
             )
-            return
-
-        rows = _load_rows(db_path, sel_class, start_d, end_d)
-        if not rows:
-            _set_result(
-                result_holder,
-                _placeholder(f"Нет записей для класса {sel_class} в выбранный период."),
-            )
-            return
-
-        period_label = (
-            f"{start_d.strftime('%d.%m.%Y')} — {end_d.strftime('%d.%m.%Y')}"
-        )
-        header = ft.Container(
-            content=ft.Text(
-                f"Класс {sel_class} · {period_label} · записей: {len(rows)}",
-                size=Theme.SIZE_LARGE,
-                weight=ft.FontWeight.BOLD,
-                color=Theme.TEXT_PRIMARY,
-            ),
-            padding=ft.padding.symmetric(horizontal=4, vertical=6),
-        )
-        # Двунаправленный скролл: внешний ListView — вертикальный, внутрь
-        # каждой строки кладём разомкнутый Row фиксированной ширины, а
-        # выше над ListView — ft.Row(scroll=AUTO) с теми же строками через
-        # обёртку. Чтобы всё это не ломалось в unbounded контексте, используем
-        # внешний ft.Container с expand=True.
-        table_view = _build_table_view(rows, threshold)
-        _set_result(result_holder, header, table_view)
 
     show_btn = success_button("Показать таблицу", show)
 
@@ -187,8 +196,20 @@ def _placeholder(text: str) -> ft.Control:
 
 
 def _set_result(holder: ft.Column, *controls: ft.Control) -> None:
+    """Безопасно подменяет содержимое ``result_holder``.
+
+    Этап 1.7.1: оборачиваем ``update()`` в try/except. Если
+    пользователь увёл фокус с панели «Проверка времени» прямо во
+    время операции, ``holder`` может быть уже отсоединён от страницы
+    и Flet бросит assert. В прошлой ревизии такие исключения вешали
+    UI намертво, потому что прилетали из обработчика клика и
+    «съедали» весь event loop.
+    """
     holder.controls = list(controls)
-    holder.update()
+    try:
+        holder.update()
+    except Exception as exc:  # pragma: no cover — defensive
+        print(f"[fapp] time_check _set_result update skipped: {exc}")
 
 
 def _load_rows(
@@ -262,34 +283,39 @@ def _load_rows(
     return out
 
 
-# Этап 1.7 (оптимизация рендера): порог, после которого таблица строится
-# чанками — первый кусок синхронно, остальное докидываем по событию
-# скролла. На 30 дней (типовой диапазон) обычно <500 строк, и весь
-# чанкинг не активируется.
-_INITIAL_CHUNK = 500
-_NEXT_CHUNK = 500
+# Этап 1.7.1: размеры чанков снижены, и докидывание привязано к
+# **явной кнопке**, а не к ``ListView.on_scroll``. Причина — в Flet 0.84+
+# scroll-события прилетают пачками, и при каждой пачке мы плодили
+# `body.update()`. Этого было достаточно, чтобы:
+# 1) нагрузить websocket / UI-цикл и подвесить навигацию;
+# 2) на повторный клик по «Показать таблицу» (после смены класса)
+#    наложиться поверх ещё не доехавших обновлений старого ListView,
+#    из-за чего новая таблица не появлялась;
+# 3) на слабых ноутбуках выгребать CPU вхолостую.
+# Кнопка делает ту же дозагрузку, но строго по одному вызову на клик.
+_INITIAL_CHUNK = 100
+_NEXT_CHUNK = 200
 
 
 def _build_table_view(rows: list[dict], threshold: float) -> ft.Control:
     """Рисует основную таблицу.
 
-    Структура: ``Row(scroll=AUTO)`` для горизонтального скролла широкой
-    таблицы, внутри — ``Column`` со «sticky» шапкой и ``ListView`` со
-    строками. Эта схема избавлена от бага «двойной scroll=AUTO в
-    unbounded контексте», из-за которого предыдущая версия не
-    отрисовывала таблицу вообще.
+    Возвращает контейнер: «шапка → ``ListView`` со строками → футер с
+    «Показать ещё» / счётчиком». Внешний горизонтальный скролл — один
+    ``Row(scroll=AUTO)``; вертикальный — внутри ``ListView``.
 
-    Этап 1.7 (оптимизация рендера):
-    1. Ячейка-обычный текст — это просто ``ft.Text(width=, bgcolor=)``,
+    Архитектурные заметки:
+    1. Ячейка-обычный текст — это голый ``ft.Text(width=, bgcolor=)``,
        без обёртки в ``ft.Container``. Один Text вместо «Container > Text»
        сокращает число виджетов на строку с 38 до 21 (~45 %).
     2. Подсветка «быстро/неверно» — единственный случай, когда нужен
-       цветной прямоугольник на всю ячейку: для таких ячеек ставим
+       цветной прямоугольник на всю ячейку: для таких ставим
        ``ft.Container`` с ``bgcolor=...``.
     3. Большие выборки рендерятся чанками: первые ``_INITIAL_CHUNK``
-       строк строятся синхронно, остальные докидываются по
-       ``ListView.on_scroll`` («бесконечная подгрузка»). Так UI оживает
-       за ~0.5 с даже на 8000+ строк.
+       строк — синхронно, остальные докидываются **по клику** на
+       футерной кнопке. Не используем ``on_scroll``: события из Flet
+       приходят пачками, и каждая пачка вынуждает ``body.update()``,
+       что подвешивало UI/навигацию (см. этап 1.7.1).
     """
 
     total_width = float(sum(_COL_WIDTHS))
@@ -309,10 +335,48 @@ def _build_table_view(rows: list[dict], threshold: float) -> ft.Control:
         controls=[],
         spacing=0,
         expand=True,
+        # ``item_extent=28`` фиксирует высоту каждой строки на стороне
+        # Flutter — ``ListView`` пропускает per-item measure-pass и
+        # рендерит только видимое окно. Огромный выигрыш CPU для
+        # списков на 1000+ элементов на слабых ноутбуках. Совпадает с
+        # ``height=28`` у каждого ``Container`` строки.
+        item_extent=28,
+        # ``cache_extent=200`` — буфер около видимой области, который
+        # Flutter держит «горячим». 200 px ≈ 7 строк сверху и снизу.
+        # Меньше — меньше памяти/CPU на инвалидацию при скролле.
+        cache_extent=200,
     )
 
-    # Состояние «уже отрендерено столько-то». Чтобы on_scroll знал,
-    # с какого индекса докидывать дальше.
+    # Футер с «Показать ещё». Содержимое заполняем после первого
+    # чанка — там же сразу видно, сколько осталось.
+    more_btn = ft.OutlinedButton(
+        content=ft.Text(
+            "Показать ещё",
+            color=Theme.PRIMARY,
+            weight=ft.FontWeight.W_600,
+            size=Theme.SIZE_NORMAL,
+        ),
+        style=ft.ButtonStyle(
+            side=ft.BorderSide(1, Theme.PRIMARY),
+            overlay_color=Theme.PRIMARY_HOVER,
+        ),
+    )
+    more_status = ft.Text(
+        "",
+        size=Theme.SIZE_SMALL,
+        color=Theme.TEXT_MUTED,
+    )
+    footer = ft.Container(
+        content=ft.Row(
+            [more_btn, more_status],
+            spacing=12,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        padding=ft.padding.symmetric(horizontal=8, vertical=8),
+        alignment=ft.Alignment.CENTER_LEFT,
+    )
+
+    # Состояние «уже отрендерено столько-то».
     rendered = {"count": 0}
 
     def _build_row(idx: int, rec: dict) -> ft.Control:
@@ -371,23 +435,43 @@ def _build_table_view(rows: list[dict], threshold: float) -> ft.Control:
         body.controls.extend(new_controls)
         rendered["count"] = end_idx
 
+    def _refresh_footer() -> None:
+        total = len(rows)
+        shown = rendered["count"]
+        if shown >= total:
+            more_btn.visible = False
+            more_status.value = f"Показаны все {total}"
+        else:
+            more_btn.visible = True
+            remaining = total - shown
+            next_n = min(_NEXT_CHUNK, remaining)
+            more_btn.content = ft.Text(
+                f"Показать ещё {next_n}",
+                color=Theme.PRIMARY,
+                weight=ft.FontWeight.W_600,
+                size=Theme.SIZE_NORMAL,
+            )
+            more_status.value = f"Показано {shown} из {total}"
+
+    def _on_more(_e: ft.ControlEvent) -> None:
+        # Каждый клик докидывает ровно один чанк. На вызывающей
+        # стороне ничего не блокируем — рендер 200 строк ~0.1 с.
+        try:
+            _append_chunk(min(rendered["count"] + _NEXT_CHUNK, len(rows)))
+            _refresh_footer()
+            body.update()
+            footer.update()
+        except Exception as exc:  # pragma: no cover — defensive
+            # Если контрол уже отсоединён (пользователь ушёл со
+            # вкладки), ``update()`` бросит assert. Молча заглатываем,
+            # чтобы не подвесить UI.
+            print(f"[fapp] time_check 'more' update skipped: {exc}")
+
+    more_btn.on_click = _on_more
+
     # Первый чанк — синхронно.
     _append_chunk(min(_INITIAL_CHUNK, len(rows)))
-
-    # Дозагрузка по скроллу: когда пользователь докручивает близко
-    # к низу, добиваем ещё ``_NEXT_CHUNK`` строк.
-    def _on_scroll(e: ft.OnScrollEvent) -> None:
-        if rendered["count"] >= len(rows):
-            return
-        # ``extent_after`` — сколько ещё пикселей до низа. Срабатываем,
-        # когда осталось меньше ~800 px (примерно один экран).
-        extent_after = getattr(e, "extent_after", None)
-        if extent_after is None or extent_after > 800:
-            return
-        _append_chunk(min(rendered["count"] + _NEXT_CHUNK, len(rows)))
-        body.update()
-
-    body.on_scroll = _on_scroll
+    _refresh_footer()
 
     table_column = ft.Column(
         [header_row, body],
@@ -397,10 +481,19 @@ def _build_table_view(rows: list[dict], threshold: float) -> ft.Control:
         width=total_width,
     )
 
-    return ft.Row(
+    # Внешний горизонтальный скролл. Сам ``body`` (ListView) занимает
+    # всё доступное по вертикали; футер с «Показать ещё» лежит ниже
+    # горизонтально-скроллируемой области, чтобы не уезжать вбок.
+    h_scroll = ft.Row(
         [table_column],
         scroll=ft.ScrollMode.AUTO,
         vertical_alignment=ft.CrossAxisAlignment.START,
+        expand=True,
+    )
+
+    return ft.Column(
+        [h_scroll, footer],
+        spacing=0,
         expand=True,
     )
 
