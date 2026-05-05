@@ -230,14 +230,30 @@ def _render_report(
     # Состояние сортировки таблицы навыков ученика.
     sort_state: dict[str, object] = {"col": 0, "asc": True}
 
-    # Ключ-функции для каждой колонки. priority/percent — числа, чтобы не было
-    # «10 < 9» при лексикографической сортировке.
+    # Логический порядок текстовых колонок (приоритет/статус): чем выше
+    # значение в словаре — тем «выше» элемент при сортировке по убыванию.
+    # Неизвестные значения уезжают в самый конец.
+    _PRIORITY_RANK = {"высокий": 3, "средний": 2, "низкий": 1}
+    _STATUS_RANK = {"Освоен": 3, "В процессе": 2, "Не начат": 1}
+
+    def _task_type_key(sk: dict) -> tuple:
+        """Задание — как правило целое число (1..10). Сначала пробуем
+        отсортировать как число, при неудаче — как строку."""
+        raw = sk.get("task_type", "")
+        try:
+            return (0, int(raw))
+        except (TypeError, ValueError):
+            return (1, str(raw).lower())
+
+    # Ключ-функции для каждой колонки. priority — словесный («высокий»/
+    # «средний»/«низкий»), сортируем по рангу, не пытаясь привести к int —
+    # иначе ловим «invalid literal for int(): 'высокий'».
     _SORT_KEYS = [
-        lambda sk: str(sk["task_type"]),
+        _task_type_key,
         lambda sk: str(sk["skill_name"]).lower(),
-        lambda sk: int(sk["priority"] or 0),
-        lambda sk: float(sk["percent"] or 0.0),
-        lambda sk: str(sk["status"]),
+        lambda sk: _PRIORITY_RANK.get(str(sk.get("priority") or "").lower(), 0),
+        lambda sk: float(sk.get("percent") or 0.0),
+        lambda sk: _STATUS_RANK.get(str(sk.get("status") or ""), 0),
     ]
 
     def repopulate(_e: Optional[ft.ControlEvent] = None) -> None:
@@ -281,8 +297,11 @@ def _render_report(
             ft.DataColumn(
                 label=ft.Text(title, weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY),
                 on_sort=on_sort,
-                # Числовые колонки — приоритет (idx=2) и прогресс (idx=3).
-                numeric=(i in (2, 3)),
+                # Числовая колонка только «Прогресс» (idx=3). «Приоритет»
+                # (idx=2) визуально текстовый — «высокий»/«средний»/«низкий»;
+                # сортируется по рангу, но выравнивание оставляем по левому
+                # краю.
+                numeric=(i == 3),
             )
             for i, title in enumerate(column_titles)
         ]
