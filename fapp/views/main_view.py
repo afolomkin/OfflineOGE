@@ -18,6 +18,7 @@ import flet as ft
 
 from fapp.state import state
 from fapp.theme import Theme
+from fapp.views._dialogs import show_snackbar
 from fapp.views.about_dialog import show_about
 from fapp.views.charts_panel import build_charts_panel
 
@@ -81,21 +82,16 @@ def build_main_view(page: ft.Page) -> ft.View:
     )
 
     def stub_handler(_e: ft.ControlEvent) -> None:
-        page.show_dialog(
-            ft.SnackBar(
-                content=ft.Text(snack_msg, color=Theme.TEXT_ON_PRIMARY),
-                bgcolor=Theme.PRIMARY,
-            )
-        )
+        show_snackbar(page, snack_msg, bgcolor=Theme.PRIMARY)
 
     def open_stats(_e: ft.ControlEvent) -> None:
         page.go("/stats")
 
     def exit_handler(_e: ft.ControlEvent) -> None:
-        try:
-            page.window.close()
-        finally:
-            sys.exit(0)
+        # ``page.window.close()`` в новых версиях Flet — корутина и при
+        # синхронном вызове только пишет RuntimeWarning. Достаточно
+        # завершить процесс — Flutter-окно закроется вместе с ним.
+        sys.exit(0)
 
     sidebar = ft.Container(
         content=ft.Column(

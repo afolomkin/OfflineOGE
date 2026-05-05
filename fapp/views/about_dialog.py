@@ -7,6 +7,7 @@ import flet as ft
 
 from fapp.state import state
 from fapp.theme import Theme
+from fapp.views._dialogs import close_dialog, open_dialog
 
 
 AUTHORS = ["Синицын В.", "Сарычев С.", "Фоломкин А.И."]
@@ -71,8 +72,10 @@ def build_about_dialog(page: ft.Page) -> ft.AlertDialog:
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
-    def close_dialog(_e: ft.ControlEvent) -> None:
-        page.pop_dialog()
+    dialog: ft.AlertDialog  # forward-ref, заполняется ниже
+
+    def _on_close(_e: ft.ControlEvent) -> None:
+        close_dialog(page, dialog)
 
     dialog = ft.AlertDialog(
         modal=True,
@@ -86,7 +89,7 @@ def build_about_dialog(page: ft.Page) -> ft.AlertDialog:
         actions=[
             ft.FilledButton(
                 "Закрыть",
-                on_click=close_dialog,
+                on_click=_on_close,
                 style=ft.ButtonStyle(
                     bgcolor=Theme.PRIMARY,
                     color=Theme.TEXT_ON_PRIMARY,
@@ -100,5 +103,5 @@ def build_about_dialog(page: ft.Page) -> ft.AlertDialog:
 
 
 def show_about(page: ft.Page) -> None:
-    """Открывает About-диалог поверх страницы."""
-    page.show_dialog(build_about_dialog(page))
+    """Открывает About-диалог поверх страницы (через ``page.overlay``)."""
+    open_dialog(page, build_about_dialog(page))
