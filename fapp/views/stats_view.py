@@ -193,14 +193,19 @@ def build_stats_view(page: ft.Page) -> ft.View:
     # стартовый контент = первый пункт
     content_holder.content = items[0].builder(page)
 
+    # Оборачиваем Row в Container(expand=True) — в новых Flet/Flutter
+    # без этого вложенный Row не получает высоты от View.
     return ft.View(
         route="/stats",
         controls=[
-            ft.Row(
-                [sidebar, content_holder],
-                spacing=0,
+            ft.Container(
+                content=ft.Row(
+                    [sidebar, content_holder],
+                    spacing=0,
+                    expand=True,
+                    vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+                ),
                 expand=True,
-                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
             )
         ],
         padding=ft.padding.all(0),
