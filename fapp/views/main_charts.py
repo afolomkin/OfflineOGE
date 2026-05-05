@@ -181,106 +181,174 @@ _RATING_BAR_COLORS = Theme.CHART_LEADERS
 # отличать от рейтинговой ax2 в одном экране.
 _AVG_BAR_COLORS = ["#a8c5e6", "#a3dcc1", "#ffb3b3", "#ffe89d", "#c9c4f0"]
 
+# Геометрия топ-карточек ax2/ax5. Высота столбика — фиксированная
+# (Flet/flet_charts не умеет percentage-based высоту контейнеров).
+# 300 px подобрано под body-зону `_chart_card` при типовой высоте
+# окна 720–800 px: ~340 px карточка − 40 px шапка − 20 px padding ≈
+# 280 px, плюс ~20 px на верхнюю/нижнюю подписи. На больших окнах
+# сверху останется немного пустого места — но это лучше, чем у
+# короткой версии «налезть» на нижнюю подпись «1 место».
+_RANKING_BAR_AREA_H = 300
+_RANKING_BAR_WIDTH = 56
+# Минимальная высота столбика, чтобы крайнее место (≈нулевое значение)
+# всё равно было кликабельным/различимым и текст имени не схлопывался.
+_RANKING_BAR_MIN_H = 28
 
-def _ranking_chart(
+
+def _ranking_panel(
     snapshots: list[StudentSnapshot],
     *,
     value_key: str,
     max_y: float,
-    y_title: str,
     bar_colors: list[str],
-    extra_tooltip: str = "",
-) -> fc.BarChart:
-    """Универсальный BarChart для топ-N учеников.
+    top_label_fn,
+    tooltip_fn=None,
+) -> ft.Control:
+    """«matplotlib-стиль» топ-N карточка (аналог ax2/ax5 старого MainPanel).
 
-    ``value_key`` — какое поле ``StudentSnapshot`` рисуем по Y
-    (``«score»`` для рейтинга, ``«avg»`` для среднего балла).
+    Каждый столбик — простой ``ft.Container`` с цветом из ``bar_colors``,
+    высота пропорциональна ``getattr(s, value_key) / max_y``.
+
+    На столбике вертикально (поворот -90°) выведено ``ФИО (класс)`` —
+    точно как в старом matplotlib-варианте через ``rotation="vertical"``.
+    Над столбиком — компактная подпись ``top_label_fn(s)`` (например,
+    «Ур.5 · 15 шт» или «4.5 · 15 шт»). Под столбиком — позиция
+    («1 место», «2 место», …).
+
+    Используем самописную раскладку вместо ``flet_charts.BarChart``,
+    потому что ``BarChart`` не умеет inline-метки на столбцах, а из-за
+    того, что у топ-5 значения близкие (например, 0.94/0.88/0.87 для
+    рейтинга), без подписей внутри столбиков график визуально
+    бесполезен — пользователь жаловался именно на это после Этапа 1.4.
     """
-    groups: list[fc.BarChartGroup] = []
+    columns: list[ft.Control] = []
     for i, s in enumerate(snapshots):
         value = float(getattr(s, value_key))
-        tip = (
-            f"{i + 1} место: {s.name} ({s.klass})\n"
-            f"Ур.{s.level} · {s.count} тестов · ср.балл {s.avg}"
+        # max_y подобран под верх шкалы старого MainPanel (1.1 для рейтинга,
+        # 5.5 для среднего балла) — гарантирует, что даже у первого
+        # места есть запас сверху.
+        ratio = max(0.0, min(1.0, value / max_y)) if max_y else 0.0
+        bar_h = max(_RANKING_BAR_MIN_H, ratio * _RANKING_BAR_AREA_H)
+        color = bar_colors[i % len(bar_colors)]
+
+        klass = f" ({s.klass})" if s.klass else ""
+        full_name = f"{s.name}{klass}"
+
+        # Имя ученика на столбике — точно как в старом matplotlib-варианте
+        # (`ax2.text(..., rotation="vertical")`). В Flet `rotate` — это
+        # визуальный transform, layout-bbox считается по нерезультирующему
+        # размеру; аккуратно отцентрировать без артефактов муторно.
+        # Поэтому рисуем имя «лесенкой» — ``ft.Column`` односимвольных
+        # `Text`'ов сверху вниз. Читается похоже на старый UI и сама собой
+        # обрезается высотой столбика (за счёт `clip_behavior=HARD_EDGE`
+        # на `bar_box`).
+        #
+        # Длина адаптивная: если полная ФИО+класс не влезает по высоте,
+        # пробуем сокращение «Фамилия И. (9А)»; если и оно не лезет —
+        # только «Фамилия», обрезанная по длине столбика.
+        char_height = 11
+        # Эмпирическая высота строки в Flet: ~13 px у `Text(size=11)` со
+        # `spacing=-2`. Берём ~12, тогда «Иванов Иван (9А)» (16 знаков)
+        # уверенно лезет в столбик высоты ≈200 px.
+        char_step = 12
+        max_chars = max(3, int((bar_h - 6) / char_step))
+        parts = s.name.split()
+        if len(full_name) <= max_chars:
+            display_name = full_name
+        elif len(parts) >= 2 and len(f"{parts[0]} {parts[1][0]}.{klass}") <= max_chars:
+            display_name = f"{parts[0]} {parts[1][0]}.{klass}"
+        else:
+            base = parts[0] if parts else full_name
+            display_name = base[:max_chars]
+
+        name_chars = [
+            ft.Text(
+                ch if ch != " " else "·",
+                size=char_height,
+                color="#1F1F1F",
+                weight=ft.FontWeight.W_500,
+                text_align=ft.TextAlign.CENTER,
+                no_wrap=True,
+            )
+            for ch in display_name
+        ]
+        name_inside = ft.Column(
+            name_chars,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            alignment=ft.MainAxisAlignment.CENTER,
+            spacing=-2,
+            tight=True,
         )
-        if extra_tooltip:
-            tip = f"{tip}\n{extra_tooltip}"
-        groups.append(
-            fc.BarChartGroup(
-                x=i + 1,
-                rods=[
-                    fc.BarChartRod(
-                        from_y=0,
-                        to_y=value,
-                        width=18,
-                        color=bar_colors[i % len(bar_colors)],
-                        tooltip=tip,
-                        border_radius=2,
+
+        bar_box = ft.Container(
+            width=_RANKING_BAR_WIDTH,
+            height=bar_h,
+            bgcolor=color,
+            border_radius=ft.BorderRadius(
+                top_left=4, top_right=4, bottom_left=0, bottom_right=0
+            ),
+            alignment=ft.Alignment.CENTER,
+            content=name_inside,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            tooltip=tooltip_fn(s) if tooltip_fn else None,
+        )
+
+        # Над каждым столбиком — компактная подпись (Ур./балл + кол-во).
+        # В matplotlib она рисуется через `ax.text(..., bar.get_height() + 0.01)`
+        # — тоесть прилипает к верху столбика, а не к верху чарта. Воссоздаём
+        # это: кладём `Column(top_label, bar_box)` в bar_area, выровненное
+        # по нижнему краю — тогда подпись сидит ровно над столбиком.
+        bar_with_label = ft.Column(
+            [
+                ft.Text(
+                    top_label_fn(s),
+                    size=Theme.SIZE_SMALL,
+                    color=Theme.TEXT_SECONDARY,
+                    text_align=ft.TextAlign.CENTER,
+                    no_wrap=True,
+                ),
+                bar_box,
+            ],
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=2,
+            tight=True,
+        )
+
+        # Зона высотой `_RANKING_BAR_AREA_H` нужна, чтобы все столбики
+        # стояли на одном «полу» (низе графика), как в обычном bar chart.
+        # `bar_with_label` (label+bar) bottom-aligned, поэтому label
+        # парит над столбиком вместо того, чтобы прилипать к верху ячейки.
+        bar_area = ft.Container(
+            content=bar_with_label,
+            height=_RANKING_BAR_AREA_H,
+            alignment=ft.Alignment.BOTTOM_CENTER,
+        )
+
+        columns.append(
+            ft.Column(
+                [
+                    bar_area,
+                    ft.Text(
+                        f"{i + 1} место",
+                        size=Theme.SIZE_SMALL,
+                        color=Theme.TEXT_TERTIARY,
+                        text_align=ft.TextAlign.CENTER,
                     ),
                 ],
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=4,
+                tight=True,
             )
         )
 
-    return fc.BarChart(
-        groups=groups,
-        border=ft.border.all(1, Theme.BORDER),
-        left_axis=fc.ChartAxis(
-            label_size=32,
-            title=ft.Text(y_title, size=Theme.SIZE_SMALL, color=Theme.TEXT_SECONDARY),
-            title_size=18,
-        ),
-        bottom_axis=fc.ChartAxis(
-            labels=[
-                fc.ChartAxisLabel(
-                    value=i + 1,
-                    label=_axis_text(f"{i + 1} место"),
-                )
-                for i in range(len(snapshots))
-            ],
-            label_size=22,
-        ),
-        horizontal_grid_lines=_grid_lines(),
-        min_y=0,
-        max_y=max_y,
-        interactive=True,
-        expand=True,
-    )
-
-
-def _ranking_list(
-    snapshots: list[StudentSnapshot],
-    *,
-    formatter,
-) -> ft.Control:
-    """Подпись-список под BarChart с компактным описанием каждого места."""
-    if not snapshots:
-        return ft.Container(height=0)
-    rows = [
-        ft.Row(
-            [
-                ft.Text(
-                    f"{i + 1}.",
-                    size=Theme.SIZE_SMALL,
-                    color=Theme.TEXT_TERTIARY,
-                    width=14,
-                ),
-                ft.Text(
-                    formatter(s),
-                    size=Theme.SIZE_SMALL,
-                    color=Theme.TEXT_SECONDARY,
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                    expand=True,
-                ),
-            ],
-            spacing=4,
-            tight=True,
-        )
-        for i, s in enumerate(snapshots)
-    ]
     return ft.Container(
-        content=ft.Column(rows, spacing=2, tight=True),
-        padding=ft.padding.only(top=6),
+        content=ft.Row(
+            columns,
+            alignment=ft.MainAxisAlignment.SPACE_AROUND,
+            vertical_alignment=ft.CrossAxisAlignment.END,
+        ),
+        padding=ft.padding.symmetric(horizontal=6, vertical=10),
+        expand=True,
     )
 
 
@@ -291,6 +359,9 @@ def build_top_rating_chart() -> ft.Control:
 
     Аналог ``ax2``. Дата-фильтр для компонента ``count`` берётся из
     ``state.graph_start_date`` / ``state.graph_end_date`` (как в старом UI).
+    Имена учеников выводятся вертикально на столбиках (как в старом
+    matplotlib-варианте), сверху — «Ур.N · K шт» вместо отдельной
+    нумерованной подписи под графиком.
     """
     if not state.filepath:
         return _no_data("Не задан рабочий каталог (set.txt)")
@@ -303,32 +374,36 @@ def build_top_rating_chart() -> ft.Control:
     if not snapshots:
         return _no_data("Нет учеников в БД")
 
-    chart = _ranking_chart(
+    def _top(s: StudentSnapshot) -> str:
+        return f"Ур.{s.level} · {s.count} шт"
+
+    def _tip(s: StudentSnapshot) -> str:
+        klass = f" ({s.klass})" if s.klass else ""
+        return (
+            f"{s.name}{klass}\n"
+            f"Ур.{s.level} · {s.count} тестов · ср.балл {s.avg}\n"
+            f"Рейтинг {s.score:.2f}"
+        )
+
+    return _ranking_panel(
         snapshots,
         value_key="score",
         max_y=1.1,
-        y_title="Рейтинг",
         bar_colors=_RATING_BAR_COLORS,
-    )
-
-    def _fmt(s: StudentSnapshot) -> str:
-        klass = f" ({s.klass})" if s.klass else ""
-        return f"{s.name}{klass} · Ур.{s.level} · {s.count} шт"
-
-    return ft.Column(
-        [
-            ft.Container(content=chart, expand=True),
-            _ranking_list(snapshots, formatter=_fmt),
-        ],
-        spacing=0,
-        expand=True,
+        top_label_fn=_top,
+        tooltip_fn=_tip,
     )
 
 
 # ax5 -----------------------------------------------------------------------
 
 def build_top_avg_chart() -> ft.Control:
-    """Топ-5 учеников по среднему баллу. Аналог ``ax5``."""
+    """Топ-5 учеников по среднему баллу. Аналог ``ax5``.
+
+    Имена учеников рисуются вертикально на столбиках; сверху —
+    «{avg} · {count} шт». Списка под графиком нет — вся информация
+    уже на столбиках.
+    """
     if not state.filepath:
         return _no_data("Не задан рабочий каталог (set.txt)")
 
@@ -340,25 +415,23 @@ def build_top_avg_chart() -> ft.Control:
     if not snapshots:
         return _no_data("Нет учеников в БД")
 
-    chart = _ranking_chart(
+    def _top(s: StudentSnapshot) -> str:
+        return f"{s.avg} · {s.count} шт"
+
+    def _tip(s: StudentSnapshot) -> str:
+        klass = f" ({s.klass})" if s.klass else ""
+        return (
+            f"{s.name}{klass}\n"
+            f"Средний балл {s.avg} · {s.count} тестов · Ур.{s.level}"
+        )
+
+    return _ranking_panel(
         snapshots,
         value_key="avg",
         max_y=5.5,
-        y_title="Средний балл",
         bar_colors=_AVG_BAR_COLORS,
-    )
-
-    def _fmt(s: StudentSnapshot) -> str:
-        klass = f" ({s.klass})" if s.klass else ""
-        return f"{s.name}{klass} · {s.avg} · {s.count} шт"
-
-    return ft.Column(
-        [
-            ft.Container(content=chart, expand=True),
-            _ranking_list(snapshots, formatter=_fmt),
-        ],
-        spacing=0,
-        expand=True,
+        top_label_fn=_top,
+        tooltip_fn=_tip,
     )
 
 
