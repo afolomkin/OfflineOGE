@@ -3,3 +3,9 @@
 # что нужно дополнительно для `python start_flet.py`.
 flet>=0.84,<1.0
 flet-charts>=0.84,<1.0
+# matplotlib + numpy используются в `fapp/views/stats/_radar.py` для
+# рендера полярных radar-диаграмм навыков ученика в PNG (этап 1.6).
+# В легаси они и так подтягиваются через `app/_deps.py`, но Flet-only
+# окружениям их надо объявить явно.
+matplotlib>=3.7
+numpy>=1.24
