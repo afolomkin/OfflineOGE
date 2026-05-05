@@ -74,10 +74,19 @@ def _flet_target(page: ft.Page) -> None:
     позиционированием пусть управляет WM — это поведение совпадает с
     Этапом 0 до маршрутизации.
     """
+    # Базовая конфигурация страницы — выставляем ДО роутера, чтобы даже
+    # при сбое в render() пользователь видел корректный заголовок и
+    # цвет фона, а не дефолтное «flet» окно с серой заливкой.
+    page.title = f"Оффлайн ОГЭ — {state.vers}" if state.vers else "Оффлайн ОГЭ"
     page.bgcolor = Theme.BG_BASE
     page.padding = 0
-    page.window.width = 1440
-    page.window.height = 900
+    try:
+        page.window.width = 1440
+        page.window.height = 900
+        page.window.min_width = 1100
+        page.window.min_height = 700
+    except Exception as exc:  # pragma: no cover — нестрашно, окно просто откроется в дефолте
+        print(f"[fapp.main] window props warning: {exc}", file=sys.stderr)
     router.install(page)
 
 

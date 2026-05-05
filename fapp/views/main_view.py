@@ -26,9 +26,11 @@ from fapp.views.charts_panel import build_charts_panel
 def build_main_view(page: ft.Page) -> ft.View:
     """Возвращает Flet-View ``/`` (главный экран)."""
 
+    # NB: title и размеры окна выставляются в `fapp.main._flet_target`
+    # ДО роутинга, чтобы корректное окно гарантировалось даже при
+    # ошибке здесь. Дублируем title только для случая «build_main_view
+    # вызвали в обход main()» (в тестах/sandbox).
     page.title = f"Оффлайн ОГЭ — {state.vers}" if state.vers else "Оффлайн ОГЭ"
-    page.window.min_width = 1100
-    page.window.min_height = 700
 
     logo_path = os.path.join(state.filepath, "logo.png") if state.filepath else ""
     if logo_path and os.path.exists(logo_path):
@@ -121,9 +123,14 @@ def build_main_view(page: ft.Page) -> ft.View:
         vertical_alignment=ft.CrossAxisAlignment.STRETCH,
     )
 
+    # Оборачиваем layout в Container с явным `expand=True`. В новых
+    # сборках Flet (Flutter-embedder ≥ 0.27 / 1.x) `ft.View` рендерит
+    # свои `controls` через внутренний Column, который НЕ пробрасывает
+    # `expand` дочерним элементам автоматически — без этой обёртки
+    # `Row(expand=True)` получает 0 высоты, и окно остаётся пустым.
     return ft.View(
         route="/",
-        controls=[layout],
+        controls=[ft.Container(content=layout, expand=True)],
         padding=ft.padding.all(0),
         bgcolor=Theme.BG_BASE,
     )
