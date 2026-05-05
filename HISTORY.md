@@ -8,6 +8,31 @@
 
 ---
 
+## Этап 1.6.2 — hotfix: `ft.Image(src_base64=...)` → `ft.Image(src=<bytes>)`
+
+**Жалоба пользователя**
+
+> «The application encountered an error: Image.__init__() got an unexpected keyword argument 'src_base64'»
+
+**Корневая причина**
+
+В Этапе 1.6 я передавал PNG в `ft.Image` через kwarg `src_base64=...`. В Flet 0.84+ этот параметр удалён — `Image.__init__` теперь принимает `src: Union[str, bytes]`, и бинарные PNG-байты подаются прямо туда. Сигнатура (см. `inspect.signature(ft.Image.__init__)`):
+
+```
+src: Union[str, bytes], ..., fit: Optional[BoxFit] = None, ...
+```
+
+**Что сделано**
+
+* `fapp/views/stats/student_skills.py`: импорт сменился с `render_skill_radar_b64` на `render_skill_radar_png` (бинарь). Сборка картинки — `ft.Image(src=png_bytes, fit=ft.BoxFit.CONTAIN)`.
+* `fapp/views/stats/_radar.py`: `render_skill_radar_b64()` оставлен (на случай data-URL/HTML), но в docstring явная пометка, что для Flet 0.84+ нужен `render_skill_radar_png()` + `src=<bytes>`.
+
+**Архитектурная заметка**
+
+Любые будущие переносы matplotlib-графиков во Flet идут по схеме «PNG-байты → `ft.Image(src=<bytes>)`». `src_base64`/`src_data_uri` в Flet 0.84+ нет.
+
+---
+
 ## Этап 1.6.1 — hotfix: `ft.ImageFit` → `ft.BoxFit` в radar-диаграммах
 
 **Жалоба пользователя**

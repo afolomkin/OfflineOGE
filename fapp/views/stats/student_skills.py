@@ -22,7 +22,7 @@ from fapp.state import state
 from fapp.views.stats._form import primary_button, styled_dropdown, styled_option
 from fapp.views.stats._radar import (
     group_skills_by_task_type,
-    render_skill_radar_b64,
+    render_skill_radar_png,
 )
 
 try:
@@ -406,7 +406,7 @@ def _render_report(
             if not skills_list:
                 continue
             try:
-                b64 = render_skill_radar_b64(task_type=t_type, skills=skills_list)
+                png = render_skill_radar_png(task_type=t_type, skills=skills_list)
             except Exception as exc:  # pragma: no cover — defensive
                 cards.append(ft.Text(
                     f"Не удалось построить диаграмму для задания {t_type}: {exc}",
@@ -415,9 +415,10 @@ def _render_report(
                 continue
             cards.append(
                 ft.Container(
-                    # В Flet 0.84+ это `ft.BoxFit`, а не `ft.ImageFit`
-                    # (старое имя из 0.20-х уже удалено).
-                    content=ft.Image(src_base64=b64, fit=ft.BoxFit.CONTAIN),
+                    # В Flet 0.84+ у ``ft.Image`` параметра ``src_base64`` нет —
+                    # ``src`` объявлен как ``Union[str, bytes]``, и бинарные
+                    # PNG-байты передаются напрямую.
+                    content=ft.Image(src=png, fit=ft.BoxFit.CONTAIN),
                     padding=ft.padding.all(8),
                     alignment=ft.Alignment.CENTER,
                 )

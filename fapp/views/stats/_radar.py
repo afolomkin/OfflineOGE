@@ -102,7 +102,11 @@ def render_skill_radar_png(
 def render_skill_radar_b64(**kwargs) -> str:
     """То же, что ``render_skill_radar_png``, но сразу base64.
 
-    Удобно для ``ft.Image(src_base64=...)`` — не плодим временные файлы.
+    Раньше передавалось во Flet через ``ft.Image(src_base64=...)``, но
+    в Flet 0.84+ такой kwarg удалён — теперь правильнее использовать
+    ``render_skill_radar_png()`` и отдавать байты прямо в ``ft.Image(src=...)``.
+    Хелпер оставлен на случай, если кому-то понадобится встраивать PNG
+    в HTML/data-URL.
     """
     return base64.b64encode(render_skill_radar_png(**kwargs)).decode("ascii")
 
