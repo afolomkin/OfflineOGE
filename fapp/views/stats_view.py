@@ -21,7 +21,10 @@ import flet as ft
 from fapp.theme import Theme
 from fapp.views.stats._stub import build_stub_panel
 from fapp.views.stats.class_dynamics import build_class_dynamics_panel
+from fapp.views.stats.class_skills import build_class_skills_panel
 from fapp.views.stats.student_skills import build_student_skills_panel
+from fapp.views.stats.theory_analysis import build_theory_analysis_panel
+from fapp.views.stats.time_check import build_time_check_panel
 
 
 @dataclass(frozen=True)
@@ -68,10 +71,7 @@ def _menu_items() -> list[_MenuItem]:
         _MenuItem(
             key="theory_analysis",
             label="Анализ использования теории",
-            builder=lambda _p: build_stub_panel(
-                "Анализ использования теории",
-                "Кто и сколько обращается к материалам теории.",
-            ),
+            builder=build_theory_analysis_panel,
         ),
         _MenuItem(
             key="theory_graph",
@@ -89,18 +89,12 @@ def _menu_items() -> list[_MenuItem]:
         _MenuItem(
             key="class_skills",
             label="Навыки класса",
-            builder=lambda _p: build_stub_panel(
-                "Навыки класса",
-                "Сводка по навыкам всего класса с фильтрами.",
-            ),
+            builder=build_class_skills_panel,
         ),
         _MenuItem(
             key="time_check",
             label="Проверка времени",
-            builder=lambda _p: build_stub_panel(
-                "Проверка времени",
-                "Окно проверки временных меток (открывается отдельно в старом UI).",
-            ),
+            builder=build_time_check_panel,
         ),
     ]
 
