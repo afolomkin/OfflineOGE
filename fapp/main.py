@@ -65,12 +65,19 @@ def _bootstrap_state() -> None:
 
 def _flet_target(page: ft.Page) -> None:
     """Корневая функция Flet-приложения. Конфигурирует страницу и
-    отдаёт управление роутеру (``fapp.router``)."""
+    отдаёт управление роутеру (``fapp.router``).
+
+    NB: ``page.window.center()`` намеренно не вызываем — в новых версиях
+    Flet (>=0.25 / встроенный flutter-engine) это уже корутина, и из
+    синхронного target её дёргать нельзя (``RuntimeWarning: coroutine
+    'Window.center' was never awaited``). Размер окна задаём явно, а
+    позиционированием пусть управляет WM — это поведение совпадает с
+    Этапом 0 до маршрутизации.
+    """
     page.bgcolor = Theme.BG_BASE
     page.padding = 0
     page.window.width = 1440
     page.window.height = 900
-    page.window.center()
     router.install(page)
 
 

@@ -30,6 +30,51 @@
 
 ---
 
+## Этап 1.1.1 — hotfix совместимости с новыми Flet/Flutter
+
+**Симптомы (отчёт пользователя на Этапе 1.0)**
+
+```
+RuntimeWarning: coroutine 'Window.center' was never awaited
+embedder.cc (2575): 'FlutterEngineRemoveView' returned 'kInvalidArguments'.
+Remove view info was invalid. The implicit view cannot be removed.
+```
+
+Этап 0 на той же машине запускался без ошибок — проблема всплыла
+после введения маршрутизации.
+
+**Что починено**
+
+* `fapp/main.py`: убран синхронный вызов `page.window.center()` —
+  в Flet ≥0.25 он стал корутиной, и из обычной функции его дёргать
+  нельзя. Размер окна задаётся явно (1440×900), позиционированием
+  управляет WM.
+* `fapp/router.py`: переписан под **каноничный Flet-паттерн** — в стек
+  `page.views` всегда первым кладётся корневой `/`, и только потом
+  любой sub-view (`/stats`). Раньше я очищал стек и клал только
+  активный View; новый Flutter-embedder воспринимал это как попытку
+  удалить implicit view → ошибка `FlutterEngineRemoveView ...
+  kInvalidArguments`.
+* `fapp/views/_dialogs.py` (новый): кросс-версионные обёртки
+  `open_dialog(page, dialog)` / `close_dialog(page, dialog)` /
+  `show_snackbar(page, msg)`, работающие через `page.overlay` —
+  не зависят от удалённых в новых версиях `page.show_dialog` /
+  `page.pop_dialog`.
+* `fapp/views/about_dialog.py`: `show_about` теперь использует
+  `open_dialog`, кнопка «Закрыть» — `close_dialog`.
+* `fapp/views/main_view.py`: snackbar-заглушки идут через
+  `show_snackbar`; `exit_handler` больше не дёргает
+  `page.window.close()` (тоже корутина в новых версиях) — просто
+  `sys.exit(0)`, окно закрывается вместе с процессом.
+
+**Регрессии**
+
+* Поведение на старом Flet 0.84 (наша sandbox-версия) сохранено —
+  все mock-Page тесты проходят: routing /↔/stats, view-pop, открытие
+  About-диалога.
+
+---
+
 ## Этап 1.1 — ещё 3 панели «Статистики» на Flet
 
 **Что сделано**
