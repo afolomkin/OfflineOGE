@@ -1,23 +1,32 @@
 """Главное окно приложения на Flet (роут ``/``).
 
-Зеркало ``app/_main_body.main()`` — но переписано под Flet:
+Зеркало ``app/_main_body.main()`` + ``app/ui/main_panel.py``, но
+переписано под Flet:
+
+* **Native title bar скрыт** (``page.window.title_bar_hidden = True``) —
+  как в старом tk-UI через ``overrideredirect(True)``. Перетаскивание
+  окна делается через ``ft.WindowDragArea`` поверх info-баннера;
+  свернуть/развернуть/закрыть — три ``IconButton`` справа в нём.
 
 * **Слева** — тёмный сайдбар (Fluent navigation rail): кликабельный
   логотип + три раздела (Тестирование / Статистика / Администратор)
-  + footer с названием организации + кнопка «Выход».
+  + footer с названием организации + кнопка «Выход». Каждая кнопка
+  имеет тонкую полоску-индикатор слева; при наведении плавно
+  подсвечивается, при клике коротко вспыхивает оранжевым (то же
+  поведение, что в старом ``app/_main_body.py`` через
+  ``ind.configure(bg=...)`` + ``after(180, ...)``).
 
-  Каждая кнопка раздела — это контейнер с тонкой левой полоской-
-  индикатором (4 px). При наведении полоска и фон плавно подсвечиваются;
-  при клике полоска коротко вспыхивает оранжевым (то же поведение, что
-  старый ``ind.configure(bg=menu_indicator_color)`` + ``after(180, ...)``
-  в ``app/_main_body.py``).
+* **Сверху справа** — info-баннер с агрегатами:
+  «Заданий в тренажёре: N. Самый трудолюбивый: ФИ (M шт). Тестов
+  пройдено: K. Версия V.» — точная копия ``info_label`` из
+  ``app/ui/main_panel.py`` строки 587. Числа считает
+  ``fapp.services.stats.compute_top_bar_stats`` (UI-нейтрально,
+  без tkinter).
 
-* **Справа** — сводка статистики: 2×3 сетка «карточек», по одной на
-  каждый из 6 подграфов старого ``MainPanel``. Сейчас живая только
-  верхняя левая (``Решаемость 60 дней`` через ``ft.BarChart``); остальные
-  пять — стилизованные placeholder-карточки с иконкой и подписью
-  «Скоро будет». Реальные графики появятся в следующем PR
-  (matplotlib→PNG bridge либо нативные ft-чарты).
+* **Справа снизу** — сводка статистики: 2×3 сетка карточек, по одной
+  на каждый из 6 подграфов старого ``MainPanel``. Сейчас живая только
+  верхняя левая («Решаемость заданий» через ``ft.BarChart``); остальные
+  пять — стилизованные placeholder-карточки.
 
 Все маршруты:
 
@@ -37,6 +46,7 @@ from typing import Callable
 import flet as ft
 
 from fapp.services.db import get_setting
+from fapp.services.stats import compute_top_bar_stats
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import show_snackbar
@@ -49,17 +59,19 @@ from fapp.views.charts_panel import build_charts_panel
 SIDEBAR_WIDTH = 320
 LOGO_SIZE = 180
 INDICATOR_WIDTH = 4
-BUTTON_VPAD = 14
+BUTTON_HEIGHT = 52  # явная высота — без неё в новых Flet кнопка схлопывается
 BUTTON_HPAD = 20
 BUTTON_FLASH_MS = 220
+
+TOP_BAR_HEIGHT = 40
 
 
 def _build_logo(page: ft.Page) -> ft.Control:
     """Кликабельный логотип + название «Оффлайн ОГЭ» в шапке сайдбара.
 
     Картинка ``logo.png`` грузится из ``state.filepath``; если файла
-    нет — место остаётся пустым (показываем только текст), чтобы
-    пользователь сразу видел, что приложение запустилось.
+    нет — рисуем кружок-плейсхолдер, чтобы вертикальный ритм сайдбара
+    не «прыгал».
     """
     logo_path = os.path.join(state.filepath, "logo.png") if state.filepath else ""
     if logo_path and os.path.exists(logo_path):
@@ -70,8 +82,6 @@ def _build_logo(page: ft.Page) -> ft.Control:
             fit=ft.BoxFit.CONTAIN,
         )
     else:
-        # Запасной кружок-плейсхолдер, чтобы вертикальный ритм сайдбара
-        # не «прыгал» при отсутствующей картинке.
         logo_widget = ft.Container(
             width=LOGO_SIZE,
             height=LOGO_SIZE,
@@ -87,26 +97,29 @@ def _build_logo(page: ft.Page) -> ft.Control:
             alignment=ft.Alignment.CENTER,
         )
 
+    children: list[ft.Control] = [
+        logo_widget,
+        ft.Text(
+            "Оффлайн ОГЭ",
+            size=Theme.SIZE_XLARGE,
+            weight=ft.FontWeight.BOLD,
+            color=Theme.SIDEBAR_TEXT,
+            text_align=ft.TextAlign.CENTER,
+        ),
+    ]
+    if state.vers:
+        children.append(
+            ft.Text(
+                state.vers,
+                size=Theme.SIZE_SMALL,
+                color=Theme.SIDEBAR_TEXT_MUTED,
+                text_align=ft.TextAlign.CENTER,
+            )
+        )
+
     return ft.Container(
         content=ft.Column(
-            [
-                logo_widget,
-                ft.Text(
-                    "Оффлайн ОГЭ",
-                    size=Theme.SIZE_XLARGE,
-                    weight=ft.FontWeight.BOLD,
-                    color=Theme.SIDEBAR_TEXT,
-                    text_align=ft.TextAlign.CENTER,
-                ),
-                ft.Text(
-                    state.vers or "",
-                    size=Theme.SIZE_SMALL,
-                    color=Theme.SIDEBAR_TEXT_MUTED,
-                    text_align=ft.TextAlign.CENTER,
-                )
-                if state.vers
-                else ft.Container(height=0),
-            ],
+            children,
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             spacing=4,
         ),
@@ -125,16 +138,27 @@ def _sidebar_button(
 ) -> ft.Control:
     """Кнопка раздела сайдбара с indicator-полоской слева.
 
-    Индикатор и фон подсвечиваются при наведении (через ``on_hover``);
-    при клике индикатор коротко вспыхивает ``WARNING``-цветом и через
-    ``BUTTON_FLASH_MS`` мс возвращается в исходное состояние — то же
-    поведение, что было в ``app/_main_body.py``.
+    Высота кнопки задаётся **явно** (``BUTTON_HEIGHT``): без этого в
+    новых Flet (Flutter ≥ 0.27) Container/Row внутри Column схлопываются
+    до 0 px высоты, и кнопки становятся невидимыми. Индикатор
+    подсвечивается ``SIDEBAR_INDICATOR`` при наведении и **коротко
+    вспыхивает ``WARNING``** (220 мс) при клике — то же поведение,
+    что было в ``app/_main_body.py``.
     """
     indicator = ft.Container(
         width=INDICATOR_WIDTH,
         bgcolor=Theme.SIDEBAR,
-        # анимация смены цвета — хороший fluent-вкус
+        # Анимация смены цвета — приятный fluent-вкус.
         animate=ft.Animation(duration=160, curve=ft.AnimationCurve.EASE_OUT),
+    )
+
+    # NB: ft.Icon в новых Flet принимает иконку как позиционный аргумент
+    # (``icon=``), а не ``name=`` (был в 0.21–0.24). Передаём позиционно —
+    # совместимо с обеими версиями.
+    icon_widget = ft.Icon(
+        icon,
+        size=Theme.SIZE_XLARGE,
+        color=Theme.SIDEBAR_TEXT,
     )
 
     label_text = ft.Text(
@@ -144,25 +168,18 @@ def _sidebar_button(
         weight=ft.FontWeight.W_500,
     )
 
-    # NB: ft.Icon в новых версиях Flet принимает иконку как первый
-    # позиционный аргумент `icon=`, а не `name=` (был в 0.21–0.24).
-    # Передаём позиционно — это совместимо с обеими версиями.
-    icon_widget = ft.Icon(
-        icon,
-        size=Theme.SIZE_XLARGE,
-        color=Theme.SIDEBAR_TEXT,
-    )
-
     body = ft.Container(
         content=ft.Row(
             [icon_widget, label_text],
             spacing=14,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        padding=ft.padding.symmetric(horizontal=BUTTON_HPAD, vertical=BUTTON_VPAD),
+        padding=ft.padding.only(left=BUTTON_HPAD, right=BUTTON_HPAD),
         bgcolor=Theme.SIDEBAR,
         animate=ft.Animation(duration=160, curve=ft.AnimationCurve.EASE_OUT),
         expand=True,
+        # Текст центрируем по вертикали через alignment, без vertical=padding.
+        alignment=ft.Alignment.CENTER_LEFT,
     )
 
     def _flash_indicator() -> None:
@@ -190,17 +207,18 @@ def _sidebar_button(
     def _on_hover(e: ft.HoverEvent) -> None:
         hovering = e.data == "true"
         body.bgcolor = Theme.SIDEBAR_HOVER if hovering else Theme.SIDEBAR
-        # Индикатор подсвечивается blue при наведении (не warning),
-        # warning — только мгновенный flash при клике.
+        # Индикатор подсвечивается blue при наведении (не warning) —
+        # warning только мгновенный flash при клике.
         indicator.bgcolor = Theme.SIDEBAR_INDICATOR if hovering else Theme.SIDEBAR
         body.update()
         indicator.update()
 
-    button = ft.Container(
+    return ft.Container(
+        # Явная высота — без неё кнопка схлопывается до 0 в новых Flet.
+        height=BUTTON_HEIGHT,
         content=ft.Row(
             [indicator, body],
             spacing=0,
-            expand=True,
             vertical_alignment=ft.CrossAxisAlignment.STRETCH,
         ),
         on_click=_on_click,
@@ -208,7 +226,6 @@ def _sidebar_button(
         ink=True,
         bgcolor=Theme.SIDEBAR,
     )
-    return button
 
 
 def _build_organization_footer() -> ft.Control:
@@ -237,7 +254,8 @@ def _build_organization_footer() -> ft.Control:
 def _build_sidebar(page: ft.Page) -> ft.Control:
     """Собирает левый навигационный рельс главного окна.
 
-    Включает: логотип / 3 раздела / spacer / организация / Выход.
+    Структура: логотип / разделитель / 3 раздела / spacer / организация /
+    разделитель / Выход.
     """
 
     snack_msg = (
@@ -284,6 +302,130 @@ def _build_sidebar(page: ft.Page) -> ft.Control:
     )
 
 
+# ----------------------------------------------------------------------- top bar
+
+def _window_button(
+    icon: str,
+    tooltip: str,
+    on_click: Callable[[ft.ControlEvent], None],
+    *,
+    danger: bool = False,
+) -> ft.Control:
+    """Тонкая иконочная кнопка для управления окном (свернуть/закрыть).
+
+    Имитация Windows-style title-bar buttons: 46×TOP_BAR_HEIGHT,
+    подсветка фона при наведении (красная для «закрыть», серая
+    для «свернуть/развернуть»).
+    """
+    hover_bg = Theme.DANGER if danger else "#3A3A3A"
+
+    def _on_hover(e: ft.HoverEvent) -> None:
+        cont: ft.Container = e.control  # type: ignore[assignment]
+        cont.bgcolor = hover_bg if e.data == "true" else "transparent"
+        cont.update()
+
+    return ft.Container(
+        content=ft.Icon(icon, size=Theme.SIZE_NORMAL, color=Theme.SIDEBAR_TEXT),
+        width=46,
+        height=TOP_BAR_HEIGHT,
+        alignment=ft.Alignment.CENTER,
+        on_click=on_click,
+        on_hover=_on_hover,
+        bgcolor="transparent",
+        animate=ft.Animation(duration=120, curve=ft.AnimationCurve.EASE_OUT),
+        tooltip=tooltip,
+    )
+
+
+def _build_top_bar(page: ft.Page) -> ft.Control:
+    """Тёмная info-полоска поверх правой панели + кастомные window-кнопки.
+
+    Зеркало ``info_label`` из ``app/ui/main_panel.py`` (строка 587),
+    но дополнительно служит «title bar» для окна (мы скрываем native
+    title-bar). Делится на три зоны:
+
+    * ``WindowDragArea`` со статистикой (большая часть полосы) — за неё
+      пользователь тащит окно.
+    * Свернуть / Развернуть-восстановить / Закрыть — справа.
+    """
+    stats = compute_top_bar_stats(state.filepath)
+
+    info_text = (
+        f"Заданий в тренажёре: {stats.task_count}. "
+        f"Самый трудолюбивый: {stats.top_student_name} "
+        f"({stats.top_student_tests} шт). "
+        f"Тестов пройдено: {stats.total_tests}. "
+        f"{state.vers}".strip()
+    )
+
+    drag_zone = ft.WindowDragArea(
+        content=ft.Container(
+            content=ft.Row(
+                [
+                    ft.Icon(
+                        ft.Icons.DASHBOARD,
+                        size=Theme.SIZE_NORMAL,
+                        color=Theme.PRIMARY,
+                    ),
+                    ft.Text(
+                        info_text,
+                        size=Theme.SIZE_SMALL,
+                        color=Theme.SIDEBAR_TEXT,
+                        weight=ft.FontWeight.W_500,
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                        expand=True,
+                    ),
+                ],
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                expand=True,
+            ),
+            padding=ft.padding.symmetric(horizontal=16),
+            height=TOP_BAR_HEIGHT,
+            bgcolor=Theme.SIDEBAR,
+        ),
+        expand=True,
+    )
+
+    def minimize(_e: ft.ControlEvent) -> None:
+        try:
+            page.window.minimized = True
+            page.update()
+        except Exception:
+            pass
+
+    # «Развернуть/восстановить» — переключатель `maximized`.
+    def toggle_max(_e: ft.ControlEvent) -> None:
+        try:
+            page.window.maximized = not bool(getattr(page.window, "maximized", False))
+            page.update()
+        except Exception:
+            pass
+
+    def close_app(_e: ft.ControlEvent) -> None:
+        sys.exit(0)
+
+    controls = ft.Row(
+        [
+            _window_button(ft.Icons.REMOVE, "Свернуть", minimize),
+            _window_button(ft.Icons.CROP_SQUARE, "Развернуть/восстановить", toggle_max),
+            _window_button(ft.Icons.CLOSE, "Закрыть", close_app, danger=True),
+        ],
+        spacing=0,
+    )
+
+    return ft.Container(
+        content=ft.Row(
+            [drag_zone, controls],
+            spacing=0,
+            vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+        ),
+        height=TOP_BAR_HEIGHT,
+        bgcolor=Theme.SIDEBAR,
+    )
+
+
 # ----------------------------------------------------------------------- right grid
 
 def _chart_card(
@@ -295,10 +437,9 @@ def _chart_card(
 ) -> ft.Control:
     """Карточка-обёртка для каждого подграфа правой панели.
 
-    Состоит из шапки (иконка + заголовок, цвет ``accent``) и тела
-    (``body``). Применяется и к живым графикам, и к placeholder'ам —
-    благодаря этому 6 ячеек выглядят однотипно, симметрично и
-    «гармонично», даже пока 5 из них в разработке.
+    Состоит из шапки (иконка + заголовок) и тела (``body``). Применяется
+    и к живым графикам, и к placeholder'ам — благодаря этому 6 ячеек
+    выглядят однотипно, симметрично и «гармонично».
     """
     header = ft.Container(
         content=ft.Row(
@@ -377,9 +518,7 @@ def _build_charts_grid() -> ft.Control:
     """Собирает 2×3 сетку карточек правой панели.
 
     Топ-левая ячейка — живой ``BarChart`` (из ``charts_panel``); пять
-    оставшихся — placeholder-карточки в едином стиле, чтобы общая
-    компоновка читалась как «целая» панель статистики, а не «один
-    график плюс четыре пустых места».
+    оставшихся — placeholder-карточки в едином стиле.
     """
     cells: list[ft.Control] = [
         _chart_card(
@@ -432,38 +571,26 @@ def _build_charts_grid() -> ft.Control:
             vertical_alignment=ft.CrossAxisAlignment.STRETCH,
         )
 
-    grid = ft.Column(
-        [row_of(0), row_of(3)],
-        spacing=14,
-        expand=True,
-    )
-
-    title = ft.Text(
-        "Сводная статистика",
-        size=Theme.SIZE_XLARGE,
-        weight=ft.FontWeight.BOLD,
-        color=Theme.TEXT_PRIMARY,
-    )
-
-    subtitle = ft.Text(
-        "6 показателей, которые раньше жили в `app/ui/main_panel.py`. "
-        "Топ-левый — нативный Flet BarChart; остальные сейчас placeholder.",
-        size=Theme.SIZE_SMALL,
-        color=Theme.TEXT_TERTIARY,
-    )
-
     return ft.Container(
         content=ft.Column(
-            [
-                ft.Container(content=title, padding=ft.padding.only(bottom=2)),
-                ft.Container(content=subtitle, padding=ft.padding.only(bottom=14)),
-                grid,
-            ],
-            spacing=0,
+            [row_of(0), row_of(3)],
+            spacing=14,
             expand=True,
         ),
         padding=ft.padding.all(20),
         bgcolor=Theme.BG_BASE,
+        expand=True,
+    )
+
+
+def _build_right_panel(page: ft.Page) -> ft.Control:
+    """Правая часть главного окна: info-полоса + сетка графиков."""
+    return ft.Column(
+        [
+            _build_top_bar(page),
+            _build_charts_grid(),
+        ],
+        spacing=0,
         expand=True,
     )
 
@@ -474,13 +601,18 @@ def build_main_view(page: ft.Page) -> ft.View:
     """Возвращает Flet-View ``/`` (главный экран)."""
 
     # NB: title и размеры окна выставляются в `fapp.main._flet_target`
-    # ДО роутинга, чтобы корректное окно гарантировалось даже при
-    # ошибке здесь. Дублируем title только для случая «build_main_view
-    # вызвали в обход main()» (в тестах/sandbox).
-    page.title = f"Оффлайн ОГЭ — {state.vers}" if state.vers else "Оффлайн ОГЭ"
+    # ДО роутинга; native title bar там же скрывается. Здесь дублируем
+    # пустой title и (best-effort) ещё раз hide title bar — на случай,
+    # если build_main_view вызвали в обход main()/тестов.
+    page.title = ""
+    try:
+        page.window.title_bar_hidden = True
+        page.window.title_bar_buttons_hidden = True
+    except Exception:
+        pass
 
     sidebar = _build_sidebar(page)
-    right_panel = _build_charts_grid()
+    right_panel = _build_right_panel(page)
 
     layout = ft.Row(
         [sidebar, right_panel],

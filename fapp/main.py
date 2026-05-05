@@ -75,9 +75,16 @@ def _flet_target(page: ft.Page) -> None:
     Этапом 0 до маршрутизации.
     """
     # Базовая конфигурация страницы — выставляем ДО роутера, чтобы даже
-    # при сбое в render() пользователь видел корректный заголовок и
-    # цвет фона, а не дефолтное «flet» окно с серой заливкой.
-    page.title = f"Оффлайн ОГЭ — {state.vers}" if state.vers else "Оффлайн ОГЭ"
+    # при сбое в render() пользователь видел корректный фон и размеры
+    # окна, а не дефолтное «flet» окно с серой заливкой.
+    #
+    # ``page.title = ""`` + ``title_bar_hidden = True`` — убираем native
+    # title bar Flutter Linux. Это ровно то поведение, что было в
+    # старом tk-UI через ``_state.nachalo.overrideredirect(True)``.
+    # Перетаскивание окна делает ``ft.WindowDragArea`` поверх
+    # info-баннера в ``fapp.views.main_view``; кнопки свернуть/закрыть —
+    # тоже там.
+    page.title = ""
     page.bgcolor = Theme.BG_BASE
     page.padding = 0
     try:
@@ -85,6 +92,8 @@ def _flet_target(page: ft.Page) -> None:
         page.window.height = 900
         page.window.min_width = 1100
         page.window.min_height = 700
+        page.window.title_bar_hidden = True
+        page.window.title_bar_buttons_hidden = True
     except Exception as exc:  # pragma: no cover — нестрашно, окно просто откроется в дефолте
         print(f"[fapp.main] window props warning: {exc}", file=sys.stderr)
     router.install(page)

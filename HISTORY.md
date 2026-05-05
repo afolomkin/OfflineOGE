@@ -30,6 +30,78 @@
 
 ---
 
+## Этап 1.3.1 — hotfix главного меню: невидимые кнопки + info-полоса + native title bar
+
+**Запрос пользователя по итогам ревью Этапа 1.3** (со скрином):
+
+1. «Куда пропали кнопки» — в сайдбаре остался только логотип, кнопок
+   разделов вообще не видно.
+2. «Нам нужна та полоска сверху которая была в программе, где было
+   кол-во заданий, версия, самый трудолюбивый ученик» — банер из
+   ``app/ui/main_panel.py`` (``info_label``, строка 587), которого
+   в Flet-варианте раньше не было.
+3. «Эта штука сверху "Оффлайн ОГЭ — Версия…" не нужна» — native
+   title bar Flutter (его нет в старом tk-UI, потому что там
+   ``overrideredirect(True)``).
+
+**Что сделано**
+
+### 1) Невидимые кнопки сайдбара
+
+* В новых сборках Flet (Flutter ≥ 0.27 / 1.x) ``Container``-в-``Column``
+  без явной ``height`` схлопывается до 0 px, если внутри лежит ``Row``
+  с ``expand=True``: главная ось у Row — горизонтальная, и Container в
+  Column не передаёт ему flex-context, в итоге Row даёт 0 высоты и
+  сама кнопка тоже становится 0 px.
+* Поправлено: ``height=BUTTON_HEIGHT (52)`` на каждом контейнере-кнопке
+  (то же ``button_height = 50 * SCALE_FACTOR`` из старого
+  ``app/_main_body.py``). Внутренний ``Row`` потерял ненужный
+  ``expand=True``, центрирование текста ушло в
+  ``alignment=Alignment.CENTER_LEFT`` (вместо
+  симметричного ``vertical=padding``).
+
+### 2) Info-полоса сверху правой панели
+
+* Новая функция ``fapp.services.stats.compute_top_bar_stats(filepath)``
+  возвращает датакласс ``TopBarStats(task_count, top_student_name,
+  top_student_tests, total_tests)``. Логика — копия блоков
+  ``MainPanel.__init__`` (строки ~135-148, ~525-535, ~540-573, 587)
+  через те же ``app.core.test_history_repo`` /
+  ``app.core.tasks_repository``. UI-нейтрально, без tkinter.
+* В ``main_view._build_top_bar`` собирается:
+
+      «Заданий в тренажёре: N. Самый трудолюбивый: ФИ (M шт). Тестов
+       пройдено: K. Версия V.»
+
+  ровно как ``info_label`` в старом MainPanel. Полоса: высота 40 px,
+  тёмный фон ``Theme.SIDEBAR``, иконка-«дашборд» слева.
+
+### 3) Native title bar убран
+
+* В ``fapp.main._flet_target``: ``page.title = ""`` +
+  ``page.window.title_bar_hidden = True`` +
+  ``title_bar_buttons_hidden = True``. Это эквивалент
+  ``_state.nachalo.overrideredirect(True)`` из старого ``_main_body.py``.
+* Чтобы окно по-прежнему можно было тащить, info-полоса обёрнута в
+  ``ft.WindowDragArea`` (новый Flet-control). Двойной клик по нему
+  разворачивает/восстанавливает окно (``maximizable=True`` по умолчанию).
+* Справа от drag-зоны — три кастомных Material-кнопки 46×40 в стиле
+  Windows-title-bar: «свернуть» (REMOVE), «развернуть/восстановить»
+  (CROP_SQUARE), «закрыть» (CLOSE, hover красный). Свернуть пишет
+  ``page.window.minimized = True``; закрыть → ``sys.exit(0)``.
+
+### Регрессии и совместимость
+
+* Mock-Page тесты пройдены: рендерится `/`, `/stats`, view-pop;
+  пустой ``state.filepath`` (нет ``set.txt``) тоже не валит UI.
+* ``ft.Icon`` всё ещё создаём позиционным аргументом
+  (``ft.Icon(icon, size=…, color=…)``) — совместимо с обеими версиями.
+* Все ``page.window.*``-присваивания ОБЁРНУТЫ в try/except — если на
+  чьём-то Flet нет ``title_bar_hidden``, окно просто откроется с
+  обычной title-bar, ничего не упадёт.
+
+---
+
 ## Этап 1.3 — главное меню: полный функционал + полировка
 
 **Запрос пользователя**: «занимаемся главным меню. Перенесём весь
