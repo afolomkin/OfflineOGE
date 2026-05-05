@@ -415,7 +415,9 @@ def _render_report(
                 continue
             cards.append(
                 ft.Container(
-                    content=ft.Image(src_base64=b64, fit=ft.ImageFit.CONTAIN),
+                    # В Flet 0.84+ это `ft.BoxFit`, а не `ft.ImageFit`
+                    # (старое имя из 0.20-х уже удалено).
+                    content=ft.Image(src_base64=b64, fit=ft.BoxFit.CONTAIN),
                     padding=ft.padding.all(8),
                     alignment=ft.Alignment.CENTER,
                 )

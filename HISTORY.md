@@ -8,6 +8,22 @@
 
 ---
 
+## Этап 1.6.1 — hotfix: `ft.ImageFit` → `ft.BoxFit` в radar-диаграммах
+
+**Жалоба пользователя**
+
+> «The application encountered an error: module 'flet' has no attribute 'ImageFit'»
+
+**Корневая причина**
+
+В Этапе 1.6 при сборке `ft.Image(src_base64=..., fit=ft.ImageFit.CONTAIN)` использовал старое имя enum'а из Flet 0.20-х. В Flet 0.84+ оно переименовано в `ft.BoxFit`. На моей dev-сборке `_form.py` собирается до этой строки и ошибки не было видно при smoke-тестах (рендер картинок откладывается до клика «Графики»).
+
+**Что сделано**
+
+* `fapp/views/stats/student_skills.py`: одно точечное изменение `ft.ImageFit.CONTAIN` → `ft.BoxFit.CONTAIN`.
+
+---
+
 ## Этап 1.6 — «Навыки ученика»: перенос radar-диаграмм («Графики/К таблице»)
 
 **Жалоба пользователя**
