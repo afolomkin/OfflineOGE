@@ -1,0 +1,225 @@
+"""Хаб «Статистика» на Flet (зеркало ``app.stats.hub.StatisticsHubWindow``).
+
+Слева — узкий вертикальный сайдбар с 9 пунктами меню; справа — область
+контента, которая меняется по клику. На Этапе 1.0 миграции реально
+переехали 2 панели:
+
+* «Динамика класса» (``stats.class_dynamics``)
+* «Навыки ученика» (``stats.student_skills``)
+
+Остальные пункты показывают placeholder и направляют на
+``python start.py``. По мере миграции каждый ``build_stub_panel`` будет
+заменяться на полноценный билдер.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable
+
+import flet as ft
+
+from fapp.theme import Theme
+from fapp.views.stats._stub import build_stub_panel
+from fapp.views.stats.class_dynamics import build_class_dynamics_panel
+from fapp.views.stats.student_skills import build_student_skills_panel
+
+
+@dataclass(frozen=True)
+class _MenuItem:
+    """Один пункт левого меню «Статистики»."""
+
+    key: str
+    label: str
+    builder: Callable[[ft.Page], ft.Control]
+
+
+def _menu_items() -> list[_MenuItem]:
+    """Возвращает список пунктов в порядке, как в старом ``hub.py``."""
+    return [
+        _MenuItem(
+            key="class_summary",
+            label="Статистика класса",
+            builder=lambda _p: build_stub_panel(
+                "Статистика класса",
+                "Сводка успеваемости класса (heatmap, средние, рост).",
+            ),
+        ),
+        _MenuItem(
+            key="task_summary",
+            label="Статистика по заданиям",
+            builder=lambda _p: build_stub_panel(
+                "Статистика по заданиям",
+                "Карта проблем, разбор по ученику, рост класса.",
+            ),
+        ),
+        _MenuItem(
+            key="class_dynamics",
+            label="Динамика класса",
+            builder=build_class_dynamics_panel,
+        ),
+        _MenuItem(
+            key="student_summary",
+            label="Индивидуальный анализ",
+            builder=lambda _p: build_stub_panel(
+                "Индивидуальный анализ",
+                "Подробная сводка по конкретному ученику.",
+            ),
+        ),
+        _MenuItem(
+            key="theory_analysis",
+            label="Анализ использования теории",
+            builder=lambda _p: build_stub_panel(
+                "Анализ использования теории",
+                "Кто и сколько обращается к материалам теории.",
+            ),
+        ),
+        _MenuItem(
+            key="theory_graph",
+            label="График использования теории",
+            builder=lambda _p: build_stub_panel(
+                "График использования теории",
+                "Динамика обращений к теории во времени.",
+            ),
+        ),
+        _MenuItem(
+            key="student_skills",
+            label="Навыки ученика",
+            builder=build_student_skills_panel,
+        ),
+        _MenuItem(
+            key="class_skills",
+            label="Навыки класса",
+            builder=lambda _p: build_stub_panel(
+                "Навыки класса",
+                "Сводка по навыкам всего класса с фильтрами.",
+            ),
+        ),
+        _MenuItem(
+            key="time_check",
+            label="Проверка времени",
+            builder=lambda _p: build_stub_panel(
+                "Проверка времени",
+                "Окно проверки временных меток (открывается отдельно в старом UI).",
+            ),
+        ),
+    ]
+
+
+def build_stats_view(page: ft.Page) -> ft.View:
+    """Собирает Flet-View ``/stats`` целиком."""
+
+    items = _menu_items()
+    content_holder = ft.Container(expand=True, bgcolor=Theme.BG_PANEL)
+
+    button_refs: list[ft.Container] = []
+    state_active: dict[str, str] = {"key": items[0].key}
+
+    def select(item: _MenuItem) -> None:
+        state_active["key"] = item.key
+        for btn in button_refs:
+            btn.bgcolor = (
+                Theme.PRIMARY_LIGHT if btn.data == item.key else "#FFFFFF"
+            )
+            btn.update()
+        content_holder.content = item.builder(page)
+        content_holder.update()
+
+    def make_button(item: _MenuItem) -> ft.Container:
+        is_first = item.key == items[0].key
+        btn = ft.Container(
+            content=ft.Row(
+                [
+                    ft.Container(
+                        width=4,
+                        bgcolor=Theme.PRIMARY if is_first else "#FFFFFF",
+                    ),
+                    ft.Container(
+                        content=ft.Text(
+                            item.label,
+                            size=Theme.SIZE_NORMAL,
+                            color=Theme.TEXT_PRIMARY,
+                            weight=ft.FontWeight.W_500,
+                        ),
+                        padding=ft.padding.symmetric(horizontal=14, vertical=14),
+                        expand=True,
+                    ),
+                ],
+                spacing=0,
+            ),
+            bgcolor=Theme.PRIMARY_LIGHT if is_first else "#FFFFFF",
+            data=item.key,
+            on_click=lambda _e, it=item: select(it),
+            on_hover=_hover_handler,
+            ink=True,
+        )
+        return btn
+
+    button_refs = [make_button(it) for it in items]
+
+    def go_back(_e: ft.ControlEvent) -> None:
+        page.go("/")
+
+    sidebar = ft.Container(
+        content=ft.Column(
+            [
+                ft.Container(
+                    content=ft.Text(
+                        "Статистика",
+                        size=Theme.SIZE_XLARGE,
+                        weight=ft.FontWeight.BOLD,
+                        color=Theme.TEXT_PRIMARY,
+                    ),
+                    padding=ft.padding.symmetric(horizontal=14, vertical=20),
+                ),
+                ft.Column(button_refs, spacing=0, expand=False),
+                ft.Container(expand=True),
+                ft.Container(
+                    content=ft.FilledButton(
+                        content=ft.Text("← На главную"),
+                        on_click=go_back,
+                        style=ft.ButtonStyle(
+                            bgcolor="#FFFFFF",
+                            color=Theme.TEXT_PRIMARY,
+                            shape=ft.RoundedRectangleBorder(radius=0),
+                            padding=ft.padding.symmetric(horizontal=14, vertical=14),
+                        ),
+                        width=280,
+                    ),
+                    padding=ft.padding.all(0),
+                ),
+            ],
+            spacing=0,
+            expand=True,
+        ),
+        width=280,
+        bgcolor="#FFFFFF",
+        border=ft.border.only(right=ft.BorderSide(1, Theme.BORDER)),
+    )
+
+    # стартовый контент = первый пункт
+    content_holder.content = items[0].builder(page)
+
+    return ft.View(
+        route="/stats",
+        controls=[
+            ft.Row(
+                [sidebar, content_holder],
+                spacing=0,
+                expand=True,
+                vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+            )
+        ],
+        padding=ft.padding.all(0),
+        bgcolor=Theme.BG_BASE,
+    )
+
+
+def _hover_handler(e: ft.HoverEvent) -> None:
+    container: ft.Container = e.control  # type: ignore[assignment]
+    # активный пункт всегда подсвечен PRIMARY_LIGHT, остальные — белые/hover
+    is_hovering = e.data == "true"
+    # если у пункта уже включён primary_light (он активный), не трогаем
+    if container.bgcolor == Theme.PRIMARY_LIGHT:
+        return
+    container.bgcolor = "#F1F5F9" if is_hovering else "#FFFFFF"
+    container.update()

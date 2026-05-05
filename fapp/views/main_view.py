@@ -1,11 +1,13 @@
-"""Главное окно приложения на Flet.
+"""Главное окно приложения на Flet (роут ``/``).
 
 Зеркало ``app/_main_body.main()``: тёмный сайдбар слева (логотип +
 кнопки «Тестирование» / «Статистика» / «Администратор» / «Выход»),
 правая панель с графиком решаемости.
 
-Для не-мигрированных разделов кнопки показывают временный snackbar —
-старый tk-UI остаётся доступен через ``python start.py``.
+«Статистика» с Этапа 1.0 открывает Flet-вью ``/stats`` (см.
+``fapp.views.stats_view``). Остальные пункты пока показывают
+snackbar-заглушку — старый tk-UI остаётся доступен через
+``python start.py``.
 """
 from __future__ import annotations
 
@@ -20,19 +22,13 @@ from fapp.views.about_dialog import show_about
 from fapp.views.charts_panel import build_charts_panel
 
 
-def build_main_view(page: ft.Page) -> None:
-    """Собирает главное окно и добавляет его на ``page``."""
+def build_main_view(page: ft.Page) -> ft.View:
+    """Возвращает Flet-View ``/`` (главный экран)."""
 
     page.title = f"Оффлайн ОГЭ — {state.vers}" if state.vers else "Оффлайн ОГЭ"
-    page.bgcolor = Theme.BG_BASE
-    page.padding = 0
     page.window.min_width = 1100
     page.window.min_height = 700
-    page.window.width = 1440
-    page.window.height = 900
-    page.window.center()
 
-    # ---- сайдбар --------------------------------------------------------
     logo_path = os.path.join(state.filepath, "logo.png") if state.filepath else ""
     if logo_path and os.path.exists(logo_path):
         logo_widget: ft.Control = ft.Image(
@@ -92,6 +88,9 @@ def build_main_view(page: ft.Page) -> None:
             )
         )
 
+    def open_stats(_e: ft.ControlEvent) -> None:
+        page.go("/stats")
+
     def exit_handler(_e: ft.ControlEvent) -> None:
         try:
             page.window.close()
@@ -104,7 +103,7 @@ def build_main_view(page: ft.Page) -> None:
                 logo_block,
                 ft.Container(height=8),
                 sidebar_button("Тестирование", stub_handler),
-                sidebar_button("Статистика", stub_handler),
+                sidebar_button("Статистика", open_stats),
                 sidebar_button("Администратор", stub_handler),
                 ft.Container(expand=True),
                 sidebar_button("Выход", exit_handler),
@@ -117,7 +116,6 @@ def build_main_view(page: ft.Page) -> None:
         padding=ft.padding.only(top=8, bottom=8),
     )
 
-    # ---- правая панель --------------------------------------------------
     right_panel = build_charts_panel()
 
     layout = ft.Row(
@@ -127,8 +125,12 @@ def build_main_view(page: ft.Page) -> None:
         vertical_alignment=ft.CrossAxisAlignment.STRETCH,
     )
 
-    page.add(layout)
-    page.update()
+    return ft.View(
+        route="/",
+        controls=[layout],
+        padding=ft.padding.all(0),
+        bgcolor=Theme.BG_BASE,
+    )
 
 
 def _make_hover_handler():

@@ -27,8 +27,9 @@ import flet as ft
 
 from app.core import settings_repo  # type: ignore[import-untyped]
 
+from fapp import router
 from fapp.state import state
-from fapp.views.main_view import build_main_view
+from fapp.theme import Theme
 
 
 VERS = "Версия 3.2.9-050526 · Flet"
@@ -63,8 +64,14 @@ def _bootstrap_state() -> None:
 
 
 def _flet_target(page: ft.Page) -> None:
-    """Корневая функция Flet-приложения."""
-    build_main_view(page)
+    """Корневая функция Flet-приложения. Конфигурирует страницу и
+    отдаёт управление роутеру (``fapp.router``)."""
+    page.bgcolor = Theme.BG_BASE
+    page.padding = 0
+    page.window.width = 1440
+    page.window.height = 900
+    page.window.center()
+    router.install(page)
 
 
 def main() -> None:
