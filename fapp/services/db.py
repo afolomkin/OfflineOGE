@@ -66,3 +66,32 @@ def chunked(seq: Iterable, size: int) -> Iterable[list]:
             chunk = []
     if chunk:
         yield chunk
+
+
+def get_setting(filepath: str, key: str, default: str | None = None) -> str | None:
+    """Читает строковую настройку из таблицы ``settings`` БД.
+
+    Аналог ``app.core.settings_repo.get_setting``, но без зависимостей —
+    fapp должен быть автономным от ``app/``. Любая ошибка SQLite
+    (нет таблицы, файла, повреждена БД) → ``default``, чтобы сбой
+    БД не валил UI.
+
+    Используется для чтения ``organization_name`` (футер сайдбара),
+    ``internet_control`` и подобных глобальных флагов.
+    """
+    path = db_path(filepath)
+    if not path or not os.path.exists(path):
+        return default
+    try:
+        conn = sqlite3.connect(path)
+        try:
+            row = conn.execute(
+                "SELECT value FROM settings WHERE key = ?", (key,)
+            ).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return default
+    if row is None or row[0] is None:
+        return default
+    return str(row[0])
