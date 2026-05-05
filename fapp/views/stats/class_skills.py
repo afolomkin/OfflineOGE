@@ -22,6 +22,7 @@ import flet as ft
 
 from fapp.state import state
 from fapp.theme import Theme
+from fapp.views.stats._form import styled_dropdown
 
 try:
     from app.core.data_manager import read_students_from_db  # type: ignore[import-untyped]
@@ -44,16 +45,28 @@ def build_class_skills_panel(page: ft.Page) -> ft.Control:
         return _placeholder("В таблице students нет учеников.")
 
     classes_sorted = sorted(all_students.keys())
-    class_dropdown = ft.Dropdown(
+    class_dropdown = styled_dropdown(
         label="Класс",
         value=classes_sorted[0],
         options=[ft.DropdownOption(key=k, text=k) for k in classes_sorted],
         width=140,
-        text_size=Theme.SIZE_NORMAL,
     )
 
     summary_text = ft.Text("", size=Theme.SIZE_NORMAL, color=Theme.TEXT_SECONDARY)
     table_holder = ft.Container(expand=True)
+
+    # Состояние сортировки таблицы: индекс колонки + направление.
+    sort_state: dict[str, object] = {"col": 0, "asc": True}
+
+    # (индекс, key-функция по речнику строки) — логика из старого _sort_tree.
+    _SORT_KEYS = [
+        lambda d: d["fio"].lower(),
+        lambda d: int(d["level"] or 0),
+        lambda d: float(d["grade"] or 0.0),
+        lambda d: int(d["mastered"] or 0),
+        lambda d: int(d["in_progress"] or 0),
+        lambda d: float(d["avg_percent"] or 0.0),
+    ]
 
     def render(_e: ft.ControlEvent | None = None) -> None:
         sel_class = class_dropdown.value or ""
@@ -71,44 +84,71 @@ def build_class_skills_panel(page: ft.Page) -> ft.Control:
             page.update()
             return
 
+        col_idx = int(sort_state["col"])
+        asc = bool(sort_state["asc"])
+        table_data = sorted(
+            table_data, key=_SORT_KEYS[col_idx], reverse=not asc,
+        )
+
         rows = [
             ft.DataRow(
                 cells=[
-                    ft.DataCell(content=ft.Text(d["fio"])),
-                    ft.DataCell(content=ft.Text(str(d["level"]))),
-                    ft.DataCell(content=ft.Text(f"{d['grade']:.1f}")),
-                    ft.DataCell(content=ft.Text(str(d["mastered"]))),
-                    ft.DataCell(content=ft.Text(str(d["in_progress"]))),
-                    ft.DataCell(content=ft.Text(f"{d['avg_percent']:.1f}%")),
+                    ft.DataCell(content=ft.Text(d["fio"], color=Theme.TEXT_PRIMARY)),
+                    ft.DataCell(content=ft.Text(str(d["level"]), color=Theme.TEXT_PRIMARY)),
+                    ft.DataCell(content=ft.Text(f"{d['grade']:.1f}", color=Theme.TEXT_PRIMARY)),
+                    ft.DataCell(content=ft.Text(str(d["mastered"]), color=Theme.TEXT_PRIMARY)),
+                    ft.DataCell(content=ft.Text(str(d["in_progress"]), color=Theme.TEXT_PRIMARY)),
+                    ft.DataCell(content=ft.Text(f"{d['avg_percent']:.1f}%", color=Theme.TEXT_PRIMARY)),
                 ],
             )
             for d in table_data
         ]
+
+        def on_sort(e: ft.DataColumnSortEvent) -> None:
+            sort_state["col"] = e.column_index
+            sort_state["asc"] = e.ascending
+            render()
+
+        column_titles = (
+            "Фамилия Имя", "Уровень", "Оценка",
+            "Освоено", "В процессе", "Средний % прогресса",
+        )
+        columns = [
+            ft.DataColumn(
+                label=ft.Text(title, weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY),
+                on_sort=on_sort,
+                numeric=(i != 0),
+            )
+            for i, title in enumerate(column_titles)
+        ]
         table = ft.DataTable(
-            columns=[
-                ft.DataColumn(label=ft.Text("Фамилия Имя", weight=ft.FontWeight.BOLD)),
-                ft.DataColumn(label=ft.Text("Уровень", weight=ft.FontWeight.BOLD)),
-                ft.DataColumn(label=ft.Text("Оценка", weight=ft.FontWeight.BOLD)),
-                ft.DataColumn(label=ft.Text("Освоено", weight=ft.FontWeight.BOLD)),
-                ft.DataColumn(label=ft.Text("В процессе", weight=ft.FontWeight.BOLD)),
-                ft.DataColumn(label=ft.Text("Средний % прогресса", weight=ft.FontWeight.BOLD)),
-            ],
+            columns=columns,
             rows=rows,
             heading_row_color=Theme.BG_SUBTLE,
+            heading_text_style=ft.TextStyle(color=Theme.TEXT_PRIMARY, weight=ft.FontWeight.BOLD),
+            data_text_style=ft.TextStyle(color=Theme.TEXT_PRIMARY, size=Theme.SIZE_NORMAL),
             data_row_max_height=40,
             horizontal_lines=ft.BorderSide(1, Theme.DIVIDER),
+            sort_column_index=col_idx,
+            sort_ascending=asc,
         )
         table_holder.content = ft.Column([table], scroll=ft.ScrollMode.AUTO, expand=True)
         summary_text.value = (
-            f"Класс {sel_class}: {len(table_data)} учеников с начатыми навыками."
+            f"Класс {sel_class}: {len(table_data)} учеников с начатыми навыками.  "
+            "·  Сортировка: клик по заголовку колонки."
         )
         page.update()
 
-    class_dropdown.on_change = render
+    # Flet 0.84+: у Dropdown событие выбора — on_select, не on_change.
+    class_dropdown.on_select = render
 
     refresh_btn = ft.OutlinedButton(
-        content=ft.Text("Обновить"),
+        content=ft.Text("Обновить", color=Theme.PRIMARY, weight=ft.FontWeight.W_600),
         on_click=lambda _e: render(),
+        style=ft.ButtonStyle(
+            color=Theme.PRIMARY,
+            side=ft.BorderSide(1, Theme.PRIMARY),
+        ),
     )
 
     filter_bar = ft.Container(

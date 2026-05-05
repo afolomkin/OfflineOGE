@@ -19,6 +19,7 @@ import flet as ft
 
 from fapp.theme import Theme
 from fapp.state import state
+from fapp.views.stats._form import primary_button, styled_dropdown
 
 try:
     from app.skills.reports import SkillReports  # type: ignore[import-untyped]
@@ -58,78 +59,77 @@ def build_student_skills_panel(page: ft.Page) -> ft.Control:
     }
 
     # ---- 4 каскадных Dropdown ----------------------------------------------
-    class_dropdown = ft.Dropdown(
+    class_dropdown = styled_dropdown(
         label="Класс",
         value=sorted(all_classes.keys())[0],
         options=[ft.DropdownOption(key=k, text=k) for k in sorted(all_classes.keys())],
         width=120,
-        text_size=Theme.SIZE_NORMAL,
     )
-    surname_dropdown = ft.Dropdown(
+    surname_dropdown = styled_dropdown(
         label="Фамилия",
         options=[],
         width=180,
-        text_size=Theme.SIZE_NORMAL,
     )
-    name_dropdown = ft.Dropdown(
+    name_dropdown = styled_dropdown(
         label="Имя",
         options=[],
         width=160,
-        text_size=Theme.SIZE_NORMAL,
     )
-    patr_dropdown = ft.Dropdown(
+    patr_dropdown = styled_dropdown(
         label="Отчество",
         options=[],
         width=180,
-        text_size=Theme.SIZE_NORMAL,
     )
 
     def update_surnames(_e: Optional[ft.ControlEvent] = None) -> None:
+        """Перестраивает список фамилий под выбранный класс + сразу
+        подставляет первый вариант в surname/name/patr (чтобы экран не
+        ломался на пустых дропдаунах)."""
         kl = class_dropdown.value or ""
         surnames = sorted(all_classes.get(kl, {}).keys())
         surname_dropdown.options = [
             ft.DropdownOption(key=s, text=s) for s in surnames
         ]
-        surname_dropdown.value = None
-        name_dropdown.options = []
-        name_dropdown.value = None
-        patr_dropdown.options = []
-        patr_dropdown.value = None
-        page.update()
+        surname_dropdown.value = surnames[0] if surnames else None
+        on_surname_selected(None)
 
-    def on_surname_selected(_e: ft.ControlEvent) -> None:
+    def on_surname_selected(_e: Optional[ft.ControlEvent] = None) -> None:
+        """Подставляет имя и отчество автоматически после выбора фамилии.
+
+        Если у фамилии однозначные ИО — сразу подставляем единственные
+        варианты. Если однофамильцы — всё равно ставим первый вариант
+        как value (чтобы dropdown'ы были сразу заполнены), оставляя
+        возможность переключиться на другого ученика.
+        """
         kl = class_dropdown.value or ""
         ln = surname_dropdown.value or ""
         entries = all_classes.get(kl, {}).get(ln, [])
-        if len(entries) == 1:
-            fn, oc, _ = entries[0]
-            name_dropdown.options = [ft.DropdownOption(key=fn, text=fn)]
-            name_dropdown.value = fn
-            patr_dropdown.options = [ft.DropdownOption(key=oc, text=oc)]
-            patr_dropdown.value = oc
-        else:
-            names = sorted({entry[0] for entry in entries})
-            name_dropdown.options = [
-                ft.DropdownOption(key=n, text=n) for n in names
-            ]
-            name_dropdown.value = None
-            patr_dropdown.options = []
-            patr_dropdown.value = None
-        page.update()
+        names = sorted({entry[0] for entry in entries})
+        name_dropdown.options = [
+            ft.DropdownOption(key=n, text=n) for n in names
+        ]
+        # Автоподстановка: всегда выбираем первое имя из отсортированных.
+        name_dropdown.value = names[0] if names else None
+        # И подставляем отчество для этого имени.
+        on_name_selected(None)
 
-    def on_name_selected(_e: ft.ControlEvent) -> None:
+    def on_name_selected(_e: Optional[ft.ControlEvent] = None) -> None:
         kl = class_dropdown.value or ""
         ln = surname_dropdown.value or ""
         fn = name_dropdown.value or ""
         entries = all_classes.get(kl, {}).get(ln, [])
         patrs = sorted({entry[1] for entry in entries if entry[0] == fn})
         patr_dropdown.options = [ft.DropdownOption(key=p, text=p) for p in patrs]
-        patr_dropdown.value = patrs[0] if len(patrs) == 1 else None
+        # Автоподстановка: всегда берём первое отчество (даже если их несколько).
+        patr_dropdown.value = patrs[0] if patrs else None
         page.update()
 
-    class_dropdown.on_change = update_surnames
-    surname_dropdown.on_change = on_surname_selected
-    name_dropdown.on_change = on_name_selected
+    # В Flet 0.84+ Dropdown.on_change не существует — присваивание раньше
+    # было мертвым кодом (отсюда и претензия «нельзя выбрать имя и отчество
+    # после выбора фамилии» — каскад обновления не работал).
+    class_dropdown.on_select = update_surnames
+    surname_dropdown.on_select = on_surname_selected
+    name_dropdown.on_select = on_name_selected
 
     # ---- область отчёта ----------------------------------------------------
     report_area = ft.Column(
@@ -166,11 +166,7 @@ def build_student_skills_panel(page: ft.Page) -> ft.Control:
         state_holder["status_filter"] = "Все"
         _render_report(report_area, data, state_holder, page)
 
-    show_btn = ft.FilledButton(
-        content=ft.Text("Показать отчёт"),
-        on_click=show_report,
-        style=ft.ButtonStyle(bgcolor=Theme.PRIMARY, color=Theme.TEXT_ON_PRIMARY),
-    )
+    show_btn = primary_button("Показать отчёт", show_report)
 
     update_surnames()  # инициализируем фамилии для класса по умолчанию
 
@@ -218,20 +214,18 @@ def _render_report(
     skills_dict: dict = data.get("skills", {})
     task_types = sorted({str(v["task_type"]) for v in skills_dict.values()})
 
-    task_filter = ft.Dropdown(
+    task_filter = styled_dropdown(
         label="Задание",
         value=state_holder["task_filter"],
         options=[ft.DropdownOption(key="Все", text="Все")]
         + [ft.DropdownOption(key=t, text=t) for t in task_types],
         width=120,
-        text_size=Theme.SIZE_NORMAL,
     )
-    status_filter = ft.Dropdown(
+    status_filter = styled_dropdown(
         label="Статус",
         value=state_holder["status_filter"],
         options=[ft.DropdownOption(key=s, text=s) for s in _STATUS_OPTIONS],
         width=160,
-        text_size=Theme.SIZE_NORMAL,
     )
 
     table_holder = ft.Container(expand=True)
@@ -266,14 +260,16 @@ def _render_report(
 
         table = ft.DataTable(
             columns=[
-                ft.DataColumn(label=ft.Text("Задание", weight=ft.FontWeight.BOLD)),
-                ft.DataColumn(label=ft.Text("Навык", weight=ft.FontWeight.BOLD)),
-                ft.DataColumn(label=ft.Text("Приоритет", weight=ft.FontWeight.BOLD)),
-                ft.DataColumn(label=ft.Text("Прогресс", weight=ft.FontWeight.BOLD)),
-                ft.DataColumn(label=ft.Text("Статус", weight=ft.FontWeight.BOLD)),
+                ft.DataColumn(label=ft.Text("Задание", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)),
+                ft.DataColumn(label=ft.Text("Навык", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)),
+                ft.DataColumn(label=ft.Text("Приоритет", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)),
+                ft.DataColumn(label=ft.Text("Прогресс", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)),
+                ft.DataColumn(label=ft.Text("Статус", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)),
             ],
             rows=rows,
             heading_row_color=Theme.BG_SUBTLE,
+            heading_text_style=ft.TextStyle(color=Theme.TEXT_PRIMARY, weight=ft.FontWeight.BOLD),
+            data_text_style=ft.TextStyle(color=Theme.TEXT_PRIMARY, size=Theme.SIZE_NORMAL),
             data_row_max_height=44,
             horizontal_lines=ft.BorderSide(1, Theme.DIVIDER),
         )
@@ -293,8 +289,8 @@ def _render_report(
         )
         page.update()
 
-    task_filter.on_change = repopulate
-    status_filter.on_change = repopulate
+    task_filter.on_select = repopulate
+    status_filter.on_select = repopulate
 
     header = ft.Container(
         content=ft.Text(

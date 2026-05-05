@@ -20,6 +20,7 @@ import flet as ft
 from fapp.services import db as db_helpers
 from fapp.state import state
 from fapp.theme import Theme
+from fapp.views.stats._form import primary_button, styled_dropdown, styled_textfield
 
 try:
     from app.core import test_history_repo  # type: ignore[import-untyped]
@@ -42,19 +43,18 @@ def build_theory_analysis_panel(page: ft.Page) -> ft.Control:
     month_ago = today - timedelta(days=30)
     two_weeks_ago = today - timedelta(days=15)
 
-    class_dropdown = ft.Dropdown(
+    class_dropdown = styled_dropdown(
         label="Класс",
         value=classes[0] if classes else None,
         options=[ft.DropdownOption(key=c, text=c) for c in classes]
         or [ft.DropdownOption(key="", text="Нет данных")],
         width=120,
-        text_size=Theme.SIZE_NORMAL,
     )
 
-    p1_start = ft.TextField(label="Период 1 с", value=month_ago.isoformat(), width=140, hint_text="YYYY-MM-DD", text_size=Theme.SIZE_NORMAL)
-    p1_end = ft.TextField(label="по", value=two_weeks_ago.isoformat(), width=140, hint_text="YYYY-MM-DD", text_size=Theme.SIZE_NORMAL)
-    p2_start = ft.TextField(label="Период 2 с", value=two_weeks_ago.isoformat(), width=140, hint_text="YYYY-MM-DD", text_size=Theme.SIZE_NORMAL)
-    p2_end = ft.TextField(label="по", value=today.isoformat(), width=140, hint_text="YYYY-MM-DD", text_size=Theme.SIZE_NORMAL)
+    p1_start = styled_textfield(label="Период 1 с", value=month_ago.isoformat(), width=140, hint_text="YYYY-MM-DD")
+    p1_end = styled_textfield(label="по", value=two_weeks_ago.isoformat(), width=140, hint_text="YYYY-MM-DD")
+    p2_start = styled_textfield(label="Период 2 с", value=two_weeks_ago.isoformat(), width=140, hint_text="YYYY-MM-DD")
+    p2_end = styled_textfield(label="по", value=today.isoformat(), width=140, hint_text="YYYY-MM-DD")
 
     result_holder = ft.Column(
         [_placeholder("Заполните периоды и нажмите «Анализировать».")],
@@ -108,10 +108,10 @@ def build_theory_analysis_panel(page: ft.Page) -> ft.Control:
             rows.append(
                 ft.DataRow(
                     cells=[
-                        ft.DataCell(content=ft.Text(fio)),
-                        ft.DataCell(content=ft.Text(str(p1))),
-                        ft.DataCell(content=ft.Text(str(p2))),
-                        ft.DataCell(content=ft.Text(f"{change:+d}", color=color)),
+                        ft.DataCell(content=ft.Text(fio, color=Theme.TEXT_PRIMARY)),
+                        ft.DataCell(content=ft.Text(str(p1), color=Theme.TEXT_PRIMARY)),
+                        ft.DataCell(content=ft.Text(str(p2), color=Theme.TEXT_PRIMARY)),
+                        ft.DataCell(content=ft.Text(f"{change:+d}", color=color, weight=ft.FontWeight.BOLD)),
                         ft.DataCell(content=ft.Text(trend, color=color, weight=ft.FontWeight.BOLD)),
                     ],
                 )
@@ -119,14 +119,16 @@ def build_theory_analysis_panel(page: ft.Page) -> ft.Control:
 
         table = ft.DataTable(
             columns=[
-                ft.DataColumn(label=ft.Text("ФИО", weight=ft.FontWeight.BOLD)),
-                ft.DataColumn(label=ft.Text("Период 1 (откр.)", weight=ft.FontWeight.BOLD)),
-                ft.DataColumn(label=ft.Text("Период 2 (откр.)", weight=ft.FontWeight.BOLD)),
-                ft.DataColumn(label=ft.Text("Изменение", weight=ft.FontWeight.BOLD)),
-                ft.DataColumn(label=ft.Text("Тренд", weight=ft.FontWeight.BOLD)),
+                ft.DataColumn(label=ft.Text("ФИО", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)),
+                ft.DataColumn(label=ft.Text("Период 1 (откр.)", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)),
+                ft.DataColumn(label=ft.Text("Период 2 (откр.)", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)),
+                ft.DataColumn(label=ft.Text("Изменение", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)),
+                ft.DataColumn(label=ft.Text("Тренд", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)),
             ],
             rows=rows,
             heading_row_color=Theme.BG_SUBTLE,
+            heading_text_style=ft.TextStyle(color=Theme.TEXT_PRIMARY, weight=ft.FontWeight.BOLD),
+            data_text_style=ft.TextStyle(color=Theme.TEXT_PRIMARY, size=Theme.SIZE_NORMAL),
             data_row_max_height=40,
             horizontal_lines=ft.BorderSide(1, Theme.DIVIDER),
         )
@@ -143,11 +145,7 @@ def build_theory_analysis_panel(page: ft.Page) -> ft.Control:
 
         _set_result(result_holder, summary, ft.Column([table], scroll=ft.ScrollMode.AUTO))
 
-    analyze_btn = ft.FilledButton(
-        content=ft.Text("Анализировать"),
-        on_click=analyze,
-        style=ft.ButtonStyle(bgcolor=Theme.PRIMARY, color=Theme.TEXT_ON_PRIMARY),
-    )
+    analyze_btn = primary_button("Анализировать", analyze)
 
     filter_bar = ft.Container(
         content=ft.Row(

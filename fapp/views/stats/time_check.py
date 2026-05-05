@@ -15,13 +15,13 @@ from __future__ import annotations
 
 import os
 from datetime import date, datetime, timedelta
-from typing import Optional
 
 import flet as ft
 
 from fapp.services import db as db_helpers
 from fapp.state import state
 from fapp.theme import Theme
+from fapp.views.stats._form import styled_dropdown, styled_textfield, success_button
 
 try:
     from app.core import test_history_repo  # type: ignore[import-untyped]
@@ -57,40 +57,41 @@ def build_time_check_panel(page: ft.Page) -> ft.Control:
     today = date.today()
     month_ago = today - timedelta(days=30)
 
-    class_dropdown = ft.Dropdown(
+    class_dropdown = styled_dropdown(
         label="Класс",
         value=classes[0] if classes else None,
         options=[ft.DropdownOption(key=c, text=c) for c in classes]
         or [ft.DropdownOption(key="", text="Нет данных")],
         width=120,
-        text_size=Theme.SIZE_NORMAL,
     )
-    start_field = ft.TextField(
+    start_field = styled_textfield(
         label="С", value=month_ago.isoformat(),
-        width=140, text_size=Theme.SIZE_NORMAL, hint_text="YYYY-MM-DD",
+        width=140, hint_text="YYYY-MM-DD",
     )
-    end_field = ft.TextField(
+    end_field = styled_textfield(
         label="ПО", value=today.isoformat(),
-        width=140, text_size=Theme.SIZE_NORMAL, hint_text="YYYY-MM-DD",
+        width=140, hint_text="YYYY-MM-DD",
     )
-    threshold_field = ft.TextField(
+    threshold_field = styled_textfield(
         label="Порог (мин)", value="1.0",
-        width=120, text_size=Theme.SIZE_NORMAL,
+        width=120,
     )
 
     legend = ft.Row(
         [
-            _legend_box(_BG_FAST_RIGHT, _FG_FAST, "быстро верно"),
-            _legend_box(_BG_FAST_WRONG, "#000000", "быстро неверно"),
+            _legend_box(_BG_FAST_RIGHT, "быстро верно"),
+            _legend_box(_BG_FAST_WRONG, "быстро неверно"),
         ],
         spacing=18,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
+    # Не вешаем scroll=AUTO на этот Column — внутри лежит свой вертикальный
+    # ListView для таблицы. Два scroll=AUTO вложенных виджета в Flet дают баг
+    # с unbounded constraints — виджеты не рендерятся.
     result_holder = ft.Column(
         [_placeholder("Заполните фильтры и нажмите «Показать таблицу».")],
         expand=True,
-        scroll=ft.ScrollMode.AUTO,
         spacing=8,
     )
 
@@ -118,7 +119,6 @@ def build_time_check_panel(page: ft.Page) -> ft.Control:
             )
             return
 
-        table = _build_table(rows, threshold)
         period_label = (
             f"{start_d.strftime('%d.%m.%Y')} — {end_d.strftime('%d.%m.%Y')}"
         )
@@ -131,19 +131,15 @@ def build_time_check_panel(page: ft.Page) -> ft.Control:
             ),
             padding=ft.padding.symmetric(horizontal=4, vertical=6),
         )
-        # Двунаправленный скролл для широкой таблицы (10+ колонок).
-        scroll_row = ft.Row(
-            [table],
-            scroll=ft.ScrollMode.AUTO,
-            vertical_alignment=ft.CrossAxisAlignment.START,
-        )
-        _set_result(result_holder, header, scroll_row)
+        # Двунаправленный скролл: внешний ListView — вертикальный, внутрь
+        # каждой строки кладём разомкнутый Row фиксированной ширины, а
+        # выше над ListView — ft.Row(scroll=AUTO) с теми же строками через
+        # обёртку. Чтобы всё это не ломалось в unbounded контексте, используем
+        # внешний ft.Container с expand=True.
+        table_view = _build_table_view(rows, threshold)
+        _set_result(result_holder, header, table_view)
 
-    show_btn = ft.FilledButton(
-        content=ft.Text("Показать таблицу"),
-        on_click=show,
-        style=ft.ButtonStyle(bgcolor=Theme.SUCCESS, color=Theme.TEXT_ON_PRIMARY),
-    )
+    show_btn = success_button("Показать таблицу", show)
 
     filter_bar = ft.Container(
         content=ft.Column(
@@ -170,11 +166,11 @@ def build_time_check_panel(page: ft.Page) -> ft.Control:
     )
 
 
-def _legend_box(bg: str, fg: str, text: str) -> ft.Control:
+def _legend_box(bg: str, text: str) -> ft.Control:
     return ft.Row(
         [
             ft.Container(width=14, height=14, bgcolor=bg, border_radius=2),
-            ft.Text(text, size=Theme.SIZE_SMALL, color=fg if fg == "#000000" else Theme.TEXT_PRIMARY),
+            ft.Text(text, size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY),
         ],
         spacing=6,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -260,19 +256,32 @@ def _load_rows(
     return out
 
 
-def _build_table(rows: list[dict], threshold: float) -> ft.Control:
-    """Рисует основную таблицу — собственный grid через ``Container``ы."""
+def _build_table_view(rows: list[dict], threshold: float) -> ft.Control:
+    """Рисует основную таблицу.
 
-    cells_per_row: list[list[ft.Control]] = []
+    Структура: ``Row(scroll=AUTO)`` для горизонтального скролла широкой
+    таблицы, внутри — ``Column`` со «sticky» шапкой и ``ListView`` со
+    строками. Эта схема избавлена от бага «двойной scroll=AUTO в
+    unbounded контексте», из-за которого предыдущая версия не
+    отрисовывала таблицу вообще.
+    """
 
-    # Шапка
-    header_row = [
-        _cell(text=h, bg=Theme.PRIMARY, fg=Theme.TEXT_ON_PRIMARY, width=_COL_WIDTHS[i], bold=True)
-        for i, h in enumerate(_HEADERS)
-    ]
-    cells_per_row.append(header_row)
+    total_width = float(sum(_COL_WIDTHS))
 
-    # Данные
+    # Шапка — обычный Row, не скроллится.
+    header_row = ft.Row(
+        [
+            _cell(text=h, bg=Theme.PRIMARY, fg=Theme.TEXT_ON_PRIMARY,
+                  width=_COL_WIDTHS[i], bold=True)
+            for i, h in enumerate(_HEADERS)
+        ],
+        spacing=0,
+        vertical_alignment=ft.CrossAxisAlignment.START,
+        width=total_width,
+    )
+
+    # Тело — ListView вертикально, внутри по одному Row на запись.
+    body_rows: list[ft.Control] = []
     for idx, rec in enumerate(rows, start=1):
         bg_row = Theme.BG_PANEL if idx % 2 == 0 else Theme.BG_HOVER
 
@@ -309,15 +318,32 @@ def _build_table(rows: list[dict], threshold: float) -> ft.Control:
         line_cells.append(_cell(text=str(rec["total_score"]), bg=bg_row, fg=Theme.TEXT_PRIMARY, width=_COL_WIDTHS[16]))
         line_cells.append(_cell(text=str(rec["theory"]), bg=bg_row, fg=Theme.TEXT_PRIMARY, width=_COL_WIDTHS[17]))
 
-        cells_per_row.append(line_cells)
+        body_rows.append(
+            ft.Row(line_cells, spacing=0, vertical_alignment=ft.CrossAxisAlignment.START, width=total_width)
+        )
 
-    return ft.Column(
-        [
-            ft.Row(line, spacing=0, vertical_alignment=ft.CrossAxisAlignment.STRETCH)
-            for line in cells_per_row
-        ],
+    body = ft.ListView(
+        controls=body_rows,
         spacing=0,
-        tight=True,
+        expand=True,
+        # ListView сам обрабатывает вертикальный скролл и может работать
+        # в unbounded окружении (в отличие от Column scroll=AUTO).
+    )
+
+    table_column = ft.Column(
+        [header_row, body],
+        spacing=0,
+        tight=False,
+        expand=True,
+        width=total_width,
+    )
+
+    # Внешний горизонтальный скролл — Row с одной колонкой фиксированной ширины.
+    return ft.Row(
+        [table_column],
+        scroll=ft.ScrollMode.AUTO,
+        vertical_alignment=ft.CrossAxisAlignment.START,
+        expand=True,
     )
 
 
