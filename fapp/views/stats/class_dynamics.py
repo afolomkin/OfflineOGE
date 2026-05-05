@@ -24,6 +24,7 @@ import flet_charts as fc
 from fapp.services import db as db_helpers
 from fapp.state import state
 from fapp.theme import Theme
+from fapp.views.stats._form import primary_button, styled_dropdown, styled_textfield
 
 try:  # переиспользуем готовый парсер legacy-таблицы test_history
     from app.core import test_history_repo  # type: ignore[import-untyped]
@@ -63,28 +64,25 @@ def build_class_dynamics_panel(page: ft.Page) -> ft.Control:
     today = date.today()
     first_of_month = today.replace(day=1)
 
-    class_dropdown = ft.Dropdown(
+    class_dropdown = styled_dropdown(
         label="Класс",
         value=classes[0] if classes else None,
         options=[ft.DropdownOption(key=c, text=c) for c in classes] or [
             ft.DropdownOption(key="", text="Нет данных"),
         ],
         width=140,
-        text_size=Theme.SIZE_NORMAL,
     )
 
-    start_field = ft.TextField(
+    start_field = styled_textfield(
         label="С",
         value=first_of_month.isoformat(),
         width=140,
-        text_size=Theme.SIZE_NORMAL,
         hint_text="YYYY-MM-DD",
     )
-    end_field = ft.TextField(
+    end_field = styled_textfield(
         label="По",
         value=today.isoformat(),
         width=140,
-        text_size=Theme.SIZE_NORMAL,
         hint_text="YYYY-MM-DD",
     )
 
@@ -151,14 +149,7 @@ def build_class_dynamics_panel(page: ft.Page) -> ft.Control:
 
         _set_result(result_holder, *rendered)
 
-    show_btn = ft.FilledButton(
-        content=ft.Text("Показать"),
-        on_click=on_show,
-        style=ft.ButtonStyle(
-            bgcolor=Theme.PRIMARY,
-            color=Theme.TEXT_ON_PRIMARY,
-        ),
-    )
+    show_btn = primary_button("Показать", on_show)
 
     filter_bar = ft.Container(
         content=ft.Row(
