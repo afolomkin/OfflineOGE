@@ -248,12 +248,15 @@ def main():
         label_title.pack(side="top", fill="x")
 
 
-    button_height = int(55 * _state.SCALE_FACTOR)
+    button_height = int(72 * _state.SCALE_FACTOR)
+    sidebar_width = int(360 * _state.SCALE_FACTOR)
+    left_frame.configure(width=sidebar_width)
+    left_frame.grid_propagate(False)
 
     button_names = [
-        "Тестирование									",
-        "Статистика									  ",
-        "Администратор							  ",
+        "Тестирование",
+        "Статистика",
+        "Администратор",
         "Выход",
     ]
 
@@ -308,7 +311,7 @@ def main():
                 ),
                 font=ctk.CTkFont(
                     family=Theme.FONT_FAMILY_UI,
-                    size=Theme.scale_font_size(16),
+                    size=Theme.scale_font_size(22),
                     weight="bold",
                 ),
             )
@@ -326,7 +329,7 @@ def main():
                 anchor="w",
                 font=ctk.CTkFont(
                     family=Theme.FONT_FAMILY_UI,
-                    size=Theme.scale_font_size(16),
+                    size=Theme.scale_font_size(22),
                     weight="bold",
                 ),
             )
