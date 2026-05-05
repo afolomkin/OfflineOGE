@@ -23,6 +23,41 @@ def _label_style() -> ft.TextStyle:
     )
 
 
+# Стиль самих пунктов выпадающего меню. Без него ``ft.DropdownOption(text=...)``
+# рисуется тем же primary-цветом, что и label закрытого дропдауна — т.е. почти
+# белым на белом, и пользователь физически не видит варианты выбора.
+_OPTION_STYLE = ft.ButtonStyle(
+    color=Theme.TEXT_PRIMARY,
+    bgcolor=Theme.BG_PANEL,
+    overlay_color=Theme.BG_HOVER,
+    text_style=ft.TextStyle(
+        color=Theme.TEXT_PRIMARY, size=Theme.SIZE_NORMAL,
+    ),
+)
+
+
+def styled_option(key: str, text: Optional[str] = None) -> ft.DropdownOption:
+    """``ft.DropdownOption`` с тёмным текстом — единственный способ
+    переопределить дефолтный голубой цвет пунктов в меню."""
+    return ft.DropdownOption(key=key, text=text or key, style=_OPTION_STYLE)
+
+
+def styled_options(keys: list[str]) -> list[ft.DropdownOption]:
+    """Удобная пакетная обёртка."""
+    return [styled_option(k) for k in keys]
+
+
+def _ensure_option_style(opt: ft.DropdownOption) -> ft.DropdownOption:
+    """Если у пункта нет явного ``style``, ставим наш ``_OPTION_STYLE``.
+
+    Возвращаем тот же объект — Flet это допускает, и так мы не плодим
+    лишних копий на каждом перерендере.
+    """
+    if opt.style is None:
+        opt.style = _OPTION_STYLE
+    return opt
+
+
 def styled_dropdown(
     *,
     label: str,
@@ -38,11 +73,16 @@ def styled_dropdown(
     несуществующий ``on_change``, никакого падения не будет — но
     обработчик молча не сработает. Поэтому здесь принимаем правильное
     имя и пробрасываем его в нативный конструктор.
+
+    Дополнительно: всем переданным ``DropdownOption`` без явного ``style``
+    выставляем ``_OPTION_STYLE`` (тёмный текст). Это лечит ситуацию, когда
+    варианты в открытом меню рисуются почти белым на белом.
     """
+    styled_opts = [_ensure_option_style(o) for o in (options or [])]
     return ft.Dropdown(
         label=label,
         value=value,
-        options=options or [],
+        options=styled_opts,
         width=width,
         text_size=Theme.SIZE_NORMAL,
         color=Theme.TEXT_PRIMARY,

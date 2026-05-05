@@ -19,7 +19,7 @@ import flet as ft
 
 from fapp.theme import Theme
 from fapp.state import state
-from fapp.views.stats._form import primary_button, styled_dropdown
+from fapp.views.stats._form import primary_button, styled_dropdown, styled_option
 
 try:
     from app.skills.reports import SkillReports  # type: ignore[import-untyped]
@@ -87,9 +87,7 @@ def build_student_skills_panel(page: ft.Page) -> ft.Control:
         ломался на пустых дропдаунах)."""
         kl = class_dropdown.value or ""
         surnames = sorted(all_classes.get(kl, {}).keys())
-        surname_dropdown.options = [
-            ft.DropdownOption(key=s, text=s) for s in surnames
-        ]
+        surname_dropdown.options = [styled_option(s) for s in surnames]
         surname_dropdown.value = surnames[0] if surnames else None
         on_surname_selected(None)
 
@@ -105,9 +103,7 @@ def build_student_skills_panel(page: ft.Page) -> ft.Control:
         ln = surname_dropdown.value or ""
         entries = all_classes.get(kl, {}).get(ln, [])
         names = sorted({entry[0] for entry in entries})
-        name_dropdown.options = [
-            ft.DropdownOption(key=n, text=n) for n in names
-        ]
+        name_dropdown.options = [styled_option(n) for n in names]
         # Автоподстановка: всегда выбираем первое имя из отсортированных.
         name_dropdown.value = names[0] if names else None
         # И подставляем отчество для этого имени.
@@ -119,7 +115,7 @@ def build_student_skills_panel(page: ft.Page) -> ft.Control:
         fn = name_dropdown.value or ""
         entries = all_classes.get(kl, {}).get(ln, [])
         patrs = sorted({entry[1] for entry in entries if entry[0] == fn})
-        patr_dropdown.options = [ft.DropdownOption(key=p, text=p) for p in patrs]
+        patr_dropdown.options = [styled_option(p) for p in patrs]
         # Автоподстановка: всегда берём первое отчество (даже если их несколько).
         patr_dropdown.value = patrs[0] if patrs else None
         page.update()
@@ -231,19 +227,36 @@ def _render_report(
     table_holder = ft.Container(expand=True)
     summary_text = ft.Text("", size=Theme.SIZE_NORMAL, color=Theme.TEXT_SECONDARY)
 
+    # Состояние сортировки таблицы навыков ученика.
+    sort_state: dict[str, object] = {"col": 0, "asc": True}
+
+    # Ключ-функции для каждой колонки. priority/percent — числа, чтобы не было
+    # «10 < 9» при лексикографической сортировке.
+    _SORT_KEYS = [
+        lambda sk: str(sk["task_type"]),
+        lambda sk: str(sk["skill_name"]).lower(),
+        lambda sk: int(sk["priority"] or 0),
+        lambda sk: float(sk["percent"] or 0.0),
+        lambda sk: str(sk["status"]),
+    ]
+
     def repopulate(_e: Optional[ft.ControlEvent] = None) -> None:
         state_holder["task_filter"] = task_filter.value or "Все"
         state_holder["status_filter"] = status_filter.value or "Все"
 
+        col_idx = int(sort_state["col"])
+        asc = bool(sort_state["asc"])
+
+        # Сначала фильтруем, потом сортируем по выбранной колонке.
+        filtered = [
+            sk for sk in skills_dict.values()
+            if (state_holder["task_filter"] == "Все" or str(sk["task_type"]) == state_holder["task_filter"])
+            and (state_holder["status_filter"] == "Все" or sk["status"] == state_holder["status_filter"])
+        ]
+        filtered.sort(key=_SORT_KEYS[col_idx], reverse=not asc)
+
         rows: list[ft.DataRow] = []
-        for _key, sk in sorted(
-            skills_dict.items(),
-            key=lambda kv: (kv[1]["task_type"], kv[1]["skill_name"]),
-        ):
-            if state_holder["task_filter"] != "Все" and str(sk["task_type"]) != state_holder["task_filter"]:
-                continue
-            if state_holder["status_filter"] != "Все" and sk["status"] != state_holder["status_filter"]:
-                continue
+        for sk in filtered:
             bg, fg = _STATUS_COLORS.get(sk["status"], ("#FFFFFF", Theme.TEXT_PRIMARY))
             rows.append(
                 ft.DataRow(
@@ -258,20 +271,31 @@ def _render_report(
                 )
             )
 
+        def on_sort(e: ft.DataColumnSortEvent) -> None:
+            sort_state["col"] = e.column_index
+            sort_state["asc"] = e.ascending
+            repopulate()
+
+        column_titles = ("Задание", "Навык", "Приоритет", "Прогресс", "Статус")
+        columns = [
+            ft.DataColumn(
+                label=ft.Text(title, weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY),
+                on_sort=on_sort,
+                # Числовые колонки — приоритет (idx=2) и прогресс (idx=3).
+                numeric=(i in (2, 3)),
+            )
+            for i, title in enumerate(column_titles)
+        ]
         table = ft.DataTable(
-            columns=[
-                ft.DataColumn(label=ft.Text("Задание", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)),
-                ft.DataColumn(label=ft.Text("Навык", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)),
-                ft.DataColumn(label=ft.Text("Приоритет", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)),
-                ft.DataColumn(label=ft.Text("Прогресс", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)),
-                ft.DataColumn(label=ft.Text("Статус", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)),
-            ],
+            columns=columns,
             rows=rows,
             heading_row_color=Theme.BG_SUBTLE,
             heading_text_style=ft.TextStyle(color=Theme.TEXT_PRIMARY, weight=ft.FontWeight.BOLD),
             data_text_style=ft.TextStyle(color=Theme.TEXT_PRIMARY, size=Theme.SIZE_NORMAL),
             data_row_max_height=44,
             horizontal_lines=ft.BorderSide(1, Theme.DIVIDER),
+            sort_column_index=col_idx,
+            sort_ascending=asc,
         )
         table_holder.content = ft.Column(
             [table],
