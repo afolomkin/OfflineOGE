@@ -38,6 +38,10 @@ CYRILLIC_KEYSYM_TO_CHAR: dict = {}
 utils = None
 nachalo = None
 skill_manager = None
+logo_photo = None
+logo_photo_small = None
+_logo_pil = None
+_logo_pil_small = None
 
 
 _mutex = None

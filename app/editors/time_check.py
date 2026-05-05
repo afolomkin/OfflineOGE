@@ -116,17 +116,29 @@ class TimeCheckWindow:
 
                             try:
                                 val_float = float(val_str)
-                                total_time_sum += val_float
-
-                                is_too_fast = val_float < threshold
-                                cell_bg = Theme.DANGER if is_too_fast else bg_row
-                                cell_fg = "white" if is_too_fast else "black"
-                                font_weight = "bold" if is_too_fast else "normal"
                             except Exception:
-                                val_str = "0"
+                                val_float = 0.0
+
+                            is_wrong = data[27 + i].strip() != "1"
+                            is_too_fast = val_float < threshold and val_float > 0
+
+                            if is_wrong and is_too_fast:
+                                cell_bg = "#E6B0AA"
+                                cell_fg = "black"
+                                font_weight = "bold"
+                            elif is_too_fast:
+                                cell_bg = Theme.DANGER
+                                cell_fg = "white"
+                                font_weight = "bold"
+                            else:
                                 cell_bg = bg_row
                                 cell_fg = "black"
                                 font_weight = "normal"
+
+                            if not is_wrong:
+                                total_time_sum += val_float
+
+                            val_str = val_str if val_str != "0" else "0"
 
                             tk.Label(
                                 scrollable_frame,
@@ -209,6 +221,15 @@ class TimeCheckWindow:
             font=(Theme.FONT_FAMILY_UI, 10, "bold"),
             padx=15,
         ).pack(side=tk.LEFT, padx=20)
+
+        legend_frame = tk.Frame(ctrl, bg=Theme.PRIMARY)
+        legend_frame.pack(side=tk.LEFT, padx=20)
+
+        tk.Label(legend_frame, text="█", bg=Theme.DANGER, fg=Theme.DANGER, font=(Theme.FONT_FAMILY_UI, 12)).pack(side=tk.LEFT, padx=(0, 3))
+        tk.Label(legend_frame, text="быстро верно", bg=Theme.PRIMARY, fg=Theme.TEXT_ON_PRIMARY, font=(Theme.FONT_FAMILY_UI, 9)).pack(side=tk.LEFT, padx=(0, 15))
+
+        tk.Label(legend_frame, text="█", bg="#E6B0AA", fg="#E6B0AA", font=(Theme.FONT_FAMILY_UI, 12)).pack(side=tk.LEFT, padx=(0, 3))
+        tk.Label(legend_frame, text="быстро неверно", bg=Theme.PRIMARY, fg=Theme.TEXT_ON_PRIMARY, font=(Theme.FONT_FAMILY_UI, 9)).pack(side=tk.LEFT)
 
         tk.Button(
             ctrl, text="ЗАКРЫТЬ", command=window.destroy, bg=Theme.DANGER, fg="white"

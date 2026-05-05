@@ -44,19 +44,21 @@ class SkillLabeler:
 
     def __init__(self, parent=None, base_path=None):
         """Инициализация редактора."""
+        from app import _state
 
         if getattr(sys, "frozen", False):
             base_dir = os.path.dirname(sys.executable)
         else:
-            base_dir = os.path.dirname(__file__)
+            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
         if base_path:
             self.image_base = base_path
+        elif _state.filepath:
+            self.image_base = _state.filepath
         else:
+            set_path = os.path.join(base_dir, "set.txt")
             try:
-                self.image_base = (
-                    open(os.path.join(base_dir, "set.txt")).read().strip()
-                )
+                self.image_base = open(set_path, encoding="utf-8").read().strip()
             except Exception:
                 self.image_base = ""
 
@@ -229,7 +231,8 @@ class SkillLabeler:
         self.tree.bind("<Double-1>", self.edit_weight_dialog)
 
         self.type_combo.current(0)
-        self.root.after(100, lambda: self.on_task_type_selected())
+        self.current_task_type.set("1")
+        self.on_task_type_selected()
 
 
         status_frame = tk.Frame(self.root, bg="#1e293b", height=35)
