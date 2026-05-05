@@ -31,15 +31,7 @@ class StudentsEditorWindow:
         self.df = None
         self.table = None
         self.root = None
-        self._request_password()
-
-    def _request_password(self):
-        """Запрос пароля."""
-        password = simpledialog.askstring("Пароль", "Введите пароль:", show="*")
-        if password == "1":
-            self._show_table()
-        else:
-            messagebox.showerror("Ошибка", "Неверный пароль")
+        self._show_table()
 
     def _load_data(self):
         """Загрузка данных из таблицы students в database.db."""
