@@ -20,6 +20,10 @@ import flet as ft
 from fapp.theme import Theme
 from fapp.state import state
 from fapp.views.stats._form import primary_button, styled_dropdown, styled_option
+from fapp.views.stats._radar import (
+    group_skills_by_task_type,
+    render_skill_radar_b64,
+)
 
 try:
     from app.skills.reports import SkillReports  # type: ignore[import-untyped]
@@ -335,12 +339,38 @@ def _render_report(
     task_filter.on_select = repopulate
     status_filter.on_select = repopulate
 
+    # ---- режим отображения: «table» или «graphs» -------------------------
+    # В легаси была кнопка «Графики» / «К таблице» в шапке отчёта (см.
+    # ``app/skills/student_panel.py::_show_graphs_view`` /
+    # ``_show_table_view``). Воспроизводим этот UX 1:1.
+    view_mode: dict[str, str] = {"mode": "table"}
+
+    toggle_button = ft.FilledTonalButton(
+        content=ft.Text("Графики", color=Theme.TEXT_ON_PRIMARY,
+                        weight=ft.FontWeight.W_600),
+        icon=ft.Icons.SHOW_CHART,
+        icon_color=Theme.TEXT_ON_PRIMARY,
+        style=ft.ButtonStyle(
+            bgcolor={
+                ft.ControlState.DEFAULT: Theme.PRIMARY,
+                ft.ControlState.HOVERED: Theme.PRIMARY_HOVER,
+            },
+        ),
+    )
+
     header = ft.Container(
-        content=ft.Text(
-            f"{data['lname']} {data['fname']} {data['och']}",
-            size=Theme.SIZE_XLARGE,
-            weight=ft.FontWeight.BOLD,
-            color=Theme.TEXT_ON_PRIMARY,
+        content=ft.Row(
+            [
+                ft.Text(
+                    f"{data['lname']} {data['fname']} {data['och']}",
+                    size=Theme.SIZE_XLARGE,
+                    weight=ft.FontWeight.BOLD,
+                    color=Theme.TEXT_ON_PRIMARY,
+                    expand=True,
+                ),
+                toggle_button,
+            ],
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
         bgcolor="#1E293B",
         padding=ft.padding.symmetric(horizontal=20, vertical=12),
@@ -354,14 +384,94 @@ def _render_report(
         padding=ft.padding.symmetric(horizontal=12, vertical=8),
         bgcolor=Theme.BG_CARD,
     )
+    summary_box = ft.Container(
+        content=summary_text,
+        padding=ft.padding.symmetric(horizontal=12, vertical=8),
+    )
+
+    # Контейнер «графики» собирается лениво — при первом переключении.
+    graphs_holder = ft.Container(visible=False)
+
+    def _build_graphs_view() -> ft.Control:
+        """Список полярных диаграмм навыков по каждому типу задания.
+
+        В легаси: для каждого ``task_type`` строится своя radar; навыки
+        с ``percent == 0`` исключаются (иначе паутинка «вырождается»).
+        """
+        tasks = group_skills_by_task_type(skills_dict.values())
+
+        cards: list[ft.Control] = []
+        for t_type in sorted(tasks.keys(), key=lambda x: (0, int(x)) if str(x).isdigit() else (1, str(x))):
+            skills_list = [s for s in tasks[t_type] if (s.get("percent") or 0) != 0]
+            if not skills_list:
+                continue
+            try:
+                b64 = render_skill_radar_b64(task_type=t_type, skills=skills_list)
+            except Exception as exc:  # pragma: no cover — defensive
+                cards.append(ft.Text(
+                    f"Не удалось построить диаграмму для задания {t_type}: {exc}",
+                    color=Theme.DANGER,
+                ))
+                continue
+            cards.append(
+                ft.Container(
+                    content=ft.Image(src_base64=b64, fit=ft.ImageFit.CONTAIN),
+                    padding=ft.padding.all(8),
+                    alignment=ft.Alignment.CENTER,
+                )
+            )
+
+        if not cards:
+            return ft.Container(
+                content=ft.Text(
+                    "Нет данных для построения диаграмм "
+                    "(все навыки с прогрессом 0%).",
+                    color=Theme.TEXT_MUTED,
+                    size=Theme.SIZE_NORMAL,
+                ),
+                alignment=ft.Alignment.CENTER,
+                padding=ft.padding.all(40),
+            )
+        # Не ListView и не Column(scroll=AUTO) — внешний ``report_area``
+        # уже сам ``Column(scroll=AUTO)``, нам только разложить картинки
+        # вертикально. Двойной scroll=AUTO в unbounded-контексте Flet
+        # ломает layout (та же грабля, что в time_check.py).
+        return ft.Column(controls=cards, spacing=12)
+
+    def _set_button_label(text: str, icon) -> None:
+        toggle_button.content = ft.Text(
+            text, color=Theme.TEXT_ON_PRIMARY, weight=ft.FontWeight.W_600,
+        )
+        toggle_button.icon = icon
+
+    def set_mode(mode: str) -> None:
+        view_mode["mode"] = mode
+        if mode == "graphs":
+            # Лениво строим — это рендер 1..10 PNG-полярников.
+            graphs_holder.content = _build_graphs_view()
+            graphs_holder.visible = True
+            filter_row.visible = False
+            table_holder.visible = False
+            summary_box.visible = False
+            _set_button_label("К таблице", ft.Icons.TABLE_CHART)
+        else:
+            graphs_holder.visible = False
+            filter_row.visible = True
+            table_holder.visible = True
+            summary_box.visible = True
+            _set_button_label("Графики", ft.Icons.SHOW_CHART)
+        page.update()
+
+    def on_toggle(_e: ft.ControlEvent) -> None:
+        set_mode("graphs" if view_mode["mode"] == "table" else "table")
+
+    toggle_button.on_click = on_toggle
 
     holder.controls = [
         header,
         filter_row,
         table_holder,
-        ft.Container(
-            content=summary_text,
-            padding=ft.padding.symmetric(horizontal=12, vertical=8),
-        ),
+        summary_box,
+        graphs_holder,
     ]
     repopulate()
