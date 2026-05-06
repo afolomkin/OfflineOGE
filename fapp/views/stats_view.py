@@ -302,6 +302,8 @@ def _hover_handler(e: ft.HoverEvent) -> None:
     container: ft.Container = e.control  # type: ignore[assignment]
     is_hovering = e.data == "true"
     is_active = container.bgcolor == Theme.PRIMARY_LIGHT
+    if getattr(container, "data", None) == "back":
+        is_active = False
     _apply_button_state(container, is_active, is_hovering)
     _safe_update(container)
 
@@ -312,7 +314,7 @@ def _apply_button_state(
     is_hovering: bool,
 ) -> None:
     container.bgcolor = (
-        Theme.PRIMARY_LIGHT if is_active else "#F1F5F9" if is_hovering else Theme.BG_PANEL
+        Theme.PRIMARY_LIGHT if is_active else "#DDE3EA" if is_hovering else Theme.BG_PANEL
     )
     if not isinstance(container.content, ft.Row) or len(container.content.controls) < 3:
         return
@@ -365,6 +367,7 @@ def _back_button(go_back) -> ft.Container:
         bgcolor=Theme.BG_PANEL,
         border_radius=8,
         margin=ft.margin.only(left=8, right=8, bottom=16, top=8),
+        data="back",
         on_click=go_back,
         on_hover=_hover_handler,
         ink=True,
