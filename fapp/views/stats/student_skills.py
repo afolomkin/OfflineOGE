@@ -17,6 +17,7 @@ from typing import Optional
 
 import flet as ft
 
+from fapp import icons
 from fapp.theme import Theme
 from fapp.state import state
 from fapp.views.stats._form import primary_button, styled_dropdown, styled_option
@@ -66,7 +67,7 @@ def build_student_skills_panel(page: ft.Page) -> ft.Control:
     class_dropdown = styled_dropdown(
         label="Класс",
         value=sorted(all_classes.keys())[0],
-        options=[ft.DropdownOption(key=k, text=k) for k in sorted(all_classes.keys())],
+        options=[styled_option(k) for k in sorted(all_classes.keys())],
         width=120,
     )
     surname_dropdown = styled_dropdown(
@@ -191,8 +192,18 @@ def build_student_skills_panel(page: ft.Page) -> ft.Control:
 
 def _placeholder(text: str) -> ft.Control:
     return ft.Container(
-        content=ft.Text(text, size=Theme.SIZE_LARGE, color=Theme.TEXT_MUTED),
-        bgcolor=Theme.BG_PANEL,
+        content=ft.Column(
+            [
+                ft.Text("Пока нечего показать", size=Theme.SIZE_LARGE, weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY, text_align=ft.TextAlign.CENTER),
+                ft.Text(text, size=Theme.SIZE_NORMAL, color=Theme.TEXT_SECONDARY, text_align=ft.TextAlign.CENTER),
+            ],
+            spacing=6,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        bgcolor=Theme.BG_SUBTLE,
+        border=ft.border.all(1, Theme.BORDER),
+        border_radius=10,
         alignment=ft.Alignment.CENTER,
         padding=ft.padding.all(40),
     )
@@ -217,14 +228,13 @@ def _render_report(
     task_filter = styled_dropdown(
         label="Задание",
         value=state_holder["task_filter"],
-        options=[ft.DropdownOption(key="Все", text="Все")]
-        + [ft.DropdownOption(key=t, text=t) for t in task_types],
+        options=[styled_option("Все")] + [styled_option(t) for t in task_types],
         width=120,
     )
     status_filter = styled_dropdown(
         label="Статус",
         value=state_holder["status_filter"],
-        options=[ft.DropdownOption(key=s, text=s) for s in _STATUS_OPTIONS],
+        options=[styled_option(s) for s in _STATUS_OPTIONS],
         width=160,
     )
 
@@ -348,7 +358,7 @@ def _render_report(
     toggle_button = ft.FilledTonalButton(
         content=ft.Text("Графики", color=Theme.TEXT_ON_PRIMARY,
                         weight=ft.FontWeight.W_600),
-        icon=ft.Icons.SHOW_CHART,
+        icon=icons.SHOW_CHART,
         icon_color=Theme.TEXT_ON_PRIMARY,
         style=ft.ButtonStyle(
             bgcolor={
@@ -363,17 +373,18 @@ def _render_report(
             [
                 ft.Text(
                     f"{data['lname']} {data['fname']} {data['och']}",
-                    size=Theme.SIZE_XLARGE,
+                    size=Theme.SIZE_LARGE,
                     weight=ft.FontWeight.BOLD,
-                    color=Theme.TEXT_ON_PRIMARY,
+                    color=Theme.TEXT_PRIMARY,
                     expand=True,
                 ),
                 toggle_button,
             ],
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        bgcolor="#1E293B",
-        padding=ft.padding.symmetric(horizontal=20, vertical=12),
+        bgcolor=Theme.BG_PANEL,
+        border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
+        padding=ft.padding.symmetric(horizontal=12, vertical=8),
     )
     filter_row = ft.Container(
         content=ft.Row(
@@ -456,13 +467,13 @@ def _render_report(
             filter_row.visible = False
             table_holder.visible = False
             summary_box.visible = False
-            _set_button_label("К таблице", ft.Icons.TABLE_CHART)
+            _set_button_label("К таблице", icons.TABLE_CHART)
         else:
             graphs_holder.visible = False
             filter_row.visible = True
             table_holder.visible = True
             summary_box.visible = True
-            _set_button_label("Графики", ft.Icons.SHOW_CHART)
+            _set_button_label("Графики", icons.SHOW_CHART)
         page.update()
 
     def on_toggle(_e: ft.ControlEvent) -> None:

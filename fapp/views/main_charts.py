@@ -17,6 +17,7 @@ import math
 import flet as ft
 import flet_charts as fc
 
+from fapp import icons
 from fapp.services.stats import (
     StudentSnapshot,
     gather_class_averages,
@@ -45,7 +46,7 @@ def _no_data(message: str = "Нет данных") -> ft.Control:
     return ft.Column(
         [
             ft.Container(expand=True),
-            ft.Icon(ft.Icons.INSIGHTS, size=36, color=Theme.TEXT_MUTED),
+            ft.Icon(icons.INSIGHTS, size=36, color=Theme.TEXT_MUTED),
             ft.Text(
                 message,
                 size=Theme.SIZE_SMALL,

@@ -28,6 +28,7 @@ from typing import Callable
 
 import flet as ft
 
+from fapp import icons
 from fapp.theme import Theme
 from fapp.views.stats.class_dynamics import build_class_dynamics_panel
 from fapp.views.stats.class_skills import build_class_skills_panel
@@ -40,12 +41,17 @@ from fapp.views.stats.theory_graph import build_theory_graph_panel
 from fapp.views.stats.time_check import build_time_check_panel
 
 
+STATS_MENU_HOVER_BG = "#DDE3EA"
+
+
 @dataclass(frozen=True)
 class _MenuItem:
     """Один пункт левого меню «Статистики»."""
 
     key: str
     label: str
+    icon: str
+    hint: str
     builder: Callable[[ft.Page], ft.Control]
 
 
@@ -55,46 +61,64 @@ def _menu_items() -> list[_MenuItem]:
         _MenuItem(
             key="class_summary",
             label="Статистика класса",
+            icon=icons.SCHOOL,
+            hint="таблица, оценки, журнал и CSV",
             builder=build_class_summary_panel,
         ),
         _MenuItem(
             key="task_summary",
             label="Статистика по заданиям",
+            icon=icons.BAR_CHART,
+            hint="карта проблем, ученик, рост класса",
             builder=build_task_summary_panel,
         ),
         _MenuItem(
             key="class_dynamics",
             label="Динамика класса",
+            icon=icons.TIMELINE,
+            hint="динамика оценок по ученикам",
             builder=build_class_dynamics_panel,
         ),
         _MenuItem(
             key="student_summary",
             label="Индивидуальный анализ",
+            icon=icons.EMOJI_EVENTS,
+            hint="сравнение периодов ученика",
             builder=build_student_summary_panel,
         ),
         _MenuItem(
             key="theory_analysis",
             label="Анализ использования теории",
+            icon=icons.PSYCHOLOGY,
+            hint="П1 vs П2 по открытиям теории",
             builder=build_theory_analysis_panel,
         ),
         _MenuItem(
             key="theory_graph",
             label="График использования теории",
+            icon=icons.TIMELINE,
+            hint="графики по классам и периодам",
             builder=build_theory_graph_panel,
         ),
         _MenuItem(
             key="student_skills",
             label="Навыки ученика",
+            icon=icons.PSYCHOLOGY,
+            hint="таблица и диаграмма навыков",
             builder=build_student_skills_panel,
         ),
         _MenuItem(
             key="class_skills",
             label="Навыки класса",
+            icon=icons.SCHOOL,
+            hint="сводка навыков и сортировка",
             builder=build_class_skills_panel,
         ),
         _MenuItem(
             key="time_check",
             label="Проверка времени",
+            icon=icons.STAR_OUTLINE,
+            hint="быстрые решения и подозрительные ответы",
             builder=build_time_check_panel,
         ),
     ]
@@ -104,20 +128,48 @@ def build_stats_view(page: ft.Page) -> ft.View:
     """Собирает Flet-View ``/stats`` целиком."""
 
     items = _menu_items()
-    content_holder = ft.Container(expand=True, bgcolor=Theme.BG_PANEL)
+    content_holder = ft.Container(
+        expand=True,
+        bgcolor=Theme.BG_PANEL,
+        border_radius=12,
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+    )
 
     button_refs: list[ft.Container] = []
-    state_active: dict[str, str] = {"key": items[0].key}
-
     def select(item: _MenuItem) -> None:
-        state_active["key"] = item.key
         for btn in button_refs:
-            btn.bgcolor = (
-                Theme.PRIMARY_LIGHT if btn.data == item.key else "#FFFFFF"
-            )
-            btn.update()
+            if isinstance(btn.data, dict):
+                btn.data["active"] = btn.data.get("key") == item.key
+            _apply_button_state(btn, _is_active_button(btn), False)
+            _safe_update(btn)
+        active_title.value = item.label
+        active_hint.value = item.hint
         content_holder.content = item.builder(page)
-        content_holder.update()
+        _safe_update(content_holder)
+        _safe_update(active_header)
+
+    active_title = ft.Text(
+        items[0].label,
+        size=Theme.SIZE_LARGE,
+        weight=ft.FontWeight.BOLD,
+        color=Theme.TEXT_PRIMARY,
+    )
+    active_hint = ft.Text(
+        items[0].hint,
+        size=Theme.SIZE_SMALL,
+        color=Theme.TEXT_SECONDARY,
+    )
+    active_header = ft.Container(
+        content=ft.Column(
+            [active_title, active_hint],
+            spacing=0,
+            tight=True,
+        ),
+        bgcolor=Theme.BG_PANEL,
+        border=ft.border.all(1, Theme.BORDER),
+        border_radius=10,
+        padding=ft.padding.symmetric(horizontal=18, vertical=8),
+    )
 
     def make_button(item: _MenuItem) -> ft.Container:
         is_first = item.key == items[0].key
@@ -125,27 +177,58 @@ def build_stats_view(page: ft.Page) -> ft.View:
             content=ft.Row(
                 [
                     ft.Container(
-                        width=4,
-                        bgcolor=Theme.PRIMARY if is_first else "#FFFFFF",
+                        width=5,
+                        height=52,
+                        bgcolor=Theme.PRIMARY if is_first else Theme.BG_PANEL,
+                        border_radius=ft.border_radius.only(
+                            top_right=4,
+                            bottom_right=4,
+                        ),
                     ),
                     ft.Container(
-                        content=ft.Text(
-                            item.label,
-                            size=Theme.SIZE_NORMAL,
-                            color=Theme.TEXT_PRIMARY,
-                            weight=ft.FontWeight.W_500,
+                        content=ft.Icon(
+                            item.icon,
+                            size=20,
+                            color=Theme.PRIMARY if is_first else Theme.TEXT_TERTIARY,
                         ),
-                        padding=ft.padding.symmetric(horizontal=14, vertical=14),
+                        padding=ft.padding.only(left=12, right=10),
+                    ),
+                    ft.Container(
+                        content=ft.Column(
+                            [
+                                ft.Text(
+                                    item.label,
+                                    size=Theme.SIZE_NORMAL,
+                                    color=Theme.TEXT_PRIMARY,
+                                    weight=ft.FontWeight.W_600 if is_first else ft.FontWeight.W_500,
+                                ),
+                                ft.Text(
+                                    item.hint,
+                                    size=Theme.SIZE_SMALL,
+                                    color=Theme.TEXT_TERTIARY,
+                                    no_wrap=True,
+                                ),
+                            ],
+                            spacing=1,
+                            tight=True,
+                            alignment=ft.MainAxisAlignment.CENTER,
+                        ),
+                        padding=ft.padding.symmetric(vertical=8),
                         expand=True,
                     ),
                 ],
                 spacing=0,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            bgcolor=Theme.PRIMARY_LIGHT if is_first else "#FFFFFF",
-            data=item.key,
+            height=58,
+            bgcolor=Theme.PRIMARY_LIGHT if is_first else Theme.BG_PANEL,
+            border_radius=8,
+            margin=ft.margin.symmetric(horizontal=8, vertical=2),
+            data={"key": item.key, "active": is_first},
             on_click=lambda _e, it=item: select(it),
             on_hover=_hover_handler,
             ink=True,
+            animate=ft.Animation(duration=120, curve=ft.AnimationCurve.EASE_OUT),
         )
         return btn
 
@@ -158,41 +241,49 @@ def build_stats_view(page: ft.Page) -> ft.View:
         content=ft.Column(
             [
                 ft.Container(
-                    content=ft.Text(
-                        "Статистика",
-                        size=Theme.SIZE_XLARGE,
-                        weight=ft.FontWeight.BOLD,
-                        color=Theme.TEXT_PRIMARY,
+                    content=ft.Column(
+                        [
+                            ft.Text(
+                                "Статистика",
+                                size=Theme.SIZE_XLARGE,
+                                weight=ft.FontWeight.BOLD,
+                                color=Theme.TEXT_PRIMARY,
+                            ),
+                            ft.Text(
+                                "Все отчёты в одном месте",
+                                size=Theme.SIZE_SMALL,
+                                color=Theme.TEXT_TERTIARY,
+                            ),
+                        ],
+                        spacing=2,
+                        tight=True,
                     ),
-                    padding=ft.padding.symmetric(horizontal=14, vertical=20),
+                    padding=ft.padding.symmetric(horizontal=18, vertical=18),
                 ),
                 ft.Column(button_refs, spacing=0, expand=False),
                 ft.Container(expand=True),
-                ft.Container(
-                    content=ft.FilledButton(
-                        content=ft.Text("← На главную"),
-                        on_click=go_back,
-                        style=ft.ButtonStyle(
-                            bgcolor="#FFFFFF",
-                            color=Theme.TEXT_PRIMARY,
-                            shape=ft.RoundedRectangleBorder(radius=0),
-                            padding=ft.padding.symmetric(horizontal=14, vertical=14),
-                        ),
-                        width=280,
-                    ),
-                    padding=ft.padding.all(0),
-                ),
+                _back_button(go_back),
             ],
             spacing=0,
             expand=True,
         ),
-        width=280,
-        bgcolor="#FFFFFF",
+        width=320,
+        bgcolor=Theme.BG_PANEL,
         border=ft.border.only(right=ft.BorderSide(1, Theme.BORDER)),
     )
 
     # стартовый контент = первый пункт
     content_holder.content = items[0].builder(page)
+    content_area = ft.Container(
+        content=ft.Column(
+            [active_header, content_holder],
+            spacing=8,
+            expand=True,
+        ),
+        expand=True,
+        padding=ft.padding.all(8),
+        bgcolor=Theme.BG_BASE,
+    )
 
     # Оборачиваем Row в Container(expand=True) — в новых Flet/Flutter
     # без этого вложенный Row не получает высоты от View.
@@ -201,7 +292,7 @@ def build_stats_view(page: ft.Page) -> ft.View:
         controls=[
             ft.Container(
                 content=ft.Row(
-                    [sidebar, content_holder],
+                    [sidebar, content_area],
                     spacing=0,
                     expand=True,
                     vertical_alignment=ft.CrossAxisAlignment.STRETCH,
@@ -216,10 +307,92 @@ def build_stats_view(page: ft.Page) -> ft.View:
 
 def _hover_handler(e: ft.HoverEvent) -> None:
     container: ft.Container = e.control  # type: ignore[assignment]
-    # активный пункт всегда подсвечен PRIMARY_LIGHT, остальные — белые/hover
-    is_hovering = e.data == "true"
-    # если у пункта уже включён primary_light (он активный), не трогаем
-    if container.bgcolor == Theme.PRIMARY_LIGHT:
+    is_hovering = _hover_state(e)
+    _apply_button_state(container, _is_active_button(container), is_hovering)
+    _safe_update(container)
+
+
+def _apply_button_state(
+    container: ft.Container,
+    is_active: bool,
+    is_hovering: bool,
+) -> None:
+    container.bgcolor = STATS_MENU_HOVER_BG if is_hovering else (
+        Theme.PRIMARY_LIGHT if is_active else Theme.BG_PANEL
+    )
+    if not isinstance(container.content, ft.Row) or len(container.content.controls) < 3:
         return
-    container.bgcolor = "#F1F5F9" if is_hovering else "#FFFFFF"
-    container.update()
+    indicator = container.content.controls[0]
+    icon_box = container.content.controls[1]
+    text_box = container.content.controls[2]
+    if isinstance(indicator, ft.Container):
+        indicator.bgcolor = Theme.PRIMARY if is_active else container.bgcolor
+    if isinstance(icon_box, ft.Container) and isinstance(icon_box.content, ft.Icon):
+        icon_box.content.color = Theme.PRIMARY if is_active else Theme.TEXT_TERTIARY
+    if isinstance(text_box, ft.Container) and isinstance(text_box.content, ft.Column):
+        title = text_box.content.controls[0]
+        hint = text_box.content.controls[1]
+        if isinstance(title, ft.Text):
+            title.weight = ft.FontWeight.W_600 if is_active else ft.FontWeight.W_500
+        if isinstance(hint, ft.Text):
+            hint.color = Theme.TEXT_SECONDARY if is_active else Theme.TEXT_TERTIARY
+
+
+def _back_button(go_back) -> ft.Container:
+    return ft.Container(
+        content=ft.Row(
+            [
+                ft.Container(
+                    width=5,
+                    height=52,
+                    bgcolor=Theme.BG_PANEL,
+                    border_radius=ft.border_radius.only(top_right=4, bottom_right=4),
+                ),
+                ft.Container(
+                    content=ft.Icon(
+                        icons.LOGOUT,
+                        size=20,
+                        color=Theme.TEXT_TERTIARY,
+                    ),
+                    padding=ft.padding.only(left=12, right=10),
+                ),
+                ft.Text(
+                    "На главную",
+                    size=Theme.SIZE_NORMAL,
+                    color=Theme.TEXT_PRIMARY,
+                    weight=ft.FontWeight.W_600,
+                    expand=True,
+                ),
+            ],
+            spacing=0,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        height=58,
+        bgcolor=Theme.BG_PANEL,
+        border_radius=8,
+        margin=ft.margin.only(left=8, right=8, bottom=16, top=8),
+        data={"key": "back", "active": False},
+        on_click=go_back,
+        on_hover=_hover_handler,
+        ink=True,
+        animate=ft.Animation(duration=120, curve=ft.AnimationCurve.EASE_OUT),
+    )
+
+
+def _hover_state(e: ft.ControlEvent) -> bool:
+    if isinstance(e.data, bool):
+        return e.data
+    if isinstance(e.data, str):
+        return e.data.strip().lower() == "true"
+    return bool(e.data)
+
+
+def _is_active_button(container: ft.Container) -> bool:
+    return isinstance(container.data, dict) and container.data.get("active") is True
+
+
+def _safe_update(control: ft.Control) -> None:
+    try:
+        control.update()
+    except Exception as exc:  # pragma: no cover — defensive
+        print(f"[fapp] stats view update skipped: {exc}")

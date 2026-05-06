@@ -45,6 +45,7 @@ from typing import Callable
 
 import flet as ft
 
+from fapp import icons
 from fapp.services.db import get_setting
 from fapp.services.stats import compute_top_bar_stats
 from fapp.state import state
@@ -307,7 +308,7 @@ def _build_sidebar(page: ft.Page) -> ft.Control:
     """
 
     snack_msg = (
-        "Этот раздел переедет на Flet в следующем PR. "
+        "Этот раздел переедет на Flet позже. "
         "Пока используйте классический запуск `python start.py` для полного UI."
     )
 
@@ -316,6 +317,9 @@ def _build_sidebar(page: ft.Page) -> ft.Control:
 
     def open_stats(_e: ft.ControlEvent) -> None:
         page.go("/stats")
+
+    def open_testing(_e: ft.ControlEvent) -> None:
+        page.go("/testing")
 
     def exit_handler(_e: ft.ControlEvent) -> None:
         # ``page.window.close()`` в новых версиях Flet — корутина и при
@@ -327,15 +331,15 @@ def _build_sidebar(page: ft.Page) -> ft.Control:
         _build_logo(page),
         ft.Divider(height=1, thickness=1, color="#3A3A3A"),
         ft.Container(height=8),
-        _sidebar_button(page, ft.Icons.PLAY_CIRCLE_OUTLINE, "Тестирование", stub_handler),
-        _sidebar_button(page, ft.Icons.QUERY_STATS, "Статистика", open_stats),
+        _sidebar_button(page, icons.PLAY_CIRCLE_OUTLINE, "Тестирование", open_testing),
+        _sidebar_button(page, icons.QUERY_STATS, "Статистика", open_stats),
         _sidebar_button(
-            page, ft.Icons.ADMIN_PANEL_SETTINGS_OUTLINED, "Администратор", stub_handler
+            page, icons.ADMIN_PANEL_SETTINGS_OUTLINED, "Администратор", stub_handler
         ),
         ft.Container(expand=True),
         _build_organization_footer(),
         ft.Divider(height=1, thickness=1, color="#3A3A3A"),
-        _sidebar_button(page, ft.Icons.LOGOUT, "Выход", exit_handler),
+        _sidebar_button(page, icons.LOGOUT, "Выход", exit_handler),
     ]
 
     return ft.Container(
@@ -411,7 +415,7 @@ def _build_top_bar(page: ft.Page) -> ft.Control:
             content=ft.Row(
                 [
                     ft.Icon(
-                        ft.Icons.DASHBOARD,
+                        icons.DASHBOARD,
                         size=Theme.SIZE_NORMAL,
                         color=Theme.PRIMARY,
                     ),
@@ -456,9 +460,9 @@ def _build_top_bar(page: ft.Page) -> ft.Control:
 
     controls = ft.Row(
         [
-            _window_button(ft.Icons.REMOVE, "Свернуть", minimize),
-            _window_button(ft.Icons.CROP_SQUARE, "Развернуть/восстановить", toggle_max),
-            _window_button(ft.Icons.CLOSE, "Закрыть", close_app, danger=True),
+            _window_button(icons.REMOVE, "Свернуть", minimize),
+            _window_button(icons.CROP_SQUARE, "Развернуть/восстановить", toggle_max),
+            _window_button(icons.CLOSE, "Закрыть", close_app, danger=True),
         ],
         spacing=0,
     )
@@ -540,37 +544,37 @@ def _build_charts_grid() -> ft.Control:
     cells: list[ft.Control] = [
         _chart_card(
             "Решаемость заданий",
-            ft.Icons.BAR_CHART,
+            icons.BAR_CHART,
             build_solutions_chart(),
             accent=Theme.PRIMARY,
         ),
         _chart_card(
             "Топ учеников (рейтинг)",
-            ft.Icons.EMOJI_EVENTS,
+            icons.EMOJI_EVENTS,
             build_top_rating_chart(),
             accent=Theme.SUCCESS,
         ),
         _chart_card(
             "Средний балл / тесты по классам",
-            ft.Icons.SCHOOL,
+            icons.SCHOOL,
             build_class_averages_chart(),
             accent=Theme.INFO,
         ),
         _chart_card(
             "Навыки по классам",
-            ft.Icons.PSYCHOLOGY,
+            icons.PSYCHOLOGY,
             build_class_skills_chart(),
             accent=Theme.PRIMARY,
         ),
         _chart_card(
             "Топ учеников (средний балл)",
-            ft.Icons.STAR_OUTLINE,
+            icons.STAR_OUTLINE,
             build_top_avg_chart(),
             accent=Theme.WARNING,
         ),
         _chart_card(
             "Динамика тестирования / теория",
-            ft.Icons.TIMELINE,
+            icons.TIMELINE,
             build_dynamics_chart(),
             accent=Theme.INFO,
         ),

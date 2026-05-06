@@ -28,8 +28,10 @@ from fapp.services import db as db_helpers
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views.stats._form import (
+    empty_option,
     primary_button,
     styled_dropdown,
+    styled_option,
     styled_textfield,
 )
 
@@ -140,8 +142,7 @@ def _build_heatmap_tab(
     class_dropdown = styled_dropdown(
         label="Класс",
         value=classes[0] if classes else None,
-        options=[ft.DropdownOption(key=c, text=c) for c in classes]
-        or [ft.DropdownOption(key="", text="Нет данных")],
+        options=[styled_option(c) for c in classes] or [empty_option()],
         width=120,
     )
     start_field = styled_textfield(
@@ -269,14 +270,13 @@ def _build_student_tab(
     class_dropdown = styled_dropdown(
         label="Класс",
         value=classes[0] if classes else None,
-        options=[ft.DropdownOption(key=c, text=c) for c in classes]
-        or [ft.DropdownOption(key="", text="Нет данных")],
+        options=[styled_option(c) for c in classes] or [empty_option()],
         width=140,
     )
     student_dropdown = styled_dropdown(
         label="Ученик",
         value=None,
-        options=[ft.DropdownOption(key="", text="Сначала выберите класс")],
+        options=[empty_option("Сначала выберите класс")],
         width=260,
     )
     tasks_field = styled_textfield(
@@ -312,8 +312,8 @@ def _build_student_tab(
                 print(f"[fapp] task_summary student load error: {exc}")
         names = sorted(set(names))
         student_dropdown.options = (
-            [ft.DropdownOption(key=n, text=n) for n in names]
-            or [ft.DropdownOption(key="", text="Нет учеников в классе")]
+            [styled_option(n) for n in names]
+            or [empty_option("Нет учеников в классе")]
         )
         student_dropdown.value = names[0] if names else None
         try:
@@ -321,7 +321,7 @@ def _build_student_tab(
         except Exception:
             pass
 
-    class_dropdown.on_change = _refresh_students
+    class_dropdown.on_select = _refresh_students
     _refresh_students()
 
     def draw(_e: ft.ControlEvent | None = None) -> None:
@@ -508,8 +508,7 @@ def _build_growth_tab(
     class_dropdown = styled_dropdown(
         label="Класс",
         value=classes[0] if classes else None,
-        options=[ft.DropdownOption(key=c, text=c) for c in classes]
-        or [ft.DropdownOption(key="", text="Нет данных")],
+        options=[styled_option(c) for c in classes] or [empty_option()],
         width=140,
     )
     start_field = styled_textfield(
@@ -644,8 +643,18 @@ def _build_growth_tab(
 
 def _placeholder(text: str) -> ft.Control:
     return ft.Container(
-        content=ft.Text(text, size=Theme.SIZE_LARGE, color=Theme.TEXT_MUTED),
-        bgcolor=Theme.BG_PANEL,
+        content=ft.Column(
+            [
+                ft.Text("Пока нечего показать", size=Theme.SIZE_LARGE, weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY, text_align=ft.TextAlign.CENTER),
+                ft.Text(text, size=Theme.SIZE_NORMAL, color=Theme.TEXT_SECONDARY, text_align=ft.TextAlign.CENTER),
+            ],
+            spacing=6,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        bgcolor=Theme.BG_SUBTLE,
+        border=ft.border.all(1, Theme.BORDER),
+        border_radius=10,
         alignment=ft.Alignment.CENTER,
         padding=ft.padding.all(40),
     )
