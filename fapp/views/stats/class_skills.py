@@ -22,7 +22,7 @@ import flet as ft
 
 from fapp.state import state
 from fapp.theme import Theme
-from fapp.views.stats._form import styled_dropdown
+from fapp.views.stats._form import secondary_button, styled_dropdown, styled_option
 
 try:
     from app.core.data_manager import read_students_from_db  # type: ignore[import-untyped]
@@ -48,7 +48,7 @@ def build_class_skills_panel(page: ft.Page) -> ft.Control:
     class_dropdown = styled_dropdown(
         label="Класс",
         value=classes_sorted[0],
-        options=[ft.DropdownOption(key=k, text=k) for k in classes_sorted],
+        options=[styled_option(k) for k in classes_sorted],
         width=140,
     )
 
@@ -142,14 +142,7 @@ def build_class_skills_panel(page: ft.Page) -> ft.Control:
     # Flet 0.84+: у Dropdown событие выбора — on_select, не on_change.
     class_dropdown.on_select = render
 
-    refresh_btn = ft.OutlinedButton(
-        content=ft.Text("Обновить", color=Theme.PRIMARY, weight=ft.FontWeight.W_600),
-        on_click=lambda _e: render(),
-        style=ft.ButtonStyle(
-            color=Theme.PRIMARY,
-            side=ft.BorderSide(1, Theme.PRIMARY),
-        ),
-    )
+    refresh_btn = secondary_button("Обновить", lambda _e: render())
 
     filter_bar = ft.Container(
         content=ft.Row(
@@ -179,8 +172,18 @@ def build_class_skills_panel(page: ft.Page) -> ft.Control:
 
 def _placeholder(text: str) -> ft.Control:
     return ft.Container(
-        content=ft.Text(text, size=Theme.SIZE_LARGE, color=Theme.TEXT_MUTED),
-        bgcolor=Theme.BG_PANEL,
+        content=ft.Column(
+            [
+                ft.Text("Пока нечего показать", size=Theme.SIZE_LARGE, weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY, text_align=ft.TextAlign.CENTER),
+                ft.Text(text, size=Theme.SIZE_NORMAL, color=Theme.TEXT_SECONDARY, text_align=ft.TextAlign.CENTER),
+            ],
+            spacing=6,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        bgcolor=Theme.BG_SUBTLE,
+        border=ft.border.all(1, Theme.BORDER),
+        border_radius=10,
         alignment=ft.Alignment.CENTER,
         padding=ft.padding.all(40),
     )

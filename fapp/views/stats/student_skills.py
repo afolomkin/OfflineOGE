@@ -66,7 +66,7 @@ def build_student_skills_panel(page: ft.Page) -> ft.Control:
     class_dropdown = styled_dropdown(
         label="Класс",
         value=sorted(all_classes.keys())[0],
-        options=[ft.DropdownOption(key=k, text=k) for k in sorted(all_classes.keys())],
+        options=[styled_option(k) for k in sorted(all_classes.keys())],
         width=120,
     )
     surname_dropdown = styled_dropdown(
@@ -191,8 +191,18 @@ def build_student_skills_panel(page: ft.Page) -> ft.Control:
 
 def _placeholder(text: str) -> ft.Control:
     return ft.Container(
-        content=ft.Text(text, size=Theme.SIZE_LARGE, color=Theme.TEXT_MUTED),
-        bgcolor=Theme.BG_PANEL,
+        content=ft.Column(
+            [
+                ft.Text("Пока нечего показать", size=Theme.SIZE_LARGE, weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY, text_align=ft.TextAlign.CENTER),
+                ft.Text(text, size=Theme.SIZE_NORMAL, color=Theme.TEXT_SECONDARY, text_align=ft.TextAlign.CENTER),
+            ],
+            spacing=6,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        bgcolor=Theme.BG_SUBTLE,
+        border=ft.border.all(1, Theme.BORDER),
+        border_radius=10,
         alignment=ft.Alignment.CENTER,
         padding=ft.padding.all(40),
     )
@@ -217,14 +227,13 @@ def _render_report(
     task_filter = styled_dropdown(
         label="Задание",
         value=state_holder["task_filter"],
-        options=[ft.DropdownOption(key="Все", text="Все")]
-        + [ft.DropdownOption(key=t, text=t) for t in task_types],
+        options=[styled_option("Все")] + [styled_option(t) for t in task_types],
         width=120,
     )
     status_filter = styled_dropdown(
         label="Статус",
         value=state_holder["status_filter"],
-        options=[ft.DropdownOption(key=s, text=s) for s in _STATUS_OPTIONS],
+        options=[styled_option(s) for s in _STATUS_OPTIONS],
         width=160,
     )
 

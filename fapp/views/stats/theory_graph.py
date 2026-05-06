@@ -68,7 +68,7 @@ def build_theory_graph_panel(page: ft.Page) -> ft.Control:
     for cls in classes[:10]:
         cb = ft.Checkbox(
             label=f"{cls}",
-            value=False,
+            value=len(class_checkboxes) == 0,
             label_style=ft.TextStyle(color=Theme.TEXT_PRIMARY, size=Theme.SIZE_NORMAL),
             active_color=Theme.PRIMARY,
         )
@@ -132,7 +132,7 @@ def build_theory_graph_panel(page: ft.Page) -> ft.Control:
     )
 
     plot_holder = ft.Column(
-        [_placeholder("Выберите классы и нажмите «Построить график».")],
+        [_placeholder("Первый класс уже выбран. Проверьте периоды и нажмите «Построить график».")],
         expand=True,
         spacing=8,
         scroll=ft.ScrollMode.AUTO,
@@ -218,8 +218,18 @@ def build_theory_graph_panel(page: ft.Page) -> ft.Control:
 
 def _placeholder(text: str) -> ft.Control:
     return ft.Container(
-        content=ft.Text(text, size=Theme.SIZE_LARGE, color=Theme.TEXT_MUTED),
-        bgcolor=Theme.BG_PANEL,
+        content=ft.Column(
+            [
+                ft.Text("Пока нечего показать", size=Theme.SIZE_LARGE, weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY, text_align=ft.TextAlign.CENTER),
+                ft.Text(text, size=Theme.SIZE_NORMAL, color=Theme.TEXT_SECONDARY, text_align=ft.TextAlign.CENTER),
+            ],
+            spacing=6,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        bgcolor=Theme.BG_SUBTLE,
+        border=ft.border.all(1, Theme.BORDER),
+        border_radius=10,
         alignment=ft.Alignment.CENTER,
         padding=ft.padding.all(40),
     )
