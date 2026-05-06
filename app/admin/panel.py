@@ -8,6 +8,7 @@ from app.core.utils import Utils
 from app.core.data_manager import DataManager
 from app.core import test_history_repo
 from app.core import settings_repo
+from app.core.tasks_repository import list_tasks
 from app.core.messaging import MessageManager
 from app.skills.labeler import SkillLabeler
 from app.skills.reports import SkillReports
@@ -680,6 +681,18 @@ class AdminPanelWindow:
                 )
                 self.send_image_btn.pack(side=tk.TOP, padx=5, pady=5, fill=tk.X)
 
+                ttk.Label(left_toolbar, text="Верный ответ:", font=(Theme.FONT_FAMILY_UI, 9, "bold")).pack(side=tk.TOP, padx=5, pady=(20, 0), fill=tk.X)
+                self.correct_answer_label = ttk.Label(left_toolbar, text="-", foreground="green", font=(Theme.FONT_FAMILY_UI, 10), wraplength=180)
+                self.correct_answer_label.pack(side=tk.TOP, padx=5, pady=2, fill=tk.X)
+
+                ttk.Label(left_toolbar, text="Ответ ученика:", font=(Theme.FONT_FAMILY_UI, 9, "bold")).pack(side=tk.TOP, padx=5, pady=(10, 0), fill=tk.X)
+                self.student_answer_label = ttk.Label(left_toolbar, text="-", foreground="blue", font=(Theme.FONT_FAMILY_UI, 10), wraplength=180)
+                self.student_answer_label.pack(side=tk.TOP, padx=5, pady=2, fill=tk.X)
+
+                ttk.Label(left_toolbar, text="Балл:", font=(Theme.FONT_FAMILY_UI, 9, "bold")).pack(side=tk.TOP, padx=5, pady=(10, 0), fill=tk.X)
+                self.score_label = ttk.Label(left_toolbar, text="-", foreground="purple", font=(Theme.FONT_FAMILY_UI, 10))
+                self.score_label.pack(side=tk.TOP, padx=5, pady=2, fill=tk.X)
+
 
                 self.image_canvas = tk.Canvas(image_frame, bg="gray95")
                 image_scrollbar_v = ttk.Scrollbar(
@@ -1339,6 +1352,19 @@ class AdminPanelWindow:
 
 
                 task_number = field_index - 6
+
+                correct_answer = "?"
+                student_answer = self.field_entries[16 + task_number].get().strip() if 16 + task_number < len(self.field_entries) else ""
+                student_score = self.field_entries[26 + task_number].get().strip() if 26 + task_number < len(self.field_entries) else "-"
+
+                for task in list_tasks(_state.filepath):
+                    if os.path.basename(task["image_path"]) == filename_val:
+                        correct_answer = task["answer"]
+                        break
+
+                self.correct_answer_label.config(text=correct_answer if correct_answer else "-")
+                self.student_answer_label.config(text=student_answer if student_answer else "-")
+                self.score_label.config(text=student_score if student_score else "-")
 
 
                 image_path = os.path.join(_state.filepath, str(task_number), filename_val)

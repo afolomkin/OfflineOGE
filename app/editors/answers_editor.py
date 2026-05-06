@@ -461,14 +461,18 @@ class AnswersEditorDialog:
                 current_filename = tk.StringVar(errors_window)
                 current_answer = tk.StringVar(errors_window)
                 current_difficulty = tk.StringVar(errors_window)
+                all_error_filenames = []
 
                 ttk.Label(edit_frame, text="Имя файла:").grid(
                     row=0, column=0, sticky=tk.W, pady=5
                 )
-                filename_display = ttk.Label(
-                    edit_frame, textvariable=current_filename, font=(Theme.FONT_FAMILY_UI, 10, "bold")
+                filename_combo = ttk.Combobox(
+                    edit_frame,
+                    textvariable=current_filename,
+                    values=[],
+                    width=40,
                 )
-                filename_display.grid(row=0, column=1, sticky=tk.W, pady=5, padx=5)
+                filename_combo.grid(row=0, column=1, sticky=tk.EW, pady=5, padx=5)
 
                 ttk.Label(edit_frame, text="Верный ответ:").grid(
                     row=1, column=0, sticky=tk.W, pady=5
@@ -485,6 +489,51 @@ class AnswersEditorDialog:
                 difficulty_spinbox.grid(row=2, column=1, sticky=tk.EW, pady=5, padx=5)
 
                 current_image = [None]
+
+                def filter_filenames(event):
+                    """Фильтрация списка файлов по введенному тексту."""
+                    search_text = current_filename.get().lower()
+                    if not search_text:
+                        filtered = all_error_filenames
+                    else:
+                        filtered = [f for f in all_error_filenames if search_text in f.lower()]
+                    filename_combo["values"] = filtered
+
+                def on_combo_select(event):
+                    """Обработка выбора элемента из выпадающего списка."""
+                    filename_val = current_filename.get()
+                    if not filename_val:
+                        return
+
+                    base = os.path.basename(filename_val)
+                    answer = " "
+                    difficulty = "0"
+
+                    for task in list_tasks(_state.filepath):
+                        if os.path.basename(task["image_path"]) == base:
+                            answer = task["answer"]
+                            difficulty = str(task["level"])
+                            break
+
+                    current_answer.set(answer)
+                    current_difficulty.set(difficulty)
+
+                    image_path = _state.filepath + filename_val
+                    if os.path.exists(image_path):
+                        try:
+                            img = Image.open(image_path)
+                            img.thumbnail((1000, 300), Image.Resampling.LANCZOS)
+                            current_image[0] = ImageTk.PhotoImage(img, master=errors_window)
+                            image_label.config(image=current_image[0], text="")
+                        except Exception as e:
+                            image_label.config(image="", text=f"Ошибка:\n{e}")
+                            current_image[0] = None
+                    else:
+                        image_label.config(image="", text=f"Файл не найден:\n{filename_val}")
+                        current_image[0] = None
+
+                filename_combo.bind("<KeyRelease>", filter_filenames)
+                filename_combo.bind("<<ComboboxSelected>>", on_combo_select)
 
                 def find_all_students(filename_val, new_answer):
                     """Поиск учеников для каскадного обновления."""
@@ -907,6 +956,11 @@ class AnswersEditorDialog:
                         data_list.append((filename_val, answer, count_errors))
 
                     data_list.sort(key=lambda x: x[2], reverse=True)
+
+                    filenames_sorted = sorted([f[0] for f in data_list])
+                    all_error_filenames.clear()
+                    all_error_filenames.extend(filenames_sorted)
+                    filename_combo["values"] = filenames_sorted
 
                     for i, (filename_val, answer, count_errors) in enumerate(data_list):
                         tree.insert(
