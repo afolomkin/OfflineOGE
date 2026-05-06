@@ -17,6 +17,7 @@ from typing import Optional
 
 import flet as ft
 
+from fapp import icons
 from fapp.theme import Theme
 from fapp.state import state
 from fapp.views.stats._form import primary_button, styled_dropdown, styled_option
@@ -357,7 +358,7 @@ def _render_report(
     toggle_button = ft.FilledTonalButton(
         content=ft.Text("Графики", color=Theme.TEXT_ON_PRIMARY,
                         weight=ft.FontWeight.W_600),
-        icon=ft.Icons.SHOW_CHART,
+        icon=icons.SHOW_CHART,
         icon_color=Theme.TEXT_ON_PRIMARY,
         style=ft.ButtonStyle(
             bgcolor={
@@ -466,13 +467,13 @@ def _render_report(
             filter_row.visible = False
             table_holder.visible = False
             summary_box.visible = False
-            _set_button_label("К таблице", ft.Icons.TABLE_CHART)
+            _set_button_label("К таблице", icons.TABLE_CHART)
         else:
             graphs_holder.visible = False
             filter_row.visible = True
             table_holder.visible = True
             summary_box.visible = True
-            _set_button_label("Графики", ft.Icons.SHOW_CHART)
+            _set_button_label("Графики", icons.SHOW_CHART)
         page.update()
 
     def on_toggle(_e: ft.ControlEvent) -> None:

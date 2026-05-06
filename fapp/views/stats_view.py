@@ -28,6 +28,7 @@ from typing import Callable
 
 import flet as ft
 
+from fapp import icons
 from fapp.theme import Theme
 from fapp.views.stats.class_dynamics import build_class_dynamics_panel
 from fapp.views.stats.class_skills import build_class_skills_panel
@@ -60,63 +61,63 @@ def _menu_items() -> list[_MenuItem]:
         _MenuItem(
             key="class_summary",
             label="Статистика класса",
-            icon=ft.Icons.SCHOOL,
+            icon=icons.SCHOOL,
             hint="таблица, оценки, журнал и CSV",
             builder=build_class_summary_panel,
         ),
         _MenuItem(
             key="task_summary",
             label="Статистика по заданиям",
-            icon=ft.Icons.BAR_CHART,
+            icon=icons.BAR_CHART,
             hint="карта проблем, ученик, рост класса",
             builder=build_task_summary_panel,
         ),
         _MenuItem(
             key="class_dynamics",
             label="Динамика класса",
-            icon=ft.Icons.TIMELINE,
+            icon=icons.TIMELINE,
             hint="динамика оценок по ученикам",
             builder=build_class_dynamics_panel,
         ),
         _MenuItem(
             key="student_summary",
             label="Индивидуальный анализ",
-            icon=ft.Icons.EMOJI_EVENTS,
+            icon=icons.EMOJI_EVENTS,
             hint="сравнение периодов ученика",
             builder=build_student_summary_panel,
         ),
         _MenuItem(
             key="theory_analysis",
             label="Анализ использования теории",
-            icon=ft.Icons.PSYCHOLOGY,
+            icon=icons.PSYCHOLOGY,
             hint="П1 vs П2 по открытиям теории",
             builder=build_theory_analysis_panel,
         ),
         _MenuItem(
             key="theory_graph",
             label="График использования теории",
-            icon=ft.Icons.TIMELINE,
+            icon=icons.TIMELINE,
             hint="графики по классам и периодам",
             builder=build_theory_graph_panel,
         ),
         _MenuItem(
             key="student_skills",
             label="Навыки ученика",
-            icon=ft.Icons.PSYCHOLOGY,
+            icon=icons.PSYCHOLOGY,
             hint="таблица и диаграмма навыков",
             builder=build_student_skills_panel,
         ),
         _MenuItem(
             key="class_skills",
             label="Навыки класса",
-            icon=ft.Icons.SCHOOL,
+            icon=icons.SCHOOL,
             hint="сводка навыков и сортировка",
             builder=build_class_skills_panel,
         ),
         _MenuItem(
             key="time_check",
             label="Проверка времени",
-            icon=ft.Icons.STAR_OUTLINE,
+            icon=icons.STAR_OUTLINE,
             hint="быстрые решения и подозрительные ответы",
             builder=build_time_check_panel,
         ),
@@ -349,7 +350,7 @@ def _back_button(go_back) -> ft.Container:
                 ),
                 ft.Container(
                     content=ft.Icon(
-                        ft.Icons.LOGOUT,
+                        icons.LOGOUT,
                         size=20,
                         color=Theme.TEXT_TERTIARY,
                     ),
