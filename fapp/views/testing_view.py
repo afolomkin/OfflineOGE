@@ -377,7 +377,7 @@ def build_testing_view(page: ft.Page) -> ft.View:
                     height=680,
                     bgcolor=Theme.BG_PANEL,
                 ),
-                actions=[ft.TextButton("Закрыть", on_click=close)],
+                actions=[ft.TextButton(content=ft.Text("Закрыть"), on_click=close)],
                 bgcolor=Theme.BG_PANEL,
             )
             open_dialog(page, dialog)
@@ -479,7 +479,12 @@ def build_testing_view(page: ft.Page) -> ft.View:
                         tight=True,
                     ),
                 ),
-                actions=[ft.FilledButton("Вернуться в меню", on_click=close_result)],
+                actions=[
+                    ft.FilledButton(
+                        content=ft.Text("Вернуться в меню"),
+                        on_click=close_result,
+                    )
+                ],
                 bgcolor=Theme.BG_PANEL,
             )
             open_dialog(page, dialog)
@@ -740,7 +745,6 @@ def _build_draft_dialog(page: ft.Page) -> ft.AlertDialog:
         shapes=shapes,
         width=900,
         height=560,
-        bgcolor=Theme.BG_PANEL,
     )
     last_point: tuple[float, float] | None = None
     paint = ft.Paint(
@@ -788,6 +792,9 @@ def _build_draft_dialog(page: ft.Page) -> ft.AlertDialog:
             content=ft.GestureDetector(
                 content=ft.Container(
                     content=canvas,
+                    width=900,
+                    height=560,
+                    bgcolor=Theme.BG_PANEL,
                     border=ft.border.all(1, Theme.BORDER),
                     border_radius=12,
                     clip_behavior=ft.ClipBehavior.HARD_EDGE,
@@ -799,8 +806,8 @@ def _build_draft_dialog(page: ft.Page) -> ft.AlertDialog:
             height=580,
         ),
         actions=[
-            ft.TextButton("Очистить", on_click=clear),
-            ft.FilledButton("Закрыть", on_click=close),
+            ft.TextButton(content=ft.Text("Очистить"), on_click=clear),
+            ft.FilledButton(content=ft.Text("Закрыть"), on_click=close),
         ],
         bgcolor=Theme.BG_PANEL,
     )
