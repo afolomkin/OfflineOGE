@@ -52,31 +52,54 @@ def build_testing_view(page: ft.Page) -> ft.View:
         class_dd = styled_dropdown(
             label="Класс",
             options=styled_options(classes) if classes else [empty_option()],
-            width=160,
+            width=120,
         )
-        surname_dd = styled_dropdown(label="Фамилия", options=[empty_option()], width=220)
-        name_dd = styled_dropdown(label="Имя", options=[empty_option()], width=180)
-        patronymic_dd = styled_dropdown(label="Отчество", options=[empty_option()], width=180)
+        surname_tf = styled_textfield(label="Фамилия", width=190, hint_text="Начните ввод")
+        name_dd = styled_dropdown(label="Имя", options=[empty_option()], width=150)
+        patronymic_dd = styled_dropdown(label="Отчество", options=[empty_option()], width=170)
         date_tf = styled_textfield(
             label="Дата теста",
             value=date.today().isoformat(),
-            width=160,
+            width=135,
             hint_text="YYYY-MM-DD",
         )
         draft_banner = ft.Container(visible=False)
+        selected_caption = ft.Text(
+            "Выберите ученика для запуска варианта.",
+            color=Theme.TEXT_SECONDARY,
+            size=Theme.SIZE_NORMAL,
+        )
+        surname_suggestions = ft.Row(spacing=6, run_spacing=6, wrap=True)
+
+        def set_surname(value: str) -> None:
+            surname_tf.value = value
+            update_names()
+
+        def refresh_surname_suggestions() -> None:
+            names_by_surname = grouped.get(class_dd.value or "", {})
+            query = (surname_tf.value or "").strip().lower()
+            surnames = [
+                surname
+                for surname in sorted(names_by_surname.keys())
+                if not query or surname.lower().startswith(query)
+            ][:6]
+            surname_suggestions.controls = [
+                _choice_chip(surname, lambda _e, value=surname: set_surname(value))
+                for surname in surnames
+            ]
 
         def update_surnames(_e: ft.ControlEvent | None = None) -> None:
             nonlocal selected_student
             selected_student = None
             names_by_surname = grouped.get(class_dd.value or "", {})
             surnames = sorted(names_by_surname.keys())
-            surname_dd.options = styled_options(surnames) if surnames else [empty_option()]
-            surname_dd.value = surnames[0] if len(surnames) == 1 else None
+            surname_tf.value = surnames[0] if len(surnames) == 1 else ""
             name_dd.options = [empty_option()]
             name_dd.value = None
             patronymic_dd.options = [empty_option()]
             patronymic_dd.value = None
-            if surname_dd.value:
+            refresh_surname_suggestions()
+            if surname_tf.value:
                 update_names()
             page.update()
 
@@ -84,9 +107,11 @@ def build_testing_view(page: ft.Page) -> ft.View:
             nonlocal selected_student
             selected_student = None
             names_by_surname = grouped.get(class_dd.value or "", {})
-            students_by_name = names_by_surname.get(surname_dd.value or "", {})
+            surname = _matching_surname(names_by_surname, surname_tf.value or "")
+            refresh_surname_suggestions()
+            students_by_name = names_by_surname.get(surname, {})
             names = sorted(students_by_name.keys())
-            name_dd.options = styled_options(names) if names else [empty_option()]
+            name_dd.options = styled_options(names) if names else [empty_option("Фамилия не выбрана")]
             name_dd.value = names[0] if len(names) == 1 else None
             patronymic_dd.options = [empty_option()]
             patronymic_dd.value = None
@@ -126,11 +151,19 @@ def build_testing_view(page: ft.Page) -> ft.View:
                 draft_banner.visible = True
             else:
                 draft_banner.visible = False
+            if selected_student:
+                selected_caption.value = f"{selected_student.klass} · {selected_student.fio}"
+                selected_caption.color = Theme.TEXT_PRIMARY
+            else:
+                selected_caption.value = "Выберите ученика для запуска варианта."
+                selected_caption.color = Theme.TEXT_SECONDARY
             page.update()
 
         def _selected_candidates() -> list[Student]:
+            names_by_surname = grouped.get(class_dd.value or "", {})
+            surname = _matching_surname(names_by_surname, surname_tf.value or "")
             return grouped.get(class_dd.value or "", {}).get(
-                surname_dd.value or "", {}
+                surname, {}
             ).get(name_dd.value or "", [])
 
         def start_test(*, restore: bool) -> None:
@@ -163,7 +196,7 @@ def build_testing_view(page: ft.Page) -> ft.View:
             render_test()
 
         class_dd.on_select = update_surnames
-        surname_dd.on_select = update_names
+        surname_tf.on_change = update_names
         name_dd.on_select = update_patronymics
         patronymic_dd.on_select = update_selected
 
@@ -171,81 +204,84 @@ def build_testing_view(page: ft.Page) -> ft.View:
             page,
             title="Тестирование",
             subtitle="Выберите ученика и запустите персональный вариант ОГЭ.",
-            body=ft.Column(
-                [
-                    _info_banner(
-                        "Этап 1: выбор ученика",
-                        "Вариант формируется по уровню ученика и микронавыкам: слабые "
-                        "и приоритетные темы получают больший вес.",
-                        Theme.PRIMARY_LIGHT,
-                        Theme.PRIMARY,
-                    ),
-                    ft.Container(
-                        content=ft.Column(
-                            [
-                                ft.Text(
-                                    "Параметры запуска",
-                                    size=Theme.SIZE_XLARGE,
-                                    weight=ft.FontWeight.BOLD,
-                                    color=Theme.TEXT_PRIMARY,
-                                ),
-                                ft.Row(
-                                    [
-                                        class_dd,
-                                        surname_dd,
-                                        name_dd,
-                                        patronymic_dd,
-                                        date_tf,
-                                    ],
-                                    spacing=12,
-                                    wrap=True,
-                                ),
-                                draft_banner,
-                                ft.Row(
-                                    [
-                                        success_button(
-                                            "Приступить к тесту",
-                                            lambda _e: start_test(restore=False),
+            body=ft.Container(
+                alignment=ft.Alignment.CENTER,
+                content=ft.Container(
+                    width=760,
+                    content=ft.Column(
+                        [
+                            ft.Row(
+                                [
+                                    ft.Container(
+                                        content=ft.Icon(
+                                            icons.ASSIGNMENT,
+                                            color=Theme.TEXT_ON_PRIMARY,
+                                            size=26,
                                         ),
-                                        secondary_button(
-                                            "Продолжить черновик",
-                                            lambda _e: start_test(restore=True),
-                                        ),
-                                    ],
-                                    spacing=10,
-                                ),
-                            ],
-                            spacing=18,
-                        ),
-                        padding=ft.padding.all(20),
-                        bgcolor=Theme.BG_PANEL,
-                        border_radius=16,
-                        border=ft.border.all(1, Theme.BORDER),
+                                        width=46,
+                                        height=46,
+                                        border_radius=14,
+                                        bgcolor=Theme.PRIMARY,
+                                        alignment=ft.Alignment.CENTER,
+                                    ),
+                                    ft.Column(
+                                        [
+                                            ft.Text(
+                                                "Новый вариант",
+                                                size=Theme.SIZE_XLARGE,
+                                                weight=ft.FontWeight.BOLD,
+                                                color=Theme.TEXT_PRIMARY,
+                                            ),
+                                            selected_caption,
+                                        ],
+                                        spacing=2,
+                                        expand=True,
+                                    ),
+                                ],
+                                spacing=12,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                            ft.Row(
+                                [class_dd, date_tf],
+                                spacing=10,
+                                wrap=True,
+                            ),
+                            ft.Row(
+                                [surname_tf, name_dd, patronymic_dd],
+                                spacing=10,
+                                wrap=True,
+                            ),
+                            surname_suggestions,
+                            draft_banner,
+                            ft.Row(
+                                [
+                                    success_button(
+                                        "Начать тест",
+                                        lambda _e: start_test(restore=False),
+                                    ),
+                                    secondary_button(
+                                        "Продолжить черновик",
+                                        lambda _e: start_test(restore=True),
+                                    ),
+                                ],
+                                spacing=10,
+                                wrap=True,
+                            ),
+                        ],
+                        spacing=14,
+                        tight=True,
                     ),
-                    ft.Container(
-                        content=ft.Column(
-                            [
-                                ft.Text(
-                                    "Что уже перенесено",
-                                    size=Theme.SIZE_LARGE,
-                                    weight=ft.FontWeight.BOLD,
-                                    color=Theme.TEXT_PRIMARY,
-                                ),
-                                _check_row("Правильная генерация варианта по уровню и навыкам"),
-                                _check_row("Прохождение 10 заданий с таймером"),
-                                _check_row("Теория по текущему заданию"),
-                                _check_row("Черновик для быстрых пометок"),
-                                _check_row("Кнопка почты пока показывает заглушку"),
-                            ],
-                            spacing=8,
-                        ),
-                        padding=ft.padding.all(18),
-                        bgcolor=Theme.BG_CARD,
-                        border_radius=16,
+                    padding=ft.padding.all(18),
+                    bgcolor=Theme.BG_PANEL,
+                    border_radius=18,
+                    border=ft.border.all(1, Theme.BORDER),
+                    shadow=ft.BoxShadow(
+                        blur_radius=20,
+                        spread_radius=0,
+                        color="#14000000",
+                        offset=ft.Offset(0, 8),
                     ),
-                ],
-                spacing=18,
-                scroll=ft.ScrollMode.AUTO,
+                ),
             ),
         )
         page.update()
@@ -354,7 +390,7 @@ def build_testing_view(page: ft.Page) -> ft.View:
             if not path or not __import__("os").path.exists(path):
                 show_snackbar(
                     page,
-                    f"Теория для задания №{task_number} пока отсутствует.",
+                    f"Теория для задания №{task_number} не найдена.",
                     bgcolor=Theme.WARNING,
                 )
                 return
@@ -385,7 +421,7 @@ def build_testing_view(page: ft.Page) -> ft.View:
         def show_chat_stub(_e: ft.ControlEvent) -> None:
             show_snackbar(
                 page,
-                "Почта/чат будет перенесена отдельным этапом. Кнопка пока заглушка.",
+                "Почта недоступна во время выполнения теста.",
                 bgcolor=Theme.PRIMARY,
             )
 
@@ -520,53 +556,104 @@ def build_testing_view(page: ft.Page) -> ft.View:
             content=ft.Column(
                 [
                     ft.Container(
-                        content=ft.Column(
+                        content=ft.Row(
                             [
-                                ft.Text(
-                                    current_session.student.fio,
-                                    size=Theme.SIZE_LARGE,
-                                    weight=ft.FontWeight.BOLD,
-                                    color=Theme.TEXT_PRIMARY,
+                                ft.Container(
+                                    content=ft.Text(
+                                        current_session.student.fio[:1].upper() or "У",
+                                        color=Theme.TEXT_ON_PRIMARY,
+                                        weight=ft.FontWeight.BOLD,
+                                        size=Theme.SIZE_LARGE,
+                                        text_align=ft.TextAlign.CENTER,
+                                    ),
+                                    width=42,
+                                    height=42,
+                                    border_radius=14,
+                                    bgcolor=Theme.PRIMARY,
+                                    alignment=ft.Alignment.CENTER,
                                 ),
-                                ft.Text(
-                                    f"Класс: {current_session.student.klass} · "
-                                    f"Вариант: {current_session.variant}",
-                                    size=Theme.SIZE_NORMAL,
-                                    color=Theme.TEXT_SECONDARY,
-                                ),
-                                ft.Row(
+                                ft.Column(
                                     [
-                                        ft.Icon(icons.TIMER, color=Theme.PRIMARY, size=20),
-                                        timer_text,
+                                        ft.Text(
+                                            current_session.student.fio,
+                                            size=Theme.SIZE_LARGE,
+                                            weight=ft.FontWeight.BOLD,
+                                            color=Theme.TEXT_PRIMARY,
+                                            max_lines=1,
+                                            overflow=ft.TextOverflow.ELLIPSIS,
+                                        ),
+                                        ft.Text(
+                                            f"{current_session.student.klass} класс · "
+                                            f"Вариант {current_session.variant}",
+                                            size=Theme.SIZE_NORMAL,
+                                            color=Theme.TEXT_SECONDARY,
+                                            max_lines=1,
+                                            overflow=ft.TextOverflow.ELLIPSIS,
+                                        ),
                                     ],
-                                    spacing=8,
+                                    spacing=2,
+                                    expand=True,
                                 ),
                             ],
-                            spacing=8,
+                            spacing=10,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         ),
                         padding=ft.padding.all(14),
                         bgcolor=Theme.BG_PANEL,
                         border_radius=16,
                         border=ft.border.all(1, Theme.BORDER),
                     ),
-                    ft.Row(task_buttons, wrap=True, spacing=7, run_spacing=7),
-                    ft.Column(answer_fields, spacing=6, scroll=ft.ScrollMode.AUTO, expand=True),
                     ft.Container(
-                        content=ft.Column(
+                        content=ft.Row(
                             [
-                                secondary_button("Отложить", save_later),
-                                success_button("Сдать работу", finish),
+                                ft.Icon(icons.TIMER, color=Theme.PRIMARY, size=20),
+                                timer_text,
                             ],
                             spacing=8,
+                            alignment=ft.MainAxisAlignment.CENTER,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         ),
+                        padding=ft.padding.symmetric(horizontal=12, vertical=10),
+                        bgcolor=Theme.PRIMARY_LIGHT,
+                        border_radius=14,
+                        border=ft.border.all(1, Theme.PRIMARY),
+                    ),
+                    ft.Container(
+                        content=ft.Row(task_buttons, wrap=True, spacing=7, run_spacing=7),
+                        padding=ft.padding.all(10),
+                        bgcolor=Theme.BG_PANEL,
+                        border_radius=16,
+                        border=ft.border.all(1, Theme.BORDER),
+                    ),
+                    ft.Container(
+                        content=ft.Column(
+                            answer_fields,
+                            spacing=8,
+                            scroll=ft.ScrollMode.AUTO,
+                            expand=True,
+                        ),
+                        padding=ft.padding.all(10),
+                        bgcolor=Theme.BG_PANEL,
+                        border_radius=16,
+                        border=ft.border.all(1, Theme.BORDER),
+                        expand=True,
+                    ),
+                    secondary_button("Отложить", save_later),
+                    success_button("Сдать работу", finish),
+                    ft.Text(
+                        "Ответы сохраняются при нажатии «Отложить».",
+                        color=Theme.TEXT_MUTED,
+                        size=Theme.SIZE_SMALL,
+                        text_align=ft.TextAlign.CENTER,
                     ),
                 ],
-                spacing=12,
+                spacing=10,
                 expand=True,
             ),
-            width=330,
+            width=310,
             padding=ft.padding.all(12),
-            bgcolor=Theme.BG_HOVER,
+            bgcolor=Theme.BG_SUBTLE,
+            border=ft.border.only(left=ft.BorderSide(1, Theme.BORDER)),
         )
 
         content.content = ft.Row(
@@ -577,7 +664,18 @@ def build_testing_view(page: ft.Page) -> ft.View:
                             ft.Container(
                                 content=ft.Row(
                                     [
-                                        task_title,
+                                        ft.Column(
+                                            [
+                                                task_title,
+                                                ft.Text(
+                                                    "Введите ответ справа и переходите между заданиями.",
+                                                    color=Theme.TEXT_SECONDARY,
+                                                    size=Theme.SIZE_NORMAL,
+                                                ),
+                                            ],
+                                            spacing=2,
+                                            expand=True,
+                                        ),
                                         ft.Container(expand=True),
                                         _toolbar_button(icons.DRAW, "Черновик", show_draft, Theme.DANGER),
                                         _toolbar_button(icons.MENU_BOOK, "Теория", show_theory, Theme.PRIMARY),
@@ -589,6 +687,7 @@ def build_testing_view(page: ft.Page) -> ft.View:
                                         ),
                                     ],
                                     spacing=10,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                 ),
                                 padding=ft.padding.symmetric(horizontal=16, vertical=12),
                                 bgcolor=Theme.BG_PANEL,
@@ -695,6 +794,29 @@ def _info_banner(title: str, text: str, bgcolor: str, icon_color: str) -> ft.Con
         bgcolor=bgcolor,
         border_radius=14,
         border=ft.border.all(1, icon_color),
+    )
+
+
+def _matching_surname(names_by_surname: dict[str, object], raw_value: str) -> str:
+    value = raw_value.strip()
+    if value in names_by_surname:
+        return value
+    lowered = value.lower()
+    for surname in names_by_surname:
+        if surname.lower() == lowered:
+            return surname
+    return ""
+
+
+def _choice_chip(text: str, on_click: Callable[[ft.ControlEvent], None]) -> ft.Control:
+    return ft.Container(
+        content=ft.Text(text, color=Theme.TEXT_SECONDARY, size=Theme.SIZE_SMALL),
+        padding=ft.padding.symmetric(horizontal=10, vertical=6),
+        bgcolor=Theme.BG_CARD,
+        border_radius=999,
+        border=ft.border.all(1, Theme.BORDER),
+        ink=True,
+        on_click=on_click,
     )
 
 
