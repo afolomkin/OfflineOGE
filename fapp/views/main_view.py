@@ -308,7 +308,7 @@ def _build_sidebar(page: ft.Page) -> ft.Control:
     """
 
     snack_msg = (
-        "Этот раздел переедет на Flet в следующем PR. "
+        "Этот раздел переедет на Flet позже. "
         "Пока используйте классический запуск `python start.py` для полного UI."
     )
 
@@ -317,6 +317,9 @@ def _build_sidebar(page: ft.Page) -> ft.Control:
 
     def open_stats(_e: ft.ControlEvent) -> None:
         page.go("/stats")
+
+    def open_testing(_e: ft.ControlEvent) -> None:
+        page.go("/testing")
 
     def exit_handler(_e: ft.ControlEvent) -> None:
         # ``page.window.close()`` в новых версиях Flet — корутина и при
@@ -328,7 +331,7 @@ def _build_sidebar(page: ft.Page) -> ft.Control:
         _build_logo(page),
         ft.Divider(height=1, thickness=1, color="#3A3A3A"),
         ft.Container(height=8),
-        _sidebar_button(page, icons.PLAY_CIRCLE_OUTLINE, "Тестирование", stub_handler),
+        _sidebar_button(page, icons.PLAY_CIRCLE_OUTLINE, "Тестирование", open_testing),
         _sidebar_button(page, icons.QUERY_STATS, "Статистика", open_stats),
         _sidebar_button(
             page, icons.ADMIN_PANEL_SETTINGS_OUTLINED, "Администратор", stub_handler
