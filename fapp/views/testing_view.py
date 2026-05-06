@@ -54,7 +54,7 @@ def build_testing_view(page: ft.Page) -> ft.View:
             options=styled_options(classes) if classes else [empty_option()],
             width=120,
         )
-        surname_tf = styled_textfield(label="Фамилия", width=190, hint_text="Начните ввод")
+        surname_dd = styled_dropdown(label="Фамилия", options=[empty_option()], width=190)
         name_dd = styled_dropdown(label="Имя", options=[empty_option()], width=150)
         patronymic_dd = styled_dropdown(label="Отчество", options=[empty_option()], width=170)
         date_tf = styled_textfield(
@@ -69,37 +69,33 @@ def build_testing_view(page: ft.Page) -> ft.View:
             color=Theme.TEXT_SECONDARY,
             size=Theme.SIZE_NORMAL,
         )
-        surname_suggestions = ft.Row(spacing=6, run_spacing=6, wrap=True)
+        start_draft_btn = secondary_button(
+            "Продолжить черновик",
+            lambda _e: start_test(restore=True),
+        )
+        start_draft_btn.disabled = True
+        start_draft_btn.content.color = Theme.TEXT_DISABLED
 
-        def set_surname(value: str) -> None:
-            surname_tf.value = value
-            update_names()
-
-        def refresh_surname_suggestions() -> None:
-            names_by_surname = grouped.get(class_dd.value or "", {})
-            query = (surname_tf.value or "").strip().lower()
-            surnames = [
-                surname
-                for surname in sorted(names_by_surname.keys())
-                if not query or surname.lower().startswith(query)
-            ][:6]
-            surname_suggestions.controls = [
-                _choice_chip(surname, lambda _e, value=surname: set_surname(value))
-                for surname in surnames
-            ]
+        def set_draft_button_enabled(enabled: bool) -> None:
+            start_draft_btn.disabled = not enabled
+            start_draft_btn.content.color = (
+                Theme.PRIMARY if enabled else Theme.TEXT_DISABLED
+            )
 
         def update_surnames(_e: ft.ControlEvent | None = None) -> None:
             nonlocal selected_student
             selected_student = None
             names_by_surname = grouped.get(class_dd.value or "", {})
             surnames = sorted(names_by_surname.keys())
-            surname_tf.value = surnames[0] if len(surnames) == 1 else ""
+            surname_dd.options = styled_options(surnames) if surnames else [empty_option()]
+            surname_dd.value = surnames[0] if len(surnames) == 1 else None
             name_dd.options = [empty_option()]
             name_dd.value = None
             patronymic_dd.options = [empty_option()]
             patronymic_dd.value = None
-            refresh_surname_suggestions()
-            if surname_tf.value:
+            draft_banner.visible = False
+            set_draft_button_enabled(False)
+            if surname_dd.value:
                 update_names()
             page.update()
 
@@ -107,14 +103,14 @@ def build_testing_view(page: ft.Page) -> ft.View:
             nonlocal selected_student
             selected_student = None
             names_by_surname = grouped.get(class_dd.value or "", {})
-            surname = _matching_surname(names_by_surname, surname_tf.value or "")
-            refresh_surname_suggestions()
-            students_by_name = names_by_surname.get(surname, {})
+            students_by_name = names_by_surname.get(surname_dd.value or "", {})
             names = sorted(students_by_name.keys())
-            name_dd.options = styled_options(names) if names else [empty_option("Фамилия не выбрана")]
+            name_dd.options = styled_options(names) if names else [empty_option()]
             name_dd.value = names[0] if len(names) == 1 else None
             patronymic_dd.options = [empty_option()]
             patronymic_dd.value = None
+            draft_banner.visible = False
+            set_draft_button_enabled(False)
             if name_dd.value:
                 update_patronymics()
             page.update()
@@ -128,6 +124,8 @@ def build_testing_view(page: ft.Page) -> ft.View:
                 styled_options(patronymics) if patronymics else [empty_option()]
             )
             patronymic_dd.value = patronymics[0] if len(patronymics) == 1 else None
+            draft_banner.visible = False
+            set_draft_button_enabled(False)
             if patronymic_dd.value:
                 update_selected()
             page.update()
@@ -149,8 +147,10 @@ def build_testing_view(page: ft.Page) -> ft.View:
                     Theme.WARNING,
                 )
                 draft_banner.visible = True
+                set_draft_button_enabled(True)
             else:
                 draft_banner.visible = False
+                set_draft_button_enabled(False)
             if selected_student:
                 selected_caption.value = f"{selected_student.klass} · {selected_student.fio}"
                 selected_caption.color = Theme.TEXT_PRIMARY
@@ -160,10 +160,8 @@ def build_testing_view(page: ft.Page) -> ft.View:
             page.update()
 
         def _selected_candidates() -> list[Student]:
-            names_by_surname = grouped.get(class_dd.value or "", {})
-            surname = _matching_surname(names_by_surname, surname_tf.value or "")
             return grouped.get(class_dd.value or "", {}).get(
-                surname, {}
+                surname_dd.value or "", {}
             ).get(name_dd.value or "", [])
 
         def start_test(*, restore: bool) -> None:
@@ -196,7 +194,7 @@ def build_testing_view(page: ft.Page) -> ft.View:
             render_test()
 
         class_dd.on_select = update_surnames
-        surname_tf.on_change = update_names
+        surname_dd.on_select = update_names
         name_dd.on_select = update_patronymics
         patronymic_dd.on_select = update_selected
 
@@ -247,11 +245,10 @@ def build_testing_view(page: ft.Page) -> ft.View:
                                 wrap=True,
                             ),
                             ft.Row(
-                                [surname_tf, name_dd, patronymic_dd],
+                                [surname_dd, name_dd, patronymic_dd],
                                 spacing=10,
                                 wrap=True,
                             ),
-                            surname_suggestions,
                             draft_banner,
                             ft.Row(
                                 [
@@ -259,10 +256,7 @@ def build_testing_view(page: ft.Page) -> ft.View:
                                         "Начать тест",
                                         lambda _e: start_test(restore=False),
                                     ),
-                                    secondary_button(
-                                        "Продолжить черновик",
-                                        lambda _e: start_test(restore=True),
-                                    ),
+                                    start_draft_btn,
                                 ],
                                 spacing=10,
                                 wrap=True,
@@ -794,29 +788,6 @@ def _info_banner(title: str, text: str, bgcolor: str, icon_color: str) -> ft.Con
         bgcolor=bgcolor,
         border_radius=14,
         border=ft.border.all(1, icon_color),
-    )
-
-
-def _matching_surname(names_by_surname: dict[str, object], raw_value: str) -> str:
-    value = raw_value.strip()
-    if value in names_by_surname:
-        return value
-    lowered = value.lower()
-    for surname in names_by_surname:
-        if surname.lower() == lowered:
-            return surname
-    return ""
-
-
-def _choice_chip(text: str, on_click: Callable[[ft.ControlEvent], None]) -> ft.Control:
-    return ft.Container(
-        content=ft.Text(text, color=Theme.TEXT_SECONDARY, size=Theme.SIZE_SMALL),
-        padding=ft.padding.symmetric(horizontal=10, vertical=6),
-        bgcolor=Theme.BG_CARD,
-        border_radius=999,
-        border=ft.border.all(1, Theme.BORDER),
-        ink=True,
-        on_click=on_click,
     )
 
 
