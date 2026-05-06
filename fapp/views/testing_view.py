@@ -1,6 +1,7 @@
 """Flet-экран «Тестирование»."""
 from __future__ import annotations
 
+import sys
 import time
 from dataclasses import dataclass
 from datetime import date
@@ -48,6 +49,10 @@ def build_testing_view(page: ft.Page) -> ft.View:
 
     def render_selector() -> None:
         nonlocal selected_student
+        try:
+            page.window.prevent_close = False
+        except Exception:
+            pass
         classes = sorted(grouped.keys())
         class_dd = styled_dropdown(
             label="Класс",
@@ -291,6 +296,60 @@ def build_testing_view(page: ft.Page) -> ft.View:
         runtime.elapsed_times = dict(current_session.elapsed_times or {})
         runtime.theory_used_tasks = {}
         runtime.finished = False
+        # -- intercept window close during test --
+        _close_dialog_ref: list[ft.AlertDialog] = []
+
+        def _on_window_event(e: object) -> None:
+            data = getattr(e, "data", None) or getattr(e, "type", None) or ""
+            if str(data).lower() == "close" and not runtime.finished:
+                if _close_dialog_ref:
+                    return
+                dlg: ft.AlertDialog
+
+                def _yes(_e: ft.ControlEvent) -> None:
+                    close_dialog(page, dlg)
+                    _close_dialog_ref.clear()
+                    sys.exit(0)
+
+                def _no(_e: ft.ControlEvent) -> None:
+                    close_dialog(page, dlg)
+                    _close_dialog_ref.clear()
+
+                dlg = ft.AlertDialog(
+                    modal=True,
+                    title=ft.Text(
+                        "Не сохранять тест?",
+                        color=Theme.TEXT_PRIMARY,
+                        weight=ft.FontWeight.BOLD,
+                    ),
+                    content=ft.Text(
+                        "Ответы не будут сохранены. Вы уверены?",
+                        color=Theme.TEXT_SECONDARY,
+                    ),
+                    actions=[
+                        ft.FilledButton(
+                            content=ft.Text("Да, закрыть", color=Theme.TEXT_ON_PRIMARY),
+                            on_click=_yes,
+                            style=ft.ButtonStyle(bgcolor=Theme.DANGER),
+                        ),
+                        ft.OutlinedButton(
+                            content=ft.Text("Нет, вернуться", color=Theme.PRIMARY),
+                            on_click=_no,
+                            style=ft.ButtonStyle(
+                                side=ft.BorderSide(1, Theme.PRIMARY),
+                            ),
+                        ),
+                    ],
+                    actions_alignment=ft.MainAxisAlignment.END,
+                )
+                _close_dialog_ref.append(dlg)
+                open_dialog(page, dlg)
+
+        try:
+            page.window.prevent_close = True
+            page.window.on_event = _on_window_event
+        except Exception:
+            pass
 
         timer_text = ft.Text("00:00", size=Theme.SIZE_XLARGE, weight=ft.FontWeight.BOLD)
         task_title = ft.Text("", size=Theme.SIZE_XLARGE, weight=ft.FontWeight.BOLD)
@@ -650,6 +709,23 @@ def build_testing_view(page: ft.Page) -> ft.View:
             border=ft.border.only(left=ft.BorderSide(1, Theme.BORDER)),
         )
 
+        _toolbar_items: list[ft.Control] = [
+            ft.Container(expand=True),
+            _toolbar_button(icons.DRAW, "Черновик", show_draft, Theme.DANGER),
+        ]
+        if services.can_show_theory(state.filepath, current_session.student):
+            _toolbar_items.append(
+                _toolbar_button(icons.MENU_BOOK, "Теория", show_theory, Theme.PRIMARY),
+            )
+        _toolbar_items.append(
+            _toolbar_button(
+                icons.CHAT_BUBBLE_OUTLINE,
+                "Почта",
+                show_chat_stub,
+                Theme.PRIMARY,
+            ),
+        )
+
         content.content = ft.Row(
             [
                 ft.Container(
@@ -670,15 +746,7 @@ def build_testing_view(page: ft.Page) -> ft.View:
                                             spacing=2,
                                             expand=True,
                                         ),
-                                        ft.Container(expand=True),
-                                        _toolbar_button(icons.DRAW, "Черновик", show_draft, Theme.DANGER),
-                                        _toolbar_button(icons.MENU_BOOK, "Теория", show_theory, Theme.PRIMARY),
-                                        _toolbar_button(
-                                            icons.CHAT_BUBBLE_OUTLINE,
-                                            "Почта",
-                                            show_chat_stub,
-                                            Theme.PRIMARY,
-                                        ),
+                                        *_toolbar_items,
                                     ],
                                     spacing=10,
                                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
