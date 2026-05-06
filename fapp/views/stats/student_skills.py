@@ -372,17 +372,18 @@ def _render_report(
             [
                 ft.Text(
                     f"{data['lname']} {data['fname']} {data['och']}",
-                    size=Theme.SIZE_XLARGE,
+                    size=Theme.SIZE_LARGE,
                     weight=ft.FontWeight.BOLD,
-                    color=Theme.TEXT_ON_PRIMARY,
+                    color=Theme.TEXT_PRIMARY,
                     expand=True,
                 ),
                 toggle_button,
             ],
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        bgcolor="#1E293B",
-        padding=ft.padding.symmetric(horizontal=20, vertical=12),
+        bgcolor=Theme.BG_PANEL,
+        border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
+        padding=ft.padding.symmetric(horizontal=12, vertical=8),
     )
     filter_row = ft.Container(
         content=ft.Row(

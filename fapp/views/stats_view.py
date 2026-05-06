@@ -144,43 +144,25 @@ def build_stats_view(page: ft.Page) -> ft.View:
 
     active_title = ft.Text(
         items[0].label,
-        size=Theme.SIZE_XLARGE,
+        size=Theme.SIZE_LARGE,
         weight=ft.FontWeight.BOLD,
         color=Theme.TEXT_PRIMARY,
     )
     active_hint = ft.Text(
         items[0].hint,
-        size=Theme.SIZE_NORMAL,
+        size=Theme.SIZE_SMALL,
         color=Theme.TEXT_SECONDARY,
     )
     active_header = ft.Container(
-        content=ft.Row(
-            [
-                ft.Column(
-                    [active_title, active_hint],
-                    spacing=2,
-                    tight=True,
-                    expand=True,
-                ),
-                ft.Container(
-                    content=ft.Text(
-                        "Совет: сначала выберите класс и период, затем нажмите основную кнопку панели.",
-                        size=Theme.SIZE_SMALL,
-                        color=Theme.TEXT_SECONDARY,
-                    ),
-                    bgcolor=Theme.BG_SUBTLE,
-                    border=ft.border.all(1, Theme.BORDER),
-                    border_radius=8,
-                    padding=ft.padding.symmetric(horizontal=12, vertical=8),
-                ),
-            ],
-            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        content=ft.Column(
+            [active_title, active_hint],
+            spacing=0,
+            tight=True,
         ),
         bgcolor=Theme.BG_PANEL,
         border=ft.border.all(1, Theme.BORDER),
-        border_radius=12,
-        padding=ft.padding.symmetric(horizontal=18, vertical=12),
+        border_radius=10,
+        padding=ft.padding.symmetric(horizontal=18, vertical=8),
     )
 
     def make_button(item: _MenuItem) -> ft.Container:
@@ -273,21 +255,7 @@ def build_stats_view(page: ft.Page) -> ft.View:
                 ),
                 ft.Column(button_refs, spacing=0, expand=False),
                 ft.Container(expand=True),
-                ft.Container(
-                    content=ft.FilledButton(
-                        content=ft.Text("← На главную"),
-                        on_click=go_back,
-                        style=ft.ButtonStyle(
-                            bgcolor=Theme.BG_PANEL,
-                            color=Theme.PRIMARY,
-                            shape=ft.RoundedRectangleBorder(radius=8),
-                            padding=ft.padding.symmetric(horizontal=14, vertical=14),
-                            overlay_color=Theme.PRIMARY_LIGHT,
-                        ),
-                        width=288,
-                    ),
-                    padding=ft.padding.all(8),
-                ),
+                _back_button(go_back),
             ],
             spacing=0,
             expand=True,
@@ -302,11 +270,11 @@ def build_stats_view(page: ft.Page) -> ft.View:
     content_area = ft.Container(
         content=ft.Column(
             [active_header, content_holder],
-            spacing=10,
+            spacing=8,
             expand=True,
         ),
         expand=True,
-        padding=ft.padding.all(12),
+        padding=ft.padding.all(8),
         bgcolor=Theme.BG_BASE,
     )
 
@@ -362,6 +330,45 @@ def _apply_button_state(
             title.weight = ft.FontWeight.W_600 if is_active else ft.FontWeight.W_500
         if isinstance(hint, ft.Text):
             hint.color = Theme.TEXT_SECONDARY if is_active else Theme.TEXT_TERTIARY
+
+
+def _back_button(go_back) -> ft.Container:
+    return ft.Container(
+        content=ft.Row(
+            [
+                ft.Container(
+                    width=5,
+                    height=52,
+                    bgcolor=Theme.BG_PANEL,
+                    border_radius=ft.border_radius.only(top_right=4, bottom_right=4),
+                ),
+                ft.Container(
+                    content=ft.Icon(
+                        ft.Icons.LOGOUT,
+                        size=20,
+                        color=Theme.TEXT_TERTIARY,
+                    ),
+                    padding=ft.padding.only(left=12, right=10),
+                ),
+                ft.Text(
+                    "На главную",
+                    size=Theme.SIZE_NORMAL,
+                    color=Theme.TEXT_PRIMARY,
+                    weight=ft.FontWeight.W_600,
+                    expand=True,
+                ),
+            ],
+            spacing=0,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        height=58,
+        bgcolor=Theme.BG_PANEL,
+        border_radius=8,
+        margin=ft.margin.only(left=8, right=8, bottom=16, top=8),
+        on_click=go_back,
+        on_hover=_hover_handler,
+        ink=True,
+    )
 
 
 def _safe_update(control: ft.Control) -> None:
