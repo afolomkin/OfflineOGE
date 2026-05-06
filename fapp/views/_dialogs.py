@@ -17,23 +17,39 @@ import flet as ft
 
 def open_dialog(page: ft.Page, dialog: ft.AlertDialog) -> None:
     """Открывает ``ft.AlertDialog`` на странице, не падая на разных версиях Flet."""
-    # 1) Самый универсальный путь — overlay (работает с 0.21+ и в 1.x).
     if dialog not in page.overlay:
         page.overlay.append(dialog)
     dialog.open = True
-    page.update()
+    _safe_page_update(page)
 
 
 def close_dialog(page: ft.Page, dialog: ft.AlertDialog) -> None:
     """Закрывает диалог, не вызывая удалённых API."""
     dialog.open = False
-    page.update()
+    _safe_page_update(page)
 
 
-def show_snackbar(page: ft.Page, message: str, *, bgcolor: str | None = None) -> None:
+def show_snackbar(
+    page: ft.Page,
+    message: str,
+    *,
+    bgcolor: str | None = None,
+    duration: int = 3500,
+) -> None:
     """Показывает короткое уведомление снизу — безопасно во всех версиях."""
-    bar = ft.SnackBar(content=ft.Text(message), bgcolor=bgcolor) if bgcolor else ft.SnackBar(content=ft.Text(message))
+    bar = ft.SnackBar(
+        content=ft.Text(message, color="#FFFFFF" if bgcolor else None),
+        bgcolor=bgcolor,
+        duration=duration,
+    )
     if bar not in page.overlay:
         page.overlay.append(bar)
     bar.open = True
-    page.update()
+    _safe_page_update(page)
+
+
+def _safe_page_update(page: ft.Page) -> None:
+    try:
+        page.update()
+    except Exception as exc:  # pragma: no cover — defensive
+        print(f"[fapp] page update skipped: {exc}")

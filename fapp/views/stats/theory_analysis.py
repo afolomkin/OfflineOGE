@@ -20,7 +20,13 @@ import flet as ft
 from fapp.services import db as db_helpers
 from fapp.state import state
 from fapp.theme import Theme
-from fapp.views.stats._form import primary_button, styled_dropdown, styled_textfield
+from fapp.views.stats._form import (
+    empty_option,
+    primary_button,
+    styled_dropdown,
+    styled_option,
+    styled_textfield,
+)
 
 try:
     from app.core import test_history_repo  # type: ignore[import-untyped]
@@ -46,8 +52,7 @@ def build_theory_analysis_panel(page: ft.Page) -> ft.Control:
     class_dropdown = styled_dropdown(
         label="Класс",
         value=classes[0] if classes else None,
-        options=[ft.DropdownOption(key=c, text=c) for c in classes]
-        or [ft.DropdownOption(key="", text="Нет данных")],
+        options=[styled_option(c) for c in classes] or [empty_option()],
         width=120,
     )
 
@@ -168,8 +173,18 @@ def build_theory_analysis_panel(page: ft.Page) -> ft.Control:
 
 def _placeholder(text: str) -> ft.Control:
     return ft.Container(
-        content=ft.Text(text, size=Theme.SIZE_LARGE, color=Theme.TEXT_MUTED),
-        bgcolor=Theme.BG_PANEL,
+        content=ft.Column(
+            [
+                ft.Text("Пока нечего показать", size=Theme.SIZE_LARGE, weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY, text_align=ft.TextAlign.CENTER),
+                ft.Text(text, size=Theme.SIZE_NORMAL, color=Theme.TEXT_SECONDARY, text_align=ft.TextAlign.CENTER),
+            ],
+            spacing=6,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        bgcolor=Theme.BG_SUBTLE,
+        border=ft.border.all(1, Theme.BORDER),
+        border_radius=10,
         alignment=ft.Alignment.CENTER,
         padding=ft.padding.all(40),
     )

@@ -37,9 +37,13 @@ import flet_charts as fc
 from fapp.services import db as db_helpers
 from fapp.state import state
 from fapp.theme import Theme
+from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
 from fapp.views.stats._form import (
+    empty_option,
     primary_button,
+    secondary_button,
     styled_dropdown,
+    styled_option,
     styled_textfield,
     success_button,
 )
@@ -87,8 +91,7 @@ def build_class_summary_panel(page: ft.Page) -> ft.Control:
     class_dropdown = styled_dropdown(
         label="Класс",
         value=classes[0] if classes else None,
-        options=[ft.DropdownOption(key=c, text=c) for c in classes]
-        or [ft.DropdownOption(key="", text="Нет данных")],
+        options=[styled_option(c) for c in classes] or [empty_option()],
         width=120,
     )
     start_field = styled_textfield(
@@ -245,8 +248,29 @@ def build_class_summary_panel(page: ft.Page) -> ft.Control:
 
 def _placeholder(text: str) -> ft.Control:
     return ft.Container(
-        content=ft.Text(text, size=Theme.SIZE_LARGE, color=Theme.TEXT_MUTED),
-        bgcolor=Theme.BG_PANEL,
+        content=ft.Column(
+            [
+                ft.Text(
+                    "Пока нечего показать",
+                    size=Theme.SIZE_LARGE,
+                    weight=ft.FontWeight.BOLD,
+                    color=Theme.TEXT_PRIMARY,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+                ft.Text(
+                    text,
+                    size=Theme.SIZE_NORMAL,
+                    color=Theme.TEXT_SECONDARY,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+            ],
+            spacing=6,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        bgcolor=Theme.BG_SUBTLE,
+        border=ft.border.all(1, Theme.BORDER),
+        border_radius=10,
         alignment=ft.Alignment.CENTER,
         padding=ft.padding.all(40),
     )
@@ -269,26 +293,9 @@ def _stub_button(page: ft.Page, text: str, message: str) -> ft.Control:
     """Кнопка-заглушка: показывает Snackbar с пояснением."""
 
     def _show(_e: ft.ControlEvent) -> None:
-        page.open(
-            ft.SnackBar(
-                content=ft.Text(message, color=Theme.TEXT_ON_PRIMARY),
-                bgcolor=Theme.WARNING,
-                duration=4000,
-            )
-        )
+        show_snackbar(page, message, bgcolor=Theme.WARNING, duration=4000)
 
-    return ft.OutlinedButton(
-        content=ft.Text(
-            text,
-            color=Theme.TEXT_SECONDARY,
-            size=Theme.SIZE_NORMAL,
-        ),
-        style=ft.ButtonStyle(
-            side=ft.BorderSide(1, Theme.BORDER_STRONG),
-            overlay_color=Theme.BG_HOVER,
-        ),
-        on_click=_show,
-    )
+    return secondary_button(text, _show)
 
 
 # ----------------------------------------------------------------- data load
@@ -668,11 +675,11 @@ def _open_student_detail(page: ft.Page, rec: dict, db_path: str) -> None:
         actions=[
             ft.TextButton(
                 content=ft.Text("Закрыть", color=Theme.PRIMARY),
-                on_click=lambda _e: page.close(dlg),
+                on_click=lambda _e: close_dialog(page, dlg),
             )
         ],
     )
-    page.open(dlg)
+    open_dialog(page, dlg)
 
 
 # ----------------------------------------------------------------- journal
@@ -689,10 +696,10 @@ def _open_journal_dialog(
     """Журнал класса: ФИО × даты → выставленные оценки + средняя."""
 
     if not selected_class:
-        page.open(ft.SnackBar(content=ft.Text("Сначала выберите класс."), bgcolor=Theme.WARNING))
+        show_snackbar(page, "Сначала выберите класс.", bgcolor=Theme.WARNING)
         return
     if not rows:
-        page.open(ft.SnackBar(content=ft.Text("Сначала нажмите «Обновить»."), bgcolor=Theme.WARNING))
+        show_snackbar(page, "Сначала нажмите «Обновить».", bgcolor=Theme.WARNING)
         return
 
     # Список всех учеников класса (даже без оценок) — из таблицы students.
@@ -712,7 +719,7 @@ def _open_journal_dialog(
         journal.setdefault(r["fio"], {}).setdefault(r["date"], []).append(int(r["grade"]))
 
     if not journal:
-        page.open(ft.SnackBar(content=ft.Text("Нет данных для журнала."), bgcolor=Theme.WARNING))
+        show_snackbar(page, "Нет данных для журнала.", bgcolor=Theme.WARNING)
         return
 
     # Все даты в диапазоне.
@@ -853,11 +860,11 @@ def _open_journal_dialog(
         actions=[
             ft.TextButton(
                 content=ft.Text("Закрыть", color=Theme.PRIMARY),
-                on_click=lambda _e: page.close(dlg),
+                on_click=lambda _e: close_dialog(page, dlg),
             )
         ],
     )
-    page.open(dlg)
+    open_dialog(page, dlg)
 
 
 # ----------------------------------------------------------------- CSV
@@ -870,12 +877,7 @@ def _export_csv(page: ft.Page, rows: list[dict]) -> None:
     его на лету.
     """
     if not rows:
-        page.open(
-            ft.SnackBar(
-                content=ft.Text("Сначала загрузите данные.", color=Theme.TEXT_ON_PRIMARY),
-                bgcolor=Theme.WARNING,
-            )
-        )
+        show_snackbar(page, "Сначала загрузите данные.", bgcolor=Theme.WARNING)
         return
 
     def _on_save(e: ft.FilePickerResultEvent) -> None:
@@ -897,19 +899,9 @@ def _export_csv(page: ft.Page, rows: list[dict]) -> None:
                         r["date"].strftime("%Y-%m-%d"),
                     ] + r["scores"] + [r["total"], r["theory_total"]]
                     w.writerow(row)
-            page.open(
-                ft.SnackBar(
-                    content=ft.Text(f"Сохранено: {path}", color=Theme.TEXT_ON_PRIMARY),
-                    bgcolor=Theme.SUCCESS,
-                )
-            )
+            show_snackbar(page, f"Сохранено: {path}", bgcolor=Theme.SUCCESS)
         except Exception as exc:  # pragma: no cover — best-effort
-            page.open(
-                ft.SnackBar(
-                    content=ft.Text(f"Ошибка записи CSV: {exc}", color=Theme.TEXT_ON_PRIMARY),
-                    bgcolor=Theme.DANGER,
-                )
-            )
+            show_snackbar(page, f"Ошибка записи CSV: {exc}", bgcolor=Theme.DANGER)
 
     picker = ft.FilePicker(on_result=_on_save)
     page.overlay.append(picker)

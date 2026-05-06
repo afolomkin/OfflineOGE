@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Optional
 
 import flet as ft
@@ -45,6 +46,11 @@ def styled_option(key: str, text: Optional[str] = None) -> ft.DropdownOption:
 def styled_options(keys: list[str]) -> list[ft.DropdownOption]:
     """Удобная пакетная обёртка."""
     return [styled_option(k) for k in keys]
+
+
+def empty_option(text: str = "Нет данных") -> ft.DropdownOption:
+    """Единый стиль пустого пункта для Dropdown."""
+    return styled_option("", text)
 
 
 def _ensure_option_style(opt: ft.DropdownOption) -> ft.DropdownOption:
@@ -136,7 +142,7 @@ def styled_textfield(
     )
 
 
-def primary_button(text: str, on_click) -> ft.FilledButton:
+def primary_button(text: str, on_click: Callable) -> ft.FilledButton:
     return ft.FilledButton(
         content=ft.Text(
             text,
@@ -153,7 +159,7 @@ def primary_button(text: str, on_click) -> ft.FilledButton:
     )
 
 
-def success_button(text: str, on_click) -> ft.FilledButton:
+def success_button(text: str, on_click: Callable) -> ft.FilledButton:
     return ft.FilledButton(
         content=ft.Text(
             text,
@@ -166,5 +172,23 @@ def success_button(text: str, on_click) -> ft.FilledButton:
             bgcolor=Theme.SUCCESS,
             color=Theme.TEXT_ON_PRIMARY,
             overlay_color=Theme.SUCCESS_HOVER,
+        ),
+    )
+
+
+def secondary_button(text: str, on_click: Callable) -> ft.OutlinedButton:
+    return ft.OutlinedButton(
+        content=ft.Text(
+            text,
+            color=Theme.PRIMARY,
+            weight=ft.FontWeight.W_600,
+            size=Theme.SIZE_NORMAL,
+        ),
+        on_click=on_click,
+        style=ft.ButtonStyle(
+            color=Theme.PRIMARY,
+            side=ft.BorderSide(1, Theme.PRIMARY),
+            overlay_color=Theme.PRIMARY_LIGHT,
+            bgcolor=Theme.BG_PANEL,
         ),
     )

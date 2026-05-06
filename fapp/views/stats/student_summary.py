@@ -27,8 +27,10 @@ import flet_charts as fc
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views.stats._form import (
+    empty_option,
     primary_button,
     styled_dropdown,
+    styled_option,
     styled_textfield,
 )
 
@@ -70,26 +72,25 @@ def build_student_summary_panel(page: ft.Page) -> ft.Control:
     class_dropdown = styled_dropdown(
         label="Класс",
         value=classes[0] if classes else None,
-        options=[ft.DropdownOption(key=c, text=c) for c in classes]
-        or [ft.DropdownOption(key="", text="Нет данных")],
+        options=[styled_option(c) for c in classes] or [empty_option()],
         width=120,
     )
     surname_dropdown = styled_dropdown(
         label="Фамилия",
         value=None,
-        options=[ft.DropdownOption(key="", text="Все")],
+        options=[empty_option("Все")],
         width=180,
     )
     name_dropdown = styled_dropdown(
         label="Имя",
         value=None,
-        options=[ft.DropdownOption(key="", text="Все")],
+        options=[empty_option("Все")],
         width=160,
     )
     patronymic_dropdown = styled_dropdown(
         label="Отчество",
         value=None,
-        options=[ft.DropdownOption(key="", text="Все")],
+        options=[empty_option("Все")],
         width=180,
     )
 
@@ -122,8 +123,8 @@ def build_student_summary_panel(page: ft.Page) -> ft.Control:
     )
 
     def _set_options(dd: ft.Dropdown, values: list[str]) -> None:
-        opts = [ft.DropdownOption(key="", text="Все")]
-        opts.extend(ft.DropdownOption(key=v, text=v) for v in values)
+        opts = [empty_option("Все")]
+        opts.extend(styled_option(v) for v in values)
         dd.options = opts
         dd.value = ""
         try:
@@ -147,8 +148,8 @@ def build_student_summary_panel(page: ft.Page) -> ft.Control:
         _set_options(name_dropdown, names)
         _set_options(patronymic_dropdown, patronymics)
 
-    class_dropdown.on_change = _on_class
-    surname_dropdown.on_change = _on_surname
+    class_dropdown.on_select = _on_class
+    surname_dropdown.on_select = _on_surname
 
     _on_class()  # init surnames
 
@@ -273,8 +274,18 @@ def build_student_summary_panel(page: ft.Page) -> ft.Control:
 
 def _placeholder(text: str) -> ft.Control:
     return ft.Container(
-        content=ft.Text(text, size=Theme.SIZE_LARGE, color=Theme.TEXT_MUTED),
-        bgcolor=Theme.BG_PANEL,
+        content=ft.Column(
+            [
+                ft.Text("Пока нечего показать", size=Theme.SIZE_LARGE, weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY, text_align=ft.TextAlign.CENTER),
+                ft.Text(text, size=Theme.SIZE_NORMAL, color=Theme.TEXT_SECONDARY, text_align=ft.TextAlign.CENTER),
+            ],
+            spacing=6,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        bgcolor=Theme.BG_SUBTLE,
+        border=ft.border.all(1, Theme.BORDER),
+        border_radius=10,
         alignment=ft.Alignment.CENTER,
         padding=ft.padding.all(40),
     )
