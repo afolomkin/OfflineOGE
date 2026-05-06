@@ -8,6 +8,34 @@
 
 ---
 
+## Этап 1.8.5 — совместимый экспорт CSV через `FilePicker`
+
+**Жалоба / запрос**
+
+> `The application encountered an error: FilePicker.__init__() got an unexpected keyword argument 'on_result'`
+
+**Корневая причина**
+
+В Flet 0.84+ `FilePicker.__init__` принимает только `on_upload`; параметра
+`on_result` в конструкторе больше нет. Кроме того, `save_file(...)` в этой
+версии стал async-методом и возвращает выбранный путь.
+
+**Что сделано**
+
+* В `fapp/views/stats/class_summary.py` экспорт CSV больше не создаёт
+  `ft.FilePicker(on_result=...)`.
+* `FilePicker` создаётся пустым, старый callback остаётся как fallback для
+  версий Flet, где результат приходит событием.
+* Для актуального Flet добавлен async-путь: `save_file(...)` запускается через
+  `page.run_task(...)`, ожидает выбранный путь и пишет CSV после выбора файла.
+
+**Smoke-тест**
+
+* `python -m compileall -q fapp` — без ошибок.
+* `python -m ruff check fapp` — без замечаний.
+
+---
+
 ## Этап 1.8.4 — Flet exe без падения на `icons.json`
 
 **Жалоба / запрос**

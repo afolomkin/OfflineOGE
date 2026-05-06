@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import csv
+import inspect
 import os
 from datetime import date, datetime, timedelta
 from typing import Iterable
@@ -880,10 +881,9 @@ def _export_csv(page: ft.Page, rows: list[dict]) -> None:
         show_snackbar(page, "Сначала загрузите данные.", bgcolor=Theme.WARNING)
         return
 
-    def _on_save(e: ft.FilePickerResultEvent) -> None:
-        if not e.path:
+    def _save_path(path: str | None) -> None:
+        if not path:
             return
-        path = e.path
         if not path.lower().endswith(".csv"):
             path = path + ".csv"
         try:
@@ -903,14 +903,24 @@ def _export_csv(page: ft.Page, rows: list[dict]) -> None:
         except Exception as exc:  # pragma: no cover — best-effort
             show_snackbar(page, f"Ошибка записи CSV: {exc}", bgcolor=Theme.DANGER)
 
-    picker = ft.FilePicker(on_result=_on_save)
+    def _on_save(e: ft.FilePickerResultEvent) -> None:
+        _save_path(e.path)
+
+    picker = ft.FilePicker()
+    picker.on_result = _on_save
     page.overlay.append(picker)
     page.update()
-    picker.save_file(
-        dialog_title="Сохранить таблицу как CSV",
-        file_name="class_summary.csv",
-        allowed_extensions=["csv"],
-    )
+
+    async def _pick_and_save() -> None:
+        result = picker.save_file(
+            dialog_title="Сохранить таблицу как CSV",
+            file_name="class_summary.csv",
+            allowed_extensions=["csv"],
+        )
+        if inspect.isawaitable(result):
+            _save_path(await result)
+
+    page.run_task(_pick_and_save)
 
 
 # ----------------------------------------------------------------- cells
