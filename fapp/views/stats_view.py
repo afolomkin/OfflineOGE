@@ -40,6 +40,9 @@ from fapp.views.stats.theory_graph import build_theory_graph_panel
 from fapp.views.stats.time_check import build_time_check_panel
 
 
+STATS_MENU_HOVER_BG = "#DDE3EA"
+
+
 @dataclass(frozen=True)
 class _MenuItem:
     """Один пункт левого меню «Статистики»."""
@@ -134,7 +137,9 @@ def build_stats_view(page: ft.Page) -> ft.View:
     button_refs: list[ft.Container] = []
     def select(item: _MenuItem) -> None:
         for btn in button_refs:
-            _apply_button_state(btn, btn.data == item.key, False)
+            if isinstance(btn.data, dict):
+                btn.data["active"] = btn.data.get("key") == item.key
+            _apply_button_state(btn, _is_active_button(btn), False)
             _safe_update(btn)
         active_title.value = item.label
         active_hint.value = item.hint
@@ -218,10 +223,11 @@ def build_stats_view(page: ft.Page) -> ft.View:
             bgcolor=Theme.PRIMARY_LIGHT if is_first else Theme.BG_PANEL,
             border_radius=8,
             margin=ft.margin.symmetric(horizontal=8, vertical=2),
-            data=item.key,
+            data={"key": item.key, "active": is_first},
             on_click=lambda _e, it=item: select(it),
             on_hover=_hover_handler,
             ink=True,
+            animate=ft.Animation(duration=120, curve=ft.AnimationCurve.EASE_OUT),
         )
         return btn
 
@@ -300,11 +306,8 @@ def build_stats_view(page: ft.Page) -> ft.View:
 
 def _hover_handler(e: ft.HoverEvent) -> None:
     container: ft.Container = e.control  # type: ignore[assignment]
-    is_hovering = e.data == "true"
-    is_active = container.bgcolor == Theme.PRIMARY_LIGHT
-    if getattr(container, "data", None) == "back":
-        is_active = False
-    _apply_button_state(container, is_active, is_hovering)
+    is_hovering = _hover_state(e)
+    _apply_button_state(container, _is_active_button(container), is_hovering)
     _safe_update(container)
 
 
@@ -313,8 +316,8 @@ def _apply_button_state(
     is_active: bool,
     is_hovering: bool,
 ) -> None:
-    container.bgcolor = (
-        Theme.PRIMARY_LIGHT if is_active else "#DDE3EA" if is_hovering else Theme.BG_PANEL
+    container.bgcolor = STATS_MENU_HOVER_BG if is_hovering else (
+        Theme.PRIMARY_LIGHT if is_active else Theme.BG_PANEL
     )
     if not isinstance(container.content, ft.Row) or len(container.content.controls) < 3:
         return
@@ -367,11 +370,24 @@ def _back_button(go_back) -> ft.Container:
         bgcolor=Theme.BG_PANEL,
         border_radius=8,
         margin=ft.margin.only(left=8, right=8, bottom=16, top=8),
-        data="back",
+        data={"key": "back", "active": False},
         on_click=go_back,
         on_hover=_hover_handler,
         ink=True,
+        animate=ft.Animation(duration=120, curve=ft.AnimationCurve.EASE_OUT),
     )
+
+
+def _hover_state(e: ft.ControlEvent) -> bool:
+    if isinstance(e.data, bool):
+        return e.data
+    if isinstance(e.data, str):
+        return e.data.strip().lower() == "true"
+    return bool(e.data)
+
+
+def _is_active_button(container: ft.Container) -> bool:
+    return isinstance(container.data, dict) and container.data.get("active") is True
 
 
 def _safe_update(control: ft.Control) -> None:
