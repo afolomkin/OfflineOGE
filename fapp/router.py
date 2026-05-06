@@ -30,6 +30,7 @@ import flet as ft
 
 from fapp.views.main_view import build_main_view
 from fapp.views.stats_view import build_stats_view
+from fapp.views.testing_view import build_testing_view
 
 
 def _fallback_view(error: BaseException) -> ft.View:
@@ -90,7 +91,9 @@ def install(page: ft.Page) -> None:
         try:
             page.views.clear()
             page.views.append(build_main_view(page))
-            if active == "/stats":
+            if active == "/testing":
+                page.views.append(build_testing_view(page))
+            elif active == "/stats":
                 page.views.append(build_stats_view(page))
         except Exception as exc:  # pragma: no cover — диагностика на проде
             traceback.print_exc()
