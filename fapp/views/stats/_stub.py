@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import flet as ft
 
+from fapp import icons
 from fapp.theme import Theme
 
 
@@ -17,7 +18,7 @@ def build_stub_panel(title: str, description: str = "") -> ft.Control:
     body = ft.Column(
         [
             ft.Icon(
-                icon=ft.Icons.CONSTRUCTION,
+                icon=icons.CONSTRUCTION,
                 size=64,
                 color=Theme.PRIMARY,
             ),

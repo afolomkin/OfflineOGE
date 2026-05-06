@@ -8,6 +8,45 @@
 
 ---
 
+## Этап 1.8.4 — Flet exe без падения на `icons.json`
+
+**Жалоба / запрос**
+
+> «Когда собрал прогу и закинул exe вместе с `_instance` на школьный ПК,
+> дало ошибку»
+
+Скрин: главный экран не строится, traceback заканчивается на:
+
+```text
+FileNotFoundError: [Errno 2] No such file or directory:
+...\\_internal\\flet\\controls\\material\\icons.json
+```
+
+**Корневая причина**
+
+В Flet 0.84+ `ft.Icons.*` — ленивый proxy. При первом обращении он читает
+`flet/controls/material/icons.json` через `importlib.resources`. При сборке exe
+этот JSON может не попасть в `_internal`, поэтому любой экран с `ft.Icons.*`
+падает ещё до отрисовки UI.
+
+**Что сделано**
+
+* Добавлен `fapp/icons.py` — маленький модуль с используемыми Material icons,
+  созданными напрямую через `_MaterialIconData(<числовой код>)`.
+* Все обращения `ft.Icons.*` в `fapp/` заменены на `fapp.icons.*`.
+* Это убирает runtime-чтение `icons.json` из нашего кода: собранный exe больше
+  не зависит от наличия `flet/controls/material/icons.json` рядом с ним.
+
+**Smoke-тест**
+
+* `python -m compileall -q fapp` — без ошибок.
+* `python -m ruff check fapp` — без замечаний.
+* Импорты `fapp.views.main_view`, `fapp.views.stats_view`,
+  `fapp.views.main_charts`, `fapp.views.stats.student_skills` проходят без
+  обращения к `ft.Icons.*`.
+
+---
+
 ## Этап 1.8.2 — компактнее заголовок и аккуратнее навигация «Статистики»
 
 **Жалоба / запрос**
