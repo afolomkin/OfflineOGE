@@ -51,6 +51,7 @@ def build_testing_view(page: ft.Page) -> ft.View:
         nonlocal selected_student
         try:
             page.window.prevent_close = False
+            page.window.on_event = None
         except Exception:
             pass
         classes = sorted(grouped.keys())
@@ -296,54 +297,53 @@ def build_testing_view(page: ft.Page) -> ft.View:
         runtime.elapsed_times = dict(current_session.elapsed_times or {})
         runtime.theory_used_tasks = {}
         runtime.finished = False
-        # -- intercept window close during test --
         _close_dialog_ref: list[ft.AlertDialog] = []
 
-        def _on_window_event(e: object) -> None:
-            data = getattr(e, "data", None) or getattr(e, "type", None) or ""
-            if str(data).lower() == "close" and not runtime.finished:
-                if _close_dialog_ref:
-                    return
-                dlg: ft.AlertDialog
+        def _on_window_event(e: ft.WindowEvent) -> None:
+            if e.type != ft.WindowEventType.CLOSE or runtime.finished:
+                return
+            if _close_dialog_ref:
+                return
+            dlg: ft.AlertDialog
 
-                def _yes(_e: ft.ControlEvent) -> None:
-                    close_dialog(page, dlg)
-                    _close_dialog_ref.clear()
-                    sys.exit(0)
+            def _yes(_e: ft.ControlEvent) -> None:
+                close_dialog(page, dlg)
+                _close_dialog_ref.clear()
+                sys.exit(0)
 
-                def _no(_e: ft.ControlEvent) -> None:
-                    close_dialog(page, dlg)
-                    _close_dialog_ref.clear()
+            def _no(_e: ft.ControlEvent) -> None:
+                close_dialog(page, dlg)
+                _close_dialog_ref.clear()
 
-                dlg = ft.AlertDialog(
-                    modal=True,
-                    title=ft.Text(
-                        "Не сохранять тест?",
-                        color=Theme.TEXT_PRIMARY,
-                        weight=ft.FontWeight.BOLD,
+            dlg = ft.AlertDialog(
+                modal=True,
+                title=ft.Text(
+                    "Не сохранять тест?",
+                    color=Theme.TEXT_PRIMARY,
+                    weight=ft.FontWeight.BOLD,
+                ),
+                content=ft.Text(
+                    "Ответы не будут сохранены. Вы уверены?",
+                    color=Theme.TEXT_SECONDARY,
+                ),
+                actions=[
+                    ft.FilledButton(
+                        content=ft.Text("Да, закрыть", color=Theme.TEXT_ON_PRIMARY),
+                        on_click=_yes,
+                        style=ft.ButtonStyle(bgcolor=Theme.DANGER),
                     ),
-                    content=ft.Text(
-                        "Ответы не будут сохранены. Вы уверены?",
-                        color=Theme.TEXT_SECONDARY,
+                    ft.OutlinedButton(
+                        content=ft.Text("Нет, вернуться", color=Theme.PRIMARY),
+                        on_click=_no,
+                        style=ft.ButtonStyle(
+                            side=ft.BorderSide(1, Theme.PRIMARY),
+                        ),
                     ),
-                    actions=[
-                        ft.FilledButton(
-                            content=ft.Text("Да, закрыть", color=Theme.TEXT_ON_PRIMARY),
-                            on_click=_yes,
-                            style=ft.ButtonStyle(bgcolor=Theme.DANGER),
-                        ),
-                        ft.OutlinedButton(
-                            content=ft.Text("Нет, вернуться", color=Theme.PRIMARY),
-                            on_click=_no,
-                            style=ft.ButtonStyle(
-                                side=ft.BorderSide(1, Theme.PRIMARY),
-                            ),
-                        ),
-                    ],
-                    actions_alignment=ft.MainAxisAlignment.END,
-                )
-                _close_dialog_ref.append(dlg)
-                open_dialog(page, dlg)
+                ],
+                actions_alignment=ft.MainAxisAlignment.END,
+            )
+            _close_dialog_ref.append(dlg)
+            open_dialog(page, dlg)
 
         try:
             page.window.prevent_close = True
