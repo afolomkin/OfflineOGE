@@ -1099,7 +1099,7 @@ class _DraftDialog:
 
     * **ЛКМ** (`on_pan_*`): рисование красным карандашом — каждое
       движение добавляет в `self.shapes` отдельный микро-`cv.Path`.
-    * **ПКМ** (`on_secondary_tap_down` + `on_secondary_long_press_*`):
+    * **ПКМ** (`on_right_pan_*` + `on_secondary_tap_down`):
       ластик. Реализован *удалением* пользовательских сегментов из
       `self.shapes`, а **не** замазкой поверх. Это критично, потому
       что подложкой Stack-а лежит картинка задания: любая «замазка»
@@ -1109,13 +1109,16 @@ class _DraftDialog:
       :attr:`_ERASER_RADIUS` к точке курсора. Картинка задания —
       отдельный `ft.Image` в Stack, его этот цикл не трогает.
 
-    `ft.GestureDetector` в Flet 0.84 не имеет `on_secondary_pan_*`,
-    поэтому непрерывное движение ПКМ ловим через
-    `on_secondary_long_press_start` + `on_secondary_long_press_move_update`
-    (LongPress принимает любую кнопку и стартует ~через 0.5 с после
-    нажатия — неизбежная задержка распознавания жеста). Дополнительно
-    подписаны на `on_secondary_tap_down`: одиночный правый клик стирает
-    точечно, без ожидания long-press-таймаута.
+    Непрерывное движение ПКМ ловим через семейство
+    `on_right_pan_start` / `on_right_pan_update` / `on_right_pan_end`
+    — это прямой аналог `on_pan_*` для secondary-кнопки в Flet 0.84,
+    без long-press-таймаута. Предыдущая реализация на
+    `on_secondary_long_press_*` требовала удержания ПКМ ~0.5 с до
+    распознавания жеста — это выглядело в живую как «ластик не
+    работает при зажатии». Дополнительно подписаны на
+    `on_secondary_tap_down`: одиночный правый клик без движения
+    стирает точечно (Flet не всегда выдаёт right-pan_start без хотя
+    бы одного движения курсора).
 
     UX-фикс № 3 (картинка задания подложкой) и UX-фикс № 6 (светлая
     тема диалога) сохранены.
@@ -1148,10 +1151,9 @@ class _DraftDialog:
     def _event_point(e: ft.ControlEvent) -> tuple[float, float] | None:
         """Координаты pointer-эвента в локальной системе холста.
 
-        Унифицирует `DragStart/DragUpdate/LongPressStart/
-        LongPressMoveUpdate/TapDown` — у всех есть `local_position` с
-        полями `.x` / `.y` (см. Этап 1.9.11). У `TapEvent` и
-        `LongPressStartEvent` оно `Optional[Offset]` — поэтому возвращаем
+        Унифицирует `DragStart/DragUpdate/PointerEvent/TapEvent` — у всех
+        есть `local_position` с полями `.x` / `.y` (см. Этап 1.9.11).
+        У `TapEvent` оно `Optional[Offset]` — поэтому возвращаем
         `None`, если backend не прислал координат.
         """
         pos = getattr(e, "local_position", None)
@@ -1250,28 +1252,29 @@ class _DraftDialog:
             self.canvas.update()
 
     def _on_secondary_tap_down(self, e: ft.TapEvent) -> None:
-        """Одиночный правый клик — стираем то, что под курсором, без
-        ожидания long-press-таймаута Flet (~0.5 с).
+        """Одиночный правый клик (без движения) — стираем то, что под
+        курсором. `on_right_pan_*` не всегда фаярит start при клике без
+        хотя бы одного движения курсора, а этот hook сработает всегда.
         """
         pt = self._event_point(e)
         if pt is None:
             return
         self._erase_at(*pt)
 
-    def _on_secondary_long_press_start(
-        self, e: ft.LongPressStartEvent
-    ) -> None:
+    def _on_right_pan_start(self, e: ft.PointerEvent) -> None:
+        """Начало «перетаскивания» ПКМ — стираем в точке касания.
+
+        Прямой аналог `on_pan_start`, но для secondary-кнопки и без
+        long-press-таймаута. Эвент — `PointerEvent`, у него
+        обязательный `local_position`.
+        """
         pt = self._event_point(e)
         if pt is None:
             return
         self._erase_at(*pt)
 
-    def _on_secondary_long_press_move(
-        self, e: ft.LongPressMoveUpdateEvent
-    ) -> None:
-        # У `LongPressMoveUpdateEvent.local_position` поле обязательное
-        # (без default=None), но `_event_point` всё равно отдаст None
-        # для нестандартных backend'ов — поведение единообразно.
+    def _on_right_pan_update(self, e: ft.PointerEvent) -> None:
+        """Непрерывное стирание при удержании ПКМ и движении курсора."""
         pt = self._event_point(e)
         if pt is None:
             return
@@ -1295,10 +1298,8 @@ class _DraftDialog:
             on_pan_update=self._pan_update,
             on_pan_end=self._pan_end,
             on_secondary_tap_down=self._on_secondary_tap_down,
-            on_secondary_long_press_start=self._on_secondary_long_press_start,
-            on_secondary_long_press_move_update=(
-                self._on_secondary_long_press_move
-            ),
+            on_right_pan_start=self._on_right_pan_start,
+            on_right_pan_update=self._on_right_pan_update,
             content=self.canvas,
         )
 
