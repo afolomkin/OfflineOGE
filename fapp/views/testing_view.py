@@ -721,15 +721,20 @@ def _build_draft_dialog(page: ft.Page) -> ft.AlertDialog:
         style=ft.PaintingStyle.STROKE,
     )
 
+    def event_point(e: ft.DragStartEvent | ft.DragUpdateEvent) -> tuple[float, float]:
+        return float(e.local_position.x), float(e.local_position.y)
+
     def pan_start(e: ft.DragStartEvent):
         nonlocal current_path
-        current_path = cv.Path([cv.Path.MoveTo(e.local_x, e.local_y)], paint=paint)
+        x, y = event_point(e)
+        current_path = cv.Path([cv.Path.MoveTo(x, y)], paint=paint)
         shapes.append(current_path)
         canvas.update()
 
     def pan_update(e: ft.DragUpdateEvent):
         if current_path:
-            current_path.elements.append(cv.Path.LineTo(e.local_x, e.local_y))
+            x, y = event_point(e)
+            current_path.elements.append(cv.Path.LineTo(x, y))
             canvas.update()
 
     dlg = ft.AlertDialog(
