@@ -8,6 +8,30 @@
 
 ---
 
+## Этап 1.9.8 — исправление отсутствующих иконок в «Тестировании»
+
+**Проблема**
+
+Экран тестирования мог падать при открытии из-за ссылок на иконки, которых нет
+в `fapp/icons.py`: `PERSON_SEARCH`, `ARROW_BACK_IOS`, `ARROW_FORWARD_IOS`,
+`INFO`.
+
+**Что сделано**
+
+* `PERSON_SEARCH` заменена на существующую `PERSON`.
+* `ARROW_BACK_IOS` заменена на `ARROW_BACK`.
+* `ARROW_FORWARD_IOS` заменена на `PLAY_ARROW`.
+* `INFO` заменена на `INFO_OUTLINE`.
+* Дополнительно проверено, что все `icons.*` в `testing_view.py` существуют в
+  `fapp/icons.py`.
+
+**Smoke-тест**
+
+* `python -m compileall -q fapp` — без ошибок.
+* `python -m ruff check fapp` — без замечаний.
+
+---
+
 ## Этап 1.9.7 — строгое событие закрытия окна в «Тестировании»
 
 **Запрос**
