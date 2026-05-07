@@ -537,14 +537,20 @@ class ActiveTestArea:
         ]
         # Контейнер-«родитель» сетки — один на всех. Обновляем только его
         # (требование № 5 ТЗ + Этап 1.9.10).
+        # Жёсткая сетка 5×2: каждая кнопка _TaskButton жестко 45×45;
+        # `width=270` у Row равно 5×45 + 4×8 spacing = 257 + запас → ровно пять
+        # кнопок в строке, шестая переносится. Без этого Row wrap пытается
+        # растянуться на всю ширину сайдбара и ломает ритм сетки (UX-фикс № 1).
         self._task_grid_container = ft.Container(
             padding=15,
             bgcolor=Theme.BG_PANEL,
             border_radius=16,
             border=ft.border.all(1, Theme.BORDER),
+            alignment=ft.Alignment.CENTER,
             content=ft.Row(
                 [tb.container for tb in self.task_buttons],
                 wrap=True,
+                width=270,
                 spacing=8,
                 run_spacing=8,
                 alignment=ft.MainAxisAlignment.CENTER,
@@ -564,13 +570,18 @@ class ActiveTestArea:
             self.task_title,
             ft.Container(expand=True),
         ]
+        # Тулбар-кнопки приведены к единому мягкому стилю (UX-фикс № 3):
+        # «Теория» — в брендовых тонах (PRIMARY_LIGHT/PRIMARY_PRESSED),
+        # «Черновик» — нейтральный (BG_ACTIVE/TEXT_PRIMARY). Никакого
+        # синего на синем и ярко-оранжевого Theme.WARNING больше нет.
         if self._theory_enabled:
             toolbar_controls.append(
                 _toolbar_button(
                     icons.MENU_BOOK,
                     "Теория",
                     self._open_theory,
-                    Theme.INFO,
+                    bgcolor=Theme.PRIMARY_LIGHT,
+                    text_color=Theme.PRIMARY_PRESSED,
                 )
             )
         toolbar_controls.append(
@@ -578,7 +589,8 @@ class ActiveTestArea:
                 icons.DRAW,
                 "Черновик",
                 self._open_draft,
-                Theme.WARNING,
+                bgcolor=Theme.BG_ACTIVE,
+                text_color=Theme.TEXT_PRIMARY,
             )
         )
 
@@ -608,14 +620,23 @@ class ActiveTestArea:
                         border=ft.border.all(1, Theme.BORDER),
                         content=ft.Row(
                             [
+                                # Контрастные стрелки навигации (UX-фикс № 2):
+                                # из блеклых прозрачных иконок → в светло-синие
+                                # «пилюли» с бренд-иконкой внутри.
                                 ft.IconButton(
-                                    icons.ARROW_BACK,
+                                    icon=icons.ARROW_BACK,
+                                    icon_size=24,
+                                    icon_color=Theme.PRIMARY,
+                                    bgcolor=Theme.PRIMARY_LIGHT,
                                     on_click=self._nav_prev,
                                     tooltip="Предыдущее",
                                 ),
                                 self.active_answer_field,
                                 ft.IconButton(
-                                    icons.ARROW_FORWARD,
+                                    icon=icons.ARROW_FORWARD,
+                                    icon_size=24,
+                                    icon_color=Theme.PRIMARY,
+                                    bgcolor=Theme.PRIMARY_LIGHT,
                                     on_click=self._nav_next,
                                     tooltip="Следующее",
                                 ),
@@ -690,8 +711,42 @@ class ActiveTestArea:
                     ),
                     self._task_grid_container,
                     ft.Container(expand=True),
-                    secondary_button("Отложить на потом", self._save_later),
-                    success_button("Завершить и сдать", self._finish),
+                    # Массивные кнопки сайдбара (UX-фикс № 4): высота 45 плюс
+                    # фиксированная ширина 280 равна внутренней ширине сайдбара
+                    # (320 − 2×20 padding). «Отложить» — нейтральная светло-серая,
+                    # «Завершить» — яркая зелёная-success.
+                    ft.FilledButton(
+                        content=ft.Text(
+                            "Отложить на потом",
+                            color=Theme.TEXT_PRIMARY,
+                            weight=ft.FontWeight.W_600,
+                            size=Theme.SIZE_NORMAL,
+                        ),
+                        on_click=self._save_later,
+                        width=280,
+                        height=45,
+                        style=ft.ButtonStyle(
+                            bgcolor=Theme.BG_ACTIVE,
+                            color=Theme.TEXT_PRIMARY,
+                            overlay_color=Theme.BG_HOVER,
+                        ),
+                    ),
+                    ft.FilledButton(
+                        content=ft.Text(
+                            "Завершить и сдать",
+                            color=Theme.TEXT_ON_PRIMARY,
+                            weight=ft.FontWeight.W_600,
+                            size=Theme.SIZE_NORMAL,
+                        ),
+                        on_click=self._finish,
+                        width=280,
+                        height=45,
+                        style=ft.ButtonStyle(
+                            bgcolor=Theme.SUCCESS,
+                            color=Theme.TEXT_ON_PRIMARY,
+                            overlay_color=Theme.SUCCESS_HOVER,
+                        ),
+                    ),
                 ],
                 spacing=15,
             ),
@@ -841,15 +896,31 @@ class ActiveTestArea:
                 close_dialog(self.page, dlg)
                 self.state.close_dialog_ref.clear()
 
+            # Светлая тема для всех AlertDialog (UX-фикс № 6):
+            # bgcolor=BG_PANEL + RoundedRectangleBorder(12), явные TEXT_PRIMARY
+            # в title/content. Без этого Flet подхватывает темный surface и
+            # диалог выпадает из общего светлого фона.
             dlg = ft.AlertDialog(
                 modal=True,
-                title=ft.Text("Прервать тест?"),
-                content=ft.Text("Несохраненные ответы будут потеряны."),
+                bgcolor=Theme.BG_PANEL,
+                shape=ft.RoundedRectangleBorder(radius=12),
+                title=ft.Text(
+                    "Прервать тест?",
+                    color=Theme.TEXT_PRIMARY,
+                    weight=ft.FontWeight.BOLD,
+                ),
+                content=ft.Text(
+                    "Несохраненные ответы будут потеряны.",
+                    color=Theme.TEXT_PRIMARY,
+                ),
                 actions=[
                     ft.FilledButton(
                         "Выйти",
                         on_click=yes,
-                        style=ft.ButtonStyle(bgcolor=Theme.DANGER),
+                        style=ft.ButtonStyle(
+                            bgcolor=Theme.DANGER,
+                            color=Theme.TEXT_ON_PRIMARY,
+                        ),
                     ),
                     ft.OutlinedButton("Остаться", on_click=no),
                 ],
@@ -884,7 +955,13 @@ class ActiveTestArea:
 
         dlg = ft.AlertDialog(
             modal=True,
-            title=ft.Text(f"Теория · Задание № {task_num}"),
+            bgcolor=Theme.BG_PANEL,
+            shape=ft.RoundedRectangleBorder(radius=12),
+            title=ft.Text(
+                f"Теория · Задание № {task_num}",
+                color=Theme.TEXT_PRIMARY,
+                weight=ft.FontWeight.BOLD,
+            ),
             content=ft.Container(
                 width=900,
                 height=600,
@@ -952,14 +1029,18 @@ class ActiveTestArea:
     def _show_result(self, result: FinishResult) -> None:
         dlg = ft.AlertDialog(
             modal=True,
+            bgcolor=Theme.BG_PANEL,
+            shape=ft.RoundedRectangleBorder(radius=12),
             title=ft.Text(
                 f"Оценка: {result.grade}",
                 size=Theme.SIZE_XXLARGE,
                 color=Theme.SUCCESS if result.grade >= 4 else Theme.DANGER,
+                weight=ft.FontWeight.BOLD,
             ),
             content=ft.Text(
                 f"Правильно: {result.total_score} из 10\nВремя: {result.duration}",
                 size=Theme.SIZE_LARGE,
+                color=Theme.TEXT_PRIMARY,
             ),
             actions=[
                 ft.FilledButton(
@@ -975,94 +1056,112 @@ class ActiveTestArea:
 
 
 # ---------------------------------------------------------------------------
-# Диалог черновика с throttling-batching рисованием
+# Диалог черновика: per-segment cv.Path + переключатель карандаш / ластик
 # ---------------------------------------------------------------------------
 
 
 class _DraftDialog:
-    """Холст для рисования с батчингом точек.
+    """Холст для рисования поверх картинки задания.
 
-    Прежний код вызывал `canvas.update()` в `on_pan_update` на каждый пиксель,
-    что переполняло WebSocket Flet и вызывало заметные лаги (требование
-    № 2 ТЗ). Здесь буферизуем точки и обновляем UI «пачками» по
-    :data:`_FLUSH_THRESHOLD` штук, плюс гарантированно сбрасываем буфер
-    в `on_pan_end`, иначе хвост штриха «застрянет».
+    UX-фикс № 5: лаги старого варианта (точки внутри одного гигантского
+    `cv.Path`, который Flet каждый раз сериализовал целиком) сняты тем,
+    что **на каждый шаг мыши** мы кладём отдельный маленький `cv.Path`-
+    сегмент из двух точек: предыдущая → текущая. Flet шлёт по WS только
+    *новый* объект (диффом к списку shapes), а не весь существующий путь —
+    нагрузка на канал перестаёт зависеть от длины штриха.
 
-    UX-фикс № 3: рисуем поверх изображения текущего задания (как было в
-    легаси-Tk). Картинка ложится в `ft.Stack` подложкой; сверху —
-    прозрачный `cv.Canvas` внутри `ft.GestureDetector`. Размеры окна
-    увеличены до :data:`_DIALOG_WIDTH` × :data:`_DIALOG_HEIGHT`.
+    Ластик реализован тем же алгоритмом (ПКМ-эвенты `GestureDetector`
+    нестабильны между платформами), но «рисует» цветом фона картинки
+    (`Theme.BG_PANEL`) и более широким штрихом — это эквивалент замазки.
+    Переключение «Карандаш ↔ Ластик» вынесено в заголовок диалога через
+    `ft.SegmentedButton`.
+
+    UX-фикс № 3 (картинка задания подложкой) и UX-фикс № 6 (светлая
+    тема диалога) сохранены.
     """
 
-    _FLUSH_THRESHOLD = 4
     _DIALOG_WIDTH = 1000
     _DIALOG_HEIGHT = 700
+    _PENCIL_WIDTH = 3
+    _ERASER_WIDTH = 20
 
     def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
         self.page = page
         self.image_src = image_src
         self.shapes: list[cv.Shape] = []
-        self.current_path: cv.Path | None = None
-        self.points_buffer: list[tuple[float, float]] = []
+        # Координаты предыдущей точки штриха. None ⇒ штрих ещё не начат.
+        self.last_x: float | None = None
+        self.last_y: float | None = None
+        # Текущий инструмент (управляется SegmentedButton в заголовке).
+        self.is_eraser = False
 
         self.canvas = cv.Canvas(
             shapes=self.shapes,
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
         )
-        self.paint = ft.Paint(
-            color=Theme.DANGER,
-            stroke_width=3,
-            stroke_cap=ft.StrokeCap.ROUND,
-            style=ft.PaintingStyle.STROKE,
-        )
 
     # ------------------------------------------------------------------ helpers
     @staticmethod
     def _event_point(
-        e: ft.DragStartEvent | ft.DragUpdateEvent | ft.DragEndEvent,
+        e: ft.DragStartEvent | ft.DragUpdateEvent,
     ) -> tuple[float, float]:
         # См. Этап 1.9.11: координаты — `e.local_position.x/y`.
         return float(e.local_position.x), float(e.local_position.y)
 
-    def _flush_buffer(self) -> None:
-        """Сбрасывает накопленные точки в текущий path и обновляет холст."""
-        if not self.points_buffer or self.current_path is None:
-            self.points_buffer.clear()
-            return
-        for x, y in self.points_buffer:
-            self.current_path.elements.append(cv.Path.LineTo(x, y))
-        self.points_buffer.clear()
-        self.canvas.update()
+    def _make_paint(self) -> ft.Paint:
+        """Свежий `Paint` под текущий инструмент. Делаем на каждый сегмент:
+        ластик и карандаш отличаются и цветом, и толщиной."""
+        return ft.Paint(
+            color=Theme.BG_PANEL if self.is_eraser else Theme.DANGER,
+            stroke_width=(
+                self._ERASER_WIDTH if self.is_eraser else self._PENCIL_WIDTH
+            ),
+            stroke_cap=ft.StrokeCap.ROUND,
+            style=ft.PaintingStyle.STROKE,
+        )
 
     # --------------------------------------------------------------- handlers
     def _pan_start(self, e: ft.DragStartEvent) -> None:
-        x, y = self._event_point(e)
-        self.current_path = cv.Path([cv.Path.MoveTo(x, y)], paint=self.paint)
-        self.shapes.append(self.current_path)
-        # Чистим возможные «хвосты» с прошлого штриха.
-        self.points_buffer.clear()
-        self.canvas.update()
+        # На старте только запоминаем точку — линия появится при первом
+        # движении (см. _pan_update). `canvas.update()` тут не нужен.
+        self.last_x, self.last_y = self._event_point(e)
 
     def _pan_update(self, e: ft.DragUpdateEvent) -> None:
-        if self.current_path is None:
+        if self.last_x is None or self.last_y is None:
             return
         x, y = self._event_point(e)
-        self.points_buffer.append((x, y))
-        if len(self.points_buffer) >= self._FLUSH_THRESHOLD:
-            self._flush_buffer()
+        # Каждый сегмент — собственный `cv.Path`: Flet шлёт по WS только
+        # этот *новый* объект (~два LineTo), не пересылая весь штрих
+        # заново. Это и есть фикс лагов на длинных линиях (UX-фикс № 5).
+        segment = cv.Path(
+            elements=[
+                cv.Path.MoveTo(self.last_x, self.last_y),
+                cv.Path.LineTo(x, y),
+            ],
+            paint=self._make_paint(),
+        )
+        self.shapes.append(segment)
+        self.last_x, self.last_y = x, y
+        self.canvas.update()
 
     def _pan_end(self, _e: ft.DragEndEvent) -> None:
-        # Обработка конца жеста ОБЯЗАТЕЛЬНА (требование № 2 ТЗ),
-        # иначе остаток буфера потеряется и штрих будет «обрезан».
-        self._flush_buffer()
-        self.current_path = None
+        self.last_x, self.last_y = None, None
 
     def _clear(self, _e: ft.ControlEvent) -> None:
         self.shapes.clear()
-        self.points_buffer.clear()
-        self.current_path = None
+        self.last_x, self.last_y = None, None
         self.canvas.update()
+
+    def _on_tool_change(self, e: ft.ControlEvent) -> None:
+        # У `ft.SegmentedButton` выбранные значения лежат в `selected`
+        # (set[str]). Берём флаг ластика отсюда — никаких глобальных
+        # nonlocal/замыканий, всё в self.
+        try:
+            selected = e.control.selected
+        except Exception:
+            selected = {"pencil"}
+        self.is_eraser = "eraser" in selected
 
     # -------------------------------------------------------------------- API
     def build(self) -> ft.AlertDialog:
@@ -1105,9 +1204,44 @@ class _DraftDialog:
             ),
         )
 
+        # Заголовок: название слева + переключатель инструмента справа.
+        title_row = ft.Row(
+            [
+                ft.Text(
+                    "Черновик",
+                    color=Theme.TEXT_PRIMARY,
+                    weight=ft.FontWeight.BOLD,
+                    size=Theme.SIZE_LARGE,
+                ),
+                ft.Container(expand=True),
+                ft.SegmentedButton(
+                    selected={"pencil"},
+                    allow_empty_selection=False,
+                    allow_multiple_selection=False,
+                    segments=[
+                        ft.Segment(
+                            value="pencil",
+                            label=ft.Text("Карандаш"),
+                            icon=ft.Icon(icons.DRAW),
+                        ),
+                        ft.Segment(
+                            value="eraser",
+                            label=ft.Text("Ластик"),
+                            icon=ft.Icon(icons.AUTO_FIX_NORMAL),
+                        ),
+                    ],
+                    on_change=self._on_tool_change,
+                ),
+            ],
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
         dlg = ft.AlertDialog(
             modal=True,
-            title=ft.Text("Черновик", color=Theme.TEXT_PRIMARY),
+            bgcolor=Theme.BG_PANEL,
+            shape=ft.RoundedRectangleBorder(radius=12),
+            title=title_row,
             content=body,
             actions=[
                 ft.TextButton("Очистить", on_click=self._clear),
@@ -1191,12 +1325,35 @@ def _info_banner(title: str, text: str, bgcolor: str, icon_color: str) -> ft.Con
 
 
 def _toolbar_button(
-    icon: object, text: str, on_click: Callable, color: str
+    icon: object,
+    text: str,
+    on_click: Callable,
+    *,
+    bgcolor: str,
+    text_color: str,
 ) -> ft.Control:
-    return ft.FilledButton(
-        content=ft.Row([ft.Icon(icon, size=18), ft.Text(text)], spacing=6),
+    """Единый стиль кнопки верхнего тулбара теста.
+
+    `FilledTonalButton` — Material 3-вариант «мягкой заливкой»,
+    который хорошо сочетается с светлой темой экрана. Цвет и иконы,
+    и текста пробрасываем явно — Flet иначе берёт дефолтный onSurface
+    из ColorScheme и иконка может «исчезать» (UX-фикс № 3).
+    """
+    return ft.FilledTonalButton(
+        content=ft.Row(
+            [
+                ft.Icon(icon, size=18, color=text_color),
+                ft.Text(
+                    text,
+                    color=text_color,
+                    weight=ft.FontWeight.W_600,
+                    size=Theme.SIZE_NORMAL,
+                ),
+            ],
+            spacing=6,
+        ),
         on_click=on_click,
-        style=ft.ButtonStyle(bgcolor=color),
+        style=ft.ButtonStyle(bgcolor=bgcolor, color=text_color),
     )
 
 
