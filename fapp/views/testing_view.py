@@ -1056,8 +1056,32 @@ class ActiveTestArea:
 
 
 # ---------------------------------------------------------------------------
-# Диалог черновика: per-segment cv.Path + переключатель карандаш / ластик
+# Диалог черновика: per-segment cv.Path; ЛКМ — карандаш, ПКМ — ластик-маска
 # ---------------------------------------------------------------------------
+
+
+def _segment_distance_sq(
+    px: float, py: float, ax: float, ay: float, bx: float, by: float
+) -> float:
+    """Квадрат расстояния от точки `(px, py)` до отрезка `[A=(ax,ay), B=(bx,by)]`.
+
+    Возвращаем именно квадрат — для сравнения с радиусом ластика этого
+    достаточно, а sqrt не нужен (экономим в горячем `_erase_at`-цикле).
+    Дегенеративный случай (нулевая длина отрезка) обрабатываем как
+    расстояние «точка-точка».
+    """
+    dx, dy = bx - ax, by - ay
+    seg_len_sq = dx * dx + dy * dy
+    if seg_len_sq == 0.0:
+        return (px - ax) ** 2 + (py - ay) ** 2
+    # Параметрическая проекция (px,py) на бесконечную прямую AB.
+    t = ((px - ax) * dx + (py - ay) * dy) / seg_len_sq
+    if t < 0.0:
+        t = 0.0
+    elif t > 1.0:
+        t = 1.0
+    qx, qy = ax + t * dx, ay + t * dy
+    return (px - qx) ** 2 + (py - qy) ** 2
 
 
 class _DraftDialog:
@@ -1070,15 +1094,28 @@ class _DraftDialog:
     *новый* объект (диффом к списку shapes), а не весь существующий путь —
     нагрузка на канал перестаёт зависеть от длины штриха.
 
-    Ластик реализован тем же алгоритмом (ПКМ-эвенты `GestureDetector`
-    нестабильны между платформами), но «рисует» цветом фона картинки
-    (`Theme.BG_PANEL`) и более широким штрихом — это эквивалент замазки.
-    Переключение «Карандаш ↔ Ластик» вынесено в заголовок диалога
-    через две `ft.FilledTonalButton` с toggle-стилем (см. `_set_tool`).
-    `ft.SegmentedButton` использовать нельзя: его поле `selected` —
-    Python-`set[str]`, который текущая версия Flet не умеет
-    сериализовать в JSON («can not serialize 'set' object»), и весь
-    `page.update()` падает ещё до открытия диалога.
+    Управление инструментами — кнопками мыши, без переключателя в
+    заголовке (по запросу пользователя):
+
+    * **ЛКМ** (`on_pan_*`): рисование красным карандашом — каждое
+      движение добавляет в `self.shapes` отдельный микро-`cv.Path`.
+    * **ПКМ** (`on_secondary_tap_down` + `on_secondary_long_press_*`):
+      ластик. Реализован *удалением* пользовательских сегментов из
+      `self.shapes`, а **не** замазкой поверх. Это критично, потому
+      что подложкой Stack-а лежит картинка задания: любая «замазка»
+      цветом фона уничтожала бы и её. Алгоритм: при каждом ПКМ-эвенте
+      вызываем :func:`_erase_at`, которая обходит `self.shapes` и
+      выкидывает все `cv.Path`, чьи сегменты ближе чем
+      :attr:`_ERASER_RADIUS` к точке курсора. Картинка задания —
+      отдельный `ft.Image` в Stack, его этот цикл не трогает.
+
+    `ft.GestureDetector` в Flet 0.84 не имеет `on_secondary_pan_*`,
+    поэтому непрерывное движение ПКМ ловим через
+    `on_secondary_long_press_start` + `on_secondary_long_press_move_update`
+    (LongPress принимает любую кнопку и стартует ~через 0.5 с после
+    нажатия — неизбежная задержка распознавания жеста). Дополнительно
+    подписаны на `on_secondary_tap_down`: одиночный правый клик стирает
+    точечно, без ожидания long-press-таймаута.
 
     UX-фикс № 3 (картинка задания подложкой) и UX-фикс № 6 (светлая
     тема диалога) сохранены.
@@ -1087,15 +1124,10 @@ class _DraftDialog:
     _DIALOG_WIDTH = 1000
     _DIALOG_HEIGHT = 700
     _PENCIL_WIDTH = 3
-    _ERASER_WIDTH = 20
-
-    # Цветовые роли для toggle-кнопок инструмента: активная — в брендовых
-    # тонах, неактивная — нейтрально-серая. Вынесены константами, чтобы
-    # `__init__` и `_set_tool` гарантированно красили одинаково.
-    _ACTIVE_BG = Theme.PRIMARY_LIGHT
-    _ACTIVE_FG = Theme.PRIMARY_PRESSED
-    _INACTIVE_BG = Theme.BG_ACTIVE
-    _INACTIVE_FG = Theme.TEXT_SECONDARY
+    # Радиус «головки» ластика в px: всё в этом круге будет удалено
+    # из shapes при первом же ПКМ-эвенте. Подобрано опытно: меньше —
+    # ластик ощущается «дырявым», больше — стирает соседние штрихи.
+    _ERASER_RADIUS = 22
 
     def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
         self.page = page
@@ -1104,8 +1136,6 @@ class _DraftDialog:
         # Координаты предыдущей точки штриха. None ⇒ штрих ещё не начат.
         self.last_x: float | None = None
         self.last_y: float | None = None
-        # Текущий инструмент: False = карандаш (по умолчанию).
-        self.is_eraser = False
 
         self.canvas = cv.Canvas(
             shapes=self.shapes,
@@ -1113,71 +1143,50 @@ class _DraftDialog:
             height=self._DIALOG_HEIGHT,
         )
 
-        # ---- Toggle-переключатель «Карандаш / Ластик» в заголовке -------
-        # Храним ссылки на внутренние Icon/Text — `_set_tool` будет менять
-        # им `color` напрямую (через ButtonStyle.color Flet не всегда
-        # докрашивает контент кнопки в свежий цвет).
-        self._pencil_icon = ft.Icon(
-            icons.DRAW, size=18, color=self._ACTIVE_FG
-        )
-        self._pencil_label = ft.Text(
-            "Карандаш", color=self._ACTIVE_FG, weight=ft.FontWeight.W_600
-        )
-        self._eraser_icon = ft.Icon(
-            icons.AUTO_FIX_NORMAL, size=18, color=self._INACTIVE_FG
-        )
-        self._eraser_label = ft.Text(
-            "Ластик", color=self._INACTIVE_FG, weight=ft.FontWeight.W_600
-        )
-        self.pencil_btn = ft.FilledTonalButton(
-            content=ft.Row(
-                [self._pencil_icon, self._pencil_label], spacing=6
-            ),
-            on_click=lambda _e: self._set_tool(eraser=False),
-            style=ft.ButtonStyle(
-                bgcolor=self._ACTIVE_BG, color=self._ACTIVE_FG
-            ),
-        )
-        self.eraser_btn = ft.FilledTonalButton(
-            content=ft.Row(
-                [self._eraser_icon, self._eraser_label], spacing=6
-            ),
-            on_click=lambda _e: self._set_tool(eraser=True),
-            style=ft.ButtonStyle(
-                bgcolor=self._INACTIVE_BG, color=self._INACTIVE_FG
-            ),
-        )
-
     # ------------------------------------------------------------------ helpers
     @staticmethod
-    def _event_point(
-        e: ft.DragStartEvent | ft.DragUpdateEvent,
-    ) -> tuple[float, float]:
-        # См. Этап 1.9.11: координаты — `e.local_position.x/y`.
-        return float(e.local_position.x), float(e.local_position.y)
+    def _event_point(e: ft.ControlEvent) -> tuple[float, float] | None:
+        """Координаты pointer-эвента в локальной системе холста.
 
-    def _make_paint(self) -> ft.Paint:
-        """Свежий `Paint` под текущий инструмент. Делаем на каждый сегмент:
-        ластик и карандаш отличаются и цветом, и толщиной."""
+        Унифицирует `DragStart/DragUpdate/LongPressStart/
+        LongPressMoveUpdate/TapDown` — у всех есть `local_position` с
+        полями `.x` / `.y` (см. Этап 1.9.11). У `TapEvent` и
+        `LongPressStartEvent` оно `Optional[Offset]` — поэтому возвращаем
+        `None`, если backend не прислал координат.
+        """
+        pos = getattr(e, "local_position", None)
+        if pos is None:
+            return None
+        return float(pos.x), float(pos.y)
+
+    def _make_pencil_paint(self) -> ft.Paint:
+        """Свежий `Paint` карандаша — единственного оставшегося инструмента
+        рисования. Ластик не «рисует», а удаляет shapes (см. `_erase_at`).
+        """
         return ft.Paint(
-            color=Theme.BG_PANEL if self.is_eraser else Theme.DANGER,
-            stroke_width=(
-                self._ERASER_WIDTH if self.is_eraser else self._PENCIL_WIDTH
-            ),
+            color=Theme.DANGER,
+            stroke_width=self._PENCIL_WIDTH,
             stroke_cap=ft.StrokeCap.ROUND,
             style=ft.PaintingStyle.STROKE,
         )
 
     # --------------------------------------------------------------- handlers
+    # ----- ЛКМ: рисование --------------------------------------------------
     def _pan_start(self, e: ft.DragStartEvent) -> None:
         # На старте только запоминаем точку — линия появится при первом
         # движении (см. _pan_update). `canvas.update()` тут не нужен.
-        self.last_x, self.last_y = self._event_point(e)
+        pt = self._event_point(e)
+        if pt is None:
+            return
+        self.last_x, self.last_y = pt
 
     def _pan_update(self, e: ft.DragUpdateEvent) -> None:
         if self.last_x is None or self.last_y is None:
             return
-        x, y = self._event_point(e)
+        pt = self._event_point(e)
+        if pt is None:
+            return
+        x, y = pt
         # Каждый сегмент — собственный `cv.Path`: Flet шлёт по WS только
         # этот *новый* объект (~два LineTo), не пересылая весь штрих
         # заново. Это и есть фикс лагов на длинных линиях (UX-фикс № 5).
@@ -1186,7 +1195,7 @@ class _DraftDialog:
                 cv.Path.MoveTo(self.last_x, self.last_y),
                 cv.Path.LineTo(x, y),
             ],
-            paint=self._make_paint(),
+            paint=self._make_pencil_paint(),
         )
         self.shapes.append(segment)
         self.last_x, self.last_y = x, y
@@ -1195,45 +1204,84 @@ class _DraftDialog:
     def _pan_end(self, _e: ft.DragEndEvent) -> None:
         self.last_x, self.last_y = None, None
 
+    # ----- ПКМ: ластик -----------------------------------------------------
+    def _erase_at(self, x: float, y: float) -> None:
+        """Удаляет из `self.shapes` все пользовательские штрихи, чьи
+        сегменты пересекают круг радиуса `_ERASER_RADIUS` вокруг `(x, y)`.
+
+        Картинку задания не трогаем: она лежит отдельным `ft.Image` в
+        `ft.Stack`, не в `self.shapes`. После цикла, если что-то
+        действительно удалилось, делаем один `canvas.update()` —
+        иначе UI не перерисуется.
+        """
+        r2 = self._ERASER_RADIUS * self._ERASER_RADIUS
+        survivors: list[cv.Shape] = []
+        removed = False
+        for shape in self.shapes:
+            els = getattr(shape, "elements", None)
+            hit = False
+            if isinstance(shape, cv.Path) and els:
+                # Идём по парам соседних точек MoveTo/LineTo — у нас
+                # все шейпы делаются ровно по этой схеме, но защищаемся
+                # на случай чужих элементов (CubicTo и пр.).
+                prev: tuple[float, float] | None = None
+                for el in els:
+                    ex = getattr(el, "x", None)
+                    ey = getattr(el, "y", None)
+                    if ex is None or ey is None:
+                        prev = None
+                        continue
+                    if prev is not None:
+                        if (
+                            _segment_distance_sq(
+                                x, y, prev[0], prev[1], float(ex), float(ey)
+                            )
+                            <= r2
+                        ):
+                            hit = True
+                            break
+                    prev = (float(ex), float(ey))
+            if hit:
+                removed = True
+                continue
+            survivors.append(shape)
+        if removed:
+            self.shapes[:] = survivors
+            self.canvas.update()
+
+    def _on_secondary_tap_down(self, e: ft.TapEvent) -> None:
+        """Одиночный правый клик — стираем то, что под курсором, без
+        ожидания long-press-таймаута Flet (~0.5 с).
+        """
+        pt = self._event_point(e)
+        if pt is None:
+            return
+        self._erase_at(*pt)
+
+    def _on_secondary_long_press_start(
+        self, e: ft.LongPressStartEvent
+    ) -> None:
+        pt = self._event_point(e)
+        if pt is None:
+            return
+        self._erase_at(*pt)
+
+    def _on_secondary_long_press_move(
+        self, e: ft.LongPressMoveUpdateEvent
+    ) -> None:
+        # У `LongPressMoveUpdateEvent.local_position` поле обязательное
+        # (без default=None), но `_event_point` всё равно отдаст None
+        # для нестандартных backend'ов — поведение единообразно.
+        pt = self._event_point(e)
+        if pt is None:
+            return
+        self._erase_at(*pt)
+
+    # ----- общая команда «Очистить» (кнопка в actions) ---------------------
     def _clear(self, _e: ft.ControlEvent) -> None:
         self.shapes.clear()
         self.last_x, self.last_y = None, None
         self.canvas.update()
-
-    def _set_tool(self, *, eraser: bool) -> None:
-        """Переключатель карандаш ↔ ластик.
-
-        Активная кнопка красится в брендовые тона, неактивная — в
-        нейтрально-серые. Меняем стиль и фон/цвет внутренних иконки
-        и текста, потом вызываем `.update()` у каждой кнопки —
-        AlertDialog к этому моменту уже опубликован на странице, так
-        что Этап 1.9.10 не нарушается.
-        """
-        self.is_eraser = eraser
-
-        if eraser:
-            p_bg, p_fg = self._INACTIVE_BG, self._INACTIVE_FG
-            e_bg, e_fg = self._ACTIVE_BG, self._ACTIVE_FG
-        else:
-            p_bg, p_fg = self._ACTIVE_BG, self._ACTIVE_FG
-            e_bg, e_fg = self._INACTIVE_BG, self._INACTIVE_FG
-
-        self.pencil_btn.style = ft.ButtonStyle(bgcolor=p_bg, color=p_fg)
-        self.eraser_btn.style = ft.ButtonStyle(bgcolor=e_bg, color=e_fg)
-        self._pencil_icon.color = p_fg
-        self._pencil_label.color = p_fg
-        self._eraser_icon.color = e_fg
-        self._eraser_label.color = e_fg
-
-        # Кнопки сидят в title AlertDialog'а — обновим только их.
-        # Если по какой-то причине ещё не смонтированы (теоретически),
-        # `update()` бросит исключение — глушим, цвета применятся при
-        # ближайшей публикации.
-        try:
-            self.pencil_btn.update()
-            self.eraser_btn.update()
-        except Exception:
-            pass
 
     # -------------------------------------------------------------------- API
     def build(self) -> ft.AlertDialog:
@@ -1246,6 +1294,11 @@ class _DraftDialog:
             on_pan_start=self._pan_start,
             on_pan_update=self._pan_update,
             on_pan_end=self._pan_end,
+            on_secondary_tap_down=self._on_secondary_tap_down,
+            on_secondary_long_press_start=self._on_secondary_long_press_start,
+            on_secondary_long_press_move_update=(
+                self._on_secondary_long_press_move
+            ),
             content=self.canvas,
         )
 
@@ -1276,7 +1329,9 @@ class _DraftDialog:
             ),
         )
 
-        # Заголовок: название слева + переключатель инструмента справа.
+        # Заголовок: название слева + лаконичная подсказка справа.
+        # Toggle-кнопки удалены — управление инструментами полностью
+        # привязано к кнопкам мыши.
         title_row = ft.Row(
             [
                 ft.Text(
@@ -1286,8 +1341,10 @@ class _DraftDialog:
                     size=Theme.SIZE_LARGE,
                 ),
                 ft.Container(expand=True),
-                ft.Row(
-                    [self.pencil_btn, self.eraser_btn], spacing=8
+                ft.Text(
+                    "ЛКМ — карандаш · ПКМ — ластик",
+                    color=Theme.TEXT_SECONDARY,
+                    size=Theme.SIZE_SMALL,
                 ),
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
