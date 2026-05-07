@@ -340,7 +340,11 @@ def build_testing_view(page: ft.Page) -> ft.View:
         # --- UI Элементы ---
         timer_text = ft.Text("00:00", size=Theme.SIZE_XLARGE, weight=ft.FontWeight.BOLD)
         task_title = ft.Text("", size=Theme.SIZE_XLARGE, weight=ft.FontWeight.BOLD)
-        image_holder = ft.Image(fit=ft.BoxFit.CONTAIN, expand=True)
+        image_holder = ft.Image(
+            src=v_state.current_session.images[0],
+            fit=ft.BoxFit.CONTAIN,
+            expand=True,
+        )
 
         # Поле ответа ОДНО на весь экран
         active_answer_field = styled_textfield(label="Ваш ответ", width=300)
