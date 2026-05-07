@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import sys
 import time
 from dataclasses import dataclass, field
@@ -255,7 +254,7 @@ def build_testing_view(page: ft.Page) -> ft.View:
                             ft.Row(
                                 [
                                     ft.Icon(
-                                        icons.PERSON_SEARCH,
+                                        icons.PERSON,
                                         color=Theme.PRIMARY,
                                         size=32,
                                     ),
@@ -608,13 +607,13 @@ def build_testing_view(page: ft.Page) -> ft.View:
                         content=ft.Row(
                             [
                                 ft.IconButton(
-                                    icons.ARROW_BACK_IOS,
+                                    icons.ARROW_BACK,
                                     on_click=nav_prev,
                                     tooltip="Предыдущее",
                                 ),
                                 active_answer_field,
                                 ft.IconButton(
-                                    icons.ARROW_FORWARD_IOS,
+                                    icons.PLAY_ARROW,
                                     on_click=nav_next,
                                     tooltip="Следующее",
                                 ),
@@ -680,7 +679,7 @@ def _info_banner(title: str, text: str, bgcolor: str, icon_color: str) -> ft.Con
         border=ft.border.all(1, icon_color),
         content=ft.Row(
             [
-                ft.Icon(icons.INFO, color=icon_color, size=30),
+                ft.Icon(icons.INFO_OUTLINE, color=icon_color, size=30),
                 ft.Column(
                     [
                         ft.Text(title, weight=ft.FontWeight.BOLD),
