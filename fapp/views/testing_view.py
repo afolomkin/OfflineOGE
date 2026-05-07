@@ -1,9 +1,12 @@
 """Flet-экран «Тестирование»."""
+
 from __future__ import annotations
 
+import asyncio
+import os
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Callable
 
@@ -27,13 +30,29 @@ from fapp.views.testing.services import FinishResult, Student, TestingSession
 
 
 @dataclass
-class _RuntimeState:
+class ViewState:
+    """Единое состояние экрана (избавляет от хаоса с nonlocal)."""
+
+    selected_student: Student | None = None
+    current_session: TestingSession | None = None
     active_task: int = 0
     start_time: float = 0.0
     task_started_at: float = 0.0
-    elapsed_times: dict[int, float] | None = None
-    theory_used_tasks: dict[int, int] | None = None
+    elapsed_times: dict[int, float] = field(default_factory=dict)
+    theory_used_tasks: dict[int, int] = field(default_factory=dict)
+    answers: list[str] = field(default_factory=lambda: [""] * 10)
     finished: bool = False
+    close_dialog_ref: list[ft.AlertDialog] = field(default_factory=list)
+
+    def reset_for_test(self, session: TestingSession) -> None:
+        self.active_task = 0
+        self.start_time = time.perf_counter()
+        self.task_started_at = self.start_time
+        self.elapsed_times = dict(session.elapsed_times or {})
+        self.theory_used_tasks = {}
+        # Загружаем сохраненные ответы (если это черновик)
+        self.answers = list(session.answers) + [""] * (10 - len(session.answers))
+        self.finished = False
 
 
 def build_testing_view(page: ft.Page) -> ft.View:
@@ -41,89 +60,96 @@ def build_testing_view(page: ft.Page) -> ft.View:
     grouped = services.group_students(students)
     sessions = services.get_sessions(state.filepath) if state.filepath else {}
 
-    selected_student: Student | None = None
-    current_session: TestingSession | None = None
-    runtime = _RuntimeState(elapsed_times={}, theory_used_tasks={})
-
+    v_state = ViewState()
     content = ft.Container(expand=True)
 
     def render_selector() -> None:
-        nonlocal selected_student
+        """Отрисовка красивого меню выбора ученика."""
+        v_state.selected_student = None
+        v_state.current_session = None
         try:
             page.window.prevent_close = False
             page.window.on_event = None
         except Exception:
             pass
+
         classes = sorted(grouped.keys())
         class_dd = styled_dropdown(
             label="Класс",
             options=styled_options(classes) if classes else [empty_option()],
             width=120,
         )
-        surname_dd = styled_dropdown(label="Фамилия", options=[empty_option()], width=190)
-        name_dd = styled_dropdown(label="Имя", options=[empty_option()], width=150)
-        patronymic_dd = styled_dropdown(label="Отчество", options=[empty_option()], width=170)
+        surname_dd = styled_dropdown(
+            label="Фамилия", options=[empty_option()], width=200
+        )
+        name_dd = styled_dropdown(label="Имя", options=[empty_option()], width=180)
+        patronymic_dd = styled_dropdown(
+            label="Отчество", options=[empty_option()], width=200
+        )
         date_tf = styled_textfield(
             label="Дата теста",
             value=date.today().isoformat(),
-            width=135,
+            width=140,
             hint_text="YYYY-MM-DD",
         )
+
         draft_banner = ft.Container(visible=False)
         selected_caption = ft.Text(
-            "Выберите ученика для запуска варианта.",
+            "Выберите ученика для запуска варианта",
             color=Theme.TEXT_SECONDARY,
             size=Theme.SIZE_NORMAL,
         )
+
         start_draft_btn = secondary_button(
-            "Продолжить черновик",
-            lambda _e: start_test(restore=True),
+            "Продолжить черновик", lambda _e: start_test(restore=True)
         )
         start_draft_btn.disabled = True
-        start_draft_btn.content.color = Theme.TEXT_DISABLED
 
         def set_draft_button_enabled(enabled: bool) -> None:
             start_draft_btn.disabled = not enabled
-            start_draft_btn.content.color = (
-                Theme.PRIMARY if enabled else Theme.TEXT_DISABLED
+            start_draft_btn.update()
+
+        def _selected_candidates() -> list[Student]:
+            return (
+                grouped.get(class_dd.value or "", {})
+                .get(surname_dd.value or "", {})
+                .get(name_dd.value or "", [])
             )
 
         def update_surnames(_e: ft.ControlEvent | None = None) -> None:
-            nonlocal selected_student
-            selected_student = None
             names_by_surname = grouped.get(class_dd.value or "", {})
             surnames = sorted(names_by_surname.keys())
-            surname_dd.options = styled_options(surnames) if surnames else [empty_option()]
+            surname_dd.options = (
+                styled_options(surnames) if surnames else [empty_option()]
+            )
             surname_dd.value = surnames[0] if len(surnames) == 1 else None
-            name_dd.options = [empty_option()]
-            name_dd.value = None
-            patronymic_dd.options = [empty_option()]
-            patronymic_dd.value = None
+            name_dd.value, patronymic_dd.value = None, None
             draft_banner.visible = False
             set_draft_button_enabled(False)
             if surname_dd.value:
-                update_names()
+                update_names(update_ui=False)
             page.update()
 
-        def update_names(_e: ft.ControlEvent | None = None) -> None:
-            nonlocal selected_student
-            selected_student = None
-            names_by_surname = grouped.get(class_dd.value or "", {})
-            students_by_name = names_by_surname.get(surname_dd.value or "", {})
+        def update_names(
+            _e: ft.ControlEvent | None = None, update_ui: bool = True
+        ) -> None:
+            students_by_name = grouped.get(class_dd.value or "", {}).get(
+                surname_dd.value or "", {}
+            )
             names = sorted(students_by_name.keys())
             name_dd.options = styled_options(names) if names else [empty_option()]
             name_dd.value = names[0] if len(names) == 1 else None
-            patronymic_dd.options = [empty_option()]
             patronymic_dd.value = None
             draft_banner.visible = False
             set_draft_button_enabled(False)
             if name_dd.value:
-                update_patronymics()
-            page.update()
+                update_patronymics(update_ui=False)
+            if update_ui:
+                page.update()
 
-        def update_patronymics(_e: ft.ControlEvent | None = None) -> None:
-            nonlocal selected_student
-            selected_student = None
+        def update_patronymics(
+            _e: ft.ControlEvent | None = None, update_ui: bool = True
+        ) -> None:
             candidates = _selected_candidates()
             patronymics = sorted({candidate.och for candidate in candidates})
             patronymic_dd.options = (
@@ -133,22 +159,24 @@ def build_testing_view(page: ft.Page) -> ft.View:
             draft_banner.visible = False
             set_draft_button_enabled(False)
             if patronymic_dd.value:
-                update_selected()
-            page.update()
+                update_selected(update_ui=False)
+            if update_ui:
+                page.update()
 
-        def update_selected(_e: ft.ControlEvent | None = None) -> None:
-            nonlocal selected_student
+        def update_selected(
+            _e: ft.ControlEvent | None = None, update_ui: bool = True
+        ) -> None:
             candidates = [
-                candidate
-                for candidate in _selected_candidates()
-                if candidate.och == (patronymic_dd.value or "")
+                c
+                for c in _selected_candidates()
+                if c.och == (patronymic_dd.value or "")
             ]
-            selected_student = candidates[0] if len(candidates) == 1 else None
-            if selected_student and selected_student.key in sessions:
+            v_state.selected_student = candidates[0] if len(candidates) == 1 else None
+
+            if v_state.selected_student and v_state.selected_student.key in sessions:
                 draft_banner.content = _info_banner(
                     "Найден черновик",
-                    "Для этого ученика есть незавершённый тест. Можно продолжить его "
-                    "или начать новый вариант.",
+                    "Можно продолжить его или начать заново.",
                     Theme.WARNING_LIGHT,
                     Theme.WARNING,
                 )
@@ -157,129 +185,107 @@ def build_testing_view(page: ft.Page) -> ft.View:
             else:
                 draft_banner.visible = False
                 set_draft_button_enabled(False)
-            if selected_student:
-                selected_caption.value = f"{selected_student.klass} · {selected_student.fio}"
-                selected_caption.color = Theme.TEXT_PRIMARY
+
+            if v_state.selected_student:
+                selected_caption.value = f"Готов к тесту: {v_state.selected_student.klass} · {v_state.selected_student.fio}"
+                selected_caption.color = Theme.SUCCESS
             else:
-                selected_caption.value = "Выберите ученика для запуска варианта."
+                selected_caption.value = "Выберите ученика для запуска варианта"
                 selected_caption.color = Theme.TEXT_SECONDARY
-            page.update()
 
-        def _selected_candidates() -> list[Student]:
-            return grouped.get(class_dd.value or "", {}).get(
-                surname_dd.value or "", {}
-            ).get(name_dd.value or "", [])
-
-        def start_test(*, restore: bool) -> None:
-            nonlocal current_session
-            if not selected_student:
-                show_snackbar(page, "Выберите ученика полностью.", bgcolor=Theme.WARNING)
-                return
-            try:
-                test_date = date.fromisoformat(date_tf.value.strip())
-            except ValueError:
-                show_snackbar(page, "Дата должна быть в формате YYYY-MM-DD.", bgcolor=Theme.WARNING)
-                return
-            try:
-                current_session = services.build_session(
-                    state.filepath,
-                    selected_student,
-                    restore=restore,
-                    test_date=test_date,
-                )
-            except Exception as exc:
-                show_snackbar(page, f"Не удалось сформировать вариант: {exc}", bgcolor=Theme.DANGER)
-                return
-            if len(current_session.images) < 10:
-                show_snackbar(
-                    page,
-                    "В банке заданий не хватает файлов для полного варианта.",
-                    bgcolor=Theme.DANGER,
-                )
-                return
-            render_test()
+            if update_ui:
+                page.update()
 
         class_dd.on_select = update_surnames
         surname_dd.on_select = update_names
         name_dd.on_select = update_patronymics
         patronymic_dd.on_select = update_selected
 
+        def start_test(*, restore: bool) -> None:
+            if not v_state.selected_student:
+                show_snackbar(
+                    page, "Выберите ученика полностью.", bgcolor=Theme.WARNING
+                )
+                return
+            try:
+                test_date = date.fromisoformat(date_tf.value.strip())
+            except ValueError:
+                show_snackbar(
+                    page,
+                    "Дата должна быть в формате YYYY-MM-DD.",
+                    bgcolor=Theme.WARNING,
+                )
+                return
+            try:
+                v_state.current_session = services.build_session(
+                    state.filepath,
+                    v_state.selected_student,
+                    restore=restore,
+                    test_date=test_date,
+                )
+            except Exception as exc:
+                show_snackbar(
+                    page, f"Ошибка сборки варианта: {exc}", bgcolor=Theme.DANGER
+                )
+                return
+
+            if len(v_state.current_session.images) < 10:
+                show_snackbar(page, "В банке не хватает файлов.", bgcolor=Theme.DANGER)
+                return
+            render_test()
+
+        # Layout селектора
         content.content = _shell(
             page,
             title="Тестирование",
-            subtitle="Выберите ученика и запустите персональный вариант ОГЭ.",
+            subtitle="Подготовка к запуску варианта ОГЭ",
             body=ft.Container(
                 alignment=ft.Alignment.CENTER,
                 content=ft.Container(
-                    width=760,
+                    width=800,
+                    padding=ft.padding.all(30),
+                    bgcolor=Theme.BG_PANEL,
+                    border_radius=20,
+                    border=ft.border.all(1, Theme.BORDER),
+                    shadow=ft.BoxShadow(
+                        blur_radius=30, color="#10000000", offset=ft.Offset(0, 10)
+                    ),
                     content=ft.Column(
                         [
                             ft.Row(
                                 [
-                                    ft.Container(
-                                        content=ft.Icon(
-                                            icons.ASSIGNMENT,
-                                            color=Theme.TEXT_ON_PRIMARY,
-                                            size=26,
-                                        ),
-                                        width=46,
-                                        height=46,
-                                        border_radius=14,
-                                        bgcolor=Theme.PRIMARY,
-                                        alignment=ft.Alignment.CENTER,
+                                    ft.Icon(
+                                        icons.PERSON_SEARCH,
+                                        color=Theme.PRIMARY,
+                                        size=32,
                                     ),
-                                    ft.Column(
-                                        [
-                                            ft.Text(
-                                                "Новый вариант",
-                                                size=Theme.SIZE_XLARGE,
-                                                weight=ft.FontWeight.BOLD,
-                                                color=Theme.TEXT_PRIMARY,
-                                            ),
-                                            selected_caption,
-                                        ],
-                                        spacing=2,
-                                        expand=True,
+                                    ft.Text(
+                                        "Настройка варианта",
+                                        size=Theme.SIZE_XXLARGE,
+                                        weight=ft.FontWeight.BOLD,
+                                        color=Theme.TEXT_PRIMARY,
                                     ),
                                 ],
-                                spacing=12,
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                spacing=15,
                             ),
-                            ft.Row(
-                                [class_dd, date_tf],
-                                spacing=10,
-                                wrap=True,
-                            ),
-                            ft.Row(
-                                [surname_dd, name_dd, patronymic_dd],
-                                spacing=10,
-                                wrap=True,
-                            ),
+                            selected_caption,
+                            ft.Divider(height=20, color=Theme.BORDER),
+                            ft.Row([class_dd, date_tf], spacing=15),
+                            ft.Row([surname_dd, name_dd, patronymic_dd], spacing=15),
                             draft_banner,
+                            ft.Divider(height=20, color=Theme.BORDER),
                             ft.Row(
                                 [
                                     success_button(
-                                        "Начать тест",
+                                        "Начать новый тест",
                                         lambda _e: start_test(restore=False),
                                     ),
                                     start_draft_btn,
                                 ],
-                                spacing=10,
-                                wrap=True,
+                                spacing=15,
                             ),
                         ],
-                        spacing=14,
-                        tight=True,
-                    ),
-                    padding=ft.padding.all(18),
-                    bgcolor=Theme.BG_PANEL,
-                    border_radius=18,
-                    border=ft.border.all(1, Theme.BORDER),
-                    shadow=ft.BoxShadow(
-                        blur_radius=20,
-                        spread_radius=0,
-                        color="#14000000",
-                        offset=ft.Offset(0, 8),
+                        spacing=10,
                     ),
                 ),
             ),
@@ -287,62 +293,43 @@ def build_testing_view(page: ft.Page) -> ft.View:
         page.update()
 
     def render_test() -> None:
-        if current_session is None:
+        """Отрисовка экрана тестирования в 'Режиме Фокуса'."""
+        if v_state.current_session is None:
             render_selector()
             return
 
-        runtime.active_task = 0
-        runtime.start_time = time.perf_counter()
-        runtime.task_started_at = runtime.start_time
-        runtime.elapsed_times = dict(current_session.elapsed_times or {})
-        runtime.theory_used_tasks = {}
-        runtime.finished = False
-        _close_dialog_ref: list[ft.AlertDialog] = []
+        v_state.reset_for_test(v_state.current_session)
 
+        # --- Предотвращение случайного закрытия ---
         def _on_window_event(e: ft.WindowEvent) -> None:
-            if e.type != ft.WindowEventType.CLOSE or runtime.finished:
+            if (
+                e.type != ft.WindowEventType.CLOSE
+                or v_state.finished
+                or v_state.close_dialog_ref
+            ):
                 return
-            if _close_dialog_ref:
-                return
-            dlg: ft.AlertDialog
 
-            def _yes(_e: ft.ControlEvent) -> None:
-                close_dialog(page, dlg)
-                _close_dialog_ref.clear()
+            def _yes(_e):
                 sys.exit(0)
 
-            def _no(_e: ft.ControlEvent) -> None:
+            def _no(_e):
                 close_dialog(page, dlg)
-                _close_dialog_ref.clear()
+                v_state.close_dialog_ref.clear()
 
             dlg = ft.AlertDialog(
                 modal=True,
-                title=ft.Text(
-                    "Не сохранять тест?",
-                    color=Theme.TEXT_PRIMARY,
-                    weight=ft.FontWeight.BOLD,
-                ),
-                content=ft.Text(
-                    "Ответы не будут сохранены. Вы уверены?",
-                    color=Theme.TEXT_SECONDARY,
-                ),
+                title=ft.Text("Прервать тест?"),
+                content=ft.Text("Несохраненные ответы будут потеряны."),
                 actions=[
                     ft.FilledButton(
-                        content=ft.Text("Да, закрыть", color=Theme.TEXT_ON_PRIMARY),
+                        "Выйти",
                         on_click=_yes,
                         style=ft.ButtonStyle(bgcolor=Theme.DANGER),
                     ),
-                    ft.OutlinedButton(
-                        content=ft.Text("Нет, вернуться", color=Theme.PRIMARY),
-                        on_click=_no,
-                        style=ft.ButtonStyle(
-                            side=ft.BorderSide(1, Theme.PRIMARY),
-                        ),
-                    ),
+                    ft.OutlinedButton("Остаться", on_click=_no),
                 ],
-                actions_alignment=ft.MainAxisAlignment.END,
             )
-            _close_dialog_ref.append(dlg)
+            v_state.close_dialog_ref.append(dlg)
             open_dialog(page, dlg)
 
         try:
@@ -351,458 +338,318 @@ def build_testing_view(page: ft.Page) -> ft.View:
         except Exception:
             pass
 
+        # --- UI Элементы ---
         timer_text = ft.Text("00:00", size=Theme.SIZE_XLARGE, weight=ft.FontWeight.BOLD)
         task_title = ft.Text("", size=Theme.SIZE_XLARGE, weight=ft.FontWeight.BOLD)
-        image_holder = ft.Container(expand=True)
-        answer_fields: list[ft.TextField] = []
+        image_holder = ft.Image(fit=ft.BoxFit.CONTAIN, expand=True)
+
+        # Поле ответа ОДНО на весь экран
+        active_answer_field = styled_textfield(label="Ваш ответ", width=300)
+
+        # Кнопки навигации заданий в сайдбаре
         task_buttons: list[ft.Container] = []
 
         def total_seconds() -> float:
             return (
-                current_session.total_spent_before
+                v_state.current_session.total_spent_before
                 + time.perf_counter()
-                - runtime.start_time
+                - v_state.start_time
             )
 
         def tick() -> None:
-            if runtime.finished:
+            if v_state.finished:
                 return
-            seconds = int(total_seconds())
-            timer_text.value = f"{seconds // 60:02d}:{seconds % 60:02d}"
+            secs = int(total_seconds())
+            timer_text.value = f"{secs // 60:02d}:{secs % 60:02d}"
             timer_text.color = (
-                Theme.DANGER if seconds >= 3000
-                else Theme.WARNING if seconds >= 1800
+                Theme.DANGER
+                if secs >= 3000
+                else Theme.WARNING
+                if secs >= 1800
                 else Theme.TEXT_PRIMARY
             )
-            page.update()
+            timer_text.update()
 
-        def schedule_tick() -> None:
-            tick()
-            if not runtime.finished:
-                page.run_task(_sleep_then_tick)
-
-        async def _sleep_then_tick() -> None:
-            import asyncio
-
-            await asyncio.sleep(1)
-            schedule_tick()
+        async def _timer_loop() -> None:
+            while not v_state.finished:
+                tick()
+                await asyncio.sleep(1)
 
         def commit_active_time() -> None:
-            if runtime.elapsed_times is None:
-                runtime.elapsed_times = {}
             now = time.perf_counter()
-            elapsed = max(0.0, now - runtime.task_started_at)
-            runtime.elapsed_times[runtime.active_task] = (
-                runtime.elapsed_times.get(runtime.active_task, 0.0) + elapsed
-            )
-            runtime.task_started_at = now
+            v_state.elapsed_times[v_state.active_task] = v_state.elapsed_times.get(
+                v_state.active_task, 0.0
+            ) + max(0.0, now - v_state.task_started_at)
+            v_state.task_started_at = now
 
         def switch_task(index: int) -> None:
             commit_active_time()
-            runtime.active_task = index
-            runtime.task_started_at = time.perf_counter()
+            v_state.active_task = index
+            v_state.task_started_at = time.perf_counter()
+
             task_title.value = f"Задание № {index + 1}"
-            image_path = current_session.images[index]
-            image_holder.content = ft.Image(
-                src=image_path,
-                fit=ft.BoxFit.CONTAIN,
-                expand=True,
-                error_content=ft.Text(
-                    f"Не удалось открыть файл: {image_path}",
-                    color=Theme.DANGER,
-                ),
-            )
-            refresh_task_buttons()
+            image_holder.src = v_state.current_session.images[index]
+            active_answer_field.value = v_state.answers[index]
+
+            refresh_task_grid()
             page.update()
 
-        def refresh_task_buttons() -> None:
-            for idx, button in enumerate(task_buttons):
-                has_answer = bool(answer_fields[idx].value.strip())
-                if idx == runtime.active_task:
-                    button.bgcolor = Theme.PRIMARY
-                elif has_answer:
-                    button.bgcolor = Theme.SUCCESS_LIGHT
-                else:
-                    button.bgcolor = Theme.BG_PANEL
-                button.border = ft.border.all(
-                    2 if idx == runtime.active_task else 1,
-                    Theme.PRIMARY if idx == runtime.active_task else Theme.BORDER,
+        def refresh_task_grid() -> None:
+            for idx, btn in enumerate(task_buttons):
+                has_ans = bool(v_state.answers[idx].strip())
+                btn.bgcolor = (
+                    Theme.PRIMARY
+                    if idx == v_state.active_task
+                    else Theme.SUCCESS_LIGHT
+                    if has_ans
+                    else Theme.BG_PANEL
                 )
-
-        def show_theory(_e: ft.ControlEvent) -> None:
-            task_number = runtime.active_task + 1
-            path = services.theory_path(state.filepath, task_number)
-            if runtime.theory_used_tasks is not None:
-                runtime.theory_used_tasks[task_number] = (
-                    runtime.theory_used_tasks.get(task_number, 0) + 1
+                btn.border = ft.border.all(
+                    2 if idx == v_state.active_task else 1,
+                    Theme.PRIMARY if idx == v_state.active_task else Theme.BORDER,
                 )
-            current_session.theory_total += 1
-            if not services.can_show_theory(state.filepath, current_session.student):
-                show_snackbar(page, "Теория недоступна для уровня ученика.", bgcolor=Theme.WARNING)
-                return
-            if not path or not __import__("os").path.exists(path):
-                show_snackbar(
-                    page,
-                    f"Теория для задания №{task_number} не найдена.",
-                    bgcolor=Theme.WARNING,
-                )
-                return
+                btn.update()
 
-            dialog: ft.AlertDialog
+        def on_answer_change(e: ft.ControlEvent) -> None:
+            v_state.answers[v_state.active_task] = e.control.value
+            refresh_task_grid()  # Обновляем ТОЛЬКО сетку, без page.update() чтобы не лагало
 
-            def close(_e: ft.ControlEvent) -> None:
-                close_dialog(page, dialog)
+        active_answer_field.on_change = on_answer_change
 
-            dialog = ft.AlertDialog(
-                modal=True,
-                title=ft.Text(
-                    f"Теория к заданию №{task_number}",
-                    color=Theme.TEXT_PRIMARY,
-                    weight=ft.FontWeight.BOLD,
-                ),
-                content=ft.Container(
-                    content=ft.Image(src=path, fit=ft.BoxFit.CONTAIN, expand=True),
-                    width=980,
-                    height=680,
-                    bgcolor=Theme.BG_PANEL,
-                ),
-                actions=[ft.TextButton(content=ft.Text("Закрыть"), on_click=close)],
-                bgcolor=Theme.BG_PANEL,
-            )
-            open_dialog(page, dialog)
+        def nav_prev(_e):
+            if v_state.active_task > 0:
+                switch_task(v_state.active_task - 1)
 
-        def show_chat_stub(_e: ft.ControlEvent) -> None:
-            show_snackbar(
-                page,
-                "Почта недоступна во время выполнения теста.",
-                bgcolor=Theme.PRIMARY,
-            )
+        def nav_next(_e):
+            if v_state.active_task < 9:
+                switch_task(v_state.active_task + 1)
 
-        def show_draft(_e: ft.ControlEvent) -> None:
-            open_dialog(page, _build_draft_dialog(page))
-
-        def save_later(_e: ft.ControlEvent) -> None:
-            commit_active_time()
-            services.save_for_later(
-                state.filepath,
-                current_session,
-                [field.value for field in answer_fields],
-                runtime.elapsed_times or {},
-                time.perf_counter() - runtime.start_time,
-            )
-            show_snackbar(page, "Черновик теста сохранён.", bgcolor=Theme.SUCCESS)
-            render_selector()
-
-        def finish(_e: ft.ControlEvent) -> None:
-            if runtime.finished:
-                return
-            commit_active_time()
-            runtime.finished = True
-            for field in answer_fields:
-                field.disabled = True
-            try:
-                result = services.finish_session(
-                    state.filepath,
-                    current_session,
-                    [field.value for field in answer_fields],
-                    runtime.elapsed_times or {},
-                    total_seconds(),
-                    runtime.theory_used_tasks or {},
-                )
-            except Exception as exc:
-                runtime.finished = False
-                for field in answer_fields:
-                    field.disabled = False
-                show_snackbar(page, f"Не удалось сохранить результат: {exc}", bgcolor=Theme.DANGER)
-                return
-            show_result(result)
-
-        def show_result(result: FinishResult) -> None:
-            dialog: ft.AlertDialog
-
-            def close_result(_e: ft.ControlEvent) -> None:
-                close_dialog(page, dialog)
-                render_selector()
-
-            rows = [
-                ft.Container(
-                    content=ft.Text(
-                        f"{idx + 1}",
-                        color=Theme.TEXT_ON_PRIMARY,
-                        weight=ft.FontWeight.BOLD,
-                        text_align=ft.TextAlign.CENTER,
-                    ),
-                    width=46,
-                    height=46,
-                    alignment=ft.Alignment.CENTER,
-                    bgcolor=Theme.SUCCESS if mark else Theme.DANGER,
-                    border_radius=12,
-                )
-                for idx, mark in enumerate(result.task_marks)
-            ]
-            dialog = ft.AlertDialog(
-                modal=True,
-                title=ft.Text(
-                    f"Оценка: {result.grade}",
-                    color=Theme.SUCCESS if result.grade >= 4 else Theme.DANGER,
-                    weight=ft.FontWeight.BOLD,
-                    size=Theme.SIZE_XXLARGE,
-                ),
-                content=ft.Container(
-                    width=620,
-                    content=ft.Column(
-                        [
-                            ft.Text(
-                                f"Правильных ответов: {result.total_score} из 10",
-                                color=Theme.TEXT_PRIMARY,
-                                size=Theme.SIZE_LARGE,
-                            ),
-                            ft.Text(
-                                f"Время: {result.duration}",
-                                color=Theme.TEXT_SECONDARY,
-                                size=Theme.SIZE_NORMAL,
-                            ),
-                            ft.Row(rows, wrap=True, spacing=8, run_spacing=8),
-                        ],
-                        spacing=14,
-                        tight=True,
-                    ),
-                ),
-                actions=[
-                    ft.FilledButton(
-                        content=ft.Text("Вернуться в меню"),
-                        on_click=close_result,
-                    )
-                ],
-                bgcolor=Theme.BG_PANEL,
-            )
-            open_dialog(page, dialog)
-
+        # --- Сайдбар с заданиями ---
         for idx in range(10):
-            field = styled_textfield(
-                label=f"Ответ {idx + 1}",
-                value=current_session.answers[idx] if idx < len(current_session.answers) else "",
-                width=155,
-            )
-            field.on_change = lambda _e: (refresh_task_buttons(), page.update())
-            answer_fields.append(field)
-            button: ft.Container
-            button = ft.Container(
+            btn = ft.Container(
                 content=ft.Text(
                     str(idx + 1),
-                    color=Theme.TEXT_PRIMARY,
                     weight=ft.FontWeight.BOLD,
                     text_align=ft.TextAlign.CENTER,
                 ),
-                width=42,
-                height=42,
+                width=45,
+                height=45,
                 alignment=ft.Alignment.CENTER,
                 border_radius=12,
-                bgcolor=Theme.BG_PANEL,
-                border=ft.border.all(1, Theme.BORDER),
                 ink=True,
                 on_click=lambda _e, i=idx: switch_task(i),
             )
-            task_buttons.append(button)
+            task_buttons.append(btn)
 
+        # --- Тулбар и Диалоги ---
+        def save_later(_e) -> None:
+            commit_active_time()
+            services.save_for_later(
+                state.filepath,
+                v_state.current_session,
+                v_state.answers,
+                v_state.elapsed_times,
+                time.perf_counter() - v_state.start_time,
+            )
+            show_snackbar(page, "Черновик сохранён.", bgcolor=Theme.SUCCESS)
+            v_state.finished = True
+            render_selector()
+
+        def finish(_e) -> None:
+            commit_active_time()
+            v_state.finished = True
+            try:
+                res = services.finish_session(
+                    state.filepath,
+                    v_state.current_session,
+                    v_state.answers,
+                    v_state.elapsed_times,
+                    total_seconds(),
+                    v_state.theory_used_tasks,
+                )
+                _show_result(res)
+            except Exception as exc:
+                v_state.finished = False
+                show_snackbar(page, f"Ошибка сохранения: {exc}", bgcolor=Theme.DANGER)
+
+        def _show_result(result: FinishResult) -> None:
+            dlg = ft.AlertDialog(
+                modal=True,
+                title=ft.Text(
+                    f"Оценка: {result.grade}",
+                    size=Theme.SIZE_XXLARGE,
+                    color=Theme.SUCCESS if result.grade >= 4 else Theme.DANGER,
+                ),
+                content=ft.Text(
+                    f"Правильно: {result.total_score} из 10\nВремя: {result.duration}",
+                    size=Theme.SIZE_LARGE,
+                ),
+                actions=[
+                    ft.FilledButton(
+                        "В меню",
+                        on_click=lambda e: (close_dialog(page, dlg), render_selector()),
+                    )
+                ],
+            )
+            open_dialog(page, dlg)
+
+        # --- Сборка интерфейса тестирования ---
         sidebar = ft.Container(
+            width=320,
+            padding=ft.padding.all(20),
+            bgcolor=Theme.BG_SUBTLE,
+            border=ft.border.only(left=ft.BorderSide(1, Theme.BORDER)),
             content=ft.Column(
                 [
+                    # Инфо карточка
                     ft.Container(
+                        padding=15,
+                        bgcolor=Theme.BG_PANEL,
+                        border_radius=16,
+                        border=ft.border.all(1, Theme.BORDER),
                         content=ft.Row(
                             [
-                                ft.Container(
+                                ft.CircleAvatar(
                                     content=ft.Text(
-                                        current_session.student.fio[:1].upper() or "У",
-                                        color=Theme.TEXT_ON_PRIMARY,
-                                        weight=ft.FontWeight.BOLD,
-                                        size=Theme.SIZE_LARGE,
-                                        text_align=ft.TextAlign.CENTER,
+                                        v_state.current_session.student.fio[:1].upper()
                                     ),
-                                    width=42,
-                                    height=42,
-                                    border_radius=14,
                                     bgcolor=Theme.PRIMARY,
-                                    alignment=ft.Alignment.CENTER,
+                                    color=Theme.TEXT_ON_PRIMARY,
                                 ),
                                 ft.Column(
                                     [
                                         ft.Text(
-                                            current_session.student.fio,
-                                            size=Theme.SIZE_LARGE,
+                                            v_state.current_session.student.fio,
                                             weight=ft.FontWeight.BOLD,
-                                            color=Theme.TEXT_PRIMARY,
                                             max_lines=1,
-                                            overflow=ft.TextOverflow.ELLIPSIS,
                                         ),
                                         ft.Text(
-                                            f"{current_session.student.klass} класс · "
-                                            f"Вариант {current_session.variant}",
-                                            size=Theme.SIZE_NORMAL,
+                                            f"Вариант {v_state.current_session.variant}",
                                             color=Theme.TEXT_SECONDARY,
-                                            max_lines=1,
-                                            overflow=ft.TextOverflow.ELLIPSIS,
+                                            size=Theme.SIZE_SMALL,
                                         ),
                                     ],
                                     spacing=2,
                                     expand=True,
                                 ),
-                            ],
-                            spacing=10,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ]
                         ),
-                        padding=ft.padding.all(14),
+                    ),
+                    # Таймер
+                    ft.Container(
+                        padding=15,
                         bgcolor=Theme.BG_PANEL,
                         border_radius=16,
                         border=ft.border.all(1, Theme.BORDER),
-                    ),
-                    ft.Container(
                         content=ft.Row(
-                            [
-                                ft.Icon(icons.TIMER, color=Theme.PRIMARY, size=20),
-                                timer_text,
-                            ],
-                            spacing=8,
+                            [ft.Icon(icons.TIMER, color=Theme.PRIMARY), timer_text],
                             alignment=ft.MainAxisAlignment.CENTER,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         ),
-                        padding=ft.padding.symmetric(horizontal=12, vertical=10),
-                        bgcolor=Theme.PRIMARY_LIGHT,
-                        border_radius=14,
-                        border=ft.border.all(1, Theme.PRIMARY),
                     ),
+                    # Навигация
+                    ft.Text("Навигация по заданиям:", color=Theme.TEXT_SECONDARY),
                     ft.Container(
-                        content=ft.Row(task_buttons, wrap=True, spacing=7, run_spacing=7),
-                        padding=ft.padding.all(10),
+                        padding=15,
                         bgcolor=Theme.BG_PANEL,
                         border_radius=16,
                         border=ft.border.all(1, Theme.BORDER),
-                    ),
-                    ft.Container(
-                        content=ft.Column(
-                            answer_fields,
+                        content=ft.Row(
+                            task_buttons,
+                            wrap=True,
                             spacing=8,
-                            scroll=ft.ScrollMode.AUTO,
-                            expand=True,
+                            run_spacing=8,
+                            alignment=ft.MainAxisAlignment.CENTER,
                         ),
-                        padding=ft.padding.all(10),
-                        bgcolor=Theme.BG_PANEL,
-                        border_radius=16,
-                        border=ft.border.all(1, Theme.BORDER),
-                        expand=True,
                     ),
-                    secondary_button("Отложить", save_later),
-                    success_button("Сдать работу", finish),
-                    ft.Text(
-                        "Ответы сохраняются при нажатии «Отложить».",
-                        color=Theme.TEXT_MUTED,
-                        size=Theme.SIZE_SMALL,
-                        text_align=ft.TextAlign.CENTER,
-                    ),
+                    ft.Container(expand=True),
+                    # Кнопки действий
+                    secondary_button("Отложить на потом", save_later),
+                    success_button("Завершить и сдать", finish),
                 ],
-                spacing=10,
-                expand=True,
-            ),
-            width=310,
-            padding=ft.padding.all(12),
-            bgcolor=Theme.BG_SUBTLE,
-            border=ft.border.only(left=ft.BorderSide(1, Theme.BORDER)),
-        )
-
-        _toolbar_items: list[ft.Control] = [
-            ft.Container(expand=True),
-            _toolbar_button(icons.DRAW, "Черновик", show_draft, Theme.DANGER),
-        ]
-        if services.can_show_theory(state.filepath, current_session.student):
-            _toolbar_items.append(
-                _toolbar_button(icons.MENU_BOOK, "Теория", show_theory, Theme.PRIMARY),
-            )
-        _toolbar_items.append(
-            _toolbar_button(
-                icons.CHAT_BUBBLE_OUTLINE,
-                "Почта",
-                show_chat_stub,
-                Theme.PRIMARY,
+                spacing=15,
             ),
         )
 
-        content.content = ft.Row(
-            [
-                ft.Container(
-                    content=ft.Column(
+        main_area = ft.Container(
+            padding=ft.padding.all(20),
+            expand=True,
+            content=ft.Column(
+                [
+                    # Верхняя панель (Тулбар)
+                    ft.Row(
                         [
-                            ft.Container(
-                                content=ft.Row(
-                                    [
-                                        ft.Column(
-                                            [
-                                                task_title,
-                                                ft.Text(
-                                                    "Введите ответ справа и переходите между заданиями.",
-                                                    color=Theme.TEXT_SECONDARY,
-                                                    size=Theme.SIZE_NORMAL,
-                                                ),
-                                            ],
-                                            spacing=2,
-                                            expand=True,
-                                        ),
-                                        *_toolbar_items,
-                                    ],
-                                    spacing=10,
-                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                ),
-                                padding=ft.padding.symmetric(horizontal=16, vertical=12),
-                                bgcolor=Theme.BG_PANEL,
-                                border_radius=16,
-                                border=ft.border.all(1, Theme.BORDER),
-                            ),
-                            ft.Container(
-                                content=image_holder,
-                                padding=ft.padding.all(12),
-                                bgcolor=Theme.BG_PANEL,
-                                border_radius=16,
-                                border=ft.border.all(1, Theme.BORDER),
-                                expand=True,
+                            task_title,
+                            ft.Container(expand=True),
+                            _toolbar_button(
+                                icons.DRAW,
+                                "Черновик",
+                                lambda e: open_dialog(page, _build_draft_dialog(page)),
+                                Theme.WARNING,
                             ),
                         ],
-                        spacing=12,
-                        expand=True,
+                        alignment=ft.CrossAxisAlignment.CENTER,
                     ),
-                    padding=ft.padding.all(16),
-                    expand=True,
-                ),
-                sidebar,
-            ],
-            spacing=0,
-            expand=True,
+                    ft.Divider(height=20, color=Theme.BORDER),
+                    # Картинка задания
+                    ft.Container(
+                        content=image_holder,
+                        expand=True,
+                        padding=10,
+                        bgcolor=Theme.BG_PANEL,
+                        border_radius=12,
+                        border=ft.border.all(1, Theme.BORDER),
+                    ),
+                    # Подвал ответа (Фокус режим)
+                    ft.Container(
+                        padding=20,
+                        bgcolor=Theme.BG_PANEL,
+                        border_radius=16,
+                        border=ft.border.all(1, Theme.BORDER),
+                        content=ft.Row(
+                            [
+                                ft.IconButton(
+                                    icons.ARROW_BACK_IOS,
+                                    on_click=nav_prev,
+                                    tooltip="Предыдущее",
+                                ),
+                                active_answer_field,
+                                ft.IconButton(
+                                    icons.ARROW_FORWARD_IOS,
+                                    on_click=nav_next,
+                                    tooltip="Следующее",
+                                ),
+                            ],
+                            alignment=ft.MainAxisAlignment.CENTER,
+                            spacing=20,
+                        ),
+                    ),
+                ]
+            ),
         )
+
+        content.content = ft.Row([main_area, sidebar], spacing=0, expand=True)
         switch_task(0)
-        schedule_tick()
+        page.run_task(_timer_loop)
 
     render_selector()
     return ft.View(
-        route="/testing",
-        controls=[content],
-        padding=ft.padding.all(0),
-        bgcolor=Theme.BG_BASE,
+        route="/testing", controls=[content], padding=0, bgcolor=Theme.BG_BASE
     )
 
 
 def _shell(page: ft.Page, *, title: str, subtitle: str, body: ft.Control) -> ft.Control:
-    def back(_e: ft.ControlEvent) -> None:
-        page.go("/")
-
     return ft.Container(
+        expand=True,
         content=ft.Column(
             [
                 ft.Container(
+                    padding=ft.padding.symmetric(horizontal=20, vertical=15),
+                    bgcolor=Theme.BG_PANEL,
+                    border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
                     content=ft.Row(
                         [
                             ft.IconButton(
-                                icon=icons.ARROW_BACK,
-                                icon_color=Theme.TEXT_PRIMARY,
-                                hover_color=Theme.BG_ACTIVE,
-                                on_click=back,
+                                icons.ARROW_BACK, on_click=lambda e: page.go("/")
                             ),
                             ft.Column(
                                 [
@@ -810,104 +657,60 @@ def _shell(page: ft.Page, *, title: str, subtitle: str, body: ft.Control) -> ft.
                                         title,
                                         size=Theme.SIZE_XXLARGE,
                                         weight=ft.FontWeight.BOLD,
-                                        color=Theme.TEXT_PRIMARY,
                                     ),
-                                    ft.Text(
-                                        subtitle,
-                                        size=Theme.SIZE_NORMAL,
-                                        color=Theme.TEXT_SECONDARY,
-                                    ),
+                                    ft.Text(subtitle, color=Theme.TEXT_SECONDARY),
                                 ],
                                 spacing=2,
                             ),
-                        ],
-                        spacing=10,
+                        ]
                     ),
-                    padding=ft.padding.symmetric(horizontal=18, vertical=14),
-                    bgcolor=Theme.BG_PANEL,
-                    border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
                 ),
-                ft.Container(content=body, padding=ft.padding.all(20), expand=True),
+                ft.Container(content=body, expand=True),
             ],
             spacing=0,
-            expand=True,
         ),
-        expand=True,
     )
 
 
 def _info_banner(title: str, text: str, bgcolor: str, icon_color: str) -> ft.Control:
     return ft.Container(
+        padding=15,
+        bgcolor=bgcolor,
+        border_radius=12,
+        border=ft.border.all(1, icon_color),
         content=ft.Row(
             [
-                ft.Icon(icons.INFO_OUTLINE, color=icon_color, size=24),
+                ft.Icon(icons.INFO, color=icon_color, size=30),
                 ft.Column(
                     [
-                        ft.Text(title, color=Theme.TEXT_PRIMARY, weight=ft.FontWeight.BOLD),
-                        ft.Text(text, color=Theme.TEXT_SECONDARY, size=Theme.SIZE_NORMAL),
+                        ft.Text(title, weight=ft.FontWeight.BOLD),
+                        ft.Text(text, size=Theme.SIZE_SMALL),
                     ],
                     spacing=2,
                     expand=True,
                 ),
-            ],
-            spacing=12,
+            ]
         ),
-        padding=ft.padding.all(14),
-        bgcolor=bgcolor,
-        border_radius=14,
-        border=ft.border.all(1, icon_color),
-    )
-
-
-def _check_row(text: str) -> ft.Control:
-    return ft.Row(
-        [
-            ft.Icon(icons.CHECK_CIRCLE, color=Theme.SUCCESS, size=18),
-            ft.Text(text, color=Theme.TEXT_SECONDARY, size=Theme.SIZE_NORMAL),
-        ],
-        spacing=8,
     )
 
 
 def _toolbar_button(
-    icon: object,
-    text: str,
-    on_click: Callable[[ft.ControlEvent], None],
-    color: str,
+    icon: object, text: str, on_click: Callable, color: str
 ) -> ft.Control:
     return ft.FilledButton(
-        content=ft.Row(
-            [
-                ft.Icon(icon, color=Theme.TEXT_ON_PRIMARY, size=18),
-                ft.Text(text, color=Theme.TEXT_ON_PRIMARY, weight=ft.FontWeight.W_600),
-            ],
-            spacing=6,
-            tight=True,
-        ),
+        content=ft.Row([ft.Icon(icon, size=18), ft.Text(text)], spacing=6),
         on_click=on_click,
-        style=ft.ButtonStyle(
-            bgcolor=color,
-            color=Theme.TEXT_ON_PRIMARY,
-        ),
+        style=ft.ButtonStyle(bgcolor=color),
     )
 
 
 def _build_draft_dialog(page: ft.Page) -> ft.AlertDialog:
-    shapes: list[cv.Shape] = [
-        cv.Text(
-            250,
-            250,
-            "Место для черновика",
-            style=ft.TextStyle(color=Theme.TEXT_MUTED, size=20),
-            alignment=ft.Alignment.CENTER,
-        )
-    ]
-    canvas = cv.Canvas(
-        shapes=shapes,
-        width=900,
-        height=560,
-    )
-    last_point: tuple[float, float] | None = None
+    """Оптимизированный черновик: использует cv.Path вместо тысяч линий."""
+    current_path: cv.Path | None = None
+    shapes: list[cv.Shape] = []
+
+    canvas = cv.Canvas(shapes=shapes, expand=True)
+
     paint = ft.Paint(
         color=Theme.DANGER,
         stroke_width=3,
@@ -915,61 +718,35 @@ def _build_draft_dialog(page: ft.Page) -> ft.AlertDialog:
         style=ft.PaintingStyle.STROKE,
     )
 
-    def point(event: object) -> tuple[float, float] | None:
-        pos = getattr(event, "local_position", None)
-        if pos is None:
-            return None
-        return float(pos.x), float(pos.y)
-
-    def start(event: object) -> None:
-        nonlocal last_point
-        last_point = point(event)
-
-    def update(event: object) -> None:
-        nonlocal last_point
-        current = point(event)
-        if current is None:
-            return
-        if last_point is not None:
-            shapes.append(
-                cv.Line(last_point[0], last_point[1], current[0], current[1], paint)
-            )
-        last_point = current
+    def pan_start(e: ft.DragStartEvent):
+        nonlocal current_path
+        current_path = cv.Path([cv.Path.MoveTo(e.local_x, e.local_y)], paint=paint)
+        shapes.append(current_path)
         canvas.update()
 
-    def clear(_e: ft.ControlEvent) -> None:
-        shapes[:] = shapes[:1]
-        canvas.update()
+    def pan_update(e: ft.DragUpdateEvent):
+        if current_path:
+            current_path.elements.append(cv.Path.LineTo(e.local_x, e.local_y))
+            canvas.update()
 
-    dialog: ft.AlertDialog
-
-    def close(_e: ft.ControlEvent) -> None:
-        close_dialog(page, dialog)
-
-    dialog = ft.AlertDialog(
+    dlg = ft.AlertDialog(
         modal=True,
-        title=ft.Text("Черновик", color=Theme.TEXT_PRIMARY, weight=ft.FontWeight.BOLD),
+        title=ft.Text("Черновик"),
         content=ft.Container(
+            width=900,
+            height=600,
+            bgcolor=Theme.BG_PANEL,
+            border_radius=12,
+            border=ft.border.all(1, Theme.BORDER),
             content=ft.GestureDetector(
-                content=ft.Container(
-                    content=canvas,
-                    width=900,
-                    height=560,
-                    bgcolor=Theme.BG_PANEL,
-                    border=ft.border.all(1, Theme.BORDER),
-                    border_radius=12,
-                    clip_behavior=ft.ClipBehavior.HARD_EDGE,
-                ),
-                on_pan_start=start,
-                on_pan_update=update,
+                on_pan_start=pan_start, on_pan_update=pan_update, content=canvas
             ),
-            width=920,
-            height=580,
         ),
         actions=[
-            ft.TextButton(content=ft.Text("Очистить"), on_click=clear),
-            ft.FilledButton(content=ft.Text("Закрыть"), on_click=close),
+            ft.TextButton(
+                "Очистить", on_click=lambda e: (shapes.clear(), canvas.update())
+            ),
+            ft.FilledButton("Закрыть", on_click=lambda e: close_dialog(page, dlg)),
         ],
-        bgcolor=Theme.BG_PANEL,
     )
-    return dialog
+    return dlg
