@@ -106,7 +106,6 @@ def build_testing_view(page: ft.Page) -> ft.View:
 
         def set_draft_button_enabled(enabled: bool) -> None:
             start_draft_btn.disabled = not enabled
-            start_draft_btn.update()
 
         def _selected_candidates() -> list[Student]:
             return (
@@ -394,10 +393,10 @@ def build_testing_view(page: ft.Page) -> ft.View:
             image_holder.src = v_state.current_session.images[index]
             active_answer_field.value = v_state.answers[index]
 
-            refresh_task_grid()
+            refresh_task_grid(update_ui=False)
             page.update()
 
-        def refresh_task_grid() -> None:
+        def refresh_task_grid(*, update_ui: bool = True) -> None:
             for idx, btn in enumerate(task_buttons):
                 has_ans = bool(v_state.answers[idx].strip())
                 btn.bgcolor = (
@@ -411,7 +410,8 @@ def build_testing_view(page: ft.Page) -> ft.View:
                     2 if idx == v_state.active_task else 1,
                     Theme.PRIMARY if idx == v_state.active_task else Theme.BORDER,
                 )
-                btn.update()
+                if update_ui:
+                    btn.update()
 
         def on_answer_change(e: ft.ControlEvent) -> None:
             v_state.answers[v_state.active_task] = e.control.value
