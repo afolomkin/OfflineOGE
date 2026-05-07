@@ -418,12 +418,16 @@ class SetupPanel:
 
 
 # ---------------------------------------------------------------------------
-# Сайдбар: одна кнопка-задание (с галочкой «отвечено»)
+# Сайдбар: одна кнопка-задание
 # ---------------------------------------------------------------------------
 
 
 class _TaskButton:
-    """Кнопка задания с маркером «есть ответ» (галочка) и активной рамкой."""
+    """Простая аккуратная кнопка задания (1..10) с тремя визуальными состояниями.
+
+    Без Stack/иконок: цифра строго по центру, состояние различается фоном,
+    рамкой и цветом текста (требование UX-фикса № 1).
+    """
 
     def __init__(self, idx: int, on_click: Callable[[int], None]) -> None:
         self.idx = idx
@@ -431,14 +435,7 @@ class _TaskButton:
             str(idx + 1),
             weight=ft.FontWeight.BOLD,
             text_align=ft.TextAlign.CENTER,
-        )
-        # Иконка-галочка по требованию № 4 ТЗ — отображается в углу при
-        # сохранённом ответе; визуально отличает «отвечено» от «активно».
-        self.check_icon = ft.Icon(
-            icons.CHECK,
-            size=14,
-            color=Theme.SUCCESS,
-            visible=False,
+            color=Theme.TEXT_PRIMARY,
         )
         self.container = ft.Container(
             width=45,
@@ -446,38 +443,35 @@ class _TaskButton:
             border_radius=12,
             ink=True,
             on_click=lambda _e, i=idx: on_click(i),
-            content=ft.Stack(
-                [
-                    ft.Container(
-                        content=self.text,
-                        alignment=ft.Alignment.CENTER,
-                        expand=True,
-                    ),
-                    ft.Container(
-                        content=self.check_icon,
-                        top=2,
-                        right=2,
-                    ),
-                ],
-                expand=True,
-            ),
+            alignment=ft.Alignment.CENTER,
+            content=self.text,
         )
 
     def render(self, *, active: bool, answered: bool) -> None:
         """Только меняет свойства — без `.update()`. Обновится через
-        родительский контейнер (см. `ActiveTestArea.refresh_task_grid`)."""
+        родительский контейнер (см. `ActiveTestArea.refresh_task_grid`).
+
+        Палитра состояний:
+        * default: фон `BG_PANEL`, рамка 1px `BORDER`, текст `TEXT_PRIMARY`.
+        * answered: фон `SUCCESS_LIGHT`, рамка 1px `SUCCESS`, текст `TEXT_PRIMARY`.
+        * active: фон `PRIMARY`, рамка 2px `PRIMARY_PRESSED`, текст `TEXT_ON_PRIMARY`.
+        Активное состояние всегда «перебивает» answered.
+        """
         if active:
-            bg, border_color, border_w = Theme.PRIMARY, Theme.PRIMARY, 3
+            bg = Theme.PRIMARY
+            border_color, border_w = Theme.PRIMARY_PRESSED, 2
+            text_color = Theme.TEXT_ON_PRIMARY
         elif answered:
-            bg, border_color, border_w = Theme.SUCCESS_LIGHT, Theme.SUCCESS, 2
+            bg = Theme.SUCCESS_LIGHT
+            border_color, border_w = Theme.SUCCESS, 1
+            text_color = Theme.TEXT_PRIMARY
         else:
-            bg, border_color, border_w = Theme.BG_PANEL, Theme.BORDER, 1
+            bg = Theme.BG_PANEL
+            border_color, border_w = Theme.BORDER, 1
+            text_color = Theme.TEXT_PRIMARY
         self.container.bgcolor = bg
         self.container.border = ft.border.all(border_w, border_color)
-        self.text.color = Theme.TEXT_ON_PRIMARY if active else Theme.TEXT_PRIMARY
-        # Галочка имеет смысл только когда задание «отвечено и не активно»:
-        # на активной кнопке она сливается с подсветкой и мешает читать номер.
-        self.check_icon.visible = answered and not active
+        self.text.color = text_color
 
 
 # ---------------------------------------------------------------------------
@@ -504,11 +498,20 @@ class ActiveTestArea:
         )
 
         # ---------------- UI: верхняя часть -------------------------------
+        # Явный `color` нужен потому, что Flet иначе подсвечивает Text
+        # дефолтным светлым акцентом темы → плохо читается на белом
+        # (UX-фикс № 4).
         self.timer_text = ft.Text(
-            "00:00", size=Theme.SIZE_XLARGE, weight=ft.FontWeight.BOLD
+            "00:00",
+            size=Theme.SIZE_XLARGE,
+            weight=ft.FontWeight.BOLD,
+            color=Theme.TEXT_PRIMARY,
         )
         self.task_title = ft.Text(
-            "", size=Theme.SIZE_XLARGE, weight=ft.FontWeight.BOLD
+            "",
+            size=Theme.SIZE_XLARGE,
+            weight=ft.FontWeight.BOLD,
+            color=Theme.TEXT_PRIMARY,
         )
         # Этап 1.9.9: Image обязан иметь src сразу при создании.
         self.image_holder = ft.Image(
@@ -518,7 +521,13 @@ class ActiveTestArea:
         )
 
         # Поле ответа — одно на весь экран (Режим Фокуса).
+        # `styled_textfield` уже задаёт контрастный `text_style`, но дублируем
+        # ещё раз явно — на всякий случай (UX-фикс № 4): если кто-то в будущем
+        # переопределит default-тему страницы, поле останется читаемым.
         self.active_answer_field = styled_textfield(label="Ваш ответ", width=300)
+        self.active_answer_field.text_style = ft.TextStyle(
+            color=Theme.TEXT_PRIMARY, size=Theme.SIZE_NORMAL
+        )
         self.active_answer_field.on_change = self._on_answer_change
         self.active_answer_field.on_submit = self._on_answer_submit
 
@@ -606,7 +615,7 @@ class ActiveTestArea:
                                 ),
                                 self.active_answer_field,
                                 ft.IconButton(
-                                    icons.PLAY_ARROW,
+                                    icons.ARROW_FORWARD,
                                     on_click=self._nav_next,
                                     tooltip="Следующее",
                                 ),
@@ -636,7 +645,9 @@ class ActiveTestArea:
                             [
                                 ft.CircleAvatar(
                                     content=ft.Text(
-                                        self.session.student.fio[:1].upper()
+                                        self.session.student.fio[:1].upper(),
+                                        color=Theme.TEXT_ON_PRIMARY,
+                                        weight=ft.FontWeight.BOLD,
                                     ),
                                     bgcolor=Theme.PRIMARY,
                                     color=Theme.TEXT_ON_PRIMARY,
@@ -647,6 +658,7 @@ class ActiveTestArea:
                                             self.session.student.fio,
                                             weight=ft.FontWeight.BOLD,
                                             max_lines=1,
+                                            color=Theme.TEXT_PRIMARY,
                                         ),
                                         ft.Text(
                                             f"Вариант {self.session.variant}",
@@ -896,7 +908,13 @@ class ActiveTestArea:
         open_dialog(self.page, dlg)
 
     def _open_draft(self, _e: ft.ControlEvent) -> None:
-        open_dialog(self.page, _DraftDialog(self.page).build())
+        # UX-фикс № 3: рисуем поверх изображения текущего задания, как в
+        # legacy Tk-варианте. Картинку берём из активной сессии — это тот же
+        # путь, что лежит в `image_holder.src`.
+        image_src = self.session.images[self.state.active_task]
+        open_dialog(
+            self.page, _DraftDialog(self.page, image_src=image_src).build()
+        )
 
     # -------------------------------------------------- finish / save
     def _save_later(self, _e: ft.ControlEvent) -> None:
@@ -969,17 +987,29 @@ class _DraftDialog:
     № 2 ТЗ). Здесь буферизуем точки и обновляем UI «пачками» по
     :data:`_FLUSH_THRESHOLD` штук, плюс гарантированно сбрасываем буфер
     в `on_pan_end`, иначе хвост штриха «застрянет».
+
+    UX-фикс № 3: рисуем поверх изображения текущего задания (как было в
+    легаси-Tk). Картинка ложится в `ft.Stack` подложкой; сверху —
+    прозрачный `cv.Canvas` внутри `ft.GestureDetector`. Размеры окна
+    увеличены до :data:`_DIALOG_WIDTH` × :data:`_DIALOG_HEIGHT`.
     """
 
     _FLUSH_THRESHOLD = 4
+    _DIALOG_WIDTH = 1000
+    _DIALOG_HEIGHT = 700
 
-    def __init__(self, page: ft.Page) -> None:
+    def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
         self.page = page
+        self.image_src = image_src
         self.shapes: list[cv.Shape] = []
         self.current_path: cv.Path | None = None
         self.points_buffer: list[tuple[float, float]] = []
 
-        self.canvas = cv.Canvas(shapes=self.shapes, expand=True)
+        self.canvas = cv.Canvas(
+            shapes=self.shapes,
+            width=self._DIALOG_WIDTH,
+            height=self._DIALOG_HEIGHT,
+        )
         self.paint = ft.Paint(
             color=Theme.DANGER,
             stroke_width=3,
@@ -1036,23 +1066,49 @@ class _DraftDialog:
 
     # -------------------------------------------------------------------- API
     def build(self) -> ft.AlertDialog:
+        # Прозрачный «сенсор» рисования. Размеры явные — внутри ft.Stack
+        # это самый надёжный способ заставить дочерний контрол накрывать
+        # всю площадь окна.
         gesture = ft.GestureDetector(
+            width=self._DIALOG_WIDTH,
+            height=self._DIALOG_HEIGHT,
             on_pan_start=self._pan_start,
             on_pan_update=self._pan_update,
             on_pan_end=self._pan_end,
             content=self.canvas,
         )
+
+        # Подложка-картинка идёт ПЕРВОЙ → она внизу. GestureDetector с
+        # холстом — последним → перехватывает события и рисует поверх.
+        layers: list[ft.Control] = []
+        if self.image_src:
+            layers.append(
+                ft.Image(
+                    src=self.image_src,
+                    fit=ft.BoxFit.CONTAIN,
+                    width=self._DIALOG_WIDTH,
+                    height=self._DIALOG_HEIGHT,
+                )
+            )
+        layers.append(gesture)
+
+        body = ft.Container(
+            width=self._DIALOG_WIDTH,
+            height=self._DIALOG_HEIGHT,
+            bgcolor=Theme.BG_PANEL,
+            border_radius=12,
+            border=ft.border.all(1, Theme.BORDER),
+            content=ft.Stack(
+                controls=layers,
+                width=self._DIALOG_WIDTH,
+                height=self._DIALOG_HEIGHT,
+            ),
+        )
+
         dlg = ft.AlertDialog(
             modal=True,
-            title=ft.Text("Черновик"),
-            content=ft.Container(
-                width=900,
-                height=600,
-                bgcolor=Theme.BG_PANEL,
-                border_radius=12,
-                border=ft.border.all(1, Theme.BORDER),
-                content=gesture,
-            ),
+            title=ft.Text("Черновик", color=Theme.TEXT_PRIMARY),
+            content=body,
             actions=[
                 ft.TextButton("Очистить", on_click=self._clear),
                 ft.FilledButton(
