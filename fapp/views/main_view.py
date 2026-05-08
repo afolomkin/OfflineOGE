@@ -321,6 +321,9 @@ def _build_sidebar(page: ft.Page) -> ft.Control:
     def open_testing(_e: ft.ControlEvent) -> None:
         page.go("/testing")
 
+    def open_admin(_e: ft.ControlEvent) -> None:
+        page.go("/admin")
+
     def exit_handler(_e: ft.ControlEvent) -> None:
         # ``page.window.close()`` в новых версиях Flet — корутина и при
         # синхронном вызове только пишет RuntimeWarning. Достаточно
@@ -334,7 +337,7 @@ def _build_sidebar(page: ft.Page) -> ft.Control:
         _sidebar_button(page, icons.PLAY_CIRCLE_OUTLINE, "Тестирование", open_testing),
         _sidebar_button(page, icons.QUERY_STATS, "Статистика", open_stats),
         _sidebar_button(
-            page, icons.ADMIN_PANEL_SETTINGS_OUTLINED, "Администратор", stub_handler
+            page, icons.ADMIN_PANEL_SETTINGS_OUTLINED, "Администратор", open_admin
         ),
         ft.Container(expand=True),
         _build_organization_footer(),
