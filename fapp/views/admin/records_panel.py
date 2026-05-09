@@ -675,7 +675,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                         ft.DataCell(ft.Text(grade_v, size=Theme.SIZE_SMALL, color=text_color)),
                     ],
                     selected=(orig_idx == state_holder["current_index"]),
-                    on_select_changed=_on_select,
+                    on_select_change=_on_select,
                 )
             )
         data_table.rows = rows
