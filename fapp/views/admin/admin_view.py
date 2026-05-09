@@ -35,6 +35,7 @@ from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
 from fapp.views.admin._stub import build_stub_panel
 from fapp.views.admin.records_panel import build_records_panel
 from fapp.views.admin.settings_panel import build_settings_panel
+from fapp.views.admin.users_panel import build_users_panel
 
 
 # Тот же UI-gate, что в ``app/admin/panel.py`` (исторический пароль
@@ -73,7 +74,7 @@ def _items() -> list[_AdminItem]:
             label="Пользователи",
             icon=icons.PERSON,
             section="Основные",
-            stub_hint="Редактор учеников ещё не перенесён в Flet.",
+            builder=build_users_panel,
         ),
         # ---- Навыки ----------------------------------------------------
         _AdminItem(

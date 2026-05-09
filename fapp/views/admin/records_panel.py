@@ -426,8 +426,8 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         score_label.value = student_score or "-"
         image_path = os.path.join(state.filepath or "", str(task_number), filename)
         if not os.path.exists(image_path):
-            preview_image.src_base64 = None
-            preview_image.src = None
+            preview_image.src_base64 = ""
+            preview_image.src = ""
             preview_placeholder.value = f"Файл не найден:\n{image_path}"
             preview_placeholder.visible = True
             preview_image.visible = False
@@ -448,12 +448,12 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             with open(image_path, "rb") as f:
                 data = f.read()
             preview_image.src_base64 = base64.b64encode(data).decode("ascii")
-            preview_image.src = None
+            preview_image.src = ""
             preview_image.visible = True
             preview_placeholder.visible = False
         except Exception as exc:
-            preview_image.src_base64 = None
-            preview_image.src = None
+            preview_image.src_base64 = ""
+            preview_image.src = ""
             preview_image.visible = False
             preview_placeholder.value = f"Ошибка загрузки: {exc}"
             preview_placeholder.visible = True
@@ -520,7 +520,11 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     )
 
     # -------------------------------------------------------------- preview
+    # ``ft.Image`` в новых Flet требует обязательный src=, иначе конструктор
+    # падает ("missing 1 required positional argument: 'src'"). До первого
+    # двойного клика держим пустую строку и прячем контрол через visible=False.
     preview_image = ft.Image(
+        src="",
         fit=ft.BoxFit.CONTAIN,
         width=480,
         height=260,
