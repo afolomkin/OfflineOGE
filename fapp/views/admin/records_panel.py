@@ -186,25 +186,60 @@ def build_records_panel(page: ft.Page) -> ft.Control:
 
     # ---------------------------------------------------------------- top bar
     save_btn = ft.ElevatedButton(
-        text="Сохранить (Ctrl+S)",
-        icon=icons.SAVE,
-        bgcolor=Theme.PRIMARY,
-        color=Theme.TEXT_ON_PRIMARY,
+        content=ft.Row(
+            [
+                ft.Icon(icons.SAVE, color=Theme.TEXT_ON_PRIMARY, size=18),
+                ft.Text(
+                    "Сохранить (Ctrl+S)",
+                    color=Theme.TEXT_ON_PRIMARY,
+                    weight=ft.FontWeight.W_600,
+                    size=Theme.SIZE_NORMAL,
+                ),
+            ],
+            spacing=6,
+            tight=True,
+        ),
+        style=ft.ButtonStyle(
+            bgcolor=Theme.PRIMARY,
+            color=Theme.TEXT_ON_PRIMARY,
+        ),
         disabled=True,
     )
     delete_btn = ft.OutlinedButton(
-        text="Удалить",
-        icon=icons.DELETE_OUTLINE,
+        content=ft.Row(
+            [
+                ft.Icon(icons.DELETE_OUTLINE, size=18),
+                ft.Text("Удалить", weight=ft.FontWeight.W_600, size=Theme.SIZE_NORMAL),
+            ],
+            spacing=6,
+            tight=True,
+        ),
         disabled=True,
     )
     block_btn = ft.OutlinedButton(
-        text="Подозрительная",
-        icon=icons.WARNING_AMBER,
+        content=ft.Row(
+            [
+                ft.Icon(icons.WARNING_AMBER, size=18),
+                ft.Text(
+                    "Подозрительная",
+                    weight=ft.FontWeight.W_600,
+                    size=Theme.SIZE_NORMAL,
+                ),
+            ],
+            spacing=6,
+            tight=True,
+        ),
         disabled=True,
     )
     cancel_btn = ft.OutlinedButton(
-        text="Отмена",
-        icon=icons.REFRESH,
+        content=ft.Row(
+            [
+                ft.Icon(icons.REFRESH, size=18),
+                ft.Text("Отмена", weight=ft.FontWeight.W_600, size=Theme.SIZE_NORMAL),
+            ],
+            spacing=6,
+            tight=True,
+        ),
         disabled=True,
     )
 
@@ -252,8 +287,25 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         dense=True,
     )
 
-    apply_filter_btn = ft.ElevatedButton(text="Применить фильтр")
-    clear_filter_btn = ft.OutlinedButton(text="Сбросить фильтр")
+    apply_filter_btn = ft.ElevatedButton(
+        content=ft.Text(
+            "Применить фильтр",
+            color=Theme.TEXT_ON_PRIMARY,
+            weight=ft.FontWeight.W_600,
+            size=Theme.SIZE_NORMAL,
+        ),
+        style=ft.ButtonStyle(
+            bgcolor=Theme.PRIMARY,
+            color=Theme.TEXT_ON_PRIMARY,
+        ),
+    )
+    clear_filter_btn = ft.OutlinedButton(
+        content=ft.Text(
+            "Сбросить фильтр",
+            weight=ft.FontWeight.W_600,
+            size=Theme.SIZE_NORMAL,
+        ),
+    )
 
     filter_bar = ft.Container(
         content=ft.Row(
@@ -485,8 +537,18 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     score_label = ft.Text("-", size=Theme.SIZE_NORMAL, color="#673AB7")
 
     send_image_btn = ft.ElevatedButton(
-        text="Отправить ученику",
-        icon=icons.CHAT_BUBBLE_OUTLINE,
+        content=ft.Row(
+            [
+                ft.Icon(icons.CHAT_BUBBLE_OUTLINE, size=18),
+                ft.Text(
+                    "Отправить ученику",
+                    weight=ft.FontWeight.W_600,
+                    size=Theme.SIZE_NORMAL,
+                ),
+            ],
+            spacing=6,
+            tight=True,
+        ),
         disabled=True,
     )
 
@@ -762,13 +824,24 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             ),
             actions=[
                 ft.OutlinedButton(
-                    text="Только текущая",
+                    content=ft.Text(
+                        "Только текущая",
+                        weight=ft.FontWeight.W_600,
+                        size=Theme.SIZE_NORMAL,
+                    ),
                     on_click=lambda _e: _close(False),
                 ),
                 ft.ElevatedButton(
-                    text="Применить ко всем",
-                    bgcolor=Theme.PRIMARY,
-                    color=Theme.TEXT_ON_PRIMARY,
+                    content=ft.Text(
+                        "Применить ко всем",
+                        color=Theme.TEXT_ON_PRIMARY,
+                        weight=ft.FontWeight.W_600,
+                        size=Theme.SIZE_NORMAL,
+                    ),
+                    style=ft.ButtonStyle(
+                        bgcolor=Theme.PRIMARY,
+                        color=Theme.TEXT_ON_PRIMARY,
+                    ),
                     on_click=lambda _e: _close(True),
                 ),
             ],

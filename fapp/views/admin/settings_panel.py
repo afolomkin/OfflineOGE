@@ -163,7 +163,17 @@ def build_settings_panel(page: ft.Page) -> ft.Control:
         except Exception as exc:
             show_snackbar(page, f"Не удалось открыть выбор папки: {exc}", bgcolor=Theme.DANGER)
 
-    browse_btn = ft.OutlinedButton(text="Обзор…", icon=icons.MENU_BOOK, on_click=_open_picker)
+    browse_btn = ft.OutlinedButton(
+        content=ft.Row(
+            [
+                ft.Icon(icons.MENU_BOOK, size=18),
+                ft.Text("Обзор…", weight=ft.FontWeight.W_600, size=Theme.SIZE_NORMAL),
+            ],
+            spacing=6,
+            tight=True,
+        ),
+        on_click=_open_picker,
+    )
 
     tab_path = _tab_container([
         _section_header("Настройка пути к данным"),
@@ -461,11 +471,24 @@ def build_settings_panel(page: ft.Page) -> ft.Control:
         show_snackbar(page, "Настройки сохранены", bgcolor=Theme.SUCCESS)
 
     save_btn = ft.ElevatedButton(
-        text="Сохранить",
-        icon=icons.SAVE,
+        content=ft.Row(
+            [
+                ft.Icon(icons.SAVE, color=Theme.TEXT_ON_PRIMARY, size=18),
+                ft.Text(
+                    "Сохранить",
+                    color=Theme.TEXT_ON_PRIMARY,
+                    weight=ft.FontWeight.W_600,
+                    size=Theme.SIZE_NORMAL,
+                ),
+            ],
+            spacing=6,
+            tight=True,
+        ),
+        style=ft.ButtonStyle(
+            bgcolor=Theme.SUCCESS,
+            color=Theme.TEXT_ON_PRIMARY,
+        ),
         on_click=_on_save,
-        bgcolor=Theme.SUCCESS,
-        color=Theme.TEXT_ON_PRIMARY,
         height=44,
     )
 

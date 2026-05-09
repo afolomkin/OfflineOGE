@@ -328,11 +328,25 @@ def _build_password_dialog(
             width=360,
         ),
         actions=[
-            ft.OutlinedButton(text="Отмена", on_click=_cancel),
+            ft.OutlinedButton(
+                content=ft.Text(
+                    "Отмена",
+                    weight=ft.FontWeight.W_600,
+                    size=Theme.SIZE_NORMAL,
+                ),
+                on_click=_cancel,
+            ),
             ft.ElevatedButton(
-                text="OK",
-                bgcolor=Theme.PRIMARY,
-                color=Theme.TEXT_ON_PRIMARY,
+                content=ft.Text(
+                    "OK",
+                    color=Theme.TEXT_ON_PRIMARY,
+                    weight=ft.FontWeight.W_600,
+                    size=Theme.SIZE_NORMAL,
+                ),
+                style=ft.ButtonStyle(
+                    bgcolor=Theme.PRIMARY,
+                    color=Theme.TEXT_ON_PRIMARY,
+                ),
                 on_click=_try_submit,
             ),
         ],
