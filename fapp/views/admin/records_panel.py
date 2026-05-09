@@ -297,47 +297,27 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         color=Theme.TEXT_MUTED,
     )
 
-    action_bar = ft.Container(
-        content=ft.Row(
-            [
-                save_btn,
-                delete_btn,
-                block_btn,
-                cancel_btn,
-                ft.Container(expand=True),
-                counter_label,
-                ft.Container(width=12),
-                hint_label,
-            ],
-            spacing=8,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        bgcolor=Theme.BG_PANEL,
-        padding=ft.padding.symmetric(horizontal=10, vertical=6),
-        border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
-    )
-
     # ---------------------------------------------------------------- filter
     last_name_filter = ft.TextField(
         label="Фамилия",
-        width=160,
+        width=140,
         text_size=Theme.SIZE_NORMAL,
         dense=True,
-        content_padding=ft.padding.symmetric(horizontal=10, vertical=8),
+        content_padding=ft.padding.symmetric(horizontal=10, vertical=6),
     )
     first_name_filter = ft.TextField(
         label="Имя",
-        width=160,
+        width=120,
         text_size=Theme.SIZE_NORMAL,
         dense=True,
-        content_padding=ft.padding.symmetric(horizontal=10, vertical=8),
+        content_padding=ft.padding.symmetric(horizontal=10, vertical=6),
     )
     class_filter = ft.TextField(
         label="Класс",
-        width=110,
+        width=80,
         text_size=Theme.SIZE_NORMAL,
         dense=True,
-        content_padding=ft.padding.symmetric(horizontal=10, vertical=8),
+        content_padding=ft.padding.symmetric(horizontal=10, vertical=6),
     )
 
     apply_filter_btn = ft.ElevatedButton(
@@ -351,6 +331,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             bgcolor=Theme.PRIMARY,
             color=Theme.TEXT_ON_PRIMARY,
         ),
+        tooltip="Применить фильтр (Enter)",
     )
     clear_filter_btn = ft.OutlinedButton(
         content=ft.Text(
@@ -358,6 +339,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             weight=ft.FontWeight.W_600,
             size=Theme.SIZE_NORMAL,
         ),
+        tooltip="Очистить фильтр",
     )
     refresh_btn = ft.OutlinedButton(
         content=ft.Row(
@@ -371,28 +353,40 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         tooltip="Перечитать записи из БД",
     )
 
-    filter_bar = ft.Container(
+    # Одним рядом вместо двух (action_bar + filter_bar) — экономится
+    # ~40 px вертикали для большей таблицы. wrap=True позволяет
+    # детям переламываться на вторую строку на узком окне.
+    toolbar = ft.Container(
         content=ft.Row(
             [
-                ft.Text(
-                    "Фильтр:",
-                    weight=ft.FontWeight.BOLD,
-                    size=Theme.SIZE_NORMAL,
-                ),
+                save_btn,
+                delete_btn,
+                block_btn,
+                cancel_btn,
+                ft.VerticalDivider(width=12, color=Theme.BORDER),
                 last_name_filter,
                 first_name_filter,
                 class_filter,
                 apply_filter_btn,
                 clear_filter_btn,
                 ft.Container(expand=True),
+                counter_label,
+                ft.Container(width=8),
                 refresh_btn,
             ],
-            spacing=8,
+            spacing=6,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             wrap=True,
+            run_spacing=4,
         ),
         bgcolor=Theme.BG_PANEL,
         padding=ft.padding.symmetric(horizontal=10, vertical=6),
+        border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
+    )
+    hint_bar = ft.Container(
+        content=hint_label,
+        bgcolor=Theme.BG_PANEL,
+        padding=ft.padding.only(left=10, right=10, top=0, bottom=4),
         border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
     )
 
@@ -404,24 +398,29 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     # видимые элементы (~10–15 в окне 320 px). item_extent
     # фиксирует высоту строки — провайдер может быстро
     # вычислить viewport без измерения каждой.
-    _COL_DEFS: list[tuple[str, int, ft.TextAlign, ft.alignment.Alignment]] = [
-        ("№", 40, ft.TextAlign.CENTER, ft.alignment.center),
-        ("В", 50, ft.TextAlign.CENTER, ft.alignment.center),
-        ("Время", 65, ft.TextAlign.CENTER, ft.alignment.center),
-        ("Дата", 85, ft.TextAlign.CENTER, ft.alignment.center),
-        ("Класс", 55, ft.TextAlign.CENTER, ft.alignment.center),
-        ("Фамилия", 130, ft.TextAlign.LEFT, ft.alignment.center_left),
-        ("Имя", 110, ft.TextAlign.LEFT, ft.alignment.center_left),
-        ("Σ", 50, ft.TextAlign.RIGHT, ft.alignment.center_right),
-        ("Оц.", 55, ft.TextAlign.CENTER, ft.alignment.center),
+    # Уникальные ширины и выравнивания колонок (тот же tk-эквивалент).
+    # NB: используем константы ft.Alignment.* (uppercase, в Flet 0.85+
+    # модуль ``flet.controls.alignment`` БОЛЬШЕ НЕ экспортирует
+    # lowercase ``center``/``center_left``/``center_right``).
+    _COL_DEFS: list[tuple[str, int, ft.TextAlign, ft.Alignment]] = [
+        ("№", 40, ft.TextAlign.CENTER, ft.Alignment.CENTER),
+        ("В", 50, ft.TextAlign.CENTER, ft.Alignment.CENTER),
+        ("Время", 65, ft.TextAlign.CENTER, ft.Alignment.CENTER),
+        ("Дата", 85, ft.TextAlign.CENTER, ft.Alignment.CENTER),
+        ("Класс", 55, ft.TextAlign.CENTER, ft.Alignment.CENTER),
+        ("Фамилия", 130, ft.TextAlign.LEFT, ft.Alignment.CENTER_LEFT),
+        ("Имя", 110, ft.TextAlign.LEFT, ft.Alignment.CENTER_LEFT),
+        ("Σ", 50, ft.TextAlign.RIGHT, ft.Alignment.CENTER_RIGHT),
+        ("Оц.", 55, ft.TextAlign.CENTER, ft.Alignment.CENTER),
     ]
     _ROW_HEIGHT = 28
+    _ZEBRA_BG = "#FAFAFA"  # лёгкая «зебра» для строк без цвета компьютера
 
     def _make_cell(
         text: str,
         width: int,
         align: ft.TextAlign,
-        cell_align: ft.alignment.Alignment,
+        cell_align: ft.Alignment,
         color: str = Theme.TEXT_PRIMARY,
         weight: ft.FontWeight = ft.FontWeight.NORMAL,
     ) -> ft.Container:
@@ -757,8 +756,14 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     )
 
     # ---------------------------------------------------------------- helpers
-    def _row_overlay_color(record: list[str], variant: str) -> str | None:
-        """Цвет фона строки таблицы: блок=серый, иначе по компьютеру."""
+    # Row-кэш: orig_idx -> {"container": ft.Container, "texts": list[ft.Text],
+    # "base_bg": str|None}. На фильтре/выборе мы НЕ пересоздаём контролы,
+    # а лишь правим .value у Text и .bgcolor у Container — иначе на 1000+
+    # записях каждый refresh заново аллоцировал бы 9000+ виджетов.
+    _row_cache: dict[int, dict] = {}
+
+    def _row_overlay_color(record: list[str], variant: str, n: int) -> str | None:
+        """Цвет фона строки: блок=серый, иначе цвет компьютера, иначе зебра."""
         if variant.startswith("#"):
             return _BLOCKED_ROW_COLOR
         if len(record) > _COMPUTER_INDEX:
@@ -766,7 +771,78 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             colors = state_holder["computer_colors"]
             if isinstance(colors, dict) and comp in colors:
                 return str(colors[comp])
-        return None
+        # Зебра для строк без цвета компьютера — мягче воспринимается на
+        # глаз при быстром скролле, чем сплошной белый.
+        return _ZEBRA_BG if (n % 2) else None
+
+    def _row_cells_data(record: list[str], n: int) -> list[str]:
+        return [
+            str(n + 1),
+            record[0] if len(record) > 0 else "",
+            record[1] if len(record) > 1 else "",
+            record[2] if len(record) > 2 else "",
+            record[3] if len(record) > 3 else "",
+            record[4] if len(record) > 4 else "",
+            record[5] if len(record) > 5 else "",
+            str(_calc_total(record)),
+            record[_GRADE_INDEX] if len(record) > _GRADE_INDEX else "",
+        ]
+
+    def _build_cached_row(orig_idx: int, record: list[str], n: int) -> dict:
+        variant = record[0] if len(record) > 0 else ""
+        is_blocked = variant.startswith("#")
+        text_color = Theme.TEXT_MUTED if is_blocked else Theme.TEXT_PRIMARY
+        cells_data = _row_cells_data(record, n)
+        texts: list[ft.Text] = []
+        cell_containers: list[ft.Container] = []
+        for i, (_label, w, align, cell_align) in enumerate(_COL_DEFS):
+            t = ft.Text(
+                cells_data[i],
+                size=Theme.SIZE_SMALL,
+                color=text_color,
+                weight=ft.FontWeight.NORMAL,
+                text_align=align,
+                no_wrap=True,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            )
+            texts.append(t)
+            cell_containers.append(
+                ft.Container(
+                    content=t,
+                    width=w,
+                    padding=ft.padding.symmetric(horizontal=4, vertical=2),
+                    alignment=cell_align,
+                )
+            )
+        base_bg = _row_overlay_color(record, variant, n)
+        container = ft.Container(
+            content=ft.Row(cell_containers, spacing=0, tight=True),
+            bgcolor=base_bg,
+            data=orig_idx,
+            on_click=_on_row_click,
+            ink=True,
+            border=ft.border.only(bottom=ft.BorderSide(0.5, Theme.BORDER)),
+            height=_ROW_HEIGHT,
+        )
+        return {"container": container, "texts": texts, "base_bg": base_bg}
+
+    def _update_cached_row(cached: dict, record: list[str], n: int) -> None:
+        variant = record[0] if len(record) > 0 else ""
+        is_blocked = variant.startswith("#")
+        text_color = Theme.TEXT_MUTED if is_blocked else Theme.TEXT_PRIMARY
+        cells_data = _row_cells_data(record, n)
+        texts = cached["texts"]
+        for i, val in enumerate(cells_data):
+            t = texts[i]
+            if t.value != val:
+                t.value = val
+            if t.color != text_color:
+                t.color = text_color
+        cached["base_bg"] = _row_overlay_color(record, variant, n)
+
+    def _invalidate_row_cache() -> None:
+        """Сброс кэша при изменении данных (save/delete/block/reload)."""
+        _row_cache.clear()
 
     def _refresh_table() -> None:
         records = state_holder["records"]
@@ -784,58 +860,23 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         current = state_holder["current_index"]
         rows: list[ft.Container] = []
         for n, (orig_idx, record) in enumerate(display):
-            variant = record[0] if len(record) > 0 else ""
-            time_v = record[1] if len(record) > 1 else ""
-            date_v = record[2] if len(record) > 2 else ""
-            class_v = record[3] if len(record) > 3 else ""
-            lname_v = record[4] if len(record) > 4 else ""
-            fname_v = record[5] if len(record) > 5 else ""
-            try:
-                total = str(_calc_total(record))
-            except Exception:
-                total = "0"
-            grade_v = record[_GRADE_INDEX] if len(record) > _GRADE_INDEX else ""
-            is_blocked = variant.startswith("#")
-            is_selected = (orig_idx == current)
-
-            text_color = Theme.TEXT_MUTED if is_blocked else Theme.TEXT_PRIMARY
-            if is_selected:
-                row_bg: str | None = _SELECTED_ROW_COLOR
+            cached = _row_cache.get(orig_idx)
+            if cached is None:
+                cached = _build_cached_row(orig_idx, record, n)
+                _row_cache[orig_idx] = cached
             else:
-                row_bg = _row_overlay_color(record, variant)
-
-            cells_data = [
-                str(n + 1),
-                variant,
-                time_v,
-                date_v,
-                class_v,
-                lname_v,
-                fname_v,
-                total,
-                grade_v,
-            ]
-            row_cells = [
-                _make_cell(
-                    cells_data[i],
-                    _COL_DEFS[i][1],
-                    _COL_DEFS[i][2],
-                    _COL_DEFS[i][3],
-                    color=text_color,
-                )
-                for i in range(len(_COL_DEFS))
-            ]
-            rows.append(
-                ft.Container(
-                    content=ft.Row(row_cells, spacing=0, tight=True),
-                    bgcolor=row_bg,
-                    data=orig_idx,
-                    on_click=_on_row_click,
-                    ink=True,
-                    border=ft.border.only(bottom=ft.BorderSide(0.5, Theme.BORDER)),
-                    height=_ROW_HEIGHT,
-                )
+                _update_cached_row(cached, record, n)
+            container = cached["container"]
+            is_selected = (orig_idx == current)
+            container.bgcolor = (
+                _SELECTED_ROW_COLOR if is_selected else cached["base_bg"]
             )
+            # Жирный шрифт у выбранной строки — заметно даже при пастельной заливке.
+            for t in cached["texts"]:
+                t.weight = (
+                    ft.FontWeight.W_600 if is_selected else ft.FontWeight.NORMAL
+                )
+            rows.append(container)
         body_list.controls = rows
 
         total_records = len(records)
@@ -928,6 +969,9 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         state_holder["filtered_indices"] = None
         state_holder["current_index"] = -1
         state_holder["computer_colors"] = _build_computer_color_map(records)
+        # Records полностью перечитаны — сбрасываем кэш, иначе останутся
+        # старые ft.Container/Text с orig_idx под старые индексы records.
+        _invalidate_row_cache()
         for ent in field_entries:
             ent.value = ""
             _safe_update(ent)
@@ -1153,6 +1197,9 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                             "changes": changes_for_r,
                         }
                     )
+        # Save изменил или текущую запись, или (при каскаде) ещё несколько —
+        # проще всего сбросить кэш целиком (выполняется редко — на клике Ктр+S).
+        _invalidate_row_cache()
         _refresh_table()
         if affected:
             _show_cascade_dialog(affected)
@@ -1167,6 +1214,8 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         del records[idx]
         state_holder["current_index"] = -1
         state_holder["edited"] = True
+        # Индексы после idx сдвинулись — кэш orig_idx потерял валидность.
+        _invalidate_row_cache()
         for ent in field_entries:
             ent.value = ""
             _safe_update(ent)
@@ -1201,6 +1250,9 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                 bgcolor=Theme.WARNING,
             )
         state_holder["edited"] = True
+        # variant сменился, base_bg этой строки стал другим (блокировка)
+        # — выбрасываем эту строку из кэша, _refresh_table() пересберёт.
+        _row_cache.pop(idx, None)
         _populate_editor(record)
         _refresh_table()
 
@@ -1326,19 +1378,19 @@ def build_records_panel(page: ft.Page) -> ft.Control:
 
     table_section = ft.Container(
         content=table_container,
-        height=320,
+        height=380,
         padding=ft.padding.only(left=8, right=8, top=4, bottom=4),
     )
     editor_section = ft.Container(
         content=editor_container,
-        height=460,
+        height=440,
         padding=ft.padding.only(left=8, right=8, top=4, bottom=4),
     )
 
     body = ft.Column(
         [
-            action_bar,
-            filter_bar,
+            toolbar,
+            hint_bar,
             table_section,
             editor_section,
             image_section,
