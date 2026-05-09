@@ -58,7 +58,7 @@ class Theme:
     SIDEBAR_HOVER = "#3D3D3D"
     SIDEBAR_PRESSED = "#0078D4"
     SIDEBAR_TEXT = "#FFFFFF"
-    SIDEBAR_TEXT_MUTED = "#B0B0B0"
+    SIDEBAR_TEXT_MUTED = "#D5D5D5"
     SIDEBAR_INDICATOR = "#0078D4"
 
     # ------------------------------------------------------ palette: borders
