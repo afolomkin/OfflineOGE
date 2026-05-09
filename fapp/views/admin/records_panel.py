@@ -1,26 +1,26 @@
-"""Панель «Записи» админ-окна (зеркало рабочей области из ``app/admin/panel.py``).
+"""Панель «Записи» админ-окна — Flet-зеркало ``app/admin/panel.py``.
 
-Состав:
+Логика и UX подогнаны под tk-версию (RecordEditor):
 
-* верхний action-bar с кнопками «Сохранить» (Ctrl+S), «Удалить»,
-  «Подозрительная» (lock/unlock) и «Отмена»;
-* блок фильтра по фамилии/имени/классу;
-* ``ft.DataTable`` со списком записей (8 колонок: вариант, время, дата,
-  класс, фамилия, имя, баллы, оценка);
-* редактор с 58 полями (``ft.TextField``) в 3-колоночной сетке внутри
-  ``ft.Column(scroll=...)``;
-* блок просмотра изображения задания: двойной клик по полям 8–17
-  открывает картинку из ``state.filepath/<task_num>/<filename>`` и
-  показывает верный/ученический ответ + балл.
+* плотный action-bar: «Сохранить (Ctrl+S)», «Удалить», «Подозрительная»,
+  «Отмена» + подсказка с хоткеями;
+* фильтр в одну строку: «Фамилия», «Имя», «Класс» + Применить/Сбросить;
+* ``ft.DataTable`` со списком записей (новые сверху). Шрифт мелкий, строки
+  плотные, фон строки красится в один из 12 пастельных оттенков по имени
+  компьютера (``record[49]``); заблокированные записи (``#вариант``) серые;
+* редактор всех 58 полей в 3-колоночной сетке. Поля файлов задания (8–17)
+  с иконкой и двойным кликом → превью; если балл за это задание = 0,
+  поле подсвечивается красным (как в tk);
+* блок просмотра задания: слева кнопка «Отправить ученику», верный/
+  ученический ответ, балл; справа само изображение или плейсхолдер;
+* хоткеи: Ctrl+S — сохранить, Ctrl+F — фокус на фильтр фамилии,
+  F5 — перечитать БД.
 
-Логика правок:
-
-* при сохранении сравниваем ``record[27..36]`` — если изменились баллы,
-  ищем в остальных записях такие же ``image+answer`` и предлагаем
-  применить новый балл каскадом (``_show_cascade_dialog``);
-* пересчитываем ``record[37]`` (всего баллов) и ``record[48]`` (оценка)
-  через ``calculate_grade`` и пишем всё одной транзакцией через
-  ``test_history_repo.replace_all_from_legacy_lines``.
+Сохранение: правки в полях редактора применяются к текущей записи,
+пересчитывается ``record[37]`` (сумма) и ``record[48]`` (оценка) через
+``calculate_grade``. Если поменялись баллы 27–36, ищем записи с тем же
+``image+answer`` и предлагаем каскад через ``_show_cascade_dialog``.
+Запись на диск — атомарно через ``test_history_repo.replace_all_from_legacy_lines``.
 """
 from __future__ import annotations
 
@@ -107,6 +107,25 @@ _IMAGE_FIELD_RANGE = range(7, 17)
 _SCORE_FIELD_RANGE = range(27, 37)
 _GRADE_INDEX = 48
 _TOTAL_INDEX = 37
+_COMPUTER_INDEX = 49
+
+# Те же 12 пастельных оттенков, что в tk RecordEditor.computer_colors —
+# с ними учителя привыкли отличать записи разных компьютеров.
+_COMPUTER_COLORS = [
+    "#FFE6E6",
+    "#E6F3FF",
+    "#E6FFE6",
+    "#FFF9E6",
+    "#F0E6FF",
+    "#FFE6F5",
+    "#E6FFFF",
+    "#FFE6CC",
+    "#F5F5DC",
+    "#E6E6FA",
+    "#FFE4E1",
+    "#E0FFE0",
+]
+_BLOCKED_ROW_COLOR = "#E0E0E0"
 
 
 def _safe_update(control: ft.Control) -> None:
@@ -170,25 +189,41 @@ def _resolve_student_id(class_name: str, lname: str, fname: str, och: str) -> in
         return None
 
 
+def _build_computer_color_map(records: list[list[str]]) -> dict[str, str]:
+    """Имя компьютера → один из ``_COMPUTER_COLORS`` (стабильно по сортировке)."""
+    names: set[str] = set()
+    for r in records:
+        if len(r) > _COMPUTER_INDEX:
+            name = r[_COMPUTER_INDEX].strip()
+            if name:
+                names.add(name)
+    return {
+        name: _COMPUTER_COLORS[i % len(_COMPUTER_COLORS)]
+        for i, name in enumerate(sorted(names))
+    }
+
+
 def build_records_panel(page: ft.Page) -> ft.Control:
     """Собирает Flet-панель «Записи»."""
     db_path = os.path.join(state.filepath or "", "database.db")
 
+    initial_records = _read_records(db_path)
     state_holder: dict[str, object] = {
-        "records": _read_records(db_path),
+        "records": initial_records,
         "current_index": -1,
         "filtered_indices": None,  # None = без фильтра
         "display_records": [],  # list[(original_idx, record)] в порядке отображения
         "edited": False,
         "current_image_path": "",
         "current_task_number": 0,
+        "computer_colors": _build_computer_color_map(initial_records),
     }
 
     # ---------------------------------------------------------------- top bar
     save_btn = ft.ElevatedButton(
         content=ft.Row(
             [
-                ft.Icon(icons.SAVE, color=Theme.TEXT_ON_PRIMARY, size=18),
+                ft.Icon(icons.SAVE, color=Theme.TEXT_ON_PRIMARY, size=16),
                 ft.Text(
                     "Сохранить (Ctrl+S)",
                     color=Theme.TEXT_ON_PRIMARY,
@@ -208,7 +243,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     delete_btn = ft.OutlinedButton(
         content=ft.Row(
             [
-                ft.Icon(icons.DELETE_OUTLINE, size=18),
+                ft.Icon(icons.DELETE_OUTLINE, size=16),
                 ft.Text("Удалить", weight=ft.FontWeight.W_600, size=Theme.SIZE_NORMAL),
             ],
             spacing=6,
@@ -219,7 +254,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     block_btn = ft.OutlinedButton(
         content=ft.Row(
             [
-                ft.Icon(icons.WARNING_AMBER, size=18),
+                ft.Icon(icons.WARNING_AMBER, size=16),
                 ft.Text(
                     "Подозрительная",
                     weight=ft.FontWeight.W_600,
@@ -234,7 +269,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     cancel_btn = ft.OutlinedButton(
         content=ft.Row(
             [
-                ft.Icon(icons.REFRESH, size=18),
+                ft.Icon(icons.REFRESH, size=16),
                 ft.Text("Отмена", weight=ft.FontWeight.W_600, size=Theme.SIZE_NORMAL),
             ],
             spacing=6,
@@ -243,8 +278,14 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         disabled=True,
     )
 
+    counter_label = ft.Text(
+        "",
+        size=Theme.SIZE_SMALL,
+        color=Theme.TEXT_SECONDARY,
+        weight=ft.FontWeight.W_600,
+    )
     hint_label = ft.Text(
-        "Ctrl+S — сохранить · Ctrl+F — фильтр",
+        "Ctrl+S — сохранить · Ctrl+F — фильтр · F5 — обновить",
         size=Theme.SIZE_SMALL,
         color=Theme.TEXT_MUTED,
     )
@@ -257,39 +298,44 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                 block_btn,
                 cancel_btn,
                 ft.Container(expand=True),
+                counter_label,
+                ft.Container(width=12),
                 hint_label,
             ],
             spacing=8,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
         bgcolor=Theme.BG_PANEL,
-        padding=ft.padding.symmetric(horizontal=12, vertical=8),
+        padding=ft.padding.symmetric(horizontal=10, vertical=6),
         border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
     )
 
     # ---------------------------------------------------------------- filter
     last_name_filter = ft.TextField(
         label="Фамилия",
-        width=180,
+        width=160,
         text_size=Theme.SIZE_NORMAL,
         dense=True,
+        content_padding=ft.padding.symmetric(horizontal=10, vertical=8),
     )
     first_name_filter = ft.TextField(
         label="Имя",
-        width=180,
+        width=160,
         text_size=Theme.SIZE_NORMAL,
         dense=True,
+        content_padding=ft.padding.symmetric(horizontal=10, vertical=8),
     )
     class_filter = ft.TextField(
         label="Класс",
-        width=120,
+        width=110,
         text_size=Theme.SIZE_NORMAL,
         dense=True,
+        content_padding=ft.padding.symmetric(horizontal=10, vertical=8),
     )
 
     apply_filter_btn = ft.ElevatedButton(
         content=ft.Text(
-            "Применить фильтр",
+            "Применить",
             color=Theme.TEXT_ON_PRIMARY,
             weight=ft.FontWeight.W_600,
             size=Theme.SIZE_NORMAL,
@@ -301,10 +347,21 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     )
     clear_filter_btn = ft.OutlinedButton(
         content=ft.Text(
-            "Сбросить фильтр",
+            "Сбросить",
             weight=ft.FontWeight.W_600,
             size=Theme.SIZE_NORMAL,
         ),
+    )
+    refresh_btn = ft.OutlinedButton(
+        content=ft.Row(
+            [
+                ft.Icon(icons.REFRESH, size=16),
+                ft.Text("F5", weight=ft.FontWeight.W_600, size=Theme.SIZE_NORMAL),
+            ],
+            spacing=4,
+            tight=True,
+        ),
+        tooltip="Перечитать записи из БД",
     )
 
     filter_bar = ft.Container(
@@ -320,48 +377,68 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                 class_filter,
                 apply_filter_btn,
                 clear_filter_btn,
+                ft.Container(expand=True),
+                refresh_btn,
             ],
-            spacing=10,
+            spacing=8,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             wrap=True,
         ),
         bgcolor=Theme.BG_PANEL,
-        padding=ft.padding.symmetric(horizontal=12, vertical=8),
+        padding=ft.padding.symmetric(horizontal=10, vertical=6),
         border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
     )
 
     # ---------------------------------------------------------------- table
     columns: list[ft.DataColumn] = [
-        ft.DataColumn(ft.Text("№", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD)),
+        ft.DataColumn(
+            ft.Text("№", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD),
+            numeric=True,
+        ),
         ft.DataColumn(ft.Text("Вариант", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD)),
         ft.DataColumn(ft.Text("Время", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD)),
         ft.DataColumn(ft.Text("Дата", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD)),
         ft.DataColumn(ft.Text("Класс", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD)),
         ft.DataColumn(ft.Text("Фамилия", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD)),
         ft.DataColumn(ft.Text("Имя", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD)),
-        ft.DataColumn(ft.Text("Баллы", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD)),
-        ft.DataColumn(ft.Text("Оценка", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD)),
+        ft.DataColumn(
+            ft.Text("Баллы", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD),
+            numeric=True,
+        ),
+        ft.DataColumn(
+            ft.Text("Оценка", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD),
+            numeric=True,
+        ),
     ]
     data_table = ft.DataTable(
         columns=columns,
         rows=[],
         heading_row_color=Theme.BG_HOVER,
-        heading_row_height=36,
-        data_row_min_height=32,
-        data_row_max_height=44,
-        column_spacing=14,
+        heading_row_height=28,
+        data_row_min_height=26,
+        data_row_max_height=30,
+        column_spacing=10,
+        horizontal_margin=8,
         show_checkbox_column=False,
         divider_thickness=0.5,
+        data_text_style=ft.TextStyle(size=Theme.SIZE_SMALL),
+    )
+    table_scroll = ft.Column(
+        [
+            ft.Row(
+                [data_table],
+                scroll=ft.ScrollMode.AUTO,
+                vertical_alignment=ft.CrossAxisAlignment.START,
+            ),
+        ],
+        scroll=ft.ScrollMode.AUTO,
+        expand=True,
     )
     table_container = ft.Container(
-        content=ft.Column(
-            [data_table],
-            scroll=ft.ScrollMode.AUTO,
-            expand=True,
-        ),
+        content=table_scroll,
         bgcolor=Theme.BG_PANEL,
         border=ft.border.all(1, Theme.BORDER),
-        border_radius=6,
+        border_radius=4,
         padding=ft.padding.all(2),
         expand=True,
     )
@@ -375,19 +452,19 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         _safe_update(save_btn)
         _safe_update(cancel_btn)
 
-    grid_columns: list[list[ft.Control]] = [[], [], []]
     for i in range(_TOTAL_FIELDS):
         ent = ft.TextField(
             label=_FIELD_DESCRIPTIONS[i],
             text_size=Theme.SIZE_NORMAL,
             dense=True,
-            width=320,
+            content_padding=ft.padding.symmetric(horizontal=10, vertical=6),
+            label_style=ft.TextStyle(size=Theme.SIZE_SMALL, color=Theme.TEXT_SECONDARY),
             on_change=_editor_change,
         )
         if i in _IMAGE_FIELD_RANGE:
             ent.suffix_icon = icons.MENU_BOOK
+            ent.tooltip = "Двойной клик — превью задания"
         field_entries.append(ent)
-        grid_columns[i % 3].append(ent)
 
     def _show_image_for(field_index: int) -> None:
         """Открывает изображение задания в области просмотра."""
@@ -399,7 +476,6 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             show_snackbar(page, "Поле файла задания пустое", bgcolor=Theme.WARNING)
             return
         task_number = field_index - 6
-        # Подписи: верный/ученический ответ + балл.
         try:
             tasks = list_tasks(state.filepath or "")
         except Exception:
@@ -442,8 +518,6 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             ):
                 _safe_update(ctl)
             return
-        # Грузим картинку как base64, чтобы Flet не переоткрывал её на
-        # каждом ребилде (и чтобы это работало в web-сборке).
         try:
             with open(image_path, "rb") as f:
                 data = f.read()
@@ -470,16 +544,15 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         ):
             _safe_update(ctl)
 
-    # Двойной клик в Flet: ставим Container с ``on_double_tap`` поверх
-    # текстового поля, чтобы поймать жест без потери редактируемости.
     def _wrap_image_field(idx: int, entry: ft.TextField) -> ft.Control:
+        # GestureDetector ловит двойной клик поверх TextField, не мешая
+        # обычному вводу: одиночный клик уходит в TextField, двойной — нам.
         return ft.GestureDetector(
             content=entry,
             on_double_tap=lambda _e, i=idx: _show_image_for(i),
         )
 
-    # Обернём только image-поля, остальные оставим как есть.
-    grid_columns = [[], [], []]
+    grid_columns: list[list[ft.Control]] = [[], [], []]
     for i, ent in enumerate(field_entries):
         wrapped: ft.Control = (
             _wrap_image_field(i, ent) if i in _IMAGE_FIELD_RANGE else ent
@@ -488,25 +561,38 @@ def build_records_panel(page: ft.Page) -> ft.Control:
 
     editor_grid = ft.Row(
         [
-            ft.Column(grid_columns[0], spacing=6, expand=True),
-            ft.Column(grid_columns[1], spacing=6, expand=True),
-            ft.Column(grid_columns[2], spacing=6, expand=True),
+            ft.Column(grid_columns[0], spacing=4, expand=True),
+            ft.Column(grid_columns[1], spacing=4, expand=True),
+            ft.Column(grid_columns[2], spacing=4, expand=True),
         ],
         spacing=10,
         vertical_alignment=ft.CrossAxisAlignment.START,
     )
+    editor_header = ft.Row(
+        [
+            ft.Text(
+                "Редактирование записи (58 полей)",
+                size=Theme.SIZE_NORMAL,
+                weight=ft.FontWeight.BOLD,
+                color=Theme.TEXT_PRIMARY,
+            ),
+            ft.Container(expand=True),
+            ft.Text(
+                "Двойной клик по полям 8–17 → превью задания",
+                size=Theme.SIZE_SMALL,
+                color=Theme.TEXT_MUTED,
+            ),
+        ],
+        spacing=8,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
     editor_container = ft.Container(
         content=ft.Column(
             [
-                ft.Text(
-                    "Редактирование записи (58 полей)",
-                    size=Theme.SIZE_NORMAL,
-                    weight=ft.FontWeight.BOLD,
-                    color=Theme.TEXT_PRIMARY,
-                ),
+                editor_header,
                 ft.Container(
                     content=editor_grid,
-                    padding=ft.padding.all(8),
+                    padding=ft.padding.symmetric(horizontal=4, vertical=4),
                 ),
             ],
             spacing=6,
@@ -514,20 +600,18 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         ),
         bgcolor=Theme.BG_PANEL,
         border=ft.border.all(1, Theme.BORDER),
-        border_radius=6,
-        padding=ft.padding.all(10),
+        border_radius=4,
+        padding=ft.padding.all(8),
         expand=True,
     )
 
     # -------------------------------------------------------------- preview
-    # ``ft.Image`` в новых Flet требует обязательный src=, иначе конструктор
-    # падает ("missing 1 required positional argument: 'src'"). До первого
-    # двойного клика держим пустую строку и прячем контрол через visible=False.
+    # ``ft.Image`` в Flet 0.84+ требует обязательный src=, иначе конструктор
+    # падает: держим пустую строку и прячем контрол через ``visible=False``.
     preview_image = ft.Image(
         src="",
         fit=ft.BoxFit.CONTAIN,
-        width=480,
-        height=260,
+        expand=True,
         visible=False,
     )
     preview_placeholder = ft.Text(
@@ -536,14 +620,20 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         color=Theme.TEXT_TERTIARY,
         text_align=ft.TextAlign.CENTER,
     )
-    correct_label = ft.Text("-", size=Theme.SIZE_NORMAL, color=Theme.SUCCESS)
-    student_answer_label = ft.Text("-", size=Theme.SIZE_NORMAL, color=Theme.PRIMARY)
-    score_label = ft.Text("-", size=Theme.SIZE_NORMAL, color="#673AB7")
+    correct_label = ft.Text(
+        "-", size=Theme.SIZE_NORMAL, color=Theme.SUCCESS, selectable=True,
+    )
+    student_answer_label = ft.Text(
+        "-", size=Theme.SIZE_NORMAL, color=Theme.PRIMARY, selectable=True,
+    )
+    score_label = ft.Text(
+        "-", size=Theme.SIZE_LARGE, color="#673AB7", weight=ft.FontWeight.BOLD,
+    )
 
     send_image_btn = ft.ElevatedButton(
         content=ft.Row(
             [
-                ft.Icon(icons.CHAT_BUBBLE_OUTLINE, size=18),
+                ft.Icon(icons.CHAT_BUBBLE_OUTLINE, size=16),
                 ft.Text(
                     "Отправить ученику",
                     weight=ft.FontWeight.W_600,
@@ -560,34 +650,39 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         content=ft.Column(
             [
                 send_image_btn,
-                ft.Container(height=8),
+                ft.Divider(height=8, color=Theme.DIVIDER),
                 ft.Text(
-                    "Верный ответ:",
+                    "Верный ответ",
                     size=Theme.SIZE_SMALL,
                     weight=ft.FontWeight.BOLD,
                     color=Theme.TEXT_SECONDARY,
                 ),
                 correct_label,
+                ft.Container(height=4),
                 ft.Text(
-                    "Ответ ученика:",
+                    "Ответ ученика",
                     size=Theme.SIZE_SMALL,
                     weight=ft.FontWeight.BOLD,
                     color=Theme.TEXT_SECONDARY,
                 ),
                 student_answer_label,
+                ft.Container(height=4),
                 ft.Text(
-                    "Балл:",
+                    "Балл",
                     size=Theme.SIZE_SMALL,
                     weight=ft.FontWeight.BOLD,
                     color=Theme.TEXT_SECONDARY,
                 ),
                 score_label,
             ],
-            spacing=4,
+            spacing=2,
             tight=True,
         ),
         width=200,
-        padding=ft.padding.all(8),
+        padding=ft.padding.all(10),
+        bgcolor=Theme.BG_PANEL,
+        border=ft.border.all(1, Theme.BORDER),
+        border_radius=4,
     )
 
     preview_box = ft.Container(
@@ -601,6 +696,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                 ft.Container(
                     content=preview_image,
                     alignment=ft.Alignment.CENTER,
+                    padding=ft.padding.all(8),
                     expand=True,
                 ),
             ],
@@ -608,23 +704,33 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         ),
         bgcolor="#F5F5F5",
         border=ft.border.all(1, Theme.BORDER),
-        border_radius=6,
-        padding=ft.padding.all(8),
+        border_radius=4,
         expand=True,
     )
 
     image_section = ft.Container(
         content=ft.Row(
             [info_panel, preview_box],
-            spacing=10,
+            spacing=8,
             vertical_alignment=ft.CrossAxisAlignment.STRETCH,
             expand=True,
         ),
-        height=300,
-        padding=ft.padding.all(8),
+        height=280,
+        padding=ft.padding.symmetric(horizontal=8, vertical=4),
     )
 
     # ---------------------------------------------------------------- helpers
+    def _row_overlay_color(record: list[str], variant: str) -> str | None:
+        """Цвет фона строки таблицы: блок=серый, иначе по компьютеру."""
+        if variant.startswith("#"):
+            return _BLOCKED_ROW_COLOR
+        if len(record) > _COMPUTER_INDEX:
+            comp = record[_COMPUTER_INDEX].strip()
+            colors = state_holder["computer_colors"]
+            if isinstance(colors, dict) and comp in colors:
+                return str(colors[comp])
+        return None
+
     def _refresh_table() -> None:
         records = state_holder["records"]
         if not isinstance(records, list):
@@ -634,7 +740,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             display = [(i, records[i]) for i in filtered]
         else:
             display = list(enumerate(records))
-        # Reverse: новые сверху.
+        # Reverse: новые сверху (как в tk).
         display = list(reversed(display))
         state_holder["display_records"] = display
 
@@ -646,46 +752,54 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             class_v = record[3] if len(record) > 3 else ""
             lname_v = record[4] if len(record) > 4 else ""
             fname_v = record[5] if len(record) > 5 else ""
-            total = "0"
             try:
                 total = str(_calc_total(record))
             except Exception:
-                pass
+                total = "0"
             grade_v = record[_GRADE_INDEX] if len(record) > _GRADE_INDEX else ""
             is_blocked = variant.startswith("#")
 
             text_color = Theme.TEXT_MUTED if is_blocked else Theme.TEXT_PRIMARY
+            overlay = _row_overlay_color(record, variant)
 
             def _on_select(
                 e: ft.ControlEvent, idx=orig_idx
             ) -> None:  # noqa: ARG001
                 _select_record(idx)
 
-            rows.append(
-                ft.DataRow(
-                    cells=[
-                        ft.DataCell(ft.Text(str(n + 1), size=Theme.SIZE_SMALL, color=text_color)),
-                        ft.DataCell(ft.Text(variant, size=Theme.SIZE_SMALL, color=text_color)),
-                        ft.DataCell(ft.Text(time_v, size=Theme.SIZE_SMALL, color=text_color)),
-                        ft.DataCell(ft.Text(date_v, size=Theme.SIZE_SMALL, color=text_color)),
-                        ft.DataCell(ft.Text(class_v, size=Theme.SIZE_SMALL, color=text_color)),
-                        ft.DataCell(ft.Text(lname_v, size=Theme.SIZE_SMALL, color=text_color)),
-                        ft.DataCell(ft.Text(fname_v, size=Theme.SIZE_SMALL, color=text_color)),
-                        ft.DataCell(ft.Text(total, size=Theme.SIZE_SMALL, color=text_color)),
-                        ft.DataCell(ft.Text(grade_v, size=Theme.SIZE_SMALL, color=text_color)),
-                    ],
-                    selected=(orig_idx == state_holder["current_index"]),
-                    on_select_change=_on_select,
-                )
-            )
+            row_kwargs: dict = {
+                "cells": [
+                    ft.DataCell(ft.Text(str(n + 1), size=Theme.SIZE_SMALL, color=text_color)),
+                    ft.DataCell(ft.Text(variant, size=Theme.SIZE_SMALL, color=text_color)),
+                    ft.DataCell(ft.Text(time_v, size=Theme.SIZE_SMALL, color=text_color)),
+                    ft.DataCell(ft.Text(date_v, size=Theme.SIZE_SMALL, color=text_color)),
+                    ft.DataCell(ft.Text(class_v, size=Theme.SIZE_SMALL, color=text_color)),
+                    ft.DataCell(ft.Text(lname_v, size=Theme.SIZE_SMALL, color=text_color)),
+                    ft.DataCell(ft.Text(fname_v, size=Theme.SIZE_SMALL, color=text_color)),
+                    ft.DataCell(ft.Text(total, size=Theme.SIZE_SMALL, color=text_color)),
+                    ft.DataCell(ft.Text(grade_v, size=Theme.SIZE_SMALL, color=text_color)),
+                ],
+                "selected": (orig_idx == state_holder["current_index"]),
+                "on_select_change": _on_select,
+            }
+            if overlay is not None:
+                row_kwargs["color"] = {ft.ControlState.DEFAULT: overlay}
+            rows.append(ft.DataRow(**row_kwargs))
         data_table.rows = rows
         _safe_update(data_table)
+
+        total_records = len(records)
+        if isinstance(filtered, list):
+            counter_label.value = f"Показано: {len(filtered)} / {total_records}"
+        else:
+            counter_label.value = f"Всего записей: {total_records}"
+        _safe_update(counter_label)
 
     def _populate_editor(record: list[str]) -> None:
         for idx in range(_TOTAL_FIELDS):
             entry = field_entries[idx]
             entry.value = record[idx] if idx < len(record) else ""
-            # Подсветка проблемных файлов задания (балл 0).
+            # Подсветка проблемных файлов задания (балл = 0) — как в tk.
             if idx in _IMAGE_FIELD_RANGE:
                 task_num = idx - 7
                 score_idx = 27 + task_num
@@ -696,6 +810,11 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                     except (TypeError, ValueError):
                         is_zero = False
                 entry.color = Theme.DANGER if is_zero else Theme.TEXT_PRIMARY
+                entry.label_style = ft.TextStyle(
+                    size=Theme.SIZE_SMALL,
+                    color=Theme.DANGER if is_zero else Theme.TEXT_SECONDARY,
+                    weight=ft.FontWeight.BOLD if is_zero else ft.FontWeight.NORMAL,
+                )
             _safe_update(entry)
 
     def _select_record(orig_idx: int) -> None:
@@ -715,7 +834,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         _refresh_table()
 
     # --------------------------------------------------------------- filters
-    def _on_apply_filter(_e: ft.ControlEvent) -> None:
+    def _on_apply_filter(_e: ft.ControlEvent | None = None) -> None:
         last_name = (last_name_filter.value or "").strip().lower()
         first_name = (first_name_filter.value or "").strip().lower()
         class_name = (class_filter.value or "").strip().lower()
@@ -736,7 +855,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         if not matched:
             show_snackbar(page, "Записи не найдены", bgcolor=Theme.WARNING)
 
-    def _on_clear_filter(_e: ft.ControlEvent) -> None:
+    def _on_clear_filter(_e: ft.ControlEvent | None = None) -> None:
         last_name_filter.value = ""
         first_name_filter.value = ""
         class_filter.value = ""
@@ -746,8 +865,49 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         _safe_update(class_filter)
         _refresh_table()
 
+    def _reload_from_db(_e: ft.ControlEvent | None = None) -> None:
+        records = _read_records(db_path)
+        state_holder["records"] = records
+        state_holder["filtered_indices"] = None
+        state_holder["current_index"] = -1
+        state_holder["computer_colors"] = _build_computer_color_map(records)
+        for ent in field_entries:
+            ent.value = ""
+            _safe_update(ent)
+        for btn in (save_btn, delete_btn, block_btn, cancel_btn):
+            btn.disabled = True
+            _safe_update(btn)
+        # Сброс превью.
+        preview_image.src_base64 = ""
+        preview_image.src = ""
+        preview_image.visible = False
+        preview_placeholder.value = (
+            "Двойной клик на поле задания → просмотр изображения"
+        )
+        preview_placeholder.visible = True
+        send_image_btn.disabled = True
+        for ctl in (
+            preview_image,
+            preview_placeholder,
+            send_image_btn,
+            correct_label,
+            student_answer_label,
+            score_label,
+        ):
+            _safe_update(ctl)
+        _refresh_table()
+        show_snackbar(
+            page,
+            f"Перечитано записей: {len(records)}",
+            bgcolor=Theme.SUCCESS,
+        )
+
     apply_filter_btn.on_click = _on_apply_filter
     clear_filter_btn.on_click = _on_clear_filter
+    refresh_btn.on_click = _reload_from_db
+    last_name_filter.on_submit = _on_apply_filter
+    first_name_filter.on_submit = _on_apply_filter
+    class_filter.on_submit = _on_apply_filter
 
     # --------------------------------------------------------------- actions
     def _show_cascade_dialog(affected: list[dict]) -> None:
@@ -860,6 +1020,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         try:
             test_history_repo.replace_all_from_legacy_lines(db_path, records)
             state_holder["edited"] = False
+            state_holder["computer_colors"] = _build_computer_color_map(records)
             show_snackbar(page, "Записи сохранены", bgcolor=Theme.SUCCESS)
         except Exception as exc:
             show_snackbar(
@@ -868,7 +1029,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                 bgcolor=Theme.DANGER,
             )
 
-    def _on_save(_e: ft.ControlEvent) -> None:
+    def _on_save(_e: ft.ControlEvent | None = None) -> None:
         idx = state_holder["current_index"]
         records = state_holder["records"]
         if not isinstance(idx, int) or idx < 0 or not isinstance(records, list):
@@ -941,7 +1102,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         else:
             _persist_records()
 
-    def _on_delete(_e: ft.ControlEvent) -> None:
+    def _on_delete(_e: ft.ControlEvent | None = None) -> None:
         idx = state_holder["current_index"]
         records = state_holder["records"]
         if not isinstance(idx, int) or idx < 0 or not isinstance(records, list):
@@ -964,7 +1125,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         _persist_records()
         _refresh_table()
 
-    def _on_block(_e: ft.ControlEvent) -> None:
+    def _on_block(_e: ft.ControlEvent | None = None) -> None:
         idx = state_holder["current_index"]
         records = state_holder["records"]
         if not isinstance(idx, int) or idx < 0 or not isinstance(records, list):
@@ -986,7 +1147,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         _populate_editor(record)
         _refresh_table()
 
-    def _on_cancel(_e: ft.ControlEvent) -> None:
+    def _on_cancel(_e: ft.ControlEvent | None = None) -> None:
         idx = state_holder["current_index"]
         records = state_holder["records"]
         if not isinstance(idx, int) or idx < 0 or not isinstance(records, list):
@@ -1003,7 +1164,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     cancel_btn.on_click = _on_cancel
 
     # --------------------------------------------------------------- send img
-    def _on_send_image(_e: ft.ControlEvent) -> None:
+    def _on_send_image(_e: ft.ControlEvent | None = None) -> None:
         idx = state_holder["current_index"]
         records = state_holder["records"]
         image_path = state_holder["current_image_path"]
@@ -1033,9 +1194,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             task_number = int(state_holder["current_task_number"])
         except (TypeError, ValueError):
             task_number = 0
-        relative_path = (
-            f"{task_number}/{os.path.basename(str(image_path))}"
-        )
+        relative_path = f"{task_number}/{os.path.basename(str(image_path))}"
         try:
             mgr = MessageManager(db_path)
             mgr.send_message(
@@ -1067,6 +1226,28 @@ def build_records_panel(page: ft.Page) -> ft.Control:
 
     send_image_btn.on_click = _on_send_image
 
+    # ---------------------------------------------------------------- hotkeys
+    def _on_keyboard(e: ft.KeyboardEvent) -> None:
+        try:
+            key = (e.key or "").upper()
+        except Exception:
+            key = ""
+        if e.ctrl and key == "S":
+            if not save_btn.disabled:
+                _on_save(None)
+            return
+        if e.ctrl and key == "F":
+            try:
+                last_name_filter.focus()
+            except Exception:
+                pass
+            return
+        if key == "F5":
+            _reload_from_db(None)
+            return
+
+    page.on_keyboard_event = _on_keyboard
+
     # ---------------------------------------------------------------- layout
     _refresh_table()
 
@@ -1077,12 +1258,12 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             ft.Container(
                 content=table_container,
                 padding=ft.padding.symmetric(horizontal=8, vertical=4),
-                height=240,
+                expand=1,
             ),
             ft.Container(
                 content=editor_container,
                 padding=ft.padding.symmetric(horizontal=8, vertical=4),
-                expand=True,
+                expand=1,
             ),
             image_section,
         ],
