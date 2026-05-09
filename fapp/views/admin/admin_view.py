@@ -208,12 +208,12 @@ def _make_nav_button(item: _AdminItem, on_click: Callable[[_AdminItem], None]) -
         bgcolor="transparent",
         border_radius=ft.border_radius.only(top_right=2, bottom_right=2),
     )
-    icon_widget = ft.Icon(item.icon, size=18, color=Theme.SIDEBAR_TEXT_MUTED)
+    icon_widget = ft.Icon(item.icon, size=18, color=Theme.SIDEBAR_TEXT)
     label_widget = ft.Text(
         item.label,
         size=Theme.SIZE_NORMAL,
         color=Theme.SIDEBAR_TEXT,
-        weight=ft.FontWeight.W_500,
+        weight=ft.FontWeight.W_600,
     )
 
     container = ft.Container(
@@ -262,9 +262,9 @@ def _set_active(button: ft.Container, active: bool) -> None:
     if isinstance(indicator, ft.Container):
         indicator.bgcolor = Theme.PRIMARY if active else "transparent"
     if isinstance(icon_widget, ft.Icon):
-        icon_widget.color = Theme.SIDEBAR_TEXT if active else Theme.SIDEBAR_TEXT_MUTED
+        icon_widget.color = Theme.SIDEBAR_TEXT
     if isinstance(label_widget, ft.Text):
-        label_widget.weight = ft.FontWeight.BOLD if active else ft.FontWeight.W_500
+        label_widget.weight = ft.FontWeight.BOLD if active else ft.FontWeight.W_600
     button.bgcolor = Theme.SIDEBAR_PRESSED if active else Theme.SIDEBAR
     _safe_update(button)
 

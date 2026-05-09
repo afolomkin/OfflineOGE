@@ -217,6 +217,12 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         "current_image_path": "",
         "current_task_number": 0,
         "computer_colors": _build_computer_color_map(initial_records),
+        # ``mounted`` ставится в True после первого page.update() — чтобы
+        # первый ``_refresh_table()`` (на этапе сборки) не звал .update()
+        # на ещё не привязанных к page контролах. Иначе Flet печатает
+        # "Control must be added to the page first" в консоль и иногда
+        # игнорирует последующие изменения rows / value.
+        "mounted": False,
     }
 
     # ---------------------------------------------------------------- top bar
@@ -786,14 +792,19 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                 row_kwargs["color"] = {ft.ControlState.DEFAULT: overlay}
             rows.append(ft.DataRow(**row_kwargs))
         data_table.rows = rows
-        _safe_update(data_table)
 
         total_records = len(records)
         if isinstance(filtered, list):
             counter_label.value = f"Показано: {len(filtered)} / {total_records}"
         else:
             counter_label.value = f"Всего записей: {total_records}"
-        _safe_update(counter_label)
+
+        # Перед первым page.update() контролы ещё не привязаны — Flet
+        # печатает "Control must be added to the page first". Поэтому
+        # точечные .update() делаем ТОЛЬКО когда панель уже в дереве.
+        if state_holder.get("mounted"):
+            _safe_update(data_table)
+            _safe_update(counter_label)
 
     def _populate_editor(record: list[str]) -> None:
         for idx in range(_TOTAL_FIELDS):
@@ -815,7 +826,8 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                     color=Theme.DANGER if is_zero else Theme.TEXT_SECONDARY,
                     weight=ft.FontWeight.BOLD if is_zero else ft.FontWeight.NORMAL,
                 )
-            _safe_update(entry)
+            if state_holder.get("mounted"):
+                _safe_update(entry)
 
     def _select_record(orig_idx: int) -> None:
         records = state_holder["records"]
@@ -1246,29 +1258,64 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             _reload_from_db(None)
             return
 
-    page.on_keyboard_event = _on_keyboard
+    # ``page.on_keyboard_event`` глобальный — ставим guard, чтобы хоткеи
+    # НЕ срабатывали, когда пользователь ушёл с панели «Записи» в другой
+    # раздел админки (там controls этой панели уже не на странице).
+    def _on_keyboard_guarded(e: ft.KeyboardEvent) -> None:
+        if not state_holder.get("mounted"):
+            return
+        _on_keyboard(e)
+
+    page.on_keyboard_event = _on_keyboard_guarded
 
     # ---------------------------------------------------------------- layout
-    _refresh_table()
+    # ВАЖНО: до PR #102 layout был ``Column[..., Container(expand=1),
+    # Container(expand=1), image_section]`` обёрнутый ещё в Container
+    # (expand=True). Когда такой Column оказывается внутри родительского
+    # ``Container.content`` (как в admin_view.content_holder), Flet НЕ
+    # пробрасывает constraints на expand=1 детей — они получают 0 px,
+    # и пользователь видит только action+filter, а таблица/редактор/
+    # превью невидимы. Поэтому используем ЯВНЫЕ высоты для секций
+    # + ``scroll=AUTO`` на body — компоновка работает в любом окне,
+    # даже если admin_view передал нам неограниченную высоту.
+
+    table_section = ft.Container(
+        content=table_container,
+        height=320,
+        padding=ft.padding.only(left=8, right=8, top=4, bottom=4),
+    )
+    editor_section = ft.Container(
+        content=editor_container,
+        height=460,
+        padding=ft.padding.only(left=8, right=8, top=4, bottom=4),
+    )
 
     body = ft.Column(
         [
             action_bar,
             filter_bar,
-            ft.Container(
-                content=table_container,
-                padding=ft.padding.symmetric(horizontal=8, vertical=4),
-                expand=1,
-            ),
-            ft.Container(
-                content=editor_container,
-                padding=ft.padding.symmetric(horizontal=8, vertical=4),
-                expand=1,
-            ),
+            table_section,
+            editor_section,
             image_section,
         ],
         spacing=0,
+        scroll=ft.ScrollMode.AUTO,
         expand=True,
     )
 
-    return ft.Container(content=body, expand=True, bgcolor=Theme.BG_BASE)
+    container = ft.Container(content=body, expand=True, bgcolor=Theme.BG_BASE)
+
+    # Первичный рендер таблицы и счётчика. ``mounted=False`` ещё, поэтому
+    # _refresh_table() выставит data_table.rows / counter_label.value, но
+    # НЕ позовёт .update() — на этом этапе controls в дерево ещё не
+    # вставлены и Flet печатает "Control must be added to the page first".
+    _refresh_table()
+
+    # admin_view.select_item() сразу после возврата зовёт
+    # content_holder.update(), и наши controls попадают в дерево. Все
+    # последующие правки идут из обработчиков (on_click / on_change /
+    # on_keyboard) — то есть уже после первого page.update(). Поэтому
+    # безопасно поднимаем флаг сразу.
+    state_holder["mounted"] = True
+
+    return container
