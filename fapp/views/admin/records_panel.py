@@ -126,6 +126,7 @@ _COMPUTER_COLORS = [
     "#E0FFE0",
 ]
 _BLOCKED_ROW_COLOR = "#E0E0E0"
+_SELECTED_ROW_COLOR = "#CCE4F7"  # светло-синяя подсветка выбранной строки
 
 
 def _safe_update(control: ft.Control) -> None:
@@ -396,57 +397,87 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     )
 
     # ---------------------------------------------------------------- table
-    columns: list[ft.DataColumn] = [
-        ft.DataColumn(
-            ft.Text("№", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD),
-            numeric=True,
-        ),
-        ft.DataColumn(ft.Text("Вариант", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD)),
-        ft.DataColumn(ft.Text("Время", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD)),
-        ft.DataColumn(ft.Text("Дата", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD)),
-        ft.DataColumn(ft.Text("Класс", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD)),
-        ft.DataColumn(ft.Text("Фамилия", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD)),
-        ft.DataColumn(ft.Text("Имя", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD)),
-        ft.DataColumn(
-            ft.Text("Баллы", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD),
-            numeric=True,
-        ),
-        ft.DataColumn(
-            ft.Text("Оценка", size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD),
-            numeric=True,
-        ),
+    # Виртуализированная таблица: header (Container) + body (ListView).
+    # ft.DataTable выкатывает все строки сразу — на 1000+ записях
+    # рендер захлёбывается и ничего не рисует. ft.ListView с
+    # build_controls_on_demand=True (default) рендерит только
+    # видимые элементы (~10–15 в окне 320 px). item_extent
+    # фиксирует высоту строки — провайдер может быстро
+    # вычислить viewport без измерения каждой.
+    _COL_DEFS: list[tuple[str, int, ft.TextAlign, ft.alignment.Alignment]] = [
+        ("№", 40, ft.TextAlign.CENTER, ft.alignment.center),
+        ("В", 50, ft.TextAlign.CENTER, ft.alignment.center),
+        ("Время", 65, ft.TextAlign.CENTER, ft.alignment.center),
+        ("Дата", 85, ft.TextAlign.CENTER, ft.alignment.center),
+        ("Класс", 55, ft.TextAlign.CENTER, ft.alignment.center),
+        ("Фамилия", 130, ft.TextAlign.LEFT, ft.alignment.center_left),
+        ("Имя", 110, ft.TextAlign.LEFT, ft.alignment.center_left),
+        ("Σ", 50, ft.TextAlign.RIGHT, ft.alignment.center_right),
+        ("Оц.", 55, ft.TextAlign.CENTER, ft.alignment.center),
     ]
-    data_table = ft.DataTable(
-        columns=columns,
-        rows=[],
-        heading_row_color=Theme.BG_HOVER,
-        heading_row_height=28,
-        data_row_min_height=26,
-        data_row_max_height=30,
-        column_spacing=10,
-        horizontal_margin=8,
-        show_checkbox_column=False,
-        divider_thickness=0.5,
-        data_text_style=ft.TextStyle(size=Theme.SIZE_SMALL),
-    )
-    table_scroll = ft.Column(
-        [
-            ft.Row(
-                [data_table],
-                scroll=ft.ScrollMode.AUTO,
-                vertical_alignment=ft.CrossAxisAlignment.START,
+    _ROW_HEIGHT = 28
+
+    def _make_cell(
+        text: str,
+        width: int,
+        align: ft.TextAlign,
+        cell_align: ft.alignment.Alignment,
+        color: str = Theme.TEXT_PRIMARY,
+        weight: ft.FontWeight = ft.FontWeight.NORMAL,
+    ) -> ft.Container:
+        return ft.Container(
+            content=ft.Text(
+                text,
+                size=Theme.SIZE_SMALL,
+                color=color,
+                weight=weight,
+                text_align=align,
+                no_wrap=True,
+                overflow=ft.TextOverflow.ELLIPSIS,
             ),
-        ],
-        scroll=ft.ScrollMode.AUTO,
-        expand=True,
+            width=width,
+            padding=ft.padding.symmetric(horizontal=4, vertical=2),
+            alignment=cell_align,
+        )
+
+    header_row = ft.Container(
+        content=ft.Row(
+            [
+                _make_cell(label, w, a, ca, weight=ft.FontWeight.BOLD)
+                for (label, w, a, ca) in _COL_DEFS
+            ],
+            spacing=0,
+            tight=True,
+        ),
+        bgcolor=Theme.BG_HOVER,
+        height=_ROW_HEIGHT,
+        border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
     )
+
+    body_list = ft.ListView(
+        controls=[],
+        expand=True,
+        spacing=0,
+        padding=0,
+        item_extent=_ROW_HEIGHT,
+    )
+
+    # Единственный клик-хендлер для всех строк (orig_idx хранится
+    # в ``Container.data``) — вместо 1000 замыканий по одному на ребёнка.
+    def _on_row_click(e: ft.ControlEvent) -> None:
+        idx = getattr(e.control, "data", None)
+        if isinstance(idx, int):
+            _select_record(idx)
+
     table_container = ft.Container(
-        content=table_scroll,
+        content=ft.Column(
+            [header_row, body_list],
+            spacing=0,
+            expand=True,
+        ),
         bgcolor=Theme.BG_PANEL,
         border=ft.border.all(1, Theme.BORDER),
         border_radius=4,
-        padding=ft.padding.all(2),
-        expand=True,
     )
 
     # ---------------------------------------------------------------- editor
@@ -750,7 +781,8 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         display = list(reversed(display))
         state_holder["display_records"] = display
 
-        rows: list[ft.DataRow] = []
+        current = state_holder["current_index"]
+        rows: list[ft.Container] = []
         for n, (orig_idx, record) in enumerate(display):
             variant = record[0] if len(record) > 0 else ""
             time_v = record[1] if len(record) > 1 else ""
@@ -764,34 +796,47 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                 total = "0"
             grade_v = record[_GRADE_INDEX] if len(record) > _GRADE_INDEX else ""
             is_blocked = variant.startswith("#")
+            is_selected = (orig_idx == current)
 
             text_color = Theme.TEXT_MUTED if is_blocked else Theme.TEXT_PRIMARY
-            overlay = _row_overlay_color(record, variant)
+            if is_selected:
+                row_bg: str | None = _SELECTED_ROW_COLOR
+            else:
+                row_bg = _row_overlay_color(record, variant)
 
-            def _on_select(
-                e: ft.ControlEvent, idx=orig_idx
-            ) -> None:  # noqa: ARG001
-                _select_record(idx)
-
-            row_kwargs: dict = {
-                "cells": [
-                    ft.DataCell(ft.Text(str(n + 1), size=Theme.SIZE_SMALL, color=text_color)),
-                    ft.DataCell(ft.Text(variant, size=Theme.SIZE_SMALL, color=text_color)),
-                    ft.DataCell(ft.Text(time_v, size=Theme.SIZE_SMALL, color=text_color)),
-                    ft.DataCell(ft.Text(date_v, size=Theme.SIZE_SMALL, color=text_color)),
-                    ft.DataCell(ft.Text(class_v, size=Theme.SIZE_SMALL, color=text_color)),
-                    ft.DataCell(ft.Text(lname_v, size=Theme.SIZE_SMALL, color=text_color)),
-                    ft.DataCell(ft.Text(fname_v, size=Theme.SIZE_SMALL, color=text_color)),
-                    ft.DataCell(ft.Text(total, size=Theme.SIZE_SMALL, color=text_color)),
-                    ft.DataCell(ft.Text(grade_v, size=Theme.SIZE_SMALL, color=text_color)),
-                ],
-                "selected": (orig_idx == state_holder["current_index"]),
-                "on_select_change": _on_select,
-            }
-            if overlay is not None:
-                row_kwargs["color"] = {ft.ControlState.DEFAULT: overlay}
-            rows.append(ft.DataRow(**row_kwargs))
-        data_table.rows = rows
+            cells_data = [
+                str(n + 1),
+                variant,
+                time_v,
+                date_v,
+                class_v,
+                lname_v,
+                fname_v,
+                total,
+                grade_v,
+            ]
+            row_cells = [
+                _make_cell(
+                    cells_data[i],
+                    _COL_DEFS[i][1],
+                    _COL_DEFS[i][2],
+                    _COL_DEFS[i][3],
+                    color=text_color,
+                )
+                for i in range(len(_COL_DEFS))
+            ]
+            rows.append(
+                ft.Container(
+                    content=ft.Row(row_cells, spacing=0, tight=True),
+                    bgcolor=row_bg,
+                    data=orig_idx,
+                    on_click=_on_row_click,
+                    ink=True,
+                    border=ft.border.only(bottom=ft.BorderSide(0.5, Theme.BORDER)),
+                    height=_ROW_HEIGHT,
+                )
+            )
+        body_list.controls = rows
 
         total_records = len(records)
         if isinstance(filtered, list):
@@ -803,7 +848,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         # печатает "Control must be added to the page first". Поэтому
         # точечные .update() делаем ТОЛЬКО когда панель уже в дереве.
         if state_holder.get("mounted"):
-            _safe_update(data_table)
+            _safe_update(body_list)
             _safe_update(counter_label)
 
     def _populate_editor(record: list[str]) -> None:
