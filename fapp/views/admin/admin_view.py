@@ -202,7 +202,6 @@ def _section_label(text: str) -> ft.Control:
             size=Theme.SIZE_SMALL - 1,
             weight=ft.FontWeight.BOLD,
             color=Theme.SIDEBAR_TEXT_MUTED,
-            letter_spacing=0.6,
         ),
         padding=ft.padding.only(left=20, right=20, top=14, bottom=4),
     )

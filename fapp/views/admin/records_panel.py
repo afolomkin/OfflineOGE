@@ -227,7 +227,6 @@ def _header_cell(label: str, width: int, align: ft.Alignment) -> ft.Container:
             size=Theme.SIZE_SMALL,
             color=Theme.TEXT_TERTIARY,
             weight=ft.FontWeight.BOLD,
-            letter_spacing=0.5,
         ),
         width=width,
         padding=ft.padding.symmetric(horizontal=12, vertical=10),
@@ -846,7 +845,6 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                     size=Theme.SIZE_SMALL,
                     weight=ft.FontWeight.BOLD,
                     color=Theme.TEXT_TERTIARY,
-                    letter_spacing=0.5,
                 ),
                 ft.Row(
                     score_chips,
@@ -865,7 +863,6 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                     size=Theme.SIZE_SMALL,
                     weight=ft.FontWeight.BOLD,
                     color=Theme.TEXT_TERTIARY,
-                    letter_spacing=0.5,
                 ),
                 ft.Row(
                     [meta_variant, meta_date, meta_duration],
