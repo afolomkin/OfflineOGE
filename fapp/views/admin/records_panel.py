@@ -80,6 +80,10 @@ _TABLE_ROW_SELECTED = Theme.PRIMARY_LIGHT
 
 def _safe_update(control: ft.Control) -> None:
     try:
+        control.page
+    except Exception:
+        return
+    try:
         control.update()
     except Exception as exc:  # pragma: no cover — defensive
         print(f"[fapp.admin.records] update skipped: {exc}")
@@ -446,7 +450,6 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             tight=True,
         ),
         alignment=ft.Alignment.CENTER,
-        expand=True,
         visible=False,
         padding=ft.padding.all(40),
     )
@@ -643,6 +646,8 @@ def build_records_panel(page: ft.Page) -> ft.Control:
 
         empty_state.visible = shown == 0
         list_view.visible = shown > 0
+        empty_state.expand = shown == 0
+        list_view.expand = shown > 0
 
         _safe_update(counter)
         _safe_update(list_view)
@@ -819,7 +824,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             label="Помечена как подозрительная (исключается из статистики)",
             value=is_currently_blocked,
             active_color=Theme.WARNING,
-            label_style=ft.TextStyle(
+            label_text_style=ft.TextStyle(
                 color=Theme.TEXT_SECONDARY, size=Theme.SIZE_SMALL,
             ),
         )
@@ -1297,7 +1302,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
 
     filters_row = ft.Row(
         [
-            ft.Container(content=search_field, expand=True),
+            ft.Container(content=search_field, width=320),
             class_filter,
             date_from_field,
             date_to_field,
@@ -1318,15 +1323,9 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     )
 
     table_card = ft.Container(
-        content=ft.Stack(
-            [
-                ft.Column(
-                    [header_row, list_view],
-                    spacing=0,
-                    expand=True,
-                ),
-                empty_state,
-            ],
+        content=ft.Column(
+            [header_row, list_view, empty_state],
+            spacing=0,
             expand=True,
         ),
         bgcolor=Theme.BG_PANEL,
