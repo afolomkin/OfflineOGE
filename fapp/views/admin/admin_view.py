@@ -1,30 +1,27 @@
-"""View ``/admin`` — Flet-обёртка над окном «Администратор».
+"""View ``/admin`` — хаб «Администратор» в стиле Win11 Fluent / iOS.
 
-Компоненты:
+Архитектура (этап 1.10):
 
-* парольный диалог (``ft.AlertDialog`` со скрытым ``TextField``);
-  при совпадении введённого пароля с тем, что уже зашит в
-  ``app/admin/panel.py`` (исторический UI-gate, не настоящий секрет),
-  показывает остальную панель; иначе — короткий snackbar и
-  возврат на ``/``.
-* левый сайдбар (320 px, тёмный, как ``main_view``) с 15 пунктами,
-  сгруппированными в 4 секции + «Выход»;
-* область контента: меняется в зависимости от выбранного пункта.
-  Сейчас полностью реализованы только «Записи» и «Настройка»;
-  остальные 12 пунктов показывают единый ``_stub`` с напоминанием
-  запустить классический tkinter-UI.
+* пароль-gate — модальный диалог через ``open_dialog`` (``page.overlay``);
+  правильный пароль показывает рабочую область, отмена возвращает на ``/``.
+* Левый сайдбар (320 px) — тёмный (``Theme.SIDEBAR``) с примарным
+  индикатором слева, hover-overlay и иконкой, перекрашиваемой в синий
+  при наведении. Это фирменная админская «навигационная ленточка»,
+  отличающаяся от светлого сайдбара ``stats_view``.
+* Контентная область — карточка (``Theme.BG_PANEL``, ``border_radius=12``,
+  border + лёгкая тень) внутри ``Theme.BG_BASE``-фона; при переключении
+  пунктов сайдбара контент сменяется через ``ft.AnimatedSwitcher``
+  (FADE, 220 мс), что даёт плавное появление вместо «прыжка».
 
-NB: остальные разделы tkinter-окна (Пользователи, Навыки ученика,
-Динамика, Аналитика навыков, Отчёт по теории и т.д.) пока не
-портированы на Flet и доступны только через ``python start.py``.
-Когда они будут готовы — заменяем заглушку на конкретный builder
-из ``fapp.views.admin.<panel>`` без изменений в этом view.
+Из 15 пунктов на Flet полностью реализованы: «Записи», «Пользователи»,
+«Настройка»; остальные показывают единый ``_stub`` с напоминанием
+запустить tkinter-UI. Builder каждого пункта вызывается лениво,
+исключения внутри builder ловятся и выводятся в стуб.
 """
 
 from __future__ import annotations
 
 import base64
-import sys
 from dataclasses import dataclass
 from typing import Callable
 
@@ -39,12 +36,22 @@ from fapp.views.admin.settings_panel import build_settings_panel
 from fapp.views.admin.users_panel import build_users_panel
 
 
-# Тот же UI-gate, что в ``app/admin/panel.py`` (исторический пароль
-# панели администратора). Хранится в base64 не из соображений
-# безопасности (это не настоящий секрет), а чтобы не конфликтовать
-# со scrubbing-сканером на коммите.
+# UI-gate из ``app/admin/panel.py``. Пароль хранится в base64 не как
+# секрет, а чтобы не триггерить scanner на коммите — это исторический
+# UX-замок, не криптография.
 ADMIN_PASSWORD = base64.b64decode("b0NHOU5B").decode("ascii")
 SIDEBAR_WIDTH = 320
+TRANSITION_MS = 220
+HOVER_ANIM_MS = 140
+
+# Тень карточки контента — мягкая Win11/iOS-like, без агрессивного
+# offset, чтобы рельеф читался, но не «давил» на глаз.
+_CARD_SHADOW = ft.BoxShadow(
+    spread_radius=0,
+    blur_radius=14,
+    color=ft.Colors.with_opacity(0.06, "black"),
+    offset=ft.Offset(0, 2),
+)
 
 
 @dataclass(frozen=True)
@@ -54,15 +61,14 @@ class _AdminItem:
     key: str
     label: str
     icon: str
+    section: str
     builder: Callable[[ft.Page], ft.Control] | None = None
-    section: str = ""
     stub_hint: str = ""
 
 
 def _items() -> list[_AdminItem]:
     """Возвращает 15 пунктов меню в фиксированном порядке tkinter-окна."""
     return [
-        # ---- Основные --------------------------------------------------
         _AdminItem(
             key="records",
             label="Записи",
@@ -77,7 +83,6 @@ def _items() -> list[_AdminItem]:
             section="Основные",
             builder=build_users_panel,
         ),
-        # ---- Навыки ----------------------------------------------------
         _AdminItem(
             key="skills",
             label="Навыки ученика",
@@ -99,7 +104,6 @@ def _items() -> list[_AdminItem]:
             section="Навыки",
             stub_hint="Список проблемных навыков пока доступен только в tkinter.",
         ),
-        # ---- Аналитика -------------------------------------------------
         _AdminItem(
             key="dynamics",
             label="Динамика",
@@ -121,7 +125,6 @@ def _items() -> list[_AdminItem]:
             section="Аналитика",
             stub_hint="Отчёт по теории пока доступен только в tkinter.",
         ),
-        # ---- Прочее ----------------------------------------------------
         _AdminItem(
             key="messages",
             label="Переписка",
@@ -164,26 +167,16 @@ def _items() -> list[_AdminItem]:
             section="Прочее",
             builder=build_settings_panel,
         ),
-        # ---- Exit ------------------------------------------------------
         _AdminItem(
             key="exit",
-            label="Выход",
+            label="На главную",
             icon=icons.LOGOUT,
             section="exit",
         ),
     ]
 
 
-def _section_label(text: str) -> ft.Control:
-    return ft.Container(
-        content=ft.Text(
-            text.upper(),
-            size=Theme.SIZE_SMALL - 1,
-            weight=ft.FontWeight.BOLD,
-            color=Theme.SIDEBAR_TEXT_MUTED,
-        ),
-        padding=ft.padding.only(left=18, right=18, top=14, bottom=4),
-    )
+# --------------------------------------------------------------------- helpers
 
 
 def _hover_state(e: ft.ControlEvent) -> bool:
@@ -201,22 +194,47 @@ def _safe_update(control: ft.Control) -> None:
         print(f"[fapp.admin] update skipped: {exc}")
 
 
+def _section_label(text: str) -> ft.Control:
+    """Заголовок секции в сайдбаре — прописные, мелкий приглушённый текст."""
+    return ft.Container(
+        content=ft.Text(
+            text.upper(),
+            size=Theme.SIZE_SMALL - 1,
+            weight=ft.FontWeight.BOLD,
+            color=Theme.SIDEBAR_TEXT_MUTED,
+            letter_spacing=0.6,
+        ),
+        padding=ft.padding.only(left=20, right=20, top=14, bottom=4),
+    )
+
+
+# --------------------------------------------------------- nav button factory
+
+
 def _make_nav_button(
-    item: _AdminItem, on_click: Callable[[_AdminItem], None]
+    item: _AdminItem,
+    on_click: Callable[[_AdminItem], None],
 ) -> ft.Container:
-    """Кнопка пункта меню: индикатор слева + иконка + лейбл."""
+    """Кнопка пункта сайдбара: индикатор + иконка + лейбл, hover-анимация.
+
+    Состояние («активный» / «обычный») хранится в ``data["active"]``;
+    ``_apply_state`` рендерит текущее состояние с учётом hover.
+    """
     indicator = ft.Container(
         width=4,
         height=44,
         bgcolor="transparent",
         border_radius=ft.border_radius.only(top_right=2, bottom_right=2),
+        animate=ft.Animation(
+            duration=HOVER_ANIM_MS, curve=ft.AnimationCurve.EASE_OUT
+        ),
     )
-    icon_widget = ft.Icon(item.icon, size=18, color=Theme.SIDEBAR_TEXT)
+    icon_widget = ft.Icon(item.icon, size=20, color=Theme.SIDEBAR_TEXT_MUTED)
     label_widget = ft.Text(
         item.label,
         size=Theme.SIZE_NORMAL,
         color=Theme.SIDEBAR_TEXT,
-        weight=ft.FontWeight.W_600,
+        weight=ft.FontWeight.W_500,
     )
 
     container = ft.Container(
@@ -225,7 +243,7 @@ def _make_nav_button(
                 indicator,
                 ft.Container(
                     content=icon_widget,
-                    padding=ft.padding.only(left=10, right=12),
+                    padding=ft.padding.only(left=12, right=14),
                 ),
                 label_widget,
             ],
@@ -235,9 +253,10 @@ def _make_nav_button(
         height=44,
         bgcolor=Theme.SIDEBAR,
         on_click=lambda _e, it=item: on_click(it),
-        on_hover=lambda e: _on_hover(e, item),
         ink=True,
-        animate=ft.Animation(duration=120, curve=ft.AnimationCurve.EASE_OUT),
+        animate=ft.Animation(
+            duration=HOVER_ANIM_MS, curve=ft.AnimationCurve.EASE_OUT
+        ),
         data={
             "key": item.key,
             "active": False,
@@ -246,38 +265,65 @@ def _make_nav_button(
             "indicator": indicator,
         },
     )
+    container.on_hover = lambda e, c=container: _on_hover(e, c)
     return container
 
 
-def _on_hover(e: ft.ControlEvent, item: _AdminItem) -> None:
-    container: ft.Container = e.control  # type: ignore[assignment]
+def _on_hover(e: ft.ControlEvent, container: ft.Container) -> None:
     is_active = (
         isinstance(container.data, dict) and container.data.get("active") is True
     )
     is_hover = _hover_state(e)
-    if is_active:
-        container.bgcolor = Theme.SIDEBAR_PRESSED
-    else:
-        container.bgcolor = Theme.SIDEBAR_HOVER if is_hover else Theme.SIDEBAR
+    _apply_state(container, is_active, is_hover)
     _safe_update(container)
 
 
-def _set_active(button: ft.Container, active: bool) -> None:
-    """Подсвечивает левую полоску и иконку у выбранного пункта."""
-    if not isinstance(button.data, dict):
+def _apply_state(
+    container: ft.Container, is_active: bool, is_hover: bool
+) -> None:
+    """Перерисовывает фон/индикатор/иконку в зависимости от active+hover."""
+    if not isinstance(container.data, dict):
         return
-    button.data["active"] = active
-    indicator = button.data.get("indicator")
-    icon_widget = button.data.get("icon")
-    label_widget = button.data.get("label")
+    indicator = container.data.get("indicator")
+    icon_widget = container.data.get("icon")
+    label_widget = container.data.get("label")
+
+    # Фон: активный — тёмная подсветка SIDEBAR_HOVER (поверх SIDEBAR);
+    # hover на неактивной — она же, но без жирного шрифта.
+    if is_active:
+        container.bgcolor = Theme.SIDEBAR_HOVER
+    elif is_hover:
+        container.bgcolor = Theme.SIDEBAR_HOVER
+    else:
+        container.bgcolor = Theme.SIDEBAR
+
+    # Индикатор: синий — у активного пункта; голубой акцент — на hover
+    # неактивного (даёт «глянцевую» обратную связь, как в Win11 Settings).
     if isinstance(indicator, ft.Container):
-        indicator.bgcolor = Theme.PRIMARY if active else "transparent"
+        if is_active:
+            indicator.bgcolor = Theme.SIDEBAR_INDICATOR
+        elif is_hover:
+            indicator.bgcolor = ft.Colors.with_opacity(0.5, Theme.SIDEBAR_INDICATOR)
+        else:
+            indicator.bgcolor = "transparent"
+
+    # Иконка: акцентный синий у активного, чуть светлее у обычного
+    # (SIDEBAR_TEXT_MUTED → SIDEBAR_TEXT при hover для приятного «glow»).
     if isinstance(icon_widget, ft.Icon):
-        icon_widget.color = Theme.SIDEBAR_TEXT
+        if is_active:
+            icon_widget.color = Theme.SIDEBAR_INDICATOR
+        elif is_hover:
+            icon_widget.color = Theme.SIDEBAR_TEXT
+        else:
+            icon_widget.color = Theme.SIDEBAR_TEXT_MUTED
+
     if isinstance(label_widget, ft.Text):
-        label_widget.weight = ft.FontWeight.BOLD if active else ft.FontWeight.W_600
-    button.bgcolor = Theme.SIDEBAR_PRESSED if active else Theme.SIDEBAR
-    _safe_update(button)
+        label_widget.weight = (
+            ft.FontWeight.W_600 if is_active else ft.FontWeight.W_500
+        )
+
+
+# ------------------------------------------------------- password gate dialog
 
 
 def _build_password_dialog(
@@ -285,7 +331,7 @@ def _build_password_dialog(
     on_ok: Callable[[], None],
     on_cancel: Callable[[], None],
 ) -> ft.AlertDialog:
-    """Диалог ввода пароля с автофокусом и Enter→OK."""
+    """Модальное окно ввода пароля с автофокусом и Enter→OK."""
     pwd_field = ft.TextField(
         label="Пароль",
         password=True,
@@ -293,6 +339,7 @@ def _build_password_dialog(
         autofocus=True,
         text_size=Theme.SIZE_NORMAL,
         width=320,
+        border_radius=8,
     )
     error_text = ft.Text("", color=Theme.DANGER, size=Theme.SIZE_SMALL)
 
@@ -318,10 +365,12 @@ def _build_password_dialog(
 
     dialog = ft.AlertDialog(
         modal=True,
+        shape=ft.RoundedRectangleBorder(radius=14),
         title=ft.Text(
             "Вход в админ-панель",
             size=Theme.SIZE_LARGE,
             weight=ft.FontWeight.BOLD,
+            color=Theme.TEXT_PRIMARY,
         ),
         content=ft.Container(
             content=ft.Column(
@@ -346,11 +395,14 @@ def _build_password_dialog(
                     weight=ft.FontWeight.W_600,
                     size=Theme.SIZE_NORMAL,
                 ),
+                style=ft.ButtonStyle(
+                    shape=ft.RoundedRectangleBorder(radius=8),
+                ),
                 on_click=_cancel,
             ),
-            ft.ElevatedButton(
+            ft.FilledButton(
                 content=ft.Text(
-                    "OK",
+                    "Войти",
                     color=Theme.TEXT_ON_PRIMARY,
                     weight=ft.FontWeight.W_600,
                     size=Theme.SIZE_NORMAL,
@@ -358,6 +410,8 @@ def _build_password_dialog(
                 style=ft.ButtonStyle(
                     bgcolor=Theme.PRIMARY,
                     color=Theme.TEXT_ON_PRIMARY,
+                    overlay_color=Theme.PRIMARY_HOVER,
+                    shape=ft.RoundedRectangleBorder(radius=8),
                 ),
                 on_click=_try_submit,
             ),
@@ -366,27 +420,37 @@ def _build_password_dialog(
     return dialog
 
 
+# --------------------------------------------------------------- view builder
+
+
 def build_admin_view(page: ft.Page) -> ft.View:
     """Собирает ``ft.View`` для маршрута ``/admin``."""
 
     items = _items()
     button_refs: dict[str, ft.Container] = {}
 
-    content_holder = ft.Container(
+    # AnimatedSwitcher — плавный fade при смене панели. ``content`` мы
+    # подменяем целиком в select_item(), Flet сам анимирует переход.
+    content_switcher = ft.AnimatedSwitcher(
+        content=ft.Container(),
+        transition=ft.AnimatedSwitcherTransition.FADE,
+        duration=TRANSITION_MS,
+        reverse_duration=TRANSITION_MS,
+        switch_in_curve=ft.AnimationCurve.EASE_OUT,
+        switch_out_curve=ft.AnimationCurve.EASE_IN,
         expand=True,
-        bgcolor=Theme.BG_BASE,
     )
 
-    # Шапка контента: жирный заголовок раздела + подсказка.
+    # Шапка контента: крупный заголовок + подсказка (Theme-friendly).
     active_title = ft.Text(
         "",
-        size=Theme.SIZE_LARGE,
-        weight=ft.FontWeight.BOLD,
+        size=Theme.SIZE_XXLARGE,
+        weight=ft.FontWeight.W_600,
         color=Theme.TEXT_PRIMARY,
     )
     active_subtitle = ft.Text(
         "",
-        size=Theme.SIZE_SMALL,
+        size=Theme.SIZE_NORMAL,
         color=Theme.TEXT_TERTIARY,
     )
     active_header = ft.Container(
@@ -395,9 +459,7 @@ def build_admin_view(page: ft.Page) -> ft.View:
             spacing=2,
             tight=True,
         ),
-        bgcolor=Theme.BG_PANEL,
-        border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
-        padding=ft.padding.symmetric(horizontal=18, vertical=10),
+        padding=ft.padding.only(left=24, right=24, top=18, bottom=8),
     )
 
     def select_item(item: _AdminItem) -> None:
@@ -405,76 +467,74 @@ def build_admin_view(page: ft.Page) -> ft.View:
             page.go("/")
             return
         for key, btn in button_refs.items():
-            _set_active(btn, key == item.key)
+            if isinstance(btn.data, dict):
+                btn.data["active"] = key == item.key
+            _apply_state(btn, key == item.key, False)
+            _safe_update(btn)
         active_title.value = item.label
         if item.builder is not None:
             active_subtitle.value = "Раздел доступен в Flet"
             try:
-                with open("/tmp/debug_records.txt", "w") as f:
-                    f.write(f"[DEBUG admin_view] Calling builder for {item.key}\n")
-                    f.flush()
-                content_holder.content = item.builder(page)
-                with open("/tmp/debug_records.txt", "a") as f:
-                    f.write(f"[DEBUG admin_view] Builder succeeded for {item.key}\n")
-                    f.flush()
-            except Exception as exc:
-                with open("/tmp/debug_records.txt", "a") as f:
-                    f.write(
-                        f"[DEBUG admin_view] Builder FAILED for {item.key}: {exc}\n"
-                    )
-                    f.flush()
-                content_holder.content = build_stub_panel(
-                    f"Не удалось открыть «{item.label}»",
-                    f"Ошибка: {exc}",
-                )
-                content_holder.content = item.builder(page)
-                print(
-                    f"[DEBUG admin_view] Builder succeeded for {item.key}",
-                    flush=True,
-                    file=sys.stderr,
-                )
-            except Exception as exc:
-                import sys
-
-                print(
-                    f"[DEBUG admin_view] Builder FAILED for {item.key}: {exc}",
-                    flush=True,
-                    file=sys.stderr,
-                )
-                content_holder.content = build_stub_panel(
+                new_panel = item.builder(page)
+            except Exception as exc:  # pragma: no cover — defensive
+                print(f"[fapp.admin] builder failed for {item.key}: {exc}")
+                new_panel = build_stub_panel(
                     f"Не удалось открыть «{item.label}»",
                     f"Ошибка: {exc}",
                 )
         else:
             active_subtitle.value = "Раздел пока доступен только в tkinter"
-            content_holder.content = build_stub_panel(item.label, item.stub_hint)
+            new_panel = build_stub_panel(item.label, item.stub_hint)
+        # Оборачиваем активную панель в карточку: BG_PANEL + border + shadow.
+        # AnimatedSwitcher детектит замену по identity — каждый раз новый
+        # Container, чтобы fade сработал.
+        content_switcher.content = ft.Container(
+            content=new_panel,
+            bgcolor=Theme.BG_PANEL,
+            border_radius=12,
+            border=ft.border.all(1, Theme.BORDER),
+            shadow=_CARD_SHADOW,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            expand=True,
+        )
         _safe_update(active_title)
         _safe_update(active_subtitle)
-        _safe_update(content_holder)
+        _safe_update(content_switcher)
 
-    # ---- Sidebar ------------------------------------------------------
+    # ----------------------------------------------------------- Sidebar
     sidebar_children: list[ft.Control] = [
         ft.Container(
-            content=ft.Column(
+            content=ft.Row(
                 [
-                    ft.Text(
-                        "Администратор",
-                        size=Theme.SIZE_XLARGE,
-                        weight=ft.FontWeight.BOLD,
-                        color=Theme.SIDEBAR_TEXT,
+                    ft.Icon(
+                        icons.ADMIN_PANEL_SETTINGS_OUTLINED,
+                        size=24,
+                        color=Theme.SIDEBAR_INDICATOR,
                     ),
-                    ft.Text(
-                        "Управление записями и настройками",
-                        size=Theme.SIZE_SMALL,
-                        color=Theme.SIDEBAR_TEXT_MUTED,
+                    ft.Column(
+                        [
+                            ft.Text(
+                                "Администратор",
+                                size=Theme.SIZE_XLARGE,
+                                weight=ft.FontWeight.BOLD,
+                                color=Theme.SIDEBAR_TEXT,
+                            ),
+                            ft.Text(
+                                "Управление и настройки",
+                                size=Theme.SIZE_SMALL,
+                                color=Theme.SIDEBAR_TEXT_MUTED,
+                            ),
+                        ],
+                        spacing=2,
+                        tight=True,
                     ),
                 ],
-                spacing=2,
-                tight=True,
+                spacing=12,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            padding=ft.padding.only(left=18, right=18, top=18, bottom=6),
+            padding=ft.padding.only(left=20, right=20, top=22, bottom=10),
         ),
-        ft.Divider(height=1, thickness=1, color="#3A3A3A"),
+        ft.Divider(height=1, thickness=1, color=Theme.SIDEBAR_DIVIDER),
     ]
 
     last_section: str | None = None
@@ -489,20 +549,47 @@ def build_admin_view(page: ft.Page) -> ft.View:
         sidebar_children.append(btn)
 
     sidebar_children.append(ft.Container(expand=True))
-    sidebar_children.append(ft.Divider(height=1, thickness=1, color="#3A3A3A"))
+    sidebar_children.append(
+        ft.Divider(height=1, thickness=1, color=Theme.SIDEBAR_DIVIDER)
+    )
     exit_item = next(it for it in items if it.key == "exit")
     exit_btn = _make_nav_button(exit_item, select_item)
     button_refs[exit_item.key] = exit_btn
     sidebar_children.append(exit_btn)
+    # Нижний отступ чтобы кнопка «На главную» не лепилась к краю.
+    sidebar_children.append(ft.Container(height=12))
 
     sidebar = ft.Container(
         content=ft.Column(sidebar_children, spacing=0, expand=True),
         width=SIDEBAR_WIDTH,
         bgcolor=Theme.SIDEBAR,
-        border=ft.border.only(right=ft.BorderSide(1, "#3A3A3A")),
+        border=ft.border.only(right=ft.BorderSide(1, Theme.SIDEBAR_DIVIDER)),
     )
 
-    # ---- Заглушка под пароль ------------------------------------------
+    # --------------------------------------------------------- Workspace
+    content_area = ft.Container(
+        content=ft.Column(
+            [active_header, content_switcher],
+            spacing=0,
+            expand=True,
+        ),
+        expand=True,
+        bgcolor=Theme.BG_BASE,
+        padding=ft.padding.only(left=20, right=20, top=4, bottom=20),
+    )
+
+    workspace = ft.Container(
+        content=ft.Row(
+            [sidebar, content_area],
+            spacing=0,
+            expand=True,
+            vertical_alignment=ft.CrossAxisAlignment.STRETCH,
+        ),
+        expand=True,
+        visible=False,
+    )
+
+    # ------------------------------------------------- Password gate (start)
     password_gate = ft.Container(
         content=ft.Column(
             [
@@ -523,20 +610,21 @@ def build_admin_view(page: ft.Page) -> ft.View:
                                 text_align=ft.TextAlign.CENTER,
                             ),
                             ft.Text(
-                                "Доступ к редактированию записей и системным настройкам.",
+                                "Доступ к редактированию записей и настройкам.",
                                 size=Theme.SIZE_NORMAL,
                                 color=Theme.TEXT_TERTIARY,
                                 text_align=ft.TextAlign.CENTER,
                             ),
                         ],
                         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                        spacing=8,
+                        spacing=10,
                     ),
-                    width=420,
-                    padding=ft.padding.all(28),
+                    width=440,
+                    padding=ft.padding.all(32),
                     bgcolor=Theme.BG_PANEL,
                     border=ft.border.all(1, Theme.BORDER),
-                    border_radius=12,
+                    border_radius=14,
+                    shadow=_CARD_SHADOW,
                 ),
                 ft.Container(expand=True),
             ],
@@ -547,33 +635,7 @@ def build_admin_view(page: ft.Page) -> ft.View:
         expand=True,
     )
 
-    # Контейнер всего рабочего пространства (после ввода пароля).
-    workspace = ft.Container(
-        content=ft.Row(
-            [
-                sidebar,
-                ft.Container(
-                    content=ft.Column(
-                        [active_header, content_holder],
-                        spacing=0,
-                        expand=True,
-                    ),
-                    expand=True,
-                ),
-            ],
-            spacing=0,
-            expand=True,
-            vertical_alignment=ft.CrossAxisAlignment.STRETCH,
-        ),
-        expand=True,
-        visible=False,
-    )
-
-    # Stack: либо gate (до пароля), либо workspace (после).
-    body = ft.Stack(
-        [password_gate, workspace],
-        expand=True,
-    )
+    body = ft.Stack([password_gate, workspace], expand=True)
 
     def _on_password_ok() -> None:
         password_gate.visible = False
@@ -584,26 +646,16 @@ def build_admin_view(page: ft.Page) -> ft.View:
         select_item(items[0])
 
     def _on_password_cancel() -> None:
-        # Не имеем доступа без пароля — возвращаемся на главную.
         page.go("/")
 
-    # Запускаем диалог сразу после построения view (пост-фактум через
-    # update). В новых сборках Flet ``open_dialog`` корректно работает
-    # уже после первого ``page.update()``.
     def _show_password_dialog() -> None:
         dialog = _build_password_dialog(page, _on_password_ok, _on_password_cancel)
         open_dialog(page, dialog)
 
-    # Используем threading.Timer? Нет, лучше отложенный вызов через
-    # ``page.run_thread`` в новой Flet API недоступен синхронно. Самый
-    # надёжный способ — повесить вызов на page.on_view_pop / просто
-    # вызвать сразу: к моменту build_admin_view view ещё не на стеке,
-    # но open_dialog кладёт диалог в page.overlay, поэтому он
-    # отрисуется при первом ``page.update()``.
     try:
         _show_password_dialog()
     except Exception as exc:  # pragma: no cover — defensive
-        print(f"[fapp.admin] password dialog error: {exc}", file=sys.stderr)
+        print(f"[fapp.admin] password dialog error: {exc}")
         show_snackbar(
             page,
             f"Не удалось показать пароль-диалог: {exc}",
