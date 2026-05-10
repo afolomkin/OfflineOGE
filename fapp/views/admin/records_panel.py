@@ -1,1114 +1,1165 @@
-"""Панель «Записи» админ-окна — Flet-зеркало ``app/admin/panel.py``.
+"""Панель «Записи» — CRUD для ``test_history`` в стиле Win11 Fluent / iOS.
 
-Логика и UX подогнаны под tk-версию (RecordEditor):
+Новая (этап 1.10) реализация полностью переписана с нуля: бизнес-логика
+(чтение, фильтрация, сохранение, каскад) живёт в
+``fapp.services.admin``, здесь — только чистый Flet-UI.
 
-* плотный action-bar: «Сохранить (Ctrl+S)», «Удалить», «Подозрительная»,
-  «Отмена» + подсказка с хоткеями;
-* фильтр в одну строку: «Фамилия», «Имя», «Класс» + Применить/Сбросить;
-* ``ft.DataTable`` со списком записей (новые сверху). Шрифт мелкий, строки
-  плотные, фон строки красится в один из 12 пастельных оттенков по имени
-  компьютера (``record[49]``); заблокированные записи (``#вариант``) серые;
-* редактор всех 58 полей в 3-колоночной сетке. Поля файлов задания (8–17)
-  с иконкой и двойным кликом → превью; если балл за это задание = 0,
-  поле подсвечивается красным (как в tk);
-* блок просмотра задания: слева кнопка «Отправить ученику», верный/
-  ученический ответ, балл; справа само изображение или плейсхолдер;
-* хоткеи: Ctrl+S — сохранить, Ctrl+F — фокус на фильтр фамилии,
-  F5 — перечитать БД.
+Архитектура UI:
 
-Сохранение: правки в полях редактора применяются к текущей записи,
-пересчитывается ``record[37]`` (сумма) и ``record[48]`` (оценка) через
-``calculate_grade``. Если поменялись баллы 27–36, ищем записи с тем же
-``image+answer`` и предлагаем каскад через ``_show_cascade_dialog``.
-Запись на диск — атомарно через ``test_history_repo.replace_all_from_legacy_lines``.
+* **Шапка** (Header) — крупный заголовок «Управление записями»,
+  итоговый счётчик (``X из Y``) и панель управления: iOS-like строка
+  поиска (по ФИО/классу/варианту) с иконкой лупы, ``ft.Dropdown`` фильтр
+  по классу и пара полей «Период с / по» (дата YYYY-MM-DD), плюс
+  «Сбросить» и «Обновить».
+
+* **Таблица** — собирается через ``ft.ListView`` (виртуализированный
+  список), а не ``ft.DataTable``: дешевле на 1000+ записях, и каждую
+  строку можно стилизовать как ``ft.Container`` с ``on_hover`` (мягкая
+  заливка ``Theme.BG_HOVER``) и нижним бордером ``Theme.DIVIDER``.
+
+* Колонки: «Дата», «Ученик», «Класс», «Вариант», «Балл» (бейдж),
+  «Время», «Действия» (карандаш-edit + корзина-delete). Иконки
+  ненавязчивые ``Theme.TEXT_MUTED``, при наведении подсвечиваются
+  ``Theme.PRIMARY`` / ``Theme.DANGER``. У «подозрительных» (``#variant``)
+  записей текст приглушён ``Theme.TEXT_TERTIARY`` и колонка «Балл»
+  получает striped-вид.
+
+* **Модалка редактирования** — кастомный ``ft.AlertDialog`` со
+  скруглением 14 px, аккуратной формой по 7 мета-полям + 10 баллам
+  (0/1) в виде сегментной полоски. Сохранение пересчитывает
+  ``total/grade`` и (если поменялись баллы) предлагает каскадный
+  диалог по соседям с тем же ``image+answer``. Все диалоги
+  открываются через ``open_dialog`` из ``fapp.views._dialogs``.
+
+* **Модалка удаления** — короткое подтверждение «Удалить запись?»
+  с DANGER-кнопкой; повторное «Подозрительная» делает запись
+  blocked/unblocked без полного удаления.
 """
-
 from __future__ import annotations
 
-import base64
-import os
-import sqlite3
+from typing import Callable
 
 import flet as ft
 
-from app.core import test_history_repo
-from app.core.messaging import MessageManager
-from app.core.tasks_repository import list_tasks
 from fapp import icons
-from fapp.services.db import calculate_grade
+from fapp.services import admin as admin_svc
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
 
+# ----------------------------------------------------------------- constants
 
-_FIELD_DESCRIPTIONS = [
-    "1. Номер варианта",
-    "2. Время записи (ЧЧ:ММ)",
-    "3. Дата записи (ГГГГ-ММ-ДД)",
-    "4. Класс",
-    "5. Фамилия",
-    "6. Имя",
-    "7. Отчество",
-    "8. Файл задания 1",
-    "9. Файл задания 2",
-    "10. Файл задания 3",
-    "11. Файл задания 4",
-    "12. Файл задания 5",
-    "13. Файл задания 6",
-    "14. Файл задания 7",
-    "15. Файл задания 8",
-    "16. Файл задания 9",
-    "17. Файл задания 10",
-    "18. Ответ на задание 1",
-    "19. Ответ на задание 2",
-    "20. Ответ на задание 3",
-    "21. Ответ на задание 4",
-    "22. Ответ на задание 5",
-    "23. Ответ на задание 6",
-    "24. Ответ на задание 7",
-    "25. Ответ на задание 8",
-    "26. Ответ на задание 9",
-    "27. Ответ на задание 10",
-    "28. Балл за задание 1",
-    "29. Балл за задание 2",
-    "30. Балл за задание 3",
-    "31. Балл за задание 4",
-    "32. Балл за задание 5",
-    "33. Балл за задание 6",
-    "34. Балл за задание 7",
-    "35. Балл за задание 8",
-    "36. Балл за задание 9",
-    "37. Балл за задание 10",
-    "38. Всего баллов",
-    "39. Время задания 1",
-    "40. Время задания 2",
-    "41. Время задания 3",
-    "42. Время задания 4",
-    "43. Время задания 5",
-    "44. Время задания 6",
-    "45. Время задания 7",
-    "46. Время задания 8",
-    "47. Время задания 9",
-    "48. Время задания 10",
-    "49. Оценка",
-    "50. Имя компьютера",
-    "51. Подсказки",
-    "52. Пустое поле 3",
-    "53. Пустое поле 4",
-    "54. Пустое поле 5",
-    "55. Пустое поле 6",
-    "56. Пустое поле 7",
-    "57. Пустое поле 8",
-    "58. Пустое поле 9",
+_ALL_CLASSES_OPTION = "__all__"
+_ROW_HEIGHT = 56  # компактно, но место для бейджа балла и иконок действий
+
+# Колонки таблицы: (key, label, width, alignment).
+_COL_DATE = ("date", "Дата", 110, ft.Alignment.CENTER_LEFT)
+_COL_STUDENT = ("student", "Ученик", 240, ft.Alignment.CENTER_LEFT)
+_COL_KLASS = ("klass", "Класс", 80, ft.Alignment.CENTER)
+_COL_VARIANT = ("variant", "Вариант", 110, ft.Alignment.CENTER_LEFT)
+_COL_SCORE = ("score", "Балл", 110, ft.Alignment.CENTER)
+_COL_DURATION = ("duration", "Время", 90, ft.Alignment.CENTER)
+_COL_ACTIONS = ("actions", "Действия", 110, ft.Alignment.CENTER_RIGHT)
+
+_COLUMNS = [
+    _COL_DATE,
+    _COL_STUDENT,
+    _COL_KLASS,
+    _COL_VARIANT,
+    _COL_SCORE,
+    _COL_DURATION,
+    _COL_ACTIONS,
 ]
 
-_DELIMITER = "|"
-_TOTAL_FIELDS = 58
-_IMAGE_FIELD_RANGE = range(7, 17)
-_SCORE_FIELD_RANGE = range(27, 37)
-_GRADE_INDEX = 48
-_TOTAL_INDEX = 37
-_COMPUTER_INDEX = 49
+_TABLE_ROW_HOVER = Theme.BG_HOVER
+_TABLE_ROW_SELECTED = Theme.PRIMARY_LIGHT
 
-# Те же 12 пастельных оттенков, что в tk RecordEditor.computer_colors —
-# с ними учителя привыкли отличать записи разных компьютеров.
-_COMPUTER_COLORS = [
-    "#FFE6E6",
-    "#E6F3FF",
-    "#E6FFE6",
-    "#FFF9E6",
-    "#F0E6FF",
-    "#FFE6F5",
-    "#E6FFFF",
-    "#FFE6CC",
-    "#F5F5DC",
-    "#E6E6FA",
-    "#FFE4E1",
-    "#E0FFE0",
-]
-_BLOCKED_ROW_COLOR = "#E0E0E0"
-_SELECTED_ROW_COLOR = "#CCE4F7"  # светло-синяя подсветка выбранной строки
+
+# ----------------------------------------------------------- shared helpers
 
 
 def _safe_update(control: ft.Control) -> None:
     try:
         control.update()
     except Exception as exc:  # pragma: no cover — defensive
-        print(f"[fapp.admin] update skipped: {exc}")
+        print(f"[fapp.admin.records] update skipped: {exc}")
 
 
-def _calc_total(record: list[str]) -> int:
-    total = 0
-    for i in _SCORE_FIELD_RANGE:
-        if i < len(record):
-            try:
-                total += int(record[i])
-            except (TypeError, ValueError):
-                pass
-    return total
+def _hover_state(e: ft.ControlEvent) -> bool:
+    if isinstance(e.data, bool):
+        return e.data
+    if isinstance(e.data, str):
+        return e.data.strip().lower() == "true"
+    return bool(e.data)
 
 
-def _recalculate_row(record: list[str]) -> None:
-    """Пересчитывает ``record[37]`` (сумма) и ``record[48]`` (оценка)."""
-    total = _calc_total(record)
-    while len(record) <= _GRADE_INDEX:
-        record.append("")
-    record[_TOTAL_INDEX] = str(total)
-    record[_GRADE_INDEX] = str(calculate_grade(total))
+def _grade_badge(grade: int, total: int) -> ft.Control:
+    """Цветной бейдж с оценкой 2..5 + сумма за 10 заданий мелко справа.
 
-
-def _read_records(db_path: str) -> list[list[str]]:
-    records: list[list[str]] = []
-    try:
-        for line in test_history_repo.iter_legacy_lines(db_path):
-            parts = [p.strip() for p in line.strip().split(_DELIMITER)]
-            if parts:
-                records.append(parts)
-    except Exception as exc:
-        print(f"[fapp.admin] _read_records error: {exc}")
-    return records
-
-
-def _resolve_student_id(
-    class_name: str, lname: str, fname: str, och: str
-) -> int | None:
-    """Ищет id ученика в таблице ``students`` по ФИО + классу."""
-    db_lookup = os.path.join(state.filepath or "", "database.db")
-    if not os.path.exists(db_lookup):
-        return None
-    try:
-        conn = sqlite3.connect(db_lookup)
-        try:
-            row = conn.execute(
-                "SELECT id FROM students "
-                "WHERE COALESCE(klass, '') = ? AND lname = ? "
-                "AND fname = ? AND COALESCE(och, '') = ? LIMIT 1",
-                (class_name, lname, fname, och),
-            ).fetchone()
-        finally:
-            conn.close()
-        return int(row[0]) if row else None
-    except sqlite3.Error as exc:
-        print(f"[fapp.admin] student lookup error: {exc}")
-        return None
-
-
-def _build_computer_color_map(records: list[list[str]]) -> dict[str, str]:
-    """Имя компьютера → один из ``_COMPUTER_COLORS`` (стабильно по сортировке)."""
-    names: set[str] = set()
-    for r in records:
-        if len(r) > _COMPUTER_INDEX:
-            name = r[_COMPUTER_INDEX].strip()
-            if name:
-                names.add(name)
-    return {
-        name: _COMPUTER_COLORS[i % len(_COMPUTER_COLORS)]
-        for i, name in enumerate(sorted(names))
+    Цвет фона задаёт отношение к тесту: ``5`` — SUCCESS, ``4`` — INFO,
+    ``3`` — WARNING, ``2`` — DANGER, прочее — серый. Это уголок с одного
+    взгляда отличает «отличников» от «подозрительных».
+    """
+    palette = {
+        5: (Theme.SUCCESS_LIGHT, Theme.SUCCESS),
+        4: (Theme.PRIMARY_LIGHT, Theme.PRIMARY),
+        3: (Theme.WARNING_LIGHT, Theme.WARNING_HOVER),
+        2: (Theme.DANGER_LIGHT, Theme.DANGER),
     }
-
-
-def build_records_panel(page: ft.Page) -> ft.Control:
-    """Собирает Flet-панель «Записи»."""
-    with open("/tmp/debug_records.txt", "w") as f:
-        f.write(
-            f"[DEBUG] build_records_panel called, state.filepath={state.filepath}\n"
-        )
-        f.flush()
-    db_path = os.path.join(state.filepath or "", "database.db")
-
-    initial_records = _read_records(db_path)
-    with open("/tmp/debug_records.txt", "a") as f:
-        f.write(f"[DEBUG] Loaded {len(initial_records)} records, db_path={db_path}\n")
-        f.flush()
-    state_holder: dict[str, object] = {
-        "records": initial_records,
-        "current_index": -1,
-        "filtered_indices": None,  # None = без фильтра
-        "display_records": [],  # list[(original_idx, record)] в порядке отображения
-        "edited": False,
-        "current_image_path": "",
-        "current_task_number": 0,
-        "computer_colors": _build_computer_color_map(initial_records),
-        # ``mounted`` ставится в True после первого page.update() — чтобы
-        # первый ``_refresh_table()`` (на этапе сборки) не звал .update()
-        # на ещё не привязанных к page контролах. Иначе Flet печатает
-        # "Control must be added to the page first" в консоль и иногда
-        # игнорирует последующие изменения rows / value.
-        "mounted": False,
-    }
-
-    # ---------------------------------------------------------------- top bar
-    save_btn = ft.ElevatedButton(
-        content=ft.Row(
-            [
-                ft.Icon(icons.SAVE, color=Theme.TEXT_ON_PRIMARY, size=16),
-                ft.Text(
-                    "Сохранить (Ctrl+S)",
-                    color=Theme.TEXT_ON_PRIMARY,
-                    weight=ft.FontWeight.W_600,
+    bg, fg = palette.get(grade, (Theme.BG_HOVER, Theme.TEXT_TERTIARY))
+    label = str(grade) if grade else "—"
+    return ft.Row(
+        [
+            ft.Container(
+                content=ft.Text(
+                    label,
+                    color=fg,
+                    weight=ft.FontWeight.BOLD,
                     size=Theme.SIZE_NORMAL,
                 ),
-            ],
-            spacing=6,
-            tight=True,
-        ),
-        style=ft.ButtonStyle(
-            bgcolor=Theme.PRIMARY,
-            color=Theme.TEXT_ON_PRIMARY,
-        ),
-        disabled=True,
-    )
-    delete_btn = ft.OutlinedButton(
-        content=ft.Row(
-            [
-                ft.Icon(icons.DELETE_OUTLINE, size=16),
-                ft.Text("Удалить", weight=ft.FontWeight.W_600, size=Theme.SIZE_NORMAL),
-            ],
-            spacing=6,
-            tight=True,
-        ),
-        disabled=True,
-    )
-    block_btn = ft.OutlinedButton(
-        content=ft.Row(
-            [
-                ft.Icon(icons.WARNING_AMBER, size=16),
-                ft.Text(
-                    "Подозрительная",
-                    weight=ft.FontWeight.W_600,
-                    size=Theme.SIZE_NORMAL,
-                ),
-            ],
-            spacing=6,
-            tight=True,
-        ),
-        disabled=True,
-    )
-    cancel_btn = ft.OutlinedButton(
-        content=ft.Row(
-            [
-                ft.Icon(icons.REFRESH, size=16),
-                ft.Text("Отмена", weight=ft.FontWeight.W_600, size=Theme.SIZE_NORMAL),
-            ],
-            spacing=6,
-            tight=True,
-        ),
-        disabled=True,
-    )
-
-    counter_label = ft.Text(
-        "",
-        size=Theme.SIZE_SMALL,
-        color=Theme.TEXT_SECONDARY,
-        weight=ft.FontWeight.W_600,
-    )
-    hint_label = ft.Text(
-        "Ctrl+S — сохранить · Ctrl+F — фильтр · F5 — обновить",
-        size=Theme.SIZE_SMALL,
-        color=Theme.TEXT_MUTED,
-    )
-
-    # ---------------------------------------------------------------- filter
-    last_name_filter = ft.TextField(
-        label="Фамилия",
-        width=140,
-        text_size=Theme.SIZE_NORMAL,
-        dense=True,
-        content_padding=ft.padding.symmetric(horizontal=10, vertical=6),
-    )
-    first_name_filter = ft.TextField(
-        label="Имя",
-        width=120,
-        text_size=Theme.SIZE_NORMAL,
-        dense=True,
-        content_padding=ft.padding.symmetric(horizontal=10, vertical=6),
-    )
-    class_filter = ft.TextField(
-        label="Класс",
-        width=80,
-        text_size=Theme.SIZE_NORMAL,
-        dense=True,
-        content_padding=ft.padding.symmetric(horizontal=10, vertical=6),
-    )
-
-    apply_filter_btn = ft.ElevatedButton(
-        content=ft.Text(
-            "Применить",
-            color=Theme.TEXT_ON_PRIMARY,
-            weight=ft.FontWeight.W_600,
-            size=Theme.SIZE_NORMAL,
-        ),
-        style=ft.ButtonStyle(
-            bgcolor=Theme.PRIMARY,
-            color=Theme.TEXT_ON_PRIMARY,
-        ),
-        tooltip="Применить фильтр (Enter)",
-    )
-    clear_filter_btn = ft.OutlinedButton(
-        content=ft.Text(
-            "Сбросить",
-            weight=ft.FontWeight.W_600,
-            size=Theme.SIZE_NORMAL,
-        ),
-        tooltip="Очистить фильтр",
-    )
-    refresh_btn = ft.OutlinedButton(
-        content=ft.Row(
-            [
-                ft.Icon(icons.REFRESH, size=16),
-                ft.Text("F5", weight=ft.FontWeight.W_600, size=Theme.SIZE_NORMAL),
-            ],
-            spacing=4,
-            tight=True,
-        ),
-        tooltip="Перечитать записи из БД",
-    )
-
-    # Одним рядом вместо двух (action_bar + filter_bar) — экономится
-    # ~40 px вертикали для большей таблицы. wrap=True позволяет
-    # детям переламываться на вторую строку на узком окне.
-    toolbar = ft.Container(
-        content=ft.Row(
-            [
-                save_btn,
-                delete_btn,
-                block_btn,
-                cancel_btn,
-                ft.VerticalDivider(width=12, color=Theme.BORDER),
-                last_name_filter,
-                first_name_filter,
-                class_filter,
-                apply_filter_btn,
-                clear_filter_btn,
-                ft.Container(expand=True),
-                counter_label,
-                ft.Container(width=8),
-                refresh_btn,
-            ],
-            spacing=6,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            wrap=True,
-            run_spacing=4,
-        ),
-        bgcolor=Theme.BG_PANEL,
-        padding=ft.padding.symmetric(horizontal=10, vertical=6),
-        border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
-    )
-    hint_bar = ft.Container(
-        content=hint_label,
-        bgcolor=Theme.BG_PANEL,
-        padding=ft.padding.only(left=10, right=10, top=0, bottom=4),
-        border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
-    )
-
-    # ---------------------------------------------------------------- table
-    # Виртуализированная таблица: header (Container) + body (ListView).
-    # ft.DataTable выкатывает все строки сразу — на 1000+ записях
-    # рендер захлёбывается и ничего не рисует. ft.ListView с
-    # build_controls_on_demand=True (default) рендерит только
-    # видимые элементы (~10–15 в окне 320 px). item_extent
-    # фиксирует высоту строки — провайдер может быстро
-    # вычислить viewport без измерения каждой.
-    # Уникальные ширины и выравнивания колонок (тот же tk-эквивалент).
-    # NB: используем константы ft.Alignment.* (uppercase, в Flet 0.85+
-    # модуль ``flet.controls.alignment`` БОЛЬШЕ НЕ экспортирует
-    # lowercase ``center``/``center_left``/``center_right``).
-    _COL_DEFS: list[tuple[str, int, ft.TextAlign, ft.Alignment]] = [
-        ("№", 40, ft.TextAlign.CENTER, ft.Alignment.CENTER),
-        ("В", 50, ft.TextAlign.CENTER, ft.Alignment.CENTER),
-        ("Время", 65, ft.TextAlign.CENTER, ft.Alignment.CENTER),
-        ("Дата", 85, ft.TextAlign.CENTER, ft.Alignment.CENTER),
-        ("Класс", 55, ft.TextAlign.CENTER, ft.Alignment.CENTER),
-        ("Фамилия", 130, ft.TextAlign.LEFT, ft.Alignment.CENTER_LEFT),
-        ("Имя", 110, ft.TextAlign.LEFT, ft.Alignment.CENTER_LEFT),
-        ("Σ", 50, ft.TextAlign.RIGHT, ft.Alignment.CENTER_RIGHT),
-        ("Оц.", 55, ft.TextAlign.CENTER, ft.Alignment.CENTER),
-    ]
-    _ROW_HEIGHT = 28
-    _ZEBRA_BG = "#FAFAFA"  # лёгкая «зебра» для строк без цвета компьютера
-
-    def _make_cell(
-        text: str,
-        width: int,
-        align: ft.TextAlign,
-        cell_align: ft.Alignment,
-        color: str = Theme.TEXT_PRIMARY,
-        weight: ft.FontWeight = ft.FontWeight.NORMAL,
-    ) -> ft.Container:
-        return ft.Container(
-            content=ft.Text(
-                text,
-                size=Theme.SIZE_SMALL,
-                color=color,
-                weight=weight,
-                text_align=align,
-                no_wrap=True,
-                overflow=ft.TextOverflow.ELLIPSIS,
+                bgcolor=bg,
+                width=28,
+                height=24,
+                alignment=ft.Alignment.CENTER,
+                border_radius=6,
             ),
-            width=width,
-            padding=ft.padding.symmetric(horizontal=4, vertical=2),
-            alignment=cell_align,
-        )
-
-    header_row = ft.Container(
-        content=ft.Row(
-            [
-                _make_cell(label, w, a, ca, weight=ft.FontWeight.BOLD)
-                for (label, w, a, ca) in _COL_DEFS
-            ],
-            spacing=0,
-            tight=True,
-        ),
-        bgcolor=Theme.BG_HOVER,
-        height=_ROW_HEIGHT,
-        border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
-    )
-
-    body_list = ft.ListView(
-        controls=[],
-        expand=True,
-        spacing=0,
-        padding=0,
-        item_extent=_ROW_HEIGHT,
-    )
-
-    # Единственный клик-хендлер для всех строк (orig_idx хранится
-    # в ``Container.data``) — вместо 1000 замыканий по одному на ребёнка.
-    def _on_row_click(e: ft.ControlEvent) -> None:
-        idx = getattr(e.control, "data", None)
-        if isinstance(idx, int):
-            _select_record(idx)
-
-    table_container = ft.Container(
-        content=ft.Column(
-            [header_row, body_list],
-            spacing=0,
-            expand=True,
-        ),
-        bgcolor=Theme.BG_PANEL,
-        border=ft.border.all(1, Theme.BORDER),
-        border_radius=4,
-    )
-
-    # ---------------------------------------------------------------- editor
-    field_entries: list[ft.TextField] = []
-
-    def _editor_change(_e: ft.ControlEvent) -> None:
-        save_btn.disabled = False
-        cancel_btn.disabled = False
-        _safe_update(save_btn)
-        _safe_update(cancel_btn)
-
-    for i in range(_TOTAL_FIELDS):
-        ent = ft.TextField(
-            label=_FIELD_DESCRIPTIONS[i],
-            text_size=Theme.SIZE_NORMAL,
-            dense=True,
-            content_padding=ft.padding.symmetric(horizontal=10, vertical=6),
-            label_style=ft.TextStyle(size=Theme.SIZE_SMALL, color=Theme.TEXT_SECONDARY),
-            on_change=_editor_change,
-        )
-        if i in _IMAGE_FIELD_RANGE:
-            ent.suffix_icon = icons.MENU_BOOK
-            ent.tooltip = "Двойной клик — превью задания"
-        field_entries.append(ent)
-
-    def _show_image_for(field_index: int) -> None:
-        """Открывает изображение задания в области просмотра."""
-        if state_holder["current_index"] == -1:
-            show_snackbar(page, "Сначала выберите запись", bgcolor=Theme.WARNING)
-            return
-        filename = (field_entries[field_index].value or "").strip()
-        if not filename:
-            show_snackbar(page, "Поле файла задания пустое", bgcolor=Theme.WARNING)
-            return
-        task_number = field_index - 6
-        try:
-            tasks = list_tasks(state.filepath or "")
-        except Exception:
-            tasks = []
-        correct_answer = ""
-        for task in tasks:
-            if os.path.basename(str(task.get("image_path", ""))) == filename:
-                correct_answer = str(task.get("answer", ""))
-                break
-        student_answer_idx = 16 + task_number
-        student_score_idx = 26 + task_number
-        student_answer = (
-            field_entries[student_answer_idx].value
-            if student_answer_idx < len(field_entries)
-            else ""
-        ) or ""
-        student_score = (
-            field_entries[student_score_idx].value
-            if student_score_idx < len(field_entries)
-            else ""
-        ) or "-"
-        correct_label.value = correct_answer or "-"
-        student_answer_label.value = student_answer or "-"
-        score_label.value = student_score or "-"
-        image_path = os.path.join(state.filepath or "", str(task_number), filename)
-        if not os.path.exists(image_path):
-            preview_image.src_base64 = ""
-            preview_image.src = ""
-            preview_placeholder.value = f"Файл не найден:\n{image_path}"
-            preview_placeholder.visible = True
-            preview_image.visible = False
-            send_image_btn.disabled = True
-            for ctl in (
-                correct_label,
-                student_answer_label,
-                score_label,
-                preview_image,
-                preview_placeholder,
-                send_image_btn,
-            ):
-                _safe_update(ctl)
-            return
-        try:
-            with open(image_path, "rb") as f:
-                data = f.read()
-            preview_image.src_base64 = base64.b64encode(data).decode("ascii")
-            preview_image.src = ""
-            preview_image.visible = True
-            preview_placeholder.visible = False
-        except Exception as exc:
-            preview_image.src_base64 = ""
-            preview_image.src = ""
-            preview_image.visible = False
-            preview_placeholder.value = f"Ошибка загрузки: {exc}"
-            preview_placeholder.visible = True
-        state_holder["current_image_path"] = image_path
-        state_holder["current_task_number"] = task_number
-        send_image_btn.disabled = False
-        for ctl in (
-            correct_label,
-            student_answer_label,
-            score_label,
-            preview_image,
-            preview_placeholder,
-            send_image_btn,
-        ):
-            _safe_update(ctl)
-
-    def _wrap_image_field(idx: int, entry: ft.TextField) -> ft.Control:
-        # GestureDetector ловит двойной клик поверх TextField, не мешая
-        # обычному вводу: одиночный клик уходит в TextField, двойной — нам.
-        return ft.GestureDetector(
-            content=entry,
-            on_double_tap=lambda _e, i=idx: _show_image_for(i),
-        )
-
-    grid_columns: list[list[ft.Control]] = [[], [], []]
-    for i, ent in enumerate(field_entries):
-        wrapped: ft.Control = (
-            _wrap_image_field(i, ent) if i in _IMAGE_FIELD_RANGE else ent
-        )
-        grid_columns[i % 3].append(wrapped)
-
-    editor_grid = ft.Row(
-        [
-            ft.Column(grid_columns[0], spacing=4, expand=True),
-            ft.Column(grid_columns[1], spacing=4, expand=True),
-            ft.Column(grid_columns[2], spacing=4, expand=True),
-        ],
-        spacing=10,
-        vertical_alignment=ft.CrossAxisAlignment.START,
-    )
-    editor_header = ft.Row(
-        [
             ft.Text(
-                "Редактирование записи (58 полей)",
-                size=Theme.SIZE_NORMAL,
-                weight=ft.FontWeight.BOLD,
-                color=Theme.TEXT_PRIMARY,
-            ),
-            ft.Container(expand=True),
-            ft.Text(
-                "Двойной клик по полям 8–17 → превью задания",
+                f"{total}/10",
+                color=Theme.TEXT_TERTIARY,
                 size=Theme.SIZE_SMALL,
-                color=Theme.TEXT_MUTED,
             ),
         ],
         spacing=8,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
-    editor_container = ft.Container(
-        content=ft.Column(
-            [
-                editor_header,
-                ft.Container(
-                    content=editor_grid,
-                    padding=ft.padding.symmetric(horizontal=4, vertical=4),
-                ),
-            ],
-            spacing=6,
-            scroll=ft.ScrollMode.AUTO,
-        ),
-        bgcolor=Theme.BG_PANEL,
-        border=ft.border.all(1, Theme.BORDER),
-        border_radius=4,
-        padding=ft.padding.all(8),
+
+
+# ---------------------------------------------------------- search textfield
+
+
+def _build_search_field(on_change: Callable[[ft.ControlEvent], None]) -> ft.TextField:
+    """iOS-like строка поиска: лёгкий фон, скругление, иконка лупы."""
+    return ft.TextField(
+        prefix_icon=icons.SEARCH,
+        hint_text="Поиск по ФИО, классу или варианту…",
+        hint_style=ft.TextStyle(color=Theme.TEXT_MUTED, size=Theme.SIZE_NORMAL),
+        text_size=Theme.SIZE_NORMAL,
+        color=Theme.TEXT_PRIMARY,
+        bgcolor=Theme.BG_SUBTLE,
+        fill_color=Theme.BG_SUBTLE,
+        filled=True,
+        border_color="transparent",
+        focused_border_color=Theme.PRIMARY,
+        border_width=1,
+        focused_border_width=2,
+        border_radius=10,
+        content_padding=ft.padding.symmetric(horizontal=12, vertical=10),
+        on_change=on_change,
         expand=True,
     )
 
-    # -------------------------------------------------------------- preview
-    # ``ft.Image`` в Flet 0.84+ требует обязательный src=, иначе конструктор
-    # падает: держим пустую строку и прячем контрол через ``visible=False``.
-    preview_image = ft.Image(
-        src="",
-        fit=ft.BoxFit.CONTAIN,
-        expand=True,
-        visible=False,
+
+def _build_class_dropdown(
+    classes: list[str], on_select: Callable[[ft.ControlEvent], None]
+) -> ft.Dropdown:
+    """Дропдаун фильтра по классу. ``on_select`` — Flet 0.84+ event."""
+    options = [
+        ft.DropdownOption(key=_ALL_CLASSES_OPTION, text="Все классы"),
+    ] + [ft.DropdownOption(key=k, text=k) for k in classes]
+    return ft.Dropdown(
+        label="Класс",
+        value=_ALL_CLASSES_OPTION,
+        options=options,
+        width=140,
+        text_size=Theme.SIZE_NORMAL,
+        color=Theme.TEXT_PRIMARY,
+        bgcolor=Theme.BG_PANEL,
+        fill_color=Theme.BG_PANEL,
+        filled=True,
+        border_color=Theme.BORDER,
+        focused_border_color=Theme.PRIMARY,
+        border_width=1,
+        focused_border_width=2,
+        border_radius=10,
+        label_style=ft.TextStyle(
+            color=Theme.TEXT_TERTIARY, size=Theme.SIZE_SMALL,
+        ),
+        text_style=ft.TextStyle(
+            color=Theme.TEXT_PRIMARY, size=Theme.SIZE_NORMAL,
+        ),
+        on_select=on_select,
     )
-    preview_placeholder = ft.Text(
-        "Двойной клик на поле задания → просмотр изображения",
+
+
+def _build_date_field(label: str, on_change: Callable) -> ft.TextField:
+    """Поле даты в формате YYYY-MM-DD (лексикографическое сравнение)."""
+    return ft.TextField(
+        label=label,
+        hint_text="ГГГГ-ММ-ДД",
+        prefix_icon=icons.CALENDAR_TODAY,
+        text_size=Theme.SIZE_NORMAL,
+        color=Theme.TEXT_PRIMARY,
+        bgcolor=Theme.BG_PANEL,
+        fill_color=Theme.BG_PANEL,
+        filled=True,
+        border_color=Theme.BORDER,
+        focused_border_color=Theme.PRIMARY,
+        border_width=1,
+        focused_border_width=2,
+        border_radius=10,
+        width=180,
+        label_style=ft.TextStyle(
+            color=Theme.TEXT_TERTIARY, size=Theme.SIZE_SMALL,
+        ),
+        hint_style=ft.TextStyle(color=Theme.TEXT_MUTED, size=Theme.SIZE_SMALL),
+        content_padding=ft.padding.symmetric(horizontal=10, vertical=10),
+        on_change=on_change,
+    )
+
+
+# ---------------------------------------------------------- table builders
+
+
+def _header_cell(label: str, width: int, align: ft.Alignment) -> ft.Container:
+    return ft.Container(
+        content=ft.Text(
+            label.upper(),
+            size=Theme.SIZE_SMALL,
+            color=Theme.TEXT_TERTIARY,
+            weight=ft.FontWeight.BOLD,
+        ),
+        width=width,
+        padding=ft.padding.symmetric(horizontal=12, vertical=10),
+        alignment=align,
+    )
+
+
+def _data_cell(content: ft.Control, width: int, align: ft.Alignment) -> ft.Container:
+    return ft.Container(
+        content=content,
+        width=width,
+        padding=ft.padding.symmetric(horizontal=12, vertical=8),
+        alignment=align,
+    )
+
+
+def _build_action_icon(
+    icon: str,
+    *,
+    base_color: str,
+    hover_color: str,
+    tooltip: str,
+    on_click: Callable[[ft.ControlEvent], None],
+) -> ft.Container:
+    """IconButton-as-Container с явной hover-анимацией (стабильнее в 0.84+).
+
+    ``ft.IconButton`` с ``style.color`` иногда не реагирует на hover;
+    собранный «руками» Container даёт нам полный контроль над
+    цветом иконки + фоном на hover.
+    """
+    icon_widget = ft.Icon(icon, size=18, color=base_color)
+    container = ft.Container(
+        content=icon_widget,
+        width=32,
+        height=32,
+        alignment=ft.Alignment.CENTER,
+        border_radius=8,
+        bgcolor="transparent",
+        tooltip=tooltip,
+        on_click=on_click,
+        ink=True,
+        animate=ft.Animation(
+            duration=140, curve=ft.AnimationCurve.EASE_OUT
+        ),
+    )
+
+    def _on_hover(e: ft.ControlEvent) -> None:
+        hovering = _hover_state(e)
+        icon_widget.color = hover_color if hovering else base_color
+        container.bgcolor = (
+            ft.Colors.with_opacity(0.08, hover_color) if hovering else "transparent"
+        )
+        _safe_update(container)
+
+    container.on_hover = _on_hover
+    return container
+
+
+# --------------------------------------------------------- editor modal form
+
+
+def _editor_field(
+    label: str,
+    value: str,
+    *,
+    width: int = 200,
+    hint: str = "",
+    on_change: Callable[[ft.ControlEvent], None] | None = None,
+) -> ft.TextField:
+    return ft.TextField(
+        label=label,
+        value=value,
+        hint_text=hint,
+        width=width,
+        text_size=Theme.SIZE_NORMAL,
+        color=Theme.TEXT_PRIMARY,
+        bgcolor=Theme.BG_PANEL,
+        fill_color=Theme.BG_PANEL,
+        filled=True,
+        border_color=Theme.BORDER,
+        focused_border_color=Theme.PRIMARY,
+        border_width=1,
+        focused_border_width=2,
+        border_radius=10,
+        content_padding=ft.padding.symmetric(horizontal=12, vertical=10),
+        label_style=ft.TextStyle(
+            color=Theme.TEXT_TERTIARY, size=Theme.SIZE_SMALL,
+        ),
+        hint_style=ft.TextStyle(color=Theme.TEXT_MUTED, size=Theme.SIZE_SMALL),
+        on_change=on_change,
+    )
+
+
+def _score_chip(
+    task_num: int,
+    initial: int,
+) -> ft.Container:
+    """Чип балла за задание: клик переключает 0↔1.
+
+    Состояние «решено» = ``data["score"] == 1`` хранится в
+    ``Container.data``; visual обновляем в ``_render``. Цвет фона:
+    SUCCESS (зелёный) для 1, BG_HOVER (нейтральный) для 0 — Apple-like
+    «лампочка» теста.
+    """
+    chip = ft.Container(
+        width=44,
+        height=44,
+        border_radius=12,
+        ink=True,
+        animate=ft.Animation(duration=140, curve=ft.AnimationCurve.EASE_OUT),
+        data={"task_num": task_num, "score": int(bool(initial))},
+        tooltip=f"Задание {task_num}: 0/1",
+    )
+    label = ft.Text(
+        str(task_num),
+        size=Theme.SIZE_SMALL,
+        color=Theme.TEXT_TERTIARY,
+        weight=ft.FontWeight.W_500,
+    )
+    icon = ft.Icon(icons.CHECK, size=14, color=Theme.TEXT_ON_PRIMARY)
+    chip.content = ft.Column(
+        [icon, label],
+        spacing=0,
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        alignment=ft.MainAxisAlignment.CENTER,
+        tight=True,
+    )
+
+    def _render(c: ft.Container) -> None:
+        score = c.data["score"] if isinstance(c.data, dict) else 0
+        if score == 1:
+            c.bgcolor = Theme.SUCCESS
+            c.border = ft.border.all(1, Theme.SUCCESS_HOVER)
+            icon.visible = True
+            icon.color = Theme.TEXT_ON_PRIMARY
+            label.color = Theme.TEXT_ON_PRIMARY
+            label.weight = ft.FontWeight.BOLD
+        else:
+            c.bgcolor = Theme.BG_HOVER
+            c.border = ft.border.all(1, Theme.BORDER)
+            icon.visible = False
+            label.color = Theme.TEXT_TERTIARY
+            label.weight = ft.FontWeight.W_500
+
+    def _on_click(_e: ft.ControlEvent) -> None:
+        if not isinstance(chip.data, dict):
+            return
+        chip.data["score"] = 0 if chip.data["score"] == 1 else 1
+        _render(chip)
+        _safe_update(chip)
+
+    chip.on_click = _on_click
+    _render(chip)
+    return chip
+
+
+# ------------------------------------------------------------------- panel
+
+
+def build_records_panel(page: ft.Page) -> ft.Control:
+    """Собирает панель «Записи» (CRUD для ``test_history``)."""
+    db_path = admin_svc.db_path_for(state.filepath)
+
+    # ---- состояние панели (живёт в замыкании) -----------------------
+    records: list[list[str]] = admin_svc.read_records(db_path)
+    classes: list[str] = admin_svc.collect_classes(records)
+    filtered_indices: list[int] = list(range(len(records)))
+    selected_idx: int = -1
+
+    # row containers, ключ = orig_idx; нужны для обновления подсветки
+    # выбранной строки без полного пересоздания ListView.
+    row_refs: dict[int, ft.Container] = {}
+
+    # ---- header controls --------------------------------------------
+    title = ft.Text(
+        "Управление записями",
+        size=Theme.SIZE_XXLARGE,
+        weight=ft.FontWeight.W_600,
+        color=Theme.TEXT_PRIMARY,
+    )
+    counter = ft.Text(
+        "",
         size=Theme.SIZE_NORMAL,
         color=Theme.TEXT_TERTIARY,
-        text_align=ft.TextAlign.CENTER,
-    )
-    correct_label = ft.Text(
-        "-",
-        size=Theme.SIZE_NORMAL,
-        color=Theme.SUCCESS,
-        selectable=True,
-    )
-    student_answer_label = ft.Text(
-        "-",
-        size=Theme.SIZE_NORMAL,
-        color=Theme.PRIMARY,
-        selectable=True,
-    )
-    score_label = ft.Text(
-        "-",
-        size=Theme.SIZE_LARGE,
-        color="#673AB7",
-        weight=ft.FontWeight.BOLD,
     )
 
-    send_image_btn = ft.ElevatedButton(
-        content=ft.Row(
-            [
-                ft.Icon(icons.CHAT_BUBBLE_OUTLINE, size=16),
-                ft.Text(
-                    "Отправить ученику",
-                    weight=ft.FontWeight.W_600,
-                    size=Theme.SIZE_NORMAL,
-                ),
-            ],
-            spacing=6,
-            tight=True,
-        ),
-        disabled=True,
+    # ---- list view --------------------------------------------------
+    list_view = ft.ListView(
+        controls=[],
+        expand=True,
+        spacing=0,
+        padding=0,
     )
-
-    info_panel = ft.Container(
+    empty_state = ft.Container(
         content=ft.Column(
             [
-                send_image_btn,
-                ft.Divider(height=8, color=Theme.DIVIDER),
+                ft.Icon(
+                    icons.SEARCH,
+                    size=48,
+                    color=Theme.TEXT_MUTED,
+                ),
                 ft.Text(
-                    "Верный ответ",
-                    size=Theme.SIZE_SMALL,
-                    weight=ft.FontWeight.BOLD,
+                    "Записи не найдены",
+                    size=Theme.SIZE_LARGE,
+                    weight=ft.FontWeight.W_500,
                     color=Theme.TEXT_SECONDARY,
                 ),
-                correct_label,
-                ft.Container(height=4),
                 ft.Text(
-                    "Ответ ученика",
-                    size=Theme.SIZE_SMALL,
-                    weight=ft.FontWeight.BOLD,
-                    color=Theme.TEXT_SECONDARY,
+                    "Попробуйте изменить условия поиска или фильтры.",
+                    size=Theme.SIZE_NORMAL,
+                    color=Theme.TEXT_MUTED,
                 ),
-                student_answer_label,
-                ft.Container(height=4),
-                ft.Text(
-                    "Балл",
-                    size=Theme.SIZE_SMALL,
-                    weight=ft.FontWeight.BOLD,
-                    color=Theme.TEXT_SECONDARY,
-                ),
-                score_label,
             ],
-            spacing=2,
+            spacing=8,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            alignment=ft.MainAxisAlignment.CENTER,
             tight=True,
         ),
-        width=200,
-        padding=ft.padding.all(10),
-        bgcolor=Theme.BG_PANEL,
-        border=ft.border.all(1, Theme.BORDER),
-        border_radius=4,
-    )
-
-    preview_box = ft.Container(
-        content=ft.Stack(
-            [
-                ft.Container(
-                    content=preview_placeholder,
-                    alignment=ft.Alignment.CENTER,
-                    expand=True,
-                ),
-                ft.Container(
-                    content=preview_image,
-                    alignment=ft.Alignment.CENTER,
-                    padding=ft.padding.all(8),
-                    expand=True,
-                ),
-            ],
-            expand=True,
-        ),
-        bgcolor="#F5F5F5",
-        border=ft.border.all(1, Theme.BORDER),
-        border_radius=4,
+        alignment=ft.Alignment.CENTER,
         expand=True,
+        visible=False,
+        padding=ft.padding.all(40),
     )
 
-    image_section = ft.Container(
-        content=ft.Row(
-            [info_panel, preview_box],
-            spacing=8,
-            vertical_alignment=ft.CrossAxisAlignment.STRETCH,
-            expand=True,
-        ),
-        height=280,
-        padding=ft.padding.symmetric(horizontal=8, vertical=4),
-    )
+    def _row_apply_state(row: ft.Container, selected: bool, hovering: bool) -> None:
+        if selected:
+            row.bgcolor = _TABLE_ROW_SELECTED
+        elif hovering:
+            row.bgcolor = _TABLE_ROW_HOVER
+        else:
+            row.bgcolor = Theme.BG_PANEL
 
-    # ---------------------------------------------------------------- helpers
-    # Row-кэш: orig_idx -> {"container": ft.Container, "texts": list[ft.Text],
-    # "base_bg": str|None}. На фильтре/выборе мы НЕ пересоздаём контролы,
-    # а лишь правим .value у Text и .bgcolor у Container — иначе на 1000+
-    # записях каждый refresh заново аллоцировал бы 9000+ виджетов.
-    _row_cache: dict[int, dict] = {}
-
-    def _row_overlay_color(record: list[str], variant: str, n: int) -> str | None:
-        """Цвет фона строки: блок=серый, иначе цвет компьютера, иначе зебра."""
-        if variant.startswith("#"):
-            return _BLOCKED_ROW_COLOR
-        if len(record) > _COMPUTER_INDEX:
-            comp = record[_COMPUTER_INDEX].strip()
-            colors = state_holder["computer_colors"]
-            if isinstance(colors, dict) and comp in colors:
-                return str(colors[comp])
-        # Зебра для строк без цвета компьютера — мягче воспринимается на
-        # глаз при быстром скролле, чем сплошной белый.
-        return _ZEBRA_BG if (n % 2) else None
-
-    def _row_cells_data(record: list[str], n: int) -> list[str]:
-        return [
-            str(n + 1),
-            record[0] if len(record) > 0 else "",
-            record[1] if len(record) > 1 else "",
-            record[2] if len(record) > 2 else "",
-            record[3] if len(record) > 3 else "",
-            record[4] if len(record) > 4 else "",
-            record[5] if len(record) > 5 else "",
-            str(_calc_total(record)),
-            record[_GRADE_INDEX] if len(record) > _GRADE_INDEX else "",
-        ]
-
-    def _build_cached_row(orig_idx: int, record: list[str], n: int) -> dict:
-        variant = record[0] if len(record) > 0 else ""
-        is_blocked = variant.startswith("#")
-        text_color = Theme.TEXT_MUTED if is_blocked else Theme.TEXT_PRIMARY
-        cells_data = _row_cells_data(record, n)
-        texts: list[ft.Text] = []
-        cell_containers: list[ft.Container] = []
-        for i, (_label, w, align, cell_align) in enumerate(_COL_DEFS):
-            t = ft.Text(
-                cells_data[i],
-                size=Theme.SIZE_SMALL,
-                color=text_color,
-                weight=ft.FontWeight.NORMAL,
-                text_align=align,
-                no_wrap=True,
-                overflow=ft.TextOverflow.ELLIPSIS,
-            )
-            texts.append(t)
-            cell_containers.append(
-                ft.Container(
-                    content=t,
-                    width=w,
-                    padding=ft.padding.symmetric(horizontal=4, vertical=2),
-                    alignment=cell_align,
-                )
-            )
-        base_bg = _row_overlay_color(record, variant, n)
-        container = ft.Container(
-            content=ft.Row(cell_containers, spacing=0, tight=True),
-            bgcolor=base_bg,
-            data=orig_idx,
-            on_click=_on_row_click,
-            ink=True,
-            border=ft.border.only(bottom=ft.BorderSide(0.5, Theme.BORDER)),
-            height=_ROW_HEIGHT,
+    def _build_row(summary: admin_svc.RecordSummary) -> ft.Container:
+        # Дата
+        date_text = ft.Text(
+            summary.date or "—",
+            size=Theme.SIZE_NORMAL,
+            color=Theme.TEXT_PRIMARY if not summary.is_blocked else Theme.TEXT_TERTIARY,
+            weight=ft.FontWeight.W_500,
         )
-        return {"container": container, "texts": texts, "base_bg": base_bg}
 
-    def _update_cached_row(cached: dict, record: list[str], n: int) -> None:
-        variant = record[0] if len(record) > 0 else ""
-        is_blocked = variant.startswith("#")
-        text_color = Theme.TEXT_MUTED if is_blocked else Theme.TEXT_PRIMARY
-        cells_data = _row_cells_data(record, n)
-        texts = cached["texts"]
-        for i, val in enumerate(cells_data):
-            t = texts[i]
-            if t.value != val:
-                t.value = val
-            if t.color != text_color:
-                t.color = text_color
-        cached["base_bg"] = _row_overlay_color(record, variant, n)
-
-    def _invalidate_row_cache() -> None:
-        """Сброс кэша при изменении данных (save/delete/block/reload)."""
-        _row_cache.clear()
-
-    def _refresh_table() -> None:
-        records = state_holder["records"]
-        if not isinstance(records, list):
-            records = []
-        with open("/tmp/debug_records.txt", "a") as f:
-            f.write(f"[DEBUG] _refresh_table: {len(records)} records\n")
-            f.flush()
-        filtered = state_holder["filtered_indices"]
-        if isinstance(filtered, list):
-            display = [(i, records[i]) for i in filtered]
-        else:
-            display = list(enumerate(records))
-        # Reverse: новые сверху (как в tk).
-        display = list(reversed(display))
-        state_holder["display_records"] = display
-
-        current = state_holder["current_index"]
-        rows: list[ft.Container] = []
-        for n, (orig_idx, record) in enumerate(display):
-            cached = _row_cache.get(orig_idx)
-            if cached is None:
-                cached = _build_cached_row(orig_idx, record, n)
-                _row_cache[orig_idx] = cached
-            else:
-                _update_cached_row(cached, record, n)
-            container = cached["container"]
-            is_selected = orig_idx == current
-            container.bgcolor = (
-                _SELECTED_ROW_COLOR if is_selected else cached["base_bg"]
-            )
-            # Жирный шрифт у выбранной строки — заметно даже при пастельной заливке.
-            for t in cached["texts"]:
-                t.weight = ft.FontWeight.W_600 if is_selected else ft.FontWeight.NORMAL
-            rows.append(container)
-        body_list.controls = rows
-        with open("/tmp/debug_records.txt", "a") as f:
-            f.write(f"[DEBUG] body_list now has {len(rows)} rows\n")
-            f.flush()
-
-        total_records = len(records)
-        if isinstance(filtered, list):
-            counter_label.value = f"Показано: {len(filtered)} / {total_records}"
-        else:
-            counter_label.value = f"Всего записей: {total_records}"
-
-        # Перед первым page.update() контролы ещё не привязаны — Flet
-        # печатает "Control must be added to the page first". Поэтому
-        # точечные .update() делаем ТОЛЬКО когда панель уже в дереве.
-        # Исключение: body_list — его нужно обновить, иначе строки не появятся.
-        _safe_update(body_list)
-        if state_holder.get("mounted"):
-            _safe_update(counter_label)
-
-    def _populate_editor(record: list[str]) -> None:
-        for idx in range(_TOTAL_FIELDS):
-            entry = field_entries[idx]
-            entry.value = record[idx] if idx < len(record) else ""
-            # Подсветка проблемных файлов задания (балл = 0) — как в tk.
-            if idx in _IMAGE_FIELD_RANGE:
-                task_num = idx - 7
-                score_idx = 27 + task_num
-                is_zero = False
-                if score_idx < len(record):
-                    try:
-                        is_zero = int(record[score_idx]) == 0
-                    except (TypeError, ValueError):
-                        is_zero = False
-                entry.color = Theme.DANGER if is_zero else Theme.TEXT_PRIMARY
-                entry.label_style = ft.TextStyle(
+        # Ученик: «Фамилия Имя» крупно + класс мелко (двухстрочная ячейка)
+        full_name = summary.student_full_name or "—"
+        student_block = ft.Column(
+            [
+                ft.Text(
+                    full_name,
+                    size=Theme.SIZE_NORMAL,
+                    color=(
+                        Theme.TEXT_PRIMARY
+                        if not summary.is_blocked
+                        else Theme.TEXT_TERTIARY
+                    ),
+                    weight=ft.FontWeight.W_500,
+                    no_wrap=True,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                ),
+                ft.Text(
+                    summary.computer_name or "",
                     size=Theme.SIZE_SMALL,
-                    color=Theme.DANGER if is_zero else Theme.TEXT_SECONDARY,
-                    weight=ft.FontWeight.BOLD if is_zero else ft.FontWeight.NORMAL,
-                )
-            if state_holder.get("mounted"):
-                _safe_update(entry)
-
-    def _select_record(orig_idx: int) -> None:
-        records = state_holder["records"]
-        if not isinstance(records, list) or orig_idx < 0 or orig_idx >= len(records):
-            return
-        state_holder["current_index"] = orig_idx
-        _populate_editor(records[orig_idx])
-        delete_btn.disabled = False
-        block_btn.disabled = False
-        save_btn.disabled = False
-        cancel_btn.disabled = False
-        _safe_update(delete_btn)
-        _safe_update(block_btn)
-        _safe_update(save_btn)
-        _safe_update(cancel_btn)
-        _refresh_table()
-
-    # --------------------------------------------------------------- filters
-    def _on_apply_filter(_e: ft.ControlEvent | None = None) -> None:
-        last_name = (last_name_filter.value or "").strip().lower()
-        first_name = (first_name_filter.value or "").strip().lower()
-        class_name = (class_filter.value or "").strip().lower()
-        records = state_holder["records"]
-        if not isinstance(records, list):
-            records = []
-        matched: list[int] = []
-        for idx, r in enumerate(records):
-            if last_name and (len(r) <= 4 or last_name not in r[4].lower()):
-                continue
-            if first_name and (len(r) <= 5 or first_name not in r[5].lower()):
-                continue
-            if class_name and (len(r) <= 3 or class_name not in r[3].lower()):
-                continue
-            matched.append(idx)
-        state_holder["filtered_indices"] = matched
-        _refresh_table()
-        if not matched:
-            show_snackbar(page, "Записи не найдены", bgcolor=Theme.WARNING)
-
-    def _on_clear_filter(_e: ft.ControlEvent | None = None) -> None:
-        last_name_filter.value = ""
-        first_name_filter.value = ""
-        class_filter.value = ""
-        state_holder["filtered_indices"] = None
-        _safe_update(last_name_filter)
-        _safe_update(first_name_filter)
-        _safe_update(class_filter)
-        _refresh_table()
-
-    def _reload_from_db(_e: ft.ControlEvent | None = None) -> None:
-        records = _read_records(db_path)
-        state_holder["records"] = records
-        state_holder["filtered_indices"] = None
-        state_holder["current_index"] = -1
-        state_holder["computer_colors"] = _build_computer_color_map(records)
-        # Records полностью перечитаны — сбрасываем кэш, иначе останутся
-        # старые ft.Container/Text с orig_idx под старые индексы records.
-        _invalidate_row_cache()
-        for ent in field_entries:
-            ent.value = ""
-            _safe_update(ent)
-        for btn in (save_btn, delete_btn, block_btn, cancel_btn):
-            btn.disabled = True
-            _safe_update(btn)
-        # Сброс превью.
-        preview_image.src_base64 = ""
-        preview_image.src = ""
-        preview_image.visible = False
-        preview_placeholder.value = (
-            "Двойной клик на поле задания → просмотр изображения"
-        )
-        preview_placeholder.visible = True
-        send_image_btn.disabled = True
-        for ctl in (
-            preview_image,
-            preview_placeholder,
-            send_image_btn,
-            correct_label,
-            student_answer_label,
-            score_label,
-        ):
-            _safe_update(ctl)
-        _refresh_table()
-        show_snackbar(
-            page,
-            f"Перечитано записей: {len(records)}",
-            bgcolor=Theme.SUCCESS,
-        )
-
-    apply_filter_btn.on_click = _on_apply_filter
-    clear_filter_btn.on_click = _on_clear_filter
-    refresh_btn.on_click = _reload_from_db
-    last_name_filter.on_submit = _on_apply_filter
-    first_name_filter.on_submit = _on_apply_filter
-    class_filter.on_submit = _on_apply_filter
-
-    # --------------------------------------------------------------- actions
-    def _show_cascade_dialog(affected: list[dict]) -> None:
-        """Asks: применить ли изменение баллов ко всем найденным записям."""
-
-        def _close(apply_all: bool) -> None:
-            close_dialog(page, dialog)
-            if apply_all:
-                for data in affected:
-                    record = data["record"]
-                    for ch in data["changes"]:
-                        record[ch["idx"]] = ch["val"]
-                    _recalculate_row(record)
-                state_holder["edited"] = True
-                show_snackbar(
-                    page,
-                    f"Каскад применён к {len(affected)} записи(ям)",
-                    bgcolor=Theme.SUCCESS,
-                )
-                _persist_records()
-            else:
-                _persist_records()
-
-        rows: list[ft.DataRow] = []
-        for data in affected:
-            ch_text = ", ".join(f"Зад.{c['num']}→{c['val']}" for c in data["changes"])
-            rows.append(
-                ft.DataRow(
-                    cells=[
-                        ft.DataCell(ft.Text(data["name"], size=Theme.SIZE_SMALL)),
-                        ft.DataCell(ft.Text(data["class"], size=Theme.SIZE_SMALL)),
-                        ft.DataCell(ft.Text(data["date"], size=Theme.SIZE_SMALL)),
-                        ft.DataCell(ft.Text(ch_text, size=Theme.SIZE_SMALL)),
-                    ]
-                )
-            )
-        cascade_table = ft.DataTable(
-            columns=[
-                ft.DataColumn(ft.Text("Ученик", size=Theme.SIZE_SMALL)),
-                ft.DataColumn(ft.Text("Класс", size=Theme.SIZE_SMALL)),
-                ft.DataColumn(ft.Text("Дата", size=Theme.SIZE_SMALL)),
-                ft.DataColumn(ft.Text("Изменения", size=Theme.SIZE_SMALL)),
+                    color=Theme.TEXT_MUTED,
+                    no_wrap=True,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                ),
             ],
-            rows=rows,
-            heading_row_height=30,
-            data_row_min_height=28,
-            data_row_max_height=42,
+            spacing=1,
+            tight=True,
         )
+
+        klass_chip = ft.Container(
+            content=ft.Text(
+                summary.klass or "—",
+                size=Theme.SIZE_SMALL,
+                color=Theme.TEXT_SECONDARY,
+                weight=ft.FontWeight.W_600,
+            ),
+            bgcolor=Theme.BG_SUBTLE,
+            border=ft.border.all(1, Theme.BORDER),
+            border_radius=6,
+            padding=ft.padding.symmetric(horizontal=8, vertical=2),
+        )
+
+        variant_text = ft.Row(
+            [
+                (
+                    ft.Icon(icons.WARNING_AMBER, size=14, color=Theme.WARNING)
+                    if summary.is_blocked
+                    else ft.Container(width=0, height=0)
+                ),
+                ft.Text(
+                    summary.variant or "—",
+                    size=Theme.SIZE_NORMAL,
+                    color=Theme.TEXT_PRIMARY,
+                    weight=ft.FontWeight.W_500,
+                    selectable=True,
+                ),
+            ],
+            spacing=4,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
+        score_badge = _grade_badge(summary.grade, summary.total_score)
+
+        duration_text = ft.Text(
+            summary.duration or "—",
+            size=Theme.SIZE_NORMAL,
+            color=Theme.TEXT_SECONDARY,
+        )
+
+        # Действия: иконки edit/delete с явным hover-цветом.
+        edit_btn = _build_action_icon(
+            icons.EDIT,
+            base_color=Theme.TEXT_MUTED,
+            hover_color=Theme.PRIMARY,
+            tooltip="Редактировать",
+            on_click=lambda _e, idx=summary.orig_idx: _on_edit(idx),
+        )
+        delete_btn = _build_action_icon(
+            icons.DELETE_OUTLINE,
+            base_color=Theme.TEXT_MUTED,
+            hover_color=Theme.DANGER,
+            tooltip="Удалить",
+            on_click=lambda _e, idx=summary.orig_idx: _on_delete(idx),
+        )
+        actions = ft.Row(
+            [edit_btn, delete_btn],
+            spacing=4,
+            alignment=ft.MainAxisAlignment.END,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
+        cells = [
+            _data_cell(date_text, _COL_DATE[2], _COL_DATE[3]),
+            _data_cell(student_block, _COL_STUDENT[2], _COL_STUDENT[3]),
+            _data_cell(klass_chip, _COL_KLASS[2], _COL_KLASS[3]),
+            _data_cell(variant_text, _COL_VARIANT[2], _COL_VARIANT[3]),
+            _data_cell(score_badge, _COL_SCORE[2], _COL_SCORE[3]),
+            _data_cell(duration_text, _COL_DURATION[2], _COL_DURATION[3]),
+            _data_cell(actions, _COL_ACTIONS[2], _COL_ACTIONS[3]),
+        ]
+        row = ft.Container(
+            content=ft.Row(
+                cells,
+                spacing=0,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            height=_ROW_HEIGHT,
+            bgcolor=Theme.BG_PANEL,
+            border=ft.border.only(bottom=ft.BorderSide(1, Theme.DIVIDER)),
+            on_click=lambda _e, idx=summary.orig_idx: _on_select(idx),
+            animate=ft.Animation(
+                duration=120, curve=ft.AnimationCurve.EASE_OUT
+            ),
+            data={"orig_idx": summary.orig_idx, "selected": False},
+        )
+
+        def _on_hover(e: ft.ControlEvent) -> None:
+            hovering = _hover_state(e)
+            data = row.data if isinstance(row.data, dict) else {}
+            _row_apply_state(row, bool(data.get("selected")), hovering)
+            _safe_update(row)
+
+        row.on_hover = _on_hover
+        return row
+
+    # ---- header table (sticky) --------------------------------------
+    header_row = ft.Container(
+        content=ft.Row(
+            [_header_cell(label, width, align) for (_k, label, width, align) in _COLUMNS],
+            spacing=0,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        bgcolor=Theme.BG_SUBTLE,
+        border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
+    )
+
+    # ---- refresh logic ----------------------------------------------
+    def _current_criteria() -> admin_svc.FilterCriteria:
+        klass_value = class_filter.value or ""
+        if klass_value == _ALL_CLASSES_OPTION:
+            klass_value = ""
+        return admin_svc.normalize_criteria(
+            query=search_field.value or "",
+            klass=klass_value,
+            date_from=date_from_field.value or "",
+            date_to=date_to_field.value or "",
+        )
+
+    def _refresh() -> None:
+        nonlocal filtered_indices
+        criteria = _current_criteria()
+        filtered_indices = admin_svc.filter_records(records, criteria)
+        # Новые сверху — как в tk-версии.
+        ordered = list(reversed(filtered_indices))
+
+        rows: list[ft.Container] = []
+        row_refs.clear()
+        for idx in ordered:
+            summary = admin_svc.summarize(records[idx], idx)
+            row = _build_row(summary)
+            row_refs[idx] = row
+            rows.append(row)
+
+        list_view.controls = rows
+
+        total = len(records)
+        shown = len(filtered_indices)
+        if not records:
+            counter.value = "Нет записей"
+        elif shown == total:
+            counter.value = f"Всего записей: {total}"
+        else:
+            counter.value = f"Показано: {shown} из {total}"
+
+        empty_state.visible = shown == 0
+        list_view.visible = shown > 0
+
+        _safe_update(counter)
+        _safe_update(list_view)
+        _safe_update(empty_state)
+
+    # ---- selection (visual highlight only) --------------------------
+    def _on_select(orig_idx: int) -> None:
+        nonlocal selected_idx
+        # снимаем выделение с предыдущей строки
+        prev = row_refs.get(selected_idx)
+        if prev is not None and isinstance(prev.data, dict):
+            prev.data["selected"] = False
+            _row_apply_state(prev, False, False)
+            _safe_update(prev)
+        selected_idx = orig_idx
+        new_row = row_refs.get(orig_idx)
+        if new_row is not None and isinstance(new_row.data, dict):
+            new_row.data["selected"] = True
+            _row_apply_state(new_row, True, False)
+            _safe_update(new_row)
+
+    # ---- delete -----------------------------------------------------
+    def _on_delete(orig_idx: int) -> None:
+        if orig_idx < 0 or orig_idx >= len(records):
+            return
+        summary = admin_svc.summarize(records[orig_idx], orig_idx)
+        student = summary.student_full_name or summary.variant or "запись"
+        _show_confirm_delete(orig_idx, student)
+
+    def _show_confirm_delete(orig_idx: int, label: str) -> None:
+        dialog: ft.AlertDialog | None = None
+
+        def _close(do_delete: bool) -> None:
+            assert dialog is not None
+            close_dialog(page, dialog)
+            if do_delete:
+                _do_delete(orig_idx)
+
         dialog = ft.AlertDialog(
             modal=True,
+            shape=ft.RoundedRectangleBorder(radius=14),
+            title=ft.Row(
+                [
+                    ft.Icon(icons.WARNING_AMBER, size=22, color=Theme.DANGER),
+                    ft.Text(
+                        "Удалить запись?",
+                        size=Theme.SIZE_LARGE,
+                        weight=ft.FontWeight.BOLD,
+                        color=Theme.TEXT_PRIMARY,
+                    ),
+                ],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            content=ft.Container(
+                content=ft.Text(
+                    f"Запись «{label}» будет удалена из test_history. "
+                    "Действие нельзя отменить.",
+                    size=Theme.SIZE_NORMAL,
+                    color=Theme.TEXT_SECONDARY,
+                ),
+                width=420,
+            ),
+            actions=[
+                ft.TextButton(
+                    content=ft.Text(
+                        "Отмена",
+                        weight=ft.FontWeight.W_600,
+                        size=Theme.SIZE_NORMAL,
+                        color=Theme.TEXT_SECONDARY,
+                    ),
+                    on_click=lambda _e: _close(False),
+                ),
+                ft.FilledButton(
+                    content=ft.Text(
+                        "Удалить",
+                        color=Theme.TEXT_ON_PRIMARY,
+                        weight=ft.FontWeight.W_600,
+                        size=Theme.SIZE_NORMAL,
+                    ),
+                    style=ft.ButtonStyle(
+                        bgcolor=Theme.DANGER,
+                        color=Theme.TEXT_ON_PRIMARY,
+                        overlay_color=Theme.DANGER_HOVER,
+                        shape=ft.RoundedRectangleBorder(radius=8),
+                    ),
+                    on_click=lambda _e: _close(True),
+                ),
+            ],
+        )
+        open_dialog(page, dialog)
+
+    def _do_delete(orig_idx: int) -> None:
+        nonlocal selected_idx
+        if orig_idx < 0 or orig_idx >= len(records):
+            return
+        del records[orig_idx]
+        if selected_idx == orig_idx:
+            selected_idx = -1
+        try:
+            admin_svc.save_records(db_path, records)
+        except Exception as exc:
+            show_snackbar(
+                page,
+                f"Не удалось сохранить: {exc}",
+                bgcolor=Theme.DANGER,
+            )
+            # перечитаем с диска, чтобы не оставаться в неконсистентном виде
+            records[:] = admin_svc.read_records(db_path)
+            _refresh()
+            return
+        _rebuild_classes()
+        _refresh()
+        show_snackbar(page, "Запись удалена", bgcolor=Theme.SUCCESS)
+
+    # ---- edit modal -------------------------------------------------
+    def _on_edit(orig_idx: int) -> None:
+        if orig_idx < 0 or orig_idx >= len(records):
+            return
+        _show_edit_dialog(orig_idx)
+
+    def _show_edit_dialog(orig_idx: int) -> None:
+        record = records[orig_idx]
+        # Поля редактирования: 7 мета + переключатель «подозрительная»
+        # + 10 чипов баллов. Ответы и файлы заданий не трогаем — это
+        # тонкая логика «редактора задач», у неё свой будущий экран.
+
+        meta_variant = _editor_field(
+            "Вариант",
+            admin_svc.variant_id(record),
+            width=140,
+            hint="100000-99999999",
+        )
+        meta_date = _editor_field(
+            "Дата",
+            admin_svc.get_field(record, admin_svc.IDX_DATE),
+            width=160,
+            hint="YYYY-MM-DD",
+        )
+        meta_duration = _editor_field(
+            "Время",
+            admin_svc.get_field(record, admin_svc.IDX_DURATION),
+            width=120,
+            hint="MM:SS",
+        )
+        meta_klass = _editor_field(
+            "Класс",
+            admin_svc.get_field(record, admin_svc.IDX_KLASS),
+            width=120,
+        )
+        meta_lname = _editor_field(
+            "Фамилия",
+            admin_svc.get_field(record, admin_svc.IDX_LNAME),
+            width=200,
+        )
+        meta_fname = _editor_field(
+            "Имя",
+            admin_svc.get_field(record, admin_svc.IDX_FNAME),
+            width=180,
+        )
+        meta_och = _editor_field(
+            "Отчество",
+            admin_svc.get_field(record, admin_svc.IDX_OCH),
+            width=200,
+        )
+        meta_computer = _editor_field(
+            "Компьютер",
+            admin_svc.get_field(record, admin_svc.IDX_COMPUTER),
+            width=200,
+        )
+
+        is_currently_blocked = admin_svc.is_blocked(record)
+        blocked_switch = ft.Switch(
+            label="Помечена как подозрительная (исключается из статистики)",
+            value=is_currently_blocked,
+            active_color=Theme.WARNING,
+            label_style=ft.TextStyle(
+                color=Theme.TEXT_SECONDARY, size=Theme.SIZE_SMALL,
+            ),
+        )
+
+        # 10 чипов баллов 0/1
+        score_chips: list[ft.Container] = []
+        for n in range(1, 11):
+            initial = 0
+            try:
+                initial = int(
+                    admin_svc.get_field(
+                        record, admin_svc.IDX_SCORES.start + (n - 1), "0"
+                    )
+                )
+            except (TypeError, ValueError):
+                initial = 0
+            score_chips.append(_score_chip(n, initial))
+
+        scores_block = ft.Column(
+            [
+                ft.Text(
+                    "Баллы за задания",
+                    size=Theme.SIZE_SMALL,
+                    weight=ft.FontWeight.BOLD,
+                    color=Theme.TEXT_TERTIARY,
+                ),
+                ft.Row(
+                    score_chips,
+                    spacing=6,
+                    wrap=True,
+                ),
+            ],
+            spacing=8,
+            tight=True,
+        )
+
+        meta_block = ft.Column(
+            [
+                ft.Text(
+                    "Информация о записи",
+                    size=Theme.SIZE_SMALL,
+                    weight=ft.FontWeight.BOLD,
+                    color=Theme.TEXT_TERTIARY,
+                ),
+                ft.Row(
+                    [meta_variant, meta_date, meta_duration],
+                    spacing=10,
+                    wrap=True,
+                ),
+                ft.Row(
+                    [meta_klass, meta_lname, meta_fname],
+                    spacing=10,
+                    wrap=True,
+                ),
+                ft.Row(
+                    [meta_och, meta_computer],
+                    spacing=10,
+                    wrap=True,
+                ),
+                blocked_switch,
+            ],
+            spacing=10,
+            tight=True,
+        )
+
+        dialog: ft.AlertDialog | None = None
+
+        def _close() -> None:
+            assert dialog is not None
+            close_dialog(page, dialog)
+
+        def _save(_e: ft.ControlEvent | None = None) -> None:
+            # Собираем правки без мутации оригинала, пока не убедимся, что
+            # всё ОК; запоминаем «до» для каскад-диффа.
+            edited = list(record)
+            admin_svc.ensure_field(edited, admin_svc.IDX_GRADE)
+
+            # 1. variant + блокировка
+            new_variant = (meta_variant.value or "").strip().lstrip("#")
+            if blocked_switch.value:
+                edited[admin_svc.IDX_VARIANT] = "#" + new_variant
+            else:
+                edited[admin_svc.IDX_VARIANT] = new_variant
+
+            # 2. мета-поля
+            edited[admin_svc.IDX_DATE] = (meta_date.value or "").strip()
+            edited[admin_svc.IDX_DURATION] = (meta_duration.value or "").strip()
+            edited[admin_svc.IDX_KLASS] = (meta_klass.value or "").strip()
+            edited[admin_svc.IDX_LNAME] = (meta_lname.value or "").strip()
+            edited[admin_svc.IDX_FNAME] = (meta_fname.value or "").strip()
+            edited[admin_svc.IDX_OCH] = (meta_och.value or "").strip()
+            admin_svc.ensure_field(edited, admin_svc.IDX_COMPUTER)
+            edited[admin_svc.IDX_COMPUTER] = (meta_computer.value or "").strip()
+
+            # 3. баллы 0/1
+            for chip in score_chips:
+                if not isinstance(chip.data, dict):
+                    continue
+                task_num = int(chip.data["task_num"])
+                score = int(chip.data["score"])
+                idx = admin_svc.IDX_SCORES.start + (task_num - 1)
+                admin_svc.ensure_field(edited, idx)
+                edited[idx] = str(score)
+
+            # 4. пересчёт total/grade
+            admin_svc.recalculate_totals(edited)
+
+            # 5. каскад
+            score_changes = admin_svc.detect_score_changes(record, edited)
+            cascade = admin_svc.find_cascade_matches(records, orig_idx, score_changes)
+
+            # 6. применяем правку к оригиналу
+            records[orig_idx] = edited
+            _close()
+
+            if cascade:
+                _show_cascade_dialog(cascade, len(score_changes))
+            else:
+                try:
+                    admin_svc.save_records(db_path, records)
+                    show_snackbar(page, "Запись сохранена", bgcolor=Theme.SUCCESS)
+                except Exception as exc:
+                    show_snackbar(
+                        page,
+                        f"Не удалось сохранить: {exc}",
+                        bgcolor=Theme.DANGER,
+                    )
+                    # перечитаем с диска
+                    records[:] = admin_svc.read_records(db_path)
+            _rebuild_classes()
+            _refresh()
+
+        dialog = ft.AlertDialog(
+            modal=True,
+            shape=ft.RoundedRectangleBorder(radius=14),
+            title=ft.Row(
+                [
+                    ft.Icon(icons.EDIT, size=22, color=Theme.PRIMARY),
+                    ft.Text(
+                        "Редактирование записи",
+                        size=Theme.SIZE_LARGE,
+                        weight=ft.FontWeight.BOLD,
+                        color=Theme.TEXT_PRIMARY,
+                    ),
+                ],
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            content=ft.Container(
+                content=ft.Column(
+                    [meta_block, ft.Divider(height=8, color=Theme.DIVIDER), scores_block],
+                    spacing=12,
+                    tight=True,
+                    scroll=ft.ScrollMode.AUTO,
+                ),
+                width=720,
+                height=460,
+                padding=ft.padding.only(top=4),
+            ),
+            actions=[
+                ft.TextButton(
+                    content=ft.Text(
+                        "Отмена",
+                        weight=ft.FontWeight.W_600,
+                        size=Theme.SIZE_NORMAL,
+                        color=Theme.TEXT_SECONDARY,
+                    ),
+                    on_click=lambda _e: _close(),
+                ),
+                ft.FilledButton(
+                    content=ft.Row(
+                        [
+                            ft.Icon(
+                                icons.SAVE, size=16, color=Theme.TEXT_ON_PRIMARY
+                            ),
+                            ft.Text(
+                                "Сохранить",
+                                color=Theme.TEXT_ON_PRIMARY,
+                                weight=ft.FontWeight.W_600,
+                                size=Theme.SIZE_NORMAL,
+                            ),
+                        ],
+                        spacing=6,
+                        tight=True,
+                    ),
+                    style=ft.ButtonStyle(
+                        bgcolor=Theme.PRIMARY,
+                        color=Theme.TEXT_ON_PRIMARY,
+                        overlay_color=Theme.PRIMARY_HOVER,
+                        shape=ft.RoundedRectangleBorder(radius=8),
+                    ),
+                    on_click=_save,
+                ),
+            ],
+        )
+        open_dialog(page, dialog)
+
+    def _show_cascade_dialog(
+        matches: list[admin_svc.CascadeMatch], change_count: int
+    ) -> None:
+        """Спрашивает: применить ли изменение баллов ко всем найденным записям."""
+        dialog: ft.AlertDialog | None = None
+
+        rows: list[ft.Control] = []
+        for m in matches:
+            ch_text = ", ".join(f"Зад.{c['num']}→{c['val']}" for c in m.changes)
+            rows.append(
+                ft.Container(
+                    content=ft.Row(
+                        [
+                            _data_cell(
+                                ft.Text(
+                                    m.student_name or "—",
+                                    size=Theme.SIZE_NORMAL,
+                                    color=Theme.TEXT_PRIMARY,
+                                ),
+                                240,
+                                ft.Alignment.CENTER_LEFT,
+                            ),
+                            _data_cell(
+                                ft.Text(
+                                    m.klass or "—",
+                                    size=Theme.SIZE_NORMAL,
+                                    color=Theme.TEXT_SECONDARY,
+                                ),
+                                80,
+                                ft.Alignment.CENTER,
+                            ),
+                            _data_cell(
+                                ft.Text(
+                                    m.date or "—",
+                                    size=Theme.SIZE_NORMAL,
+                                    color=Theme.TEXT_SECONDARY,
+                                ),
+                                120,
+                                ft.Alignment.CENTER_LEFT,
+                            ),
+                            _data_cell(
+                                ft.Text(
+                                    ch_text,
+                                    size=Theme.SIZE_SMALL,
+                                    color=Theme.PRIMARY,
+                                    weight=ft.FontWeight.W_500,
+                                ),
+                                240,
+                                ft.Alignment.CENTER_LEFT,
+                            ),
+                        ],
+                        spacing=0,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    border=ft.border.only(bottom=ft.BorderSide(1, Theme.DIVIDER)),
+                    height=42,
+                )
+            )
+
+        cascade_list = ft.Container(
+            content=ft.Column(
+                [
+                    ft.Container(
+                        content=ft.Row(
+                            [
+                                _header_cell("Ученик", 240, ft.Alignment.CENTER_LEFT),
+                                _header_cell("Класс", 80, ft.Alignment.CENTER),
+                                _header_cell("Дата", 120, ft.Alignment.CENTER_LEFT),
+                                _header_cell("Изменения", 240, ft.Alignment.CENTER_LEFT),
+                            ],
+                            spacing=0,
+                        ),
+                        bgcolor=Theme.BG_SUBTLE,
+                        border=ft.border.only(
+                            bottom=ft.BorderSide(1, Theme.BORDER)
+                        ),
+                    ),
+                    ft.Container(
+                        content=ft.ListView(
+                            controls=rows,
+                            spacing=0,
+                            padding=0,
+                            expand=True,
+                        ),
+                        expand=True,
+                    ),
+                ],
+                spacing=0,
+                expand=True,
+            ),
+            bgcolor=Theme.BG_PANEL,
+            border=ft.border.all(1, Theme.BORDER),
+            border_radius=10,
+            height=240,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+        )
+
+        def _close(apply_all: bool) -> None:
+            assert dialog is not None
+            close_dialog(page, dialog)
+            if apply_all:
+                admin_svc.apply_cascade(matches)
+                show_snackbar(
+                    page,
+                    f"Каскад применён к {len(matches)} записи(ям)",
+                    bgcolor=Theme.SUCCESS,
+                )
+            try:
+                admin_svc.save_records(db_path, records)
+            except Exception as exc:
+                show_snackbar(
+                    page,
+                    f"Не удалось сохранить: {exc}",
+                    bgcolor=Theme.DANGER,
+                )
+                records[:] = admin_svc.read_records(db_path)
+            _rebuild_classes()
+            _refresh()
+
+        dialog = ft.AlertDialog(
+            modal=True,
+            shape=ft.RoundedRectangleBorder(radius=14),
             title=ft.Text(
-                f"Найдено {len(affected)} совпадений по ответам",
+                f"Найдено {len(matches)} совпадений по ответам",
                 size=Theme.SIZE_LARGE,
                 weight=ft.FontWeight.BOLD,
+                color=Theme.TEXT_PRIMARY,
             ),
             content=ft.Container(
                 content=ft.Column(
                     [
                         ft.Text(
-                            "Применить изменение баллов ко всем найденным записям?",
+                            f"Вы изменили {change_count} балл(а/ов). "
+                            "Применить изменение ко всем записям с теми же ответами?",
                             size=Theme.SIZE_NORMAL,
                             color=Theme.TEXT_SECONDARY,
                         ),
-                        ft.Container(
-                            content=ft.Column(
-                                [cascade_table],
-                                scroll=ft.ScrollMode.AUTO,
-                            ),
-                            height=320,
-                        ),
+                        cascade_list,
                     ],
-                    spacing=10,
+                    spacing=12,
                     tight=True,
                 ),
-                width=720,
+                width=760,
             ),
             actions=[
                 ft.OutlinedButton(
@@ -1117,9 +1168,12 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                         weight=ft.FontWeight.W_600,
                         size=Theme.SIZE_NORMAL,
                     ),
+                    style=ft.ButtonStyle(
+                        shape=ft.RoundedRectangleBorder(radius=8),
+                    ),
                     on_click=lambda _e: _close(False),
                 ),
-                ft.ElevatedButton(
+                ft.FilledButton(
                     content=ft.Text(
                         "Применить ко всем",
                         color=Theme.TEXT_ON_PRIMARY,
@@ -1129,6 +1183,8 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                     style=ft.ButtonStyle(
                         bgcolor=Theme.PRIMARY,
                         color=Theme.TEXT_ON_PRIMARY,
+                        overlay_color=Theme.PRIMARY_HOVER,
+                        shape=ft.RoundedRectangleBorder(radius=8),
                     ),
                     on_click=lambda _e: _close(True),
                 ),
@@ -1136,306 +1192,161 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         )
         open_dialog(page, dialog)
 
-    def _persist_records() -> None:
-        """Атомарно перезаписывает test_history из ``state_holder['records']``."""
-        records = state_holder["records"]
-        if not isinstance(records, list):
-            return
-        try:
-            test_history_repo.replace_all_from_legacy_lines(db_path, records)
-            state_holder["edited"] = False
-            state_holder["computer_colors"] = _build_computer_color_map(records)
-            show_snackbar(page, "Записи сохранены", bgcolor=Theme.SUCCESS)
-        except Exception as exc:
-            show_snackbar(
-                page,
-                f"Не удалось сохранить записи: {exc}",
-                bgcolor=Theme.DANGER,
-            )
+    # ---- toolbar wiring ---------------------------------------------
+    def _on_search_change(_e: ft.ControlEvent) -> None:
+        _refresh()
 
-    def _on_save(_e: ft.ControlEvent | None = None) -> None:
-        idx = state_holder["current_index"]
-        records = state_holder["records"]
-        if not isinstance(idx, int) or idx < 0 or not isinstance(records, list):
-            return
-        record = records[idx]
-        # Каскад: смотрим, поменялись ли баллы 27..36.
-        cascade_changes: list[dict] = []
-        for i in _SCORE_FIELD_RANGE:
-            old_score = record[i] if i < len(record) else "0"
-            new_score = field_entries[i].value or "0"
-            if old_score != new_score:
-                img_idx = i - 20
-                ans_idx = i - 10
-                cascade_changes.append(
-                    {
-                        "task_idx": i,
-                        "task_num": i - 26,
-                        "image": field_entries[img_idx].value or "",
-                        "answer": field_entries[ans_idx].value or "",
-                        "new_score": new_score,
-                    }
-                )
-        # Применяем все 58 полей.
-        for i in range(_TOTAL_FIELDS):
-            value = field_entries[i].value or ""
-            while len(record) <= i:
-                record.append("")
-            record[i] = value
-        _recalculate_row(record)
-        state_holder["edited"] = True
+    def _on_class_change(_e: ft.ControlEvent) -> None:
+        _refresh()
 
-        # Ищем записи, у которых ``image+answer`` совпали — кандидаты на каскад.
-        affected: list[dict] = []
-        if cascade_changes:
-            for r in records:
-                if r is record:
-                    continue
-                changes_for_r: list[dict] = []
-                for c in cascade_changes:
-                    task_idx = c["task_idx"]
-                    if (
-                        len(r) > task_idx
-                        and r[task_idx - 20] == c["image"]
-                        and r[task_idx - 10] == c["answer"]
-                        and r[task_idx] != c["new_score"]
-                    ):
-                        changes_for_r.append(
-                            {
-                                "idx": task_idx,
-                                "val": c["new_score"],
-                                "num": c["task_num"],
-                            }
-                        )
-                if changes_for_r:
-                    affected.append(
-                        {
-                            "record": r,
-                            "name": (
-                                f"{r[4] if len(r) > 4 else ''} "
-                                f"{r[5] if len(r) > 5 else ''}"
-                            ),
-                            "class": r[3] if len(r) > 3 else "",
-                            "date": r[2] if len(r) > 2 else "",
-                            "changes": changes_for_r,
-                        }
-                    )
-        # Save изменил или текущую запись, или (при каскаде) ещё несколько —
-        # проще всего сбросить кэш целиком (выполняется редко — на клике Ктр+S).
-        _invalidate_row_cache()
-        _refresh_table()
-        if affected:
-            _show_cascade_dialog(affected)
-        else:
-            _persist_records()
+    def _on_date_change(_e: ft.ControlEvent) -> None:
+        _refresh()
 
-    def _on_delete(_e: ft.ControlEvent | None = None) -> None:
-        idx = state_holder["current_index"]
-        records = state_holder["records"]
-        if not isinstance(idx, int) or idx < 0 or not isinstance(records, list):
-            return
-        del records[idx]
-        state_holder["current_index"] = -1
-        state_holder["edited"] = True
-        # Индексы после idx сдвинулись — кэш orig_idx потерял валидность.
-        _invalidate_row_cache()
-        for ent in field_entries:
-            ent.value = ""
-            _safe_update(ent)
-        delete_btn.disabled = True
-        block_btn.disabled = True
-        save_btn.disabled = True
-        cancel_btn.disabled = True
-        _safe_update(delete_btn)
-        _safe_update(block_btn)
-        _safe_update(save_btn)
-        _safe_update(cancel_btn)
-        # Сохраняем удаление сразу, чтобы не потерять при выходе.
-        _persist_records()
-        _refresh_table()
+    def _on_reset(_e: ft.ControlEvent) -> None:
+        search_field.value = ""
+        class_filter.value = _ALL_CLASSES_OPTION
+        date_from_field.value = ""
+        date_to_field.value = ""
+        for ctl in (search_field, class_filter, date_from_field, date_to_field):
+            _safe_update(ctl)
+        _refresh()
 
-    def _on_block(_e: ft.ControlEvent | None = None) -> None:
-        idx = state_holder["current_index"]
-        records = state_holder["records"]
-        if not isinstance(idx, int) or idx < 0 or not isinstance(records, list):
-            return
-        record = records[idx]
-        if not record:
-            return
-        if record[0].startswith("#"):
-            record[0] = record[0].lstrip("#")
-            show_snackbar(page, "Запись разблокирована", bgcolor=Theme.PRIMARY)
-        else:
-            record[0] = "#" + record[0]
-            show_snackbar(
-                page,
-                "Запись помечена как подозрительная (исключена из статистики)",
-                bgcolor=Theme.WARNING,
-            )
-        state_holder["edited"] = True
-        # variant сменился, base_bg этой строки стал другим (блокировка)
-        # — выбрасываем эту строку из кэша, _refresh_table() пересберёт.
-        _row_cache.pop(idx, None)
-        _populate_editor(record)
-        _refresh_table()
+    def _on_reload(_e: ft.ControlEvent) -> None:
+        records[:] = admin_svc.read_records(db_path)
+        _rebuild_classes()
+        _refresh()
+        show_snackbar(
+            page,
+            f"Обновлено: {len(records)} записей",
+            bgcolor=Theme.PRIMARY,
+        )
 
-    def _on_cancel(_e: ft.ControlEvent | None = None) -> None:
-        idx = state_holder["current_index"]
-        records = state_holder["records"]
-        if not isinstance(idx, int) or idx < 0 or not isinstance(records, list):
-            return
-        _populate_editor(records[idx])
-        save_btn.disabled = True
-        cancel_btn.disabled = True
-        _safe_update(save_btn)
-        _safe_update(cancel_btn)
+    def _rebuild_classes() -> None:
+        nonlocal classes
+        classes = admin_svc.collect_classes(records)
+        # Подменяем options на лету; value сохраняем, если он ещё валиден.
+        new_options = [
+            ft.DropdownOption(key=_ALL_CLASSES_OPTION, text="Все классы"),
+        ] + [ft.DropdownOption(key=k, text=k) for k in classes]
+        class_filter.options = new_options
+        if class_filter.value not in {_ALL_CLASSES_OPTION, *classes}:
+            class_filter.value = _ALL_CLASSES_OPTION
+        _safe_update(class_filter)
 
-    save_btn.on_click = _on_save
-    delete_btn.on_click = _on_delete
-    block_btn.on_click = _on_block
-    cancel_btn.on_click = _on_cancel
+    search_field = _build_search_field(_on_search_change)
+    class_filter = _build_class_dropdown(classes, _on_class_change)
+    date_from_field = _build_date_field("С даты", _on_date_change)
+    date_to_field = _build_date_field("По дату", _on_date_change)
 
-    # --------------------------------------------------------------- send img
-    def _on_send_image(_e: ft.ControlEvent | None = None) -> None:
-        idx = state_holder["current_index"]
-        records = state_holder["records"]
-        image_path = state_holder["current_image_path"]
-        if (
-            not isinstance(idx, int)
-            or idx < 0
-            or not isinstance(records, list)
-            or not image_path
-        ):
-            return
-        record = records[idx]
-        if len(record) < 7:
-            return
-        class_name = record[3].strip()
-        lname = record[4].strip()
-        fname = record[5].strip()
-        och = record[6].strip()
-        student_id = _resolve_student_id(class_name, lname, fname, och)
-        if student_id is None:
-            show_snackbar(
-                page,
-                "Не удалось найти ученика в БД",
-                bgcolor=Theme.DANGER,
-            )
-            return
-        try:
-            task_number = int(state_holder["current_task_number"])
-        except (TypeError, ValueError):
-            task_number = 0
-        relative_path = f"{task_number}/{os.path.basename(str(image_path))}"
-        try:
-            mgr = MessageManager(db_path)
-            mgr.send_message(
-                student_id=student_id,
-                sender_type="teacher",
-                message_text=f"Задание {task_number}",
-                task_image=relative_path,
-            )
-            mgr.send_message(
-                student_id=student_id,
-                sender_type="teacher",
-                message_text=(
-                    f"Здравствуй, {fname}. Перерешай это задание и "
-                    "отправь мне письмо с новым ответом."
+    reset_btn = ft.OutlinedButton(
+        content=ft.Row(
+            [
+                ft.Icon(icons.CLOSE, size=16),
+                ft.Text(
+                    "Сбросить",
+                    weight=ft.FontWeight.W_600,
+                    size=Theme.SIZE_NORMAL,
                 ),
-                task_image=None,
-            )
-            show_snackbar(
-                page,
-                f"Изображение отправлено ученику {lname} {fname}",
-                bgcolor=Theme.SUCCESS,
-            )
-        except Exception as exc:
-            show_snackbar(
-                page,
-                f"Ошибка отправки: {exc}",
-                bgcolor=Theme.DANGER,
-            )
-
-    send_image_btn.on_click = _on_send_image
-
-    # ---------------------------------------------------------------- hotkeys
-    def _on_keyboard(e: ft.KeyboardEvent) -> None:
-        try:
-            key = (e.key or "").upper()
-        except Exception:
-            key = ""
-        if e.ctrl and key == "S":
-            if not save_btn.disabled:
-                _on_save(None)
-            return
-        if e.ctrl and key == "F":
-            try:
-                last_name_filter.focus()
-            except Exception:
-                pass
-            return
-        if key == "F5":
-            _reload_from_db(None)
-            return
-
-    # ``page.on_keyboard_event`` глобальный — ставим guard, чтобы хоткеи
-    # НЕ срабатывали, когда пользователь ушёл с панели «Записи» в другой
-    # раздел админки (там controls этой панели уже не на странице).
-    def _on_keyboard_guarded(e: ft.KeyboardEvent) -> None:
-        if not state_holder.get("mounted"):
-            return
-        _on_keyboard(e)
-
-    page.on_keyboard_event = _on_keyboard_guarded
-
-    # ---------------------------------------------------------------- layout
-    # ВАЖНО: до PR #102 layout был ``Column[..., Container(expand=1),
-    # Container(expand=1), image_section]`` обёрнутый ещё в Container
-    # (expand=True). Когда такой Column оказывается внутри родительского
-    # ``Container.content`` (как в admin_view.content_holder), Flet НЕ
-    # пробрасывает constraints на expand=1 детей — они получают 0 px,
-    # и пользователь видит только action+filter, а таблица/редактор/
-    # превью невидимы. Поэтому используем ЯВНЫЕ высоты для секций
-    # + ``scroll=AUTO`` на body — компоновка работает в любом окне,
-    # даже если admin_view передал нам неограниченную высоту.
-
-    table_section = ft.Container(
-        content=table_container,
-        height=380,
-        padding=ft.padding.only(left=8, right=8, top=4, bottom=4),
+            ],
+            spacing=6,
+            tight=True,
+        ),
+        style=ft.ButtonStyle(
+            shape=ft.RoundedRectangleBorder(radius=10),
+            color=Theme.TEXT_SECONDARY,
+        ),
+        tooltip="Сбросить все фильтры",
+        on_click=_on_reset,
     )
-    editor_section = ft.Container(
-        content=editor_container,
-        height=440,
-        padding=ft.padding.only(left=8, right=8, top=4, bottom=4),
+    reload_btn = ft.OutlinedButton(
+        content=ft.Row(
+            [
+                ft.Icon(icons.REFRESH, size=16, color=Theme.PRIMARY),
+                ft.Text(
+                    "Обновить",
+                    weight=ft.FontWeight.W_600,
+                    size=Theme.SIZE_NORMAL,
+                    color=Theme.PRIMARY,
+                ),
+            ],
+            spacing=6,
+            tight=True,
+        ),
+        style=ft.ButtonStyle(
+            shape=ft.RoundedRectangleBorder(radius=10),
+            side=ft.BorderSide(1, Theme.PRIMARY),
+            overlay_color=Theme.PRIMARY_LIGHT,
+        ),
+        tooltip="Перечитать записи из БД",
+        on_click=_on_reload,
     )
 
-    body = ft.Column(
+    # ---- layout -----------------------------------------------------
+    title_row = ft.Row(
         [
-            toolbar,
-            hint_bar,
-            table_section,
-            editor_section,
-            image_section,
+            ft.Column(
+                [title, counter],
+                spacing=2,
+                tight=True,
+            ),
+            ft.Container(expand=True),
+            reload_btn,
         ],
-        spacing=0,
-        scroll=ft.ScrollMode.AUTO,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+
+    filters_row = ft.Row(
+        [
+            ft.Container(content=search_field, expand=True),
+            class_filter,
+            date_from_field,
+            date_to_field,
+            reset_btn,
+        ],
+        spacing=12,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        wrap=True,
+        run_spacing=10,
+    )
+
+    header = ft.Container(
+        content=ft.Column(
+            [title_row, filters_row],
+            spacing=16,
+        ),
+        padding=ft.padding.only(left=20, right=20, top=20, bottom=16),
+    )
+
+    table_card = ft.Container(
+        content=ft.Stack(
+            [
+                ft.Column(
+                    [header_row, list_view],
+                    spacing=0,
+                    expand=True,
+                ),
+                empty_state,
+            ],
+            expand=True,
+        ),
+        bgcolor=Theme.BG_PANEL,
+        border=ft.border.all(1, Theme.BORDER),
+        border_radius=10,
+        margin=ft.margin.only(left=20, right=20, bottom=20),
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
         expand=True,
     )
 
-    container = ft.Container(content=body, expand=True, bgcolor=Theme.BG_BASE)
+    panel = ft.Container(
+        content=ft.Column(
+            [header, table_card],
+            spacing=0,
+            expand=True,
+        ),
+        expand=True,
+        bgcolor=Theme.BG_PANEL,
+    )
 
-    # Первичный рендер таблицы и счётчика. ``mounted=False`` ещё, поэтому
-    # _refresh_table() выставит data_table.rows / counter_label.value, но
-    # НЕ позовёт .update() — на этом этапе controls в дерево ещё не
-    # вставлены и Flet печатает "Control must be added to the page first".
-    _refresh_table()
-
-    # admin_view.select_item() сразу после возврата зовёт
-    # content_holder.update(), и наши controls попадают в дерево. Все
-    # последующие правки идут из обработчиков (on_click / on_change /
-    # on_keyboard) — то есть уже после первого page.update(). Поэтому
-    # безопасно поднимаем флаг сразу.
-    state_holder["mounted"] = True
-
-    return container
+    # Первичный рендер.
+    _refresh()
+    return panel
