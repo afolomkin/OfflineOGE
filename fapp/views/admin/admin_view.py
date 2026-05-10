@@ -20,6 +20,7 @@ NB: остальные разделы tkinter-окна (Пользователи
 Когда они будут готовы — заменяем заглушку на конкретный builder
 из ``fapp.views.admin.<panel>`` без изменений в этом view.
 """
+
 from __future__ import annotations
 
 import base64
@@ -200,7 +201,9 @@ def _safe_update(control: ft.Control) -> None:
         print(f"[fapp.admin] update skipped: {exc}")
 
 
-def _make_nav_button(item: _AdminItem, on_click: Callable[[_AdminItem], None]) -> ft.Container:
+def _make_nav_button(
+    item: _AdminItem, on_click: Callable[[_AdminItem], None]
+) -> ft.Container:
     """Кнопка пункта меню: индикатор слева + иконка + лейбл."""
     indicator = ft.Container(
         width=4,
@@ -235,14 +238,22 @@ def _make_nav_button(item: _AdminItem, on_click: Callable[[_AdminItem], None]) -
         on_hover=lambda e: _on_hover(e, item),
         ink=True,
         animate=ft.Animation(duration=120, curve=ft.AnimationCurve.EASE_OUT),
-        data={"key": item.key, "active": False, "icon": icon_widget, "label": label_widget, "indicator": indicator},
+        data={
+            "key": item.key,
+            "active": False,
+            "icon": icon_widget,
+            "label": label_widget,
+            "indicator": indicator,
+        },
     )
     return container
 
 
 def _on_hover(e: ft.ControlEvent, item: _AdminItem) -> None:
     container: ft.Container = e.control  # type: ignore[assignment]
-    is_active = isinstance(container.data, dict) and container.data.get("active") is True
+    is_active = (
+        isinstance(container.data, dict) and container.data.get("active") is True
+    )
     is_hover = _hover_state(e)
     if is_active:
         container.bgcolor = Theme.SIDEBAR_PRESSED
@@ -399,8 +410,37 @@ def build_admin_view(page: ft.Page) -> ft.View:
         if item.builder is not None:
             active_subtitle.value = "Раздел доступен в Flet"
             try:
+                with open("/tmp/debug_records.txt", "w") as f:
+                    f.write(f"[DEBUG admin_view] Calling builder for {item.key}\n")
+                    f.flush()
                 content_holder.content = item.builder(page)
+                with open("/tmp/debug_records.txt", "a") as f:
+                    f.write(f"[DEBUG admin_view] Builder succeeded for {item.key}\n")
+                    f.flush()
             except Exception as exc:
+                with open("/tmp/debug_records.txt", "a") as f:
+                    f.write(
+                        f"[DEBUG admin_view] Builder FAILED for {item.key}: {exc}\n"
+                    )
+                    f.flush()
+                content_holder.content = build_stub_panel(
+                    f"Не удалось открыть «{item.label}»",
+                    f"Ошибка: {exc}",
+                )
+                content_holder.content = item.builder(page)
+                print(
+                    f"[DEBUG admin_view] Builder succeeded for {item.key}",
+                    flush=True,
+                    file=sys.stderr,
+                )
+            except Exception as exc:
+                import sys
+
+                print(
+                    f"[DEBUG admin_view] Builder FAILED for {item.key}: {exc}",
+                    flush=True,
+                    file=sys.stderr,
+                )
                 content_holder.content = build_stub_panel(
                     f"Не удалось открыть «{item.label}»",
                     f"Ошибка: {exc}",

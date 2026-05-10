@@ -22,6 +22,7 @@
 ``image+answer`` и предлагаем каскад через ``_show_cascade_dialog``.
 Запись на диск — атомарно через ``test_history_repo.replace_all_from_legacy_lines``.
 """
+
 from __future__ import annotations
 
 import base64
@@ -168,7 +169,9 @@ def _read_records(db_path: str) -> list[list[str]]:
     return records
 
 
-def _resolve_student_id(class_name: str, lname: str, fname: str, och: str) -> int | None:
+def _resolve_student_id(
+    class_name: str, lname: str, fname: str, och: str
+) -> int | None:
     """Ищет id ученика в таблице ``students`` по ФИО + классу."""
     db_lookup = os.path.join(state.filepath or "", "database.db")
     if not os.path.exists(db_lookup):
@@ -206,9 +209,17 @@ def _build_computer_color_map(records: list[list[str]]) -> dict[str, str]:
 
 def build_records_panel(page: ft.Page) -> ft.Control:
     """Собирает Flet-панель «Записи»."""
+    with open("/tmp/debug_records.txt", "w") as f:
+        f.write(
+            f"[DEBUG] build_records_panel called, state.filepath={state.filepath}\n"
+        )
+        f.flush()
     db_path = os.path.join(state.filepath or "", "database.db")
 
     initial_records = _read_records(db_path)
+    with open("/tmp/debug_records.txt", "a") as f:
+        f.write(f"[DEBUG] Loaded {len(initial_records)} records, db_path={db_path}\n")
+        f.flush()
     state_holder: dict[str, object] = {
         "records": initial_records,
         "current_index": -1,
@@ -657,13 +668,22 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         text_align=ft.TextAlign.CENTER,
     )
     correct_label = ft.Text(
-        "-", size=Theme.SIZE_NORMAL, color=Theme.SUCCESS, selectable=True,
+        "-",
+        size=Theme.SIZE_NORMAL,
+        color=Theme.SUCCESS,
+        selectable=True,
     )
     student_answer_label = ft.Text(
-        "-", size=Theme.SIZE_NORMAL, color=Theme.PRIMARY, selectable=True,
+        "-",
+        size=Theme.SIZE_NORMAL,
+        color=Theme.PRIMARY,
+        selectable=True,
     )
     score_label = ft.Text(
-        "-", size=Theme.SIZE_LARGE, color="#673AB7", weight=ft.FontWeight.BOLD,
+        "-",
+        size=Theme.SIZE_LARGE,
+        color="#673AB7",
+        weight=ft.FontWeight.BOLD,
     )
 
     send_image_btn = ft.ElevatedButton(
@@ -848,6 +868,9 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         records = state_holder["records"]
         if not isinstance(records, list):
             records = []
+        with open("/tmp/debug_records.txt", "a") as f:
+            f.write(f"[DEBUG] _refresh_table: {len(records)} records\n")
+            f.flush()
         filtered = state_holder["filtered_indices"]
         if isinstance(filtered, list):
             display = [(i, records[i]) for i in filtered]
@@ -867,17 +890,18 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             else:
                 _update_cached_row(cached, record, n)
             container = cached["container"]
-            is_selected = (orig_idx == current)
+            is_selected = orig_idx == current
             container.bgcolor = (
                 _SELECTED_ROW_COLOR if is_selected else cached["base_bg"]
             )
             # Жирный шрифт у выбранной строки — заметно даже при пастельной заливке.
             for t in cached["texts"]:
-                t.weight = (
-                    ft.FontWeight.W_600 if is_selected else ft.FontWeight.NORMAL
-                )
+                t.weight = ft.FontWeight.W_600 if is_selected else ft.FontWeight.NORMAL
             rows.append(container)
         body_list.controls = rows
+        with open("/tmp/debug_records.txt", "a") as f:
+            f.write(f"[DEBUG] body_list now has {len(rows)} rows\n")
+            f.flush()
 
         total_records = len(records)
         if isinstance(filtered, list):
@@ -888,8 +912,9 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         # Перед первым page.update() контролы ещё не привязаны — Flet
         # печатает "Control must be added to the page first". Поэтому
         # точечные .update() делаем ТОЛЬКО когда панель уже в дереве.
+        # Исключение: body_list — его нужно обновить, иначе строки не появятся.
+        _safe_update(body_list)
         if state_holder.get("mounted"):
-            _safe_update(body_list)
             _safe_update(counter_label)
 
     def _populate_editor(record: list[str]) -> None:
@@ -1034,9 +1059,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
 
         rows: list[ft.DataRow] = []
         for data in affected:
-            ch_text = ", ".join(
-                f"Зад.{c['num']}→{c['val']}" for c in data["changes"]
-            )
+            ch_text = ", ".join(f"Зад.{c['num']}→{c['val']}" for c in data["changes"])
             rows.append(
                 ft.DataRow(
                     cells=[

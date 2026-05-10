@@ -20,6 +20,7 @@
 не показываем (как и в оригинале) — оно служебное и заполняется
 ``SkillLabeler``.
 """
+
 from __future__ import annotations
 
 import os
@@ -33,7 +34,6 @@ from fapp import icons
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
-
 
 # Ширины колонок DataTable. Подобраны так, чтобы на 1024 пикселях
 # (минимум, на котором живёт остальной fapp) умещались все 8 столбцов
@@ -334,7 +334,9 @@ def build_users_panel(page: ft.Page) -> ft.Control:
         _safe_update(save_btn)
         _safe_update(reset_btn)
 
-    def _make_cell_field(row: dict, key: str, *, width: float, numeric: bool = False) -> ft.TextField:
+    def _make_cell_field(
+        row: dict, key: str, *, width: float, numeric: bool = False
+    ) -> ft.TextField:
         """``ft.TextField`` для ячейки таблицы.
 
         Значения держим в исходном dict — на ``on_change`` пишем туда же,
@@ -350,9 +352,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             content_padding=ft.padding.symmetric(horizontal=6, vertical=2),
             color=Theme.TEXT_PRIMARY,
             border=ft.InputBorder.UNDERLINE,
-            keyboard_type=(
-                ft.KeyboardType.NUMBER if numeric else ft.KeyboardType.TEXT
-            ),
+            keyboard_type=(ft.KeyboardType.NUMBER if numeric else ft.KeyboardType.TEXT),
         )
 
         def _on_change(e: ft.ControlEvent) -> None:
@@ -392,22 +392,12 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                 continue
             visible_count += 1
             cells = [
+                ft.DataCell(_make_cell_field(row, "klass", width=_COL_WIDTHS["klass"])),
+                ft.DataCell(_make_cell_field(row, "lname", width=_COL_WIDTHS["lname"])),
+                ft.DataCell(_make_cell_field(row, "fname", width=_COL_WIDTHS["fname"])),
+                ft.DataCell(_make_cell_field(row, "och", width=_COL_WIDTHS["och"])),
                 ft.DataCell(
-                    _make_cell_field(row, "klass", width=_COL_WIDTHS["klass"])
-                ),
-                ft.DataCell(
-                    _make_cell_field(row, "lname", width=_COL_WIDTHS["lname"])
-                ),
-                ft.DataCell(
-                    _make_cell_field(row, "fname", width=_COL_WIDTHS["fname"])
-                ),
-                ft.DataCell(
-                    _make_cell_field(row, "och", width=_COL_WIDTHS["och"])
-                ),
-                ft.DataCell(
-                    _make_cell_field(
-                        row, "avg", width=_COL_WIDTHS["avg"], numeric=True
-                    )
+                    _make_cell_field(row, "avg", width=_COL_WIDTHS["avg"], numeric=True)
                 ),
                 ft.DataCell(
                     _make_cell_field(
@@ -418,9 +408,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                     ft.Text(
                         str(row.get("id") or "—"),
                         size=Theme.SIZE_SMALL,
-                        color=(
-                            Theme.TEXT_TERTIARY if row.get("id") else Theme.SUCCESS
-                        ),
+                        color=(Theme.TEXT_TERTIARY if row.get("id") else Theme.SUCCESS),
                     )
                 ),
                 ft.DataCell(_make_delete_button(row)),
@@ -431,8 +419,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
         total_alive = sum(1 for r in rows_src if not r.get("_deleted"))
         if filter_klass:
             counter_text.value = (
-                f"Показано: {visible_count} из {total_alive}"
-                f" (фильтр: «{filter_klass}»)"
+                f"Показано: {visible_count} из {total_alive} (фильтр: «{filter_klass}»)"
             )
         else:
             counter_text.value = f"Всего записей: {total_alive}"
@@ -595,7 +582,9 @@ def build_users_panel(page: ft.Page) -> ft.Control:
     # ---------------------------------------------------------------- add
     def _show_add_dialog(_e: ft.ControlEvent) -> None:
         klass_inp = ft.TextField(label="Класс", text_size=Theme.SIZE_NORMAL, width=320)
-        lname_inp = ft.TextField(label="Фамилия", text_size=Theme.SIZE_NORMAL, width=320)
+        lname_inp = ft.TextField(
+            label="Фамилия", text_size=Theme.SIZE_NORMAL, width=320
+        )
         fname_inp = ft.TextField(label="Имя", text_size=Theme.SIZE_NORMAL, width=320)
         och_inp = ft.TextField(label="Отчество", text_size=Theme.SIZE_NORMAL, width=320)
         avg_inp = ft.TextField(
