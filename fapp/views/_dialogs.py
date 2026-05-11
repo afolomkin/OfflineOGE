@@ -26,11 +26,11 @@ def open_dialog(page: ft.Page, dialog: ft.AlertDialog) -> None:
 def close_dialog(page: ft.Page, dialog: ft.AlertDialog) -> None:
     """Закрывает диалог, не вызывая удалённых API."""
     dialog.open = False
-    _safe_page_update(page)
     try:
         page.overlay.remove(dialog)
     except ValueError:
         pass
+    _safe_page_update(page)
 
 
 def show_snackbar(
