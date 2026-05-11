@@ -73,6 +73,62 @@ _COLUMNS = [
 
 _TABLE_ROW_HOVER = Theme.BG_HOVER
 _TABLE_ROW_SELECTED = Theme.PRIMARY_LIGHT
+_PANEL_SHADOW = ft.BoxShadow(
+    spread_radius=-10,
+    blur_radius=28,
+    color=ft.Colors.with_opacity(0.12, "#0F172A"),
+    offset=ft.Offset(0, 18),
+)
+
+
+def _panel_gradient() -> ft.LinearGradient:
+    return ft.LinearGradient(
+        begin=ft.Alignment.TOP_LEFT,
+        end=ft.Alignment.BOTTOM_RIGHT,
+        colors=["#FFFFFF", Theme.ADMIN_SURFACE_TINT],
+    )
+
+
+def _metric_card(label: str, value: str, icon: str, color: str) -> ft.Container:
+    return ft.Container(
+        content=ft.Row(
+            [
+                ft.Container(
+                    content=ft.Icon(icon, size=18, color=color),
+                    width=38,
+                    height=38,
+                    alignment=ft.Alignment.CENTER,
+                    bgcolor=ft.Colors.with_opacity(0.12, color),
+                    border_radius=12,
+                ),
+                ft.Column(
+                    [
+                        ft.Text(
+                            label,
+                            size=Theme.SIZE_SMALL,
+                            color=Theme.TEXT_TERTIARY,
+                            weight=ft.FontWeight.W_600,
+                        ),
+                        ft.Text(
+                            value,
+                            size=Theme.SIZE_XLARGE,
+                            color=Theme.TEXT_PRIMARY,
+                            weight=ft.FontWeight.W_700,
+                        ),
+                    ],
+                    spacing=1,
+                    tight=True,
+                ),
+            ],
+            spacing=10,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            tight=True,
+        ),
+        padding=ft.padding.symmetric(horizontal=14, vertical=12),
+        bgcolor=ft.Colors.with_opacity(0.78, Theme.BG_PANEL),
+        border=ft.border.all(1, ft.Colors.with_opacity(0.78, Theme.BORDER)),
+        border_radius=18,
+    )
 
 
 # ----------------------------------------------------------- shared helpers
@@ -407,8 +463,8 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     # ---- header controls --------------------------------------------
     title = ft.Text(
         "Управление записями",
-        size=Theme.SIZE_XXLARGE,
-        weight=ft.FontWeight.W_600,
+        size=28,
+        weight=ft.FontWeight.W_700,
         color=Theme.TEXT_PRIMARY,
     )
     counter = ft.Text(
@@ -1293,10 +1349,24 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                 [title, counter],
                 spacing=2,
                 tight=True,
+                expand=True,
             ),
             ft.Container(expand=True),
+            _metric_card(
+                "В базе",
+                str(len(records)),
+                icons.TABLE_CHART,
+                Theme.PRIMARY,
+            ),
+            _metric_card(
+                "Классов",
+                str(len(classes)),
+                icons.SCHOOL,
+                Theme.ADMIN_ACCENT_ALT,
+            ),
             reload_btn,
         ],
+        spacing=12,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
@@ -1317,9 +1387,9 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     header = ft.Container(
         content=ft.Column(
             [title_row, filters_row],
-            spacing=16,
+            spacing=18,
         ),
-        padding=ft.padding.only(left=20, right=20, top=20, bottom=16),
+        padding=ft.padding.only(left=24, right=24, top=24, bottom=18),
     )
 
     table_card = ft.Container(
@@ -1329,9 +1399,10 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             expand=True,
         ),
         bgcolor=Theme.BG_PANEL,
-        border=ft.border.all(1, Theme.BORDER),
-        border_radius=10,
-        margin=ft.margin.only(left=20, right=20, bottom=20),
+        border=ft.border.all(1, ft.Colors.with_opacity(0.75, Theme.BORDER)),
+        border_radius=18,
+        margin=ft.margin.only(left=22, right=22, bottom=22),
+        shadow=_PANEL_SHADOW,
         clip_behavior=ft.ClipBehavior.HARD_EDGE,
         expand=True,
     )
@@ -1343,7 +1414,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             expand=True,
         ),
         expand=True,
-        bgcolor=Theme.BG_PANEL,
+        gradient=_panel_gradient(),
     )
 
     # Первичный рендер.
