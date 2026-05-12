@@ -44,14 +44,65 @@ SIDEBAR_WIDTH = 320
 TRANSITION_MS = 220
 HOVER_ANIM_MS = 140
 
-# Тень карточки контента — мягкая Win11/iOS-like, без агрессивного
-# offset, чтобы рельеф читался, но не «давил» на глаз.
-_CARD_SHADOW = ft.BoxShadow(
-    spread_radius=0,
-    blur_radius=14,
-    color=ft.Colors.with_opacity(0.06, "black"),
-    offset=ft.Offset(0, 2),
+_CARD_SHADOW = [
+    ft.BoxShadow(
+        spread_radius=-8,
+        blur_radius=32,
+        color=ft.Colors.with_opacity(0.20, "#0F172A"),
+        offset=ft.Offset(0, 20),
+    ),
+    ft.BoxShadow(
+        spread_radius=0,
+        blur_radius=1,
+        color=ft.Colors.with_opacity(0.08, "#0F172A"),
+        offset=ft.Offset(0, 1),
+    ),
+]
+_SOFT_SHADOW = ft.BoxShadow(
+    spread_radius=-10,
+    blur_radius=28,
+    color=ft.Colors.with_opacity(0.16, "#0F172A"),
+    offset=ft.Offset(0, 16),
 )
+
+
+def _admin_gradient() -> ft.LinearGradient:
+    return ft.LinearGradient(
+        begin=ft.Alignment.TOP_LEFT,
+        end=ft.Alignment.BOTTOM_RIGHT,
+        colors=[Theme.ADMIN_GRADIENT_START, Theme.ADMIN_GRADIENT_END],
+    )
+
+
+def _accent_gradient() -> ft.LinearGradient:
+    return ft.LinearGradient(
+        begin=ft.Alignment.CENTER_LEFT,
+        end=ft.Alignment.CENTER_RIGHT,
+        colors=[Theme.PRIMARY, Theme.ADMIN_ACCENT_ALT],
+    )
+
+
+def _modern_chip(text: str, icon: str, color: str) -> ft.Container:
+    return ft.Container(
+        content=ft.Row(
+            [
+                ft.Icon(icon, size=15, color=color),
+                ft.Text(
+                    text,
+                    size=Theme.SIZE_SMALL,
+                    weight=ft.FontWeight.W_600,
+                    color=Theme.TEXT_SECONDARY,
+                ),
+            ],
+            spacing=6,
+            tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        padding=ft.padding.symmetric(horizontal=12, vertical=7),
+        bgcolor=ft.Colors.with_opacity(0.78, Theme.BG_PANEL),
+        border=ft.border.all(1, ft.Colors.with_opacity(0.75, Theme.BORDER)),
+        border_radius=999,
+    )
 
 
 @dataclass(frozen=True)
@@ -203,7 +254,7 @@ def _section_label(text: str) -> ft.Control:
             weight=ft.FontWeight.BOLD,
             color=Theme.SIDEBAR_TEXT_MUTED,
         ),
-        padding=ft.padding.only(left=20, right=20, top=14, bottom=4),
+        padding=ft.padding.only(left=24, right=24, top=18, bottom=7),
     )
 
 
@@ -221,14 +272,14 @@ def _make_nav_button(
     """
     indicator = ft.Container(
         width=4,
-        height=44,
+        height=28,
         bgcolor="transparent",
-        border_radius=ft.border_radius.only(top_right=2, bottom_right=2),
+        border_radius=6,
         animate=ft.Animation(
             duration=HOVER_ANIM_MS, curve=ft.AnimationCurve.EASE_OUT
         ),
     )
-    icon_widget = ft.Icon(item.icon, size=20, color=Theme.SIDEBAR_TEXT_MUTED)
+    icon_widget = ft.Icon(item.icon, size=19, color=Theme.SIDEBAR_TEXT_MUTED)
     label_widget = ft.Text(
         item.label,
         size=Theme.SIZE_NORMAL,
@@ -239,17 +290,26 @@ def _make_nav_button(
     container = ft.Container(
         content=ft.Row(
             [
-                indicator,
                 ft.Container(
                     content=icon_widget,
-                    padding=ft.padding.only(left=12, right=14),
+                    width=34,
+                    height=34,
+                    alignment=ft.Alignment.CENTER,
+                    border_radius=10,
+                    bgcolor=ft.Colors.with_opacity(0.04, Theme.SIDEBAR_TEXT),
+                    data={"role": "icon_shell"},
                 ),
                 label_widget,
+                ft.Container(expand=True),
+                indicator,
             ],
-            spacing=0,
+            spacing=10,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        height=44,
+        height=46,
+        margin=ft.margin.only(left=12, right=12, top=2, bottom=2),
+        padding=ft.padding.only(left=10, right=10),
+        border_radius=14,
         bgcolor=Theme.SIDEBAR,
         on_click=lambda _e, it=item: on_click(it),
         ink=True,
@@ -262,8 +322,12 @@ def _make_nav_button(
             "icon": icon_widget,
             "label": label_widget,
             "indicator": indicator,
+            "icon_shell": None,
         },
     )
+    row = container.content
+    if isinstance(row, ft.Row) and isinstance(row.controls[0], ft.Container):
+        container.data["icon_shell"] = row.controls[0]
     container.on_hover = lambda e, c=container: _on_hover(e, c)
     return container
 
@@ -286,37 +350,50 @@ def _apply_state(
     indicator = container.data.get("indicator")
     icon_widget = container.data.get("icon")
     label_widget = container.data.get("label")
+    icon_shell = container.data.get("icon_shell")
 
-    # Фон: активный — тёмная подсветка SIDEBAR_HOVER (поверх SIDEBAR);
-    # hover на неактивной — она же, но без жирного шрифта.
     if is_active:
-        container.bgcolor = Theme.SIDEBAR_HOVER
+        container.bgcolor = ft.Colors.with_opacity(0.18, Theme.ADMIN_ACCENT)
+        container.border = ft.border.all(
+            1, ft.Colors.with_opacity(0.28, Theme.ADMIN_ACCENT)
+        )
     elif is_hover:
-        container.bgcolor = Theme.SIDEBAR_HOVER
+        container.bgcolor = ft.Colors.with_opacity(0.08, Theme.SIDEBAR_TEXT)
+        container.border = ft.border.all(
+            1, ft.Colors.with_opacity(0.10, Theme.SIDEBAR_TEXT)
+        )
     else:
-        container.bgcolor = Theme.SIDEBAR
+        container.bgcolor = "transparent"
+        container.border = ft.border.all(1, "transparent")
 
-    # Индикатор: синий — у активного пункта; голубой акцент — на hover
-    # неактивного (даёт «глянцевую» обратную связь, как в Win11 Settings).
     if isinstance(indicator, ft.Container):
         if is_active:
-            indicator.bgcolor = Theme.SIDEBAR_INDICATOR
+            indicator.bgcolor = Theme.ADMIN_ACCENT
         elif is_hover:
-            indicator.bgcolor = ft.Colors.with_opacity(0.5, Theme.SIDEBAR_INDICATOR)
+            indicator.bgcolor = ft.Colors.with_opacity(0.55, Theme.ADMIN_ACCENT)
         else:
             indicator.bgcolor = "transparent"
 
-    # Иконка: акцентный синий у активного, чуть светлее у обычного
-    # (SIDEBAR_TEXT_MUTED → SIDEBAR_TEXT при hover для приятного «glow»).
     if isinstance(icon_widget, ft.Icon):
         if is_active:
-            icon_widget.color = Theme.SIDEBAR_INDICATOR
+            icon_widget.color = Theme.ADMIN_ACCENT
         elif is_hover:
             icon_widget.color = Theme.SIDEBAR_TEXT
         else:
             icon_widget.color = Theme.SIDEBAR_TEXT_MUTED
 
+    if isinstance(icon_shell, ft.Container):
+        if is_active:
+            icon_shell.bgcolor = ft.Colors.with_opacity(0.16, Theme.ADMIN_ACCENT)
+        elif is_hover:
+            icon_shell.bgcolor = ft.Colors.with_opacity(0.09, Theme.SIDEBAR_TEXT)
+        else:
+            icon_shell.bgcolor = ft.Colors.with_opacity(0.04, Theme.SIDEBAR_TEXT)
+
     if isinstance(label_widget, ft.Text):
+        label_widget.color = (
+            Theme.SIDEBAR_TEXT if is_active or is_hover else Theme.SIDEBAR_TEXT_MUTED
+        )
         label_widget.weight = (
             ft.FontWeight.W_600 if is_active else ft.FontWeight.W_500
         )
@@ -443,8 +520,8 @@ def build_admin_view(page: ft.Page) -> ft.View:
     # Шапка контента: крупный заголовок + подсказка (Theme-friendly).
     active_title = ft.Text(
         "",
-        size=Theme.SIZE_XXLARGE,
-        weight=ft.FontWeight.W_600,
+        size=28,
+        weight=ft.FontWeight.W_700,
         color=Theme.TEXT_PRIMARY,
     )
     active_subtitle = ft.Text(
@@ -453,12 +530,21 @@ def build_admin_view(page: ft.Page) -> ft.View:
         color=Theme.TEXT_TERTIARY,
     )
     active_header = ft.Container(
-        content=ft.Column(
-            [active_title, active_subtitle],
-            spacing=2,
-            tight=True,
+        content=ft.Row(
+            [
+                ft.Column(
+                    [active_title, active_subtitle],
+                    spacing=3,
+                    tight=True,
+                    expand=True,
+                ),
+                _modern_chip("Flet UI", icons.AUTO_FIX_NORMAL, Theme.PRIMARY),
+                _modern_chip("Live DB", icons.TABLE_CHART, Theme.SUCCESS),
+            ],
+            spacing=10,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        padding=ft.padding.only(left=24, right=24, top=18, bottom=8),
+        padding=ft.padding.only(left=28, right=28, top=24, bottom=14),
     )
 
     def select_item(item: _AdminItem) -> None:
@@ -484,14 +570,11 @@ def build_admin_view(page: ft.Page) -> ft.View:
         else:
             active_subtitle.value = "Раздел пока доступен только в tkinter"
             new_panel = build_stub_panel(item.label, item.stub_hint)
-        # Оборачиваем активную панель в карточку: BG_PANEL + border + shadow.
-        # AnimatedSwitcher детектит замену по identity — каждый раз новый
-        # Container, чтобы fade сработал.
         content_switcher.content = ft.Container(
             content=new_panel,
-            bgcolor=Theme.BG_PANEL,
-            border_radius=12,
-            border=ft.border.all(1, Theme.BORDER),
+            bgcolor=Theme.BG_GLASS,
+            border_radius=24,
+            border=ft.border.all(1, ft.Colors.with_opacity(0.72, Theme.BORDER)),
             shadow=_CARD_SHADOW,
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
             expand=True,
@@ -503,23 +586,35 @@ def build_admin_view(page: ft.Page) -> ft.View:
     # ----------------------------------------------------------- Sidebar
     sidebar_children: list[ft.Control] = [
         ft.Container(
-            content=ft.Row(
+            content=ft.Column(
                 [
-                    ft.Icon(
-                        icons.ADMIN_PANEL_SETTINGS_OUTLINED,
-                        size=24,
-                        color=Theme.SIDEBAR_INDICATOR,
+                    ft.Container(
+                        content=ft.Icon(
+                            icons.ADMIN_PANEL_SETTINGS_OUTLINED,
+                            size=30,
+                            color=Theme.SIDEBAR_TEXT,
+                        ),
+                        width=54,
+                        height=54,
+                        border_radius=18,
+                        gradient=_accent_gradient(),
+                        shadow=ft.BoxShadow(
+                            spread_radius=-4,
+                            blur_radius=18,
+                            color=ft.Colors.with_opacity(0.46, Theme.PRIMARY),
+                            offset=ft.Offset(0, 10),
+                        ),
                     ),
                     ft.Column(
                         [
                             ft.Text(
-                                "Администратор",
-                                size=Theme.SIZE_XLARGE,
-                                weight=ft.FontWeight.BOLD,
+                                "Admin OS",
+                                size=26,
+                                weight=ft.FontWeight.W_700,
                                 color=Theme.SIDEBAR_TEXT,
                             ),
                             ft.Text(
-                                "Управление и настройки",
+                                "Современная панель управления",
                                 size=Theme.SIZE_SMALL,
                                 color=Theme.SIDEBAR_TEXT_MUTED,
                             ),
@@ -527,13 +622,25 @@ def build_admin_view(page: ft.Page) -> ft.View:
                         spacing=2,
                         tight=True,
                     ),
+                    ft.Container(
+                        content=ft.Text(
+                            "FLET EDITION",
+                            size=Theme.SIZE_SMALL - 1,
+                            weight=ft.FontWeight.W_700,
+                            color=Theme.ADMIN_ACCENT,
+                        ),
+                        padding=ft.padding.symmetric(horizontal=10, vertical=5),
+                        border=ft.border.all(
+                            1, ft.Colors.with_opacity(0.28, Theme.ADMIN_ACCENT)
+                        ),
+                        border_radius=999,
+                        bgcolor=ft.Colors.with_opacity(0.10, Theme.ADMIN_ACCENT),
+                    ),
                 ],
                 spacing=12,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            padding=ft.padding.only(left=20, right=20, top=22, bottom=10),
+            padding=ft.padding.only(left=24, right=24, top=26, bottom=18),
         ),
-        ft.Divider(height=1, thickness=1, color=Theme.SIDEBAR_DIVIDER),
     ]
 
     last_section: str | None = None
@@ -549,7 +656,11 @@ def build_admin_view(page: ft.Page) -> ft.View:
 
     sidebar_children.append(ft.Container(expand=True))
     sidebar_children.append(
-        ft.Divider(height=1, thickness=1, color=Theme.SIDEBAR_DIVIDER)
+        ft.Divider(
+            height=1,
+            thickness=1,
+            color=ft.Colors.with_opacity(0.72, Theme.SIDEBAR_DIVIDER),
+        )
     )
     exit_item = next(it for it in items if it.key == "exit")
     exit_btn = _make_nav_button(exit_item, select_item)
@@ -561,8 +672,10 @@ def build_admin_view(page: ft.Page) -> ft.View:
     sidebar = ft.Container(
         content=ft.Column(sidebar_children, spacing=0, expand=True),
         width=SIDEBAR_WIDTH,
-        bgcolor=Theme.SIDEBAR,
-        border=ft.border.only(right=ft.BorderSide(1, Theme.SIDEBAR_DIVIDER)),
+        gradient=_admin_gradient(),
+        border=ft.border.only(
+            right=ft.BorderSide(1, ft.Colors.with_opacity(0.75, Theme.SIDEBAR_DIVIDER))
+        ),
     )
 
     # --------------------------------------------------------- Workspace
@@ -573,8 +686,8 @@ def build_admin_view(page: ft.Page) -> ft.View:
             expand=True,
         ),
         expand=True,
-        bgcolor=Theme.BG_BASE,
-        padding=ft.padding.only(left=20, right=20, top=4, bottom=20),
+        bgcolor="transparent",
+        padding=ft.padding.only(left=22, right=26, top=6, bottom=24),
     )
 
     workspace = ft.Container(
@@ -586,6 +699,12 @@ def build_admin_view(page: ft.Page) -> ft.View:
         ),
         expand=True,
         visible=False,
+        bgcolor=Theme.BG_BASE,
+        gradient=ft.LinearGradient(
+            begin=ft.Alignment.TOP_LEFT,
+            end=ft.Alignment.BOTTOM_RIGHT,
+            colors=["#EEF2FF", "#F8FAFC", "#F5F3FF"],
+        ),
     )
 
     # ------------------------------------------------- Password gate (start)

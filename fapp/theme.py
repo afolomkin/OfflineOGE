@@ -22,64 +22,73 @@ class Theme:
     SIZE_XXLARGE = 24
 
     # ------------------------------------------------------------ palette: brand
-    PRIMARY = "#0078D4"
-    PRIMARY_HOVER = "#106EBE"
-    PRIMARY_PRESSED = "#005A9E"
-    PRIMARY_LIGHT = "#DEECF9"
+    PRIMARY = "#2563EB"
+    PRIMARY_HOVER = "#1D4ED8"
+    PRIMARY_PRESSED = "#1E40AF"
+    PRIMARY_LIGHT = "#DBEAFE"
 
-    SUCCESS = "#107C10"
-    SUCCESS_HOVER = "#0E6E0E"
-    SUCCESS_LIGHT = "#DFF6DD"
+    SUCCESS = "#16A34A"
+    SUCCESS_HOVER = "#15803D"
+    SUCCESS_LIGHT = "#DCFCE7"
 
-    DANGER = "#D13438"
-    DANGER_HOVER = "#A4262C"
-    DANGER_LIGHT = "#FDE7E9"
+    DANGER = "#E11D48"
+    DANGER_HOVER = "#BE123C"
+    DANGER_LIGHT = "#FFE4E6"
 
-    WARNING = "#F7630C"
-    WARNING_HOVER = "#D9540B"
-    WARNING_LIGHT = "#FFF4CE"
+    WARNING = "#F97316"
+    WARNING_HOVER = "#EA580C"
+    WARNING_LIGHT = "#FFEDD5"
 
-    INFO = "#2B88D8"
-    INFO_HOVER = "#1A7BC5"
+    INFO = "#0EA5E9"
+    INFO_HOVER = "#0284C7"
 
     # ------------------------------------------------------- palette: surfaces
-    BG_BASE = "#F3F3F3"
+    BG_BASE = "#EEF2FF"
     BG_PANEL = "#FFFFFF"
-    BG_CARD = "#FAFAFA"
-    BG_HOVER = "#F5F5F5"
-    BG_ACTIVE = "#EAEAEA"
-    BG_SUBTLE = "#F8F9FA"
+    BG_CARD = "#F8FAFC"
+    BG_HOVER = "#F1F5F9"
+    BG_ACTIVE = "#E0F2FE"
+    BG_SUBTLE = "#F8FAFC"
+    BG_ELEVATED = "#FFFFFF"
+    BG_GLASS = "#FFFFFFE6"
 
     # Sidebar (тёмный навигационный рельс).
     # ``SIDEBAR_HOVER`` — мягкий серый «overlay» на ховер (Win11-стиль).
     # ``SIDEBAR_PRESSED`` — более тёмный для активного нажатия.
     # ``SIDEBAR_INDICATOR`` — синий акцент полоски-индикатора слева.
-    SIDEBAR = "#2B2B2B"
-    SIDEBAR_HOVER = "#3D3D3D"
-    SIDEBAR_PRESSED = "#0078D4"
+    SIDEBAR = "#0B1120"
+    SIDEBAR_HOVER = "#172033"
+    SIDEBAR_PRESSED = "#1D4ED8"
     SIDEBAR_TEXT = "#FFFFFF"
-    SIDEBAR_TEXT_MUTED = "#D5D5D5"
-    SIDEBAR_INDICATOR = "#0078D4"
+    SIDEBAR_TEXT_MUTED = "#CBD5E1"
+    SIDEBAR_INDICATOR = "#38BDF8"
     # ``SIDEBAR_DIVIDER`` — горизонтальный разделитель внутри тёмного
     # сайдбара (между секциями меню и под шапкой). Светлее чем фон,
     # темнее чем hover — единственный «дозволенный» граничный оттенок
     # на тёмной поверхности.
-    SIDEBAR_DIVIDER = "#3A3A3A"
+    SIDEBAR_DIVIDER = "#1E293B"
 
     # ------------------------------------------------------ palette: borders
-    BORDER = "#E1E1E1"
-    BORDER_STRONG = "#C8C8C8"
-    BORDER_FOCUS = "#0078D4"
-    DIVIDER = "#EDEDED"
+    BORDER = "#E2E8F0"
+    BORDER_STRONG = "#CBD5E1"
+    BORDER_FOCUS = "#2563EB"
+    DIVIDER = "#E5E7EB"
 
     # ------------------------------------------------------- palette: text
-    TEXT_PRIMARY = "#1F1F1F"
-    TEXT_SECONDARY = "#424242"
-    TEXT_TERTIARY = "#616161"
-    TEXT_MUTED = "#8A8886"
-    TEXT_DISABLED = "#A0A0A0"
+    TEXT_PRIMARY = "#0F172A"
+    TEXT_SECONDARY = "#334155"
+    TEXT_TERTIARY = "#64748B"
+    TEXT_MUTED = "#94A3B8"
+    TEXT_DISABLED = "#CBD5E1"
     TEXT_ON_PRIMARY = "#FFFFFF"
-    TEXT_LINK = "#0078D4"
+    TEXT_LINK = "#2563EB"
+
+    # -------------------------------------------------- admin-modern accents
+    ADMIN_GRADIENT_START = "#0F172A"
+    ADMIN_GRADIENT_END = "#312E81"
+    ADMIN_ACCENT = "#38BDF8"
+    ADMIN_ACCENT_ALT = "#A78BFA"
+    ADMIN_SURFACE_TINT = "#EFF6FF"
 
     # -------------------------------------------------------- chart palettes
     # Те же цвета, что в matplotlib MainPanel — плавный визуальный переход.

@@ -27,6 +27,11 @@ def close_dialog(page: ft.Page, dialog: ft.AlertDialog) -> None:
     """Закрывает диалог, не вызывая удалённых API."""
     dialog.open = False
     _safe_page_update(page)
+    try:
+        page.overlay.remove(dialog)
+    except ValueError:
+        pass
+    _safe_page_update(page)
 
 
 def show_snackbar(
@@ -38,9 +43,29 @@ def show_snackbar(
 ) -> None:
     """Показывает короткое уведомление снизу — безопасно во всех версиях."""
     bar = ft.SnackBar(
-        content=ft.Text(message, color="#FFFFFF" if bgcolor else None),
+        content=ft.Row(
+            [
+                ft.Container(
+                    width=8,
+                    height=8,
+                    bgcolor="#FFFFFF" if bgcolor else "#2563EB",
+                    border_radius=99,
+                ),
+                ft.Text(
+                    message,
+                    color="#FFFFFF" if bgcolor else None,
+                    weight=ft.FontWeight.W_600,
+                ),
+            ],
+            spacing=10,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            tight=True,
+        ),
         bgcolor=bgcolor,
         duration=duration,
+        shape=ft.RoundedRectangleBorder(radius=14),
+        behavior=ft.SnackBarBehavior.FLOATING,
+        margin=ft.margin.only(left=24, right=24, bottom=24),
     )
     if bar not in page.overlay:
         page.overlay.append(bar)

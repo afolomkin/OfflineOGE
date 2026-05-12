@@ -32,6 +32,69 @@ _COL_AVG = (120, 0)
 _COL_LEVEL = (110, 0)
 _COL_ID = (80, 0)
 _COL_ACTIONS = (104, 0)
+_PANEL_SHADOW = ft.BoxShadow(
+    spread_radius=-10,
+    blur_radius=28,
+    color=ft.Colors.with_opacity(0.12, "#0F172A"),
+    offset=ft.Offset(0, 18),
+)
+
+
+def _panel_gradient() -> ft.LinearGradient:
+    return ft.LinearGradient(
+        begin=ft.Alignment.TOP_LEFT,
+        end=ft.Alignment.BOTTOM_RIGHT,
+        colors=["#FFFFFF", Theme.ADMIN_SURFACE_TINT],
+    )
+
+
+def _metric_card(
+    label: str, value: str | ft.Control, icon: str, color: str
+) -> ft.Container:
+    value_control: ft.Control
+    if isinstance(value, str):
+        value_control = ft.Text(
+            value,
+            size=Theme.SIZE_XLARGE,
+            color=Theme.TEXT_PRIMARY,
+            weight=ft.FontWeight.W_700,
+        )
+    else:
+        value_control = value
+    return ft.Container(
+        content=ft.Row(
+            [
+                ft.Container(
+                    content=ft.Icon(icon, size=18, color=color),
+                    width=38,
+                    height=38,
+                    alignment=ft.Alignment.CENTER,
+                    bgcolor=ft.Colors.with_opacity(0.12, color),
+                    border_radius=12,
+                ),
+                ft.Column(
+                    [
+                        ft.Text(
+                            label,
+                            size=Theme.SIZE_SMALL,
+                            color=Theme.TEXT_TERTIARY,
+                            weight=ft.FontWeight.W_600,
+                        ),
+                        value_control,
+                    ],
+                    spacing=1,
+                    tight=True,
+                ),
+            ],
+            spacing=10,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            tight=True,
+        ),
+        padding=ft.padding.symmetric(horizontal=14, vertical=12),
+        bgcolor=ft.Colors.with_opacity(0.78, Theme.BG_PANEL),
+        border=ft.border.all(1, ft.Colors.with_opacity(0.78, Theme.BORDER)),
+        border_radius=18,
+    )
 
 
 @dataclass
@@ -270,21 +333,27 @@ def _action_icon(
     hover_color: str,
     tooltip: str,
     on_click,
-) -> ft.IconButton:
-    button = ft.IconButton(
-        icon=icon,
-        icon_color=base_color,
-        icon_size=19,
+) -> ft.Container:
+    icon_widget = ft.Icon(icon, size=18, color=base_color)
+    button = ft.Container(
+        content=icon_widget,
+        width=32,
+        height=32,
+        alignment=ft.Alignment.CENTER,
+        border_radius=10,
+        bgcolor="transparent",
         tooltip=tooltip,
         on_click=on_click,
-        style=ft.ButtonStyle(
-            shape=ft.RoundedRectangleBorder(radius=8),
-            overlay_color=Theme.BG_HOVER,
-        ),
+        ink=True,
+        animate=ft.Animation(duration=140, curve=ft.AnimationCurve.EASE_OUT),
     )
 
     def _hover(e: ft.ControlEvent) -> None:
-        button.icon_color = hover_color if e.data == "true" else base_color
+        hovering = e.data == "true"
+        icon_widget.color = hover_color if hovering else base_color
+        button.bgcolor = (
+            ft.Colors.with_opacity(0.08, hover_color) if hovering else "transparent"
+        )
         _safe_update(button)
 
     button.on_hover = _hover
@@ -349,8 +418,8 @@ def build_users_panel(page: ft.Page) -> ft.Control:
 
     title_text = ft.Text(
         "Пользователи",
-        size=Theme.SIZE_XLARGE,
-        weight=ft.FontWeight.BOLD,
+        size=28,
+        weight=ft.FontWeight.W_700,
         color=Theme.TEXT_PRIMARY,
     )
     subtitle_text = ft.Text(
@@ -359,6 +428,12 @@ def build_users_panel(page: ft.Page) -> ft.Control:
         color=Theme.TEXT_TERTIARY,
     )
     counter_text = ft.Text("", size=Theme.SIZE_SMALL, color=Theme.TEXT_TERTIARY)
+    class_metric = ft.Text(
+        "0",
+        size=Theme.SIZE_XLARGE,
+        color=Theme.TEXT_PRIMARY,
+        weight=ft.FontWeight.W_700,
+    )
 
     list_view = ft.ListView(controls=[], expand=True, spacing=0, padding=0)
     empty_state = ft.Container(
@@ -414,6 +489,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
 
     def _refresh_class_options() -> None:
         class_values = _classes(students)
+        class_metric.value = str(len(class_values))
         class_filter.options = [
             ft.DropdownOption(key=_ALL_CLASSES_OPTION, text="Все классы"),
             *[ft.DropdownOption(key=klass, text=klass) for klass in class_values],
@@ -422,6 +498,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             filters["klass"] = _ALL_CLASSES_OPTION
             class_filter.value = _ALL_CLASSES_OPTION
         _safe_update(class_filter)
+        _safe_update(class_metric)
 
     def _visible_students() -> list[StudentRow]:
         query = filters["query"].strip().lower()
@@ -937,15 +1014,16 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             spacing=0,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        height=38,
+        height=42,
         bgcolor=Theme.BG_SUBTLE,
         border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
     )
     table_card = ft.Container(
         content=ft.Column([header_row, list_view, empty_state], spacing=0, expand=True),
         bgcolor=Theme.BG_PANEL,
-        border=ft.border.all(1, Theme.BORDER),
-        border_radius=10,
+        border=ft.border.all(1, ft.Colors.with_opacity(0.75, Theme.BORDER)),
+        border_radius=18,
+        shadow=_PANEL_SHADOW,
         clip_behavior=ft.ClipBehavior.HARD_EDGE,
         expand=True,
     )
@@ -958,7 +1036,6 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                         search_field,
                         class_filter,
                         ft.Container(expand=True),
-                        counter_text,
                     ],
                     spacing=10,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -972,22 +1049,43 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             spacing=10,
         ),
         bgcolor=Theme.BG_PANEL,
-        padding=ft.padding.all(12),
+        padding=ft.padding.all(16),
         border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
     )
 
     body = ft.Column(
         [
             ft.Container(
-                content=ft.Column([title_text, subtitle_text], spacing=2, tight=True),
-                padding=ft.padding.symmetric(horizontal=12, vertical=8),
-                bgcolor=Theme.BG_PANEL,
-                border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
+                content=ft.Row(
+                    [
+                        ft.Column(
+                            [title_text, subtitle_text],
+                            spacing=3,
+                            tight=True,
+                            expand=True,
+                        ),
+                        _metric_card(
+                            "Ученики",
+                            counter_text,
+                            icons.PERSON,
+                            Theme.PRIMARY,
+                        ),
+                        _metric_card(
+                            "Классы",
+                            class_metric,
+                            icons.SCHOOL,
+                            Theme.ADMIN_ACCENT_ALT,
+                        ),
+                    ],
+                    spacing=12,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                padding=ft.padding.only(left=24, right=24, top=24, bottom=18),
             ),
             toolbar,
             ft.Container(
                 content=table_card,
-                padding=ft.padding.symmetric(horizontal=20, vertical=16),
+                padding=ft.padding.only(left=22, right=22, top=18, bottom=22),
                 expand=True,
             ),
         ],
@@ -997,4 +1095,4 @@ def build_users_panel(page: ft.Page) -> ft.Control:
 
     _load_from_db()
     _schedule_refresh_after_mount()
-    return ft.Container(content=body, expand=True, bgcolor=Theme.BG_BASE)
+    return ft.Container(content=body, expand=True, gradient=_panel_gradient())
