@@ -513,15 +513,19 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         scroll_interval=_SCROLL_THROTTLE_MS,
     )
 
-    # Индикатор подгрузки следующего чанка — узкая ProgressBar поверх
-    # таблицы. Видна только пока ``_append_page()`` работает; в обычном
-    # состоянии скрыта.
-    loading_bar = ft.ProgressBar(
-        value=None,
-        color=Theme.PRIMARY,
-        bgcolor=ft.Colors.with_opacity(0.10, Theme.PRIMARY),
+    # Индикатор подгрузки следующего чанка — компактный CircularProgress
+    # (Flet ``ProgressRing``) поверх таблицы. Видна только пока
+    # ``_append_page()`` работает; в обычном состоянии скрыта.
+    loading_bar = ft.Container(
+        content=ft.ProgressRing(
+            width=22,
+            height=22,
+            stroke_width=2.4,
+            color=Theme.PRIMARY,
+        ),
+        alignment=ft.Alignment.CENTER,
+        padding=ft.padding.symmetric(vertical=6),
         visible=False,
-        height=3,
     )
 
     # «Показать ещё»-футер: текст-статус + кнопка. Управляется
@@ -907,17 +911,10 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         _show_confirm_delete(orig_idx, student)
 
     def _show_confirm_delete(orig_idx: int, label: str) -> None:
-        dialog: ft.AlertDialog | None = None
-
-        def _close(do_delete: bool) -> None:
-            assert dialog is not None
-            close_dialog(page, dialog)
-            if do_delete:
-                _do_delete(orig_idx)
-
         dialog = ft.AlertDialog(
             modal=True,
             shape=ft.RoundedRectangleBorder(radius=14),
+            bgcolor=Theme.BG_PANEL,
             title=ft.Row(
                 [
                     ft.Icon(icons.WARNING_AMBER, size=22, color=Theme.DANGER),
@@ -939,6 +936,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                     color=Theme.TEXT_SECONDARY,
                 ),
                 width=420,
+                bgcolor=Theme.BG_PANEL,
             ),
             actions=[
                 ft.TextButton(
@@ -948,7 +946,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                         size=Theme.SIZE_NORMAL,
                         color=Theme.TEXT_SECONDARY,
                     ),
-                    on_click=lambda _e: _close(False),
+                    on_click=lambda _e: _finish(False),
                 ),
                 ft.FilledButton(
                     content=ft.Text(
@@ -963,10 +961,17 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                         overlay_color=Theme.DANGER_HOVER,
                         shape=ft.RoundedRectangleBorder(radius=8),
                     ),
-                    on_click=lambda _e: _close(True),
+                    on_click=lambda _e: _finish(True),
                 ),
             ],
         )
+
+        def _finish(do_delete: bool) -> None:
+            close_dialog(page, dialog)
+            if do_delete:
+                _do_delete(orig_idx)
+
+        dialog.on_dismiss = lambda _e: _finish(False)
         open_dialog(page, dialog)
 
     def _do_delete(orig_idx: int) -> None:
@@ -1000,9 +1005,12 @@ def build_records_panel(page: ft.Page) -> ft.Control:
 
     def _show_edit_dialog(orig_idx: int) -> None:
         record = records[orig_idx]
-        # Поля редактирования: 7 мета + переключатель «подозрительная»
-        # + 10 чипов баллов. Ответы и файлы заданий не трогаем — это
-        # тонкая логика «редактора задач», у неё свой будущий экран.
+        # Полный редактор — все поля legacy-формата, по которым пользователь
+        # может править запись вручную (как в tk-версии ``app/admin/panel.py``):
+        # 7 мета + переключатель «подозрительная» + 10 файлов заданий + 10
+        # ответов ученика + 10 чипов баллов + 10 времён + теория. Сохранение
+        # пересчитывает ``total``/``grade`` и (если изменились баллы) предлагает
+        # каскадный диалог по соседям с тем же ``image+answer``.
 
         meta_variant = _editor_field(
             "Вариант",
@@ -1058,6 +1066,34 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             ),
         )
 
+        # 10 файлов заданий (поля 7..16). Полный путь к картинке варианта —
+        # обычно длинный, поэтому растягиваем поле по ширине секции.
+        image_fields: list[ft.TextField] = []
+        for n in range(1, 11):
+            image_fields.append(
+                _editor_field(
+                    f"Задание {n}",
+                    admin_svc.get_field(
+                        record, admin_svc.IDX_IMAGES.start + (n - 1)
+                    ),
+                    width=320,
+                    hint="путь к файлу",
+                )
+            )
+
+        # 10 ответов ученика (поля 17..26).
+        answer_fields: list[ft.TextField] = []
+        for n in range(1, 11):
+            answer_fields.append(
+                _editor_field(
+                    f"Ответ {n}",
+                    admin_svc.get_field(
+                        record, admin_svc.IDX_ANSWERS.start + (n - 1)
+                    ),
+                    width=130,
+                )
+            )
+
         # 10 чипов баллов 0/1
         score_chips: list[ft.Container] = []
         for n in range(1, 11):
@@ -1072,32 +1108,59 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                 initial = 0
             score_chips.append(_score_chip(n, initial))
 
-        scores_block = ft.Column(
-            [
-                ft.Text(
-                    "Баллы за задания",
-                    size=Theme.SIZE_SMALL,
-                    weight=ft.FontWeight.BOLD,
-                    color=Theme.TEXT_TERTIARY,
-                ),
-                ft.Row(
-                    score_chips,
-                    spacing=6,
-                    wrap=True,
-                ),
-            ],
-            spacing=8,
-            tight=True,
+        # 10 значений времени (поля 38..47). Формат «<n>-<m>.<ss>» — см.
+        # ``test_history_repo._format_legacy_line``; правим как plain text.
+        time_fields: list[ft.TextField] = []
+        for n in range(1, 11):
+            time_fields.append(
+                _editor_field(
+                    f"Время {n}",
+                    admin_svc.get_field(
+                        record, admin_svc.IDX_TIMES.start + (n - 1)
+                    ),
+                    width=130,
+                    hint=f"{n}-0.00",
+                )
+            )
+
+        # Теория (поля 50..51): суммарное количество просмотров и список
+        # задач (csv номеров), где была открыта теория.
+        theory_total_field = _editor_field(
+            "Теория (всего)",
+            admin_svc.get_field(record, admin_svc.IDX_THEORY_TOTAL),
+            width=160,
+            hint="0",
         )
+        theory_used_field = _editor_field(
+            "Теория по заданиям",
+            admin_svc.get_field(record, admin_svc.IDX_THEORY_USED),
+            width=420,
+            hint="напр. 1,3,3,7",
+        )
+
+        def _section_label(text: str) -> ft.Text:
+            return ft.Text(
+                text,
+                size=Theme.SIZE_SMALL,
+                weight=ft.FontWeight.BOLD,
+                color=Theme.TEXT_TERTIARY,
+            )
+
+        def _grid_rows(controls: list[ft.Control], per_row: int) -> list[ft.Row]:
+            rows: list[ft.Row] = []
+            for i in range(0, len(controls), per_row):
+                rows.append(
+                    ft.Row(
+                        controls[i : i + per_row],
+                        spacing=10,
+                        wrap=True,
+                    )
+                )
+            return rows
 
         meta_block = ft.Column(
             [
-                ft.Text(
-                    "Информация о записи",
-                    size=Theme.SIZE_SMALL,
-                    weight=ft.FontWeight.BOLD,
-                    color=Theme.TEXT_TERTIARY,
-                ),
+                _section_label("Информация о записи"),
                 ft.Row(
                     [meta_variant, meta_date, meta_duration],
                     spacing=10,
@@ -1119,17 +1182,102 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             tight=True,
         )
 
-        dialog: ft.AlertDialog | None = None
+        files_block = ft.Column(
+            [_section_label("Файлы заданий"), *_grid_rows(image_fields, 2)],
+            spacing=8,
+            tight=True,
+        )
 
-        def _close() -> None:
-            assert dialog is not None
+        answers_block = ft.Column(
+            [_section_label("Ответы ученика"), *_grid_rows(answer_fields, 5)],
+            spacing=8,
+            tight=True,
+        )
+
+        scores_block = ft.Column(
+            [
+                _section_label("Баллы за задания"),
+                ft.Row(score_chips, spacing=6, wrap=True),
+            ],
+            spacing=8,
+            tight=True,
+        )
+
+        times_block = ft.Column(
+            [_section_label("Время на задание"), *_grid_rows(time_fields, 5)],
+            spacing=8,
+            tight=True,
+        )
+
+        theory_block = ft.Column(
+            [
+                _section_label("Теория"),
+                ft.Row(
+                    [theory_total_field, theory_used_field],
+                    spacing=10,
+                    wrap=True,
+                ),
+            ],
+            spacing=8,
+            tight=True,
+        )
+
+        # Сначала создаём диалог (без actions), чтобы _close/_save могли
+        # ссылаться на ``dialog`` через прямой захват в замыкании, без
+        # хрупкой пары ``Optional[...]`` + ``assert``. Actions подвешиваем
+        # сразу после; ``on_dismiss`` ловит ESC/клик по scrim — на случай
+        # если по какой-то причине кнопка «Отмена» не сработает.
+        dialog = ft.AlertDialog(
+            modal=True,
+            shape=ft.RoundedRectangleBorder(radius=14),
+            bgcolor=Theme.BG_PANEL,
+            title=ft.Row(
+                [
+                    ft.Icon(icons.EDIT, size=22, color=Theme.PRIMARY),
+                    ft.Text(
+                        "Редактирование записи",
+                        size=Theme.SIZE_LARGE,
+                        weight=ft.FontWeight.BOLD,
+                        color=Theme.TEXT_PRIMARY,
+                    ),
+                ],
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            content=ft.Container(
+                content=ft.Column(
+                    [
+                        meta_block,
+                        ft.Divider(height=8, color=Theme.DIVIDER),
+                        files_block,
+                        ft.Divider(height=8, color=Theme.DIVIDER),
+                        answers_block,
+                        ft.Divider(height=8, color=Theme.DIVIDER),
+                        scores_block,
+                        ft.Divider(height=8, color=Theme.DIVIDER),
+                        times_block,
+                        ft.Divider(height=8, color=Theme.DIVIDER),
+                        theory_block,
+                    ],
+                    spacing=12,
+                    tight=True,
+                    scroll=ft.ScrollMode.AUTO,
+                ),
+                width=760,
+                height=520,
+                padding=ft.padding.only(top=4, right=4),
+                bgcolor=Theme.BG_PANEL,
+            ),
+        )
+
+        def _close(_e: ft.ControlEvent | None = None) -> None:
             close_dialog(page, dialog)
 
         def _save(_e: ft.ControlEvent | None = None) -> None:
             # Собираем правки без мутации оригинала, пока не убедимся, что
             # всё ОК; запоминаем «до» для каскад-диффа.
             edited = list(record)
-            admin_svc.ensure_field(edited, admin_svc.IDX_GRADE)
+            admin_svc.ensure_field(edited, admin_svc.IDX_THEORY_USED)
 
             # 1. variant + блокировка
             new_variant = (meta_variant.value or "").strip().lstrip("#")
@@ -1145,27 +1293,46 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             edited[admin_svc.IDX_LNAME] = (meta_lname.value or "").strip()
             edited[admin_svc.IDX_FNAME] = (meta_fname.value or "").strip()
             edited[admin_svc.IDX_OCH] = (meta_och.value or "").strip()
-            admin_svc.ensure_field(edited, admin_svc.IDX_COMPUTER)
             edited[admin_svc.IDX_COMPUTER] = (meta_computer.value or "").strip()
 
-            # 3. баллы 0/1
+            # 3. файлы заданий и ответы ученика
+            for n, fld in enumerate(image_fields, start=1):
+                idx = admin_svc.IDX_IMAGES.start + (n - 1)
+                edited[idx] = (fld.value or "").strip()
+            for n, fld in enumerate(answer_fields, start=1):
+                idx = admin_svc.IDX_ANSWERS.start + (n - 1)
+                edited[idx] = (fld.value or "").strip()
+
+            # 4. баллы 0/1
             for chip in score_chips:
                 if not isinstance(chip.data, dict):
                     continue
                 task_num = int(chip.data["task_num"])
                 score = int(chip.data["score"])
                 idx = admin_svc.IDX_SCORES.start + (task_num - 1)
-                admin_svc.ensure_field(edited, idx)
                 edited[idx] = str(score)
 
-            # 4. пересчёт total/grade
+            # 5. времена на задание
+            for n, fld in enumerate(time_fields, start=1):
+                idx = admin_svc.IDX_TIMES.start + (n - 1)
+                edited[idx] = (fld.value or "").strip()
+
+            # 6. теория
+            edited[admin_svc.IDX_THEORY_TOTAL] = (
+                theory_total_field.value or ""
+            ).strip()
+            edited[admin_svc.IDX_THEORY_USED] = (
+                theory_used_field.value or ""
+            ).strip()
+
+            # 7. пересчёт total/grade
             admin_svc.recalculate_totals(edited)
 
-            # 5. каскад
+            # 8. каскад
             score_changes = admin_svc.detect_score_changes(record, edited)
             cascade = admin_svc.find_cascade_matches(records, orig_idx, score_changes)
 
-            # 6. применяем правку к оригиналу
+            # 9. применяем правку к оригиналу
             records[orig_idx] = edited
             _close()
 
@@ -1186,77 +1353,48 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             _rebuild_classes()
             _refresh()
 
-        dialog = ft.AlertDialog(
-            modal=True,
-            shape=ft.RoundedRectangleBorder(radius=14),
-            title=ft.Row(
-                [
-                    ft.Icon(icons.EDIT, size=22, color=Theme.PRIMARY),
-                    ft.Text(
-                        "Редактирование записи",
-                        size=Theme.SIZE_LARGE,
-                        weight=ft.FontWeight.BOLD,
-                        color=Theme.TEXT_PRIMARY,
-                    ),
-                ],
-                spacing=10,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        dialog.on_dismiss = _close
+        dialog.actions = [
+            ft.TextButton(
+                content=ft.Text(
+                    "Отмена",
+                    weight=ft.FontWeight.W_600,
+                    size=Theme.SIZE_NORMAL,
+                    color=Theme.TEXT_SECONDARY,
+                ),
+                on_click=_close,
             ),
-            content=ft.Container(
-                content=ft.Column(
-                    [meta_block, ft.Divider(height=8, color=Theme.DIVIDER), scores_block],
-                    spacing=12,
+            ft.FilledButton(
+                content=ft.Row(
+                    [
+                        ft.Icon(
+                            icons.SAVE, size=16, color=Theme.TEXT_ON_PRIMARY
+                        ),
+                        ft.Text(
+                            "Сохранить",
+                            color=Theme.TEXT_ON_PRIMARY,
+                            weight=ft.FontWeight.W_600,
+                            size=Theme.SIZE_NORMAL,
+                        ),
+                    ],
+                    spacing=6,
                     tight=True,
-                    scroll=ft.ScrollMode.AUTO,
                 ),
-                width=720,
-                height=460,
-                padding=ft.padding.only(top=4),
+                style=ft.ButtonStyle(
+                    bgcolor=Theme.PRIMARY,
+                    color=Theme.TEXT_ON_PRIMARY,
+                    overlay_color=Theme.PRIMARY_HOVER,
+                    shape=ft.RoundedRectangleBorder(radius=8),
+                ),
+                on_click=_save,
             ),
-            actions=[
-                ft.TextButton(
-                    content=ft.Text(
-                        "Отмена",
-                        weight=ft.FontWeight.W_600,
-                        size=Theme.SIZE_NORMAL,
-                        color=Theme.TEXT_SECONDARY,
-                    ),
-                    on_click=lambda _e: _close(),
-                ),
-                ft.FilledButton(
-                    content=ft.Row(
-                        [
-                            ft.Icon(
-                                icons.SAVE, size=16, color=Theme.TEXT_ON_PRIMARY
-                            ),
-                            ft.Text(
-                                "Сохранить",
-                                color=Theme.TEXT_ON_PRIMARY,
-                                weight=ft.FontWeight.W_600,
-                                size=Theme.SIZE_NORMAL,
-                            ),
-                        ],
-                        spacing=6,
-                        tight=True,
-                    ),
-                    style=ft.ButtonStyle(
-                        bgcolor=Theme.PRIMARY,
-                        color=Theme.TEXT_ON_PRIMARY,
-                        overlay_color=Theme.PRIMARY_HOVER,
-                        shape=ft.RoundedRectangleBorder(radius=8),
-                    ),
-                    on_click=_save,
-                ),
-            ],
-        )
+        ]
         open_dialog(page, dialog)
 
     def _show_cascade_dialog(
         matches: list[admin_svc.CascadeMatch], change_count: int
     ) -> None:
         """Спрашивает: применить ли изменение баллов ко всем найденным записям."""
-        dialog: ft.AlertDialog | None = None
-
         rows: list[ft.Control] = []
         for m in matches:
             ch_text = ", ".join(f"Зад.{c['num']}→{c['val']}" for c in m.changes)
@@ -1349,7 +1487,6 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         )
 
         def _close(apply_all: bool) -> None:
-            assert dialog is not None
             close_dialog(page, dialog)
             if apply_all:
                 admin_svc.apply_cascade(matches)
@@ -1373,6 +1510,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         dialog = ft.AlertDialog(
             modal=True,
             shape=ft.RoundedRectangleBorder(radius=14),
+            bgcolor=Theme.BG_PANEL,
             title=ft.Text(
                 f"Найдено {len(matches)} совпадений по ответам",
                 size=Theme.SIZE_LARGE,

@@ -512,20 +512,6 @@ def build_admin_view(page: ft.Page) -> ft.View:
                         spacing=2,
                         tight=True,
                     ),
-                    ft.Container(
-                        content=ft.Text(
-                            "FLET EDITION",
-                            size=Theme.SIZE_SMALL - 1,
-                            weight=ft.FontWeight.W_700,
-                            color=Theme.ADMIN_ACCENT,
-                        ),
-                        padding=ft.padding.symmetric(horizontal=10, vertical=5),
-                        border=ft.border.all(
-                            1, ft.Colors.with_opacity(0.28, Theme.ADMIN_ACCENT)
-                        ),
-                        border_radius=999,
-                        bgcolor=ft.Colors.with_opacity(0.10, Theme.ADMIN_ACCENT),
-                    ),
                 ],
                 spacing=12,
             ),

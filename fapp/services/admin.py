@@ -49,8 +49,11 @@ IDX_IMAGES = range(7, 17)
 IDX_ANSWERS = range(17, 27)
 IDX_SCORES = range(27, 37)
 IDX_TOTAL = 37
+IDX_TIMES = range(38, 48)
 IDX_GRADE = 48
 IDX_COMPUTER = 49
+IDX_THEORY_TOTAL = 50
+IDX_THEORY_USED = 51
 
 
 @dataclass(frozen=True)
