@@ -28,6 +28,7 @@ import traceback
 
 import flet as ft
 
+from fapp.views.admin import build_admin_view
 from fapp.views.main_view import build_main_view
 from fapp.views.stats_view import build_stats_view
 from fapp.views.testing_view import build_testing_view
@@ -95,6 +96,8 @@ def install(page: ft.Page) -> None:
                 page.views.append(build_testing_view(page))
             elif active == "/stats":
                 page.views.append(build_stats_view(page))
+            elif active == "/admin":
+                page.views.append(build_admin_view(page))
         except Exception as exc:  # pragma: no cover — диагностика на проде
             traceback.print_exc()
             page.views.clear()

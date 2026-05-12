@@ -282,15 +282,18 @@ class TheoryGraphPanel:
             font=ctk.CTkFont(size=16, weight="bold"),
         ).pack(side="left", padx=10)
 
+        checkboxes_container_frame = ctk.CTkFrame(checkbox_frame, fg_color="transparent")
+        checkboxes_container_frame.pack(side="left", fill="x", expand=True)
+
         for cls in classes_list[:10]:
             var = BooleanVar()
             cb = ctk.CTkCheckBox(
-                checkbox_frame,
+                checkboxes_container_frame,
                 text=f"Класс {cls}",
                 variable=var,
                 font=ctk.CTkFont(size=14, weight="bold"),
             )
-            cb.pack(side="left", padx=8)
+            cb.pack(side="left", padx=2)
             self.class_vars[cls] = var
 
 

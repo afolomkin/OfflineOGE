@@ -184,7 +184,7 @@ def build_theory_graph_panel(page: ft.Page) -> ft.Control:
                 ft.Row(
                     checkbox_row_children,
                     spacing=10,
-                    wrap=True,
+                    scroll=ft.ScrollMode.AUTO,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 ft.Row(
@@ -196,7 +196,7 @@ def build_theory_graph_panel(page: ft.Page) -> ft.Control:
                 ft.Row(
                     [graph_type, show_sum, draw_btn],
                     spacing=14,
-                    wrap=True,
+                    scroll=ft.ScrollMode.AUTO,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             ],
