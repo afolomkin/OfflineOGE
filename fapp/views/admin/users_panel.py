@@ -40,14 +40,6 @@ _PANEL_SHADOW = ft.BoxShadow(
 )
 
 
-def _panel_gradient() -> ft.LinearGradient:
-    return ft.LinearGradient(
-        begin=ft.Alignment.TOP_LEFT,
-        end=ft.Alignment.BOTTOM_RIGHT,
-        colors=["#FFFFFF", Theme.ADMIN_SURFACE_TINT],
-    )
-
-
 def _metric_card(
     label: str, value: str | ft.Control, icon: str, color: str
 ) -> ft.Container:
@@ -1095,4 +1087,4 @@ def build_users_panel(page: ft.Page) -> ft.Control:
 
     _load_from_db()
     _schedule_refresh_after_mount()
-    return ft.Container(content=body, expand=True, gradient=_panel_gradient())
+    return ft.Container(content=body, expand=True, bgcolor=Theme.BG_BASE)

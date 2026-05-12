@@ -7,10 +7,11 @@
   ``dialog.open=False`` гасит scrim, но не убирает сам AlertDialog,
   поэтому модалка зависала после правильного пароля. Инлайн-форма
   всегда исчезает вместе с ``password_gate.visible=False``.
-* Левый сайдбар (320 px) — тёмный (``Theme.SIDEBAR``) с примарным
-  индикатором слева, hover-overlay и иконкой, перекрашиваемой в синий
-  при наведении. Это фирменная админская «навигационная ленточка»,
-  отличающаяся от светлого сайдбара ``stats_view``.
+* Левый сайдбар (320 px) — флэтовый тёмно-серый (``Theme.SIDEBAR`` =
+  ``#1F1F1F``, Microsoft Fluent / Win11) без градиента: индиговый
+  отлив из прежнего ``#0F172A`` → ``#312E81`` давал розоватый оттенок
+  на ряде мониторов. Индикатор и иконка на ховере перекрашиваются в
+  чистый Fluent-cyan ``Theme.ADMIN_ACCENT``.
 * Контентная область — карточка (``Theme.BG_PANEL``, ``border_radius=12``,
   border + лёгкая тень) внутри ``Theme.BG_BASE``-фона; при переключении
   пунктов сайдбара контент сменяется через ``ft.AnimatedSwitcher``
@@ -66,22 +67,6 @@ _SOFT_SHADOW = ft.BoxShadow(
     color=ft.Colors.with_opacity(0.16, "#0F172A"),
     offset=ft.Offset(0, 16),
 )
-
-
-def _admin_gradient() -> ft.LinearGradient:
-    return ft.LinearGradient(
-        begin=ft.Alignment.TOP_LEFT,
-        end=ft.Alignment.BOTTOM_RIGHT,
-        colors=[Theme.ADMIN_GRADIENT_START, Theme.ADMIN_GRADIENT_END],
-    )
-
-
-def _accent_gradient() -> ft.LinearGradient:
-    return ft.LinearGradient(
-        begin=ft.Alignment.CENTER_LEFT,
-        end=ft.Alignment.CENTER_RIGHT,
-        colors=[Theme.PRIMARY, Theme.ADMIN_ACCENT_ALT],
-    )
 
 
 def _modern_chip(text: str, icon: str, color: str) -> ft.Container:
@@ -502,7 +487,7 @@ def build_admin_view(page: ft.Page) -> ft.View:
                         width=54,
                         height=54,
                         border_radius=18,
-                        gradient=_accent_gradient(),
+                        bgcolor=Theme.PRIMARY,
                         shadow=ft.BoxShadow(
                             spread_radius=-4,
                             blur_radius=18,
@@ -577,7 +562,7 @@ def build_admin_view(page: ft.Page) -> ft.View:
     sidebar = ft.Container(
         content=ft.Column(sidebar_children, spacing=0, expand=True),
         width=SIDEBAR_WIDTH,
-        gradient=_admin_gradient(),
+        bgcolor=Theme.SIDEBAR,
         border=ft.border.only(
             right=ft.BorderSide(1, ft.Colors.with_opacity(0.75, Theme.SIDEBAR_DIVIDER))
         ),
@@ -605,11 +590,6 @@ def build_admin_view(page: ft.Page) -> ft.View:
         expand=True,
         visible=False,
         bgcolor=Theme.BG_BASE,
-        gradient=ft.LinearGradient(
-            begin=ft.Alignment.TOP_LEFT,
-            end=ft.Alignment.BOTTOM_RIGHT,
-            colors=["#EEF2FF", "#F8FAFC", "#F5F3FF"],
-        ),
     )
 
     # ------------------------------------------------- Password gate (start)
