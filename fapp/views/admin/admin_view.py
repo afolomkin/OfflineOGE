@@ -2,8 +2,11 @@
 
 Архитектура (этап 1.10):
 
-* пароль-gate — модальный диалог через ``open_dialog`` (``page.overlay``);
-  правильный пароль показывает рабочую область, отмена возвращает на ``/``.
+* пароль-gate — поле ввода и кнопки прямо в стартовой карточке
+  (``password_gate``-Container), без AlertDialog: в Flet 0.84+
+  ``dialog.open=False`` гасит scrim, но не убирает сам AlertDialog,
+  поэтому модалка зависала после правильного пароля. Инлайн-форма
+  всегда исчезает вместе с ``password_gate.visible=False``.
 * Левый сайдбар (320 px) — тёмный (``Theme.SIDEBAR``) с примарным
   индикатором слева, hover-overlay и иконкой, перекрашиваемой в синий
   при наведении. Это фирменная админская «навигационная ленточка»,
@@ -29,7 +32,6 @@ import flet as ft
 
 from fapp import icons
 from fapp.theme import Theme
-from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
 from fapp.views.admin._stub import build_stub_panel
 from fapp.views.admin.records_panel import build_records_panel
 from fapp.views.admin.settings_panel import build_settings_panel
@@ -399,103 +401,6 @@ def _apply_state(
         )
 
 
-# ------------------------------------------------------- password gate dialog
-
-
-def _build_password_dialog(
-    page: ft.Page,
-    on_ok: Callable[[], None],
-    on_cancel: Callable[[], None],
-) -> ft.AlertDialog:
-    """Модальное окно ввода пароля с автофокусом и Enter→OK."""
-    pwd_field = ft.TextField(
-        label="Пароль",
-        password=True,
-        can_reveal_password=True,
-        autofocus=True,
-        text_size=Theme.SIZE_NORMAL,
-        width=320,
-        border_radius=8,
-    )
-    error_text = ft.Text("", color=Theme.DANGER, size=Theme.SIZE_SMALL)
-
-    dialog: ft.AlertDialog | None = None
-
-    def _try_submit(_e: ft.ControlEvent | None = None) -> None:
-        if (pwd_field.value or "") == ADMIN_PASSWORD:
-            assert dialog is not None
-            close_dialog(page, dialog)
-            on_ok()
-        else:
-            error_text.value = "Неверный пароль"
-            pwd_field.value = ""
-            _safe_update(error_text)
-            _safe_update(pwd_field)
-
-    def _cancel(_e: ft.ControlEvent) -> None:
-        assert dialog is not None
-        close_dialog(page, dialog)
-        on_cancel()
-
-    pwd_field.on_submit = _try_submit
-
-    dialog = ft.AlertDialog(
-        modal=True,
-        shape=ft.RoundedRectangleBorder(radius=14),
-        title=ft.Text(
-            "Вход в админ-панель",
-            size=Theme.SIZE_LARGE,
-            weight=ft.FontWeight.BOLD,
-            color=Theme.TEXT_PRIMARY,
-        ),
-        content=ft.Container(
-            content=ft.Column(
-                [
-                    ft.Text(
-                        "Введите пароль администратора:",
-                        size=Theme.SIZE_NORMAL,
-                        color=Theme.TEXT_SECONDARY,
-                    ),
-                    pwd_field,
-                    error_text,
-                ],
-                spacing=10,
-                tight=True,
-            ),
-            width=360,
-        ),
-        actions=[
-            ft.OutlinedButton(
-                content=ft.Text(
-                    "Отмена",
-                    weight=ft.FontWeight.W_600,
-                    size=Theme.SIZE_NORMAL,
-                ),
-                style=ft.ButtonStyle(
-                    shape=ft.RoundedRectangleBorder(radius=8),
-                ),
-                on_click=_cancel,
-            ),
-            ft.FilledButton(
-                content=ft.Text(
-                    "Войти",
-                    color=Theme.TEXT_ON_PRIMARY,
-                    weight=ft.FontWeight.W_600,
-                    size=Theme.SIZE_NORMAL,
-                ),
-                style=ft.ButtonStyle(
-                    bgcolor=Theme.PRIMARY,
-                    color=Theme.TEXT_ON_PRIMARY,
-                    overlay_color=Theme.PRIMARY_HOVER,
-                    shape=ft.RoundedRectangleBorder(radius=8),
-                ),
-                on_click=_try_submit,
-            ),
-        ],
-    )
-    return dialog
-
-
 # --------------------------------------------------------------- view builder
 
 
@@ -708,6 +613,41 @@ def build_admin_view(page: ft.Page) -> ft.View:
     )
 
     # ------------------------------------------------- Password gate (start)
+    pwd_field = ft.TextField(
+        label="Пароль",
+        password=True,
+        can_reveal_password=True,
+        autofocus=True,
+        text_size=Theme.SIZE_NORMAL,
+        width=360,
+        border_radius=8,
+    )
+    pwd_error = ft.Text("", color=Theme.DANGER, size=Theme.SIZE_SMALL)
+
+    def _on_password_ok() -> None:
+        password_gate.visible = False
+        workspace.visible = True
+        _safe_update(password_gate)
+        _safe_update(workspace)
+        # По умолчанию открываем «Записи».
+        select_item(items[0])
+
+    def _on_password_cancel() -> None:
+        page.go("/")
+
+    def _try_password(_e: ft.ControlEvent | None = None) -> None:
+        if (pwd_field.value or "") == ADMIN_PASSWORD:
+            pwd_error.value = ""
+            _safe_update(pwd_error)
+            _on_password_ok()
+        else:
+            pwd_error.value = "Неверный пароль"
+            pwd_field.value = ""
+            _safe_update(pwd_error)
+            _safe_update(pwd_field)
+
+    pwd_field.on_submit = _try_password
+
     password_gate = ft.Container(
         content=ft.Column(
             [
@@ -733,6 +673,41 @@ def build_admin_view(page: ft.Page) -> ft.View:
                                 color=Theme.TEXT_TERTIARY,
                                 text_align=ft.TextAlign.CENTER,
                             ),
+                            ft.Container(height=4),
+                            pwd_field,
+                            pwd_error,
+                            ft.Row(
+                                [
+                                    ft.OutlinedButton(
+                                        content=ft.Text(
+                                            "Отмена",
+                                            weight=ft.FontWeight.W_600,
+                                            size=Theme.SIZE_NORMAL,
+                                        ),
+                                        style=ft.ButtonStyle(
+                                            shape=ft.RoundedRectangleBorder(radius=8),
+                                        ),
+                                        on_click=lambda _e: _on_password_cancel(),
+                                    ),
+                                    ft.FilledButton(
+                                        content=ft.Text(
+                                            "Войти",
+                                            color=Theme.TEXT_ON_PRIMARY,
+                                            weight=ft.FontWeight.W_600,
+                                            size=Theme.SIZE_NORMAL,
+                                        ),
+                                        style=ft.ButtonStyle(
+                                            bgcolor=Theme.PRIMARY,
+                                            color=Theme.TEXT_ON_PRIMARY,
+                                            overlay_color=Theme.PRIMARY_HOVER,
+                                            shape=ft.RoundedRectangleBorder(radius=8),
+                                        ),
+                                        on_click=_try_password,
+                                    ),
+                                ],
+                                spacing=10,
+                                alignment=ft.MainAxisAlignment.END,
+                            ),
                         ],
                         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                         spacing=10,
@@ -754,31 +729,6 @@ def build_admin_view(page: ft.Page) -> ft.View:
     )
 
     body = ft.Stack([password_gate, workspace], expand=True)
-
-    def _on_password_ok() -> None:
-        password_gate.visible = False
-        workspace.visible = True
-        _safe_update(password_gate)
-        _safe_update(workspace)
-        # По умолчанию открываем «Записи».
-        select_item(items[0])
-
-    def _on_password_cancel() -> None:
-        page.go("/")
-
-    def _show_password_dialog() -> None:
-        dialog = _build_password_dialog(page, _on_password_ok, _on_password_cancel)
-        open_dialog(page, dialog)
-
-    try:
-        _show_password_dialog()
-    except Exception as exc:  # pragma: no cover — defensive
-        print(f"[fapp.admin] password dialog error: {exc}")
-        show_snackbar(
-            page,
-            f"Не удалось показать пароль-диалог: {exc}",
-            bgcolor=Theme.DANGER,
-        )
 
     return ft.View(
         route="/admin",
