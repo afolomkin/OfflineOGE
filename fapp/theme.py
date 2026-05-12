@@ -52,21 +52,23 @@ class Theme:
     BG_ELEVATED = "#FFFFFF"
     BG_GLASS = "#FFFFFFE6"
 
-    # Sidebar (тёмный навигационный рельс).
-    # ``SIDEBAR_HOVER`` — мягкий серый «overlay» на ховер (Win11-стиль).
-    # ``SIDEBAR_PRESSED`` — более тёмный для активного нажатия.
-    # ``SIDEBAR_INDICATOR`` — синий акцент полоски-индикатора слева.
-    SIDEBAR = "#0B1120"
-    SIDEBAR_HOVER = "#172033"
-    SIDEBAR_PRESSED = "#1D4ED8"
+    # Sidebar (тёмный навигационный рельс, Microsoft Fluent / Win11).
+    # Плоский тёмно-серый ``#1F1F1F`` без синего/фиолетового оттенка —
+    # ``Mica``-like поверхность Win11. ``SIDEBAR_HOVER`` — чуть светлее
+    # для мягкого overlay-эффекта при наведении. ``SIDEBAR_PRESSED`` —
+    # основной синий (PRIMARY) для активного нажатия. ``SIDEBAR_INDICATOR``
+    # — чистый голубой Fluent-акцент полоски-индикатора слева, без сиреневого.
+    SIDEBAR = "#1F1F1F"
+    SIDEBAR_HOVER = "#2D2D2D"
+    SIDEBAR_PRESSED = "#2563EB"
     SIDEBAR_TEXT = "#FFFFFF"
     SIDEBAR_TEXT_MUTED = "#CBD5E1"
-    SIDEBAR_INDICATOR = "#38BDF8"
+    SIDEBAR_INDICATOR = "#60CDFF"
     # ``SIDEBAR_DIVIDER`` — горизонтальный разделитель внутри тёмного
     # сайдбара (между секциями меню и под шапкой). Светлее чем фон,
     # темнее чем hover — единственный «дозволенный» граничный оттенок
     # на тёмной поверхности.
-    SIDEBAR_DIVIDER = "#1E293B"
+    SIDEBAR_DIVIDER = "#2E2E2E"
 
     # ------------------------------------------------------ palette: borders
     BORDER = "#E2E8F0"
@@ -84,11 +86,14 @@ class Theme:
     TEXT_LINK = "#2563EB"
 
     # -------------------------------------------------- admin-modern accents
-    ADMIN_GRADIENT_START = "#0F172A"
-    ADMIN_GRADIENT_END = "#312E81"
-    ADMIN_ACCENT = "#38BDF8"
-    ADMIN_ACCENT_ALT = "#A78BFA"
-    ADMIN_SURFACE_TINT = "#EFF6FF"
+    # Fluent / Win11 палитра (Вариант B). Градиентов больше нет —
+    # везде flat-цвета: фон сайдбара = ``SIDEBAR`` (#1F1F1F), фон
+    # рабочей области = ``BG_BASE``. ``ADMIN_ACCENT`` — светлый Fluent
+    # cyan для индикатора/иконок на ховере; ``ADMIN_ACCENT_ALT`` —
+    # чистый ``PRIMARY``-синий вместо прежнего сиреневого ``#A78BFA``.
+    ADMIN_ACCENT = "#60CDFF"
+    ADMIN_ACCENT_ALT = "#2563EB"
+    ADMIN_SURFACE_TINT = "#F3F8FF"
 
     # -------------------------------------------------------- chart palettes
     # Те же цвета, что в matplotlib MainPanel — плавный визуальный переход.

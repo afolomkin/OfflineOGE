@@ -52,6 +52,26 @@ from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
 _ALL_CLASSES_OPTION = "__all__"
 _ROW_HEIGHT = 56  # компактно, но место для бейджа балла и иконок действий
 
+# Ленивая пагинация (этап «исправление долгой загрузки записей»).
+# Первый чанк ``_PAGE_SIZE`` рендерится синхронно при ``_refresh()``,
+# далее — по клику «Показать ещё» или автоматически при скролле к
+# концу таблицы. На 200+ записях это устраняет «фриз» UI: вместо
+# построения всех ``ft.Container``-строк сразу мы строим ~50 и
+# догружаем остальные пачками по ``_NEXT_PAGE_SIZE``.
+#
+# ``_SCROLL_LOAD_THRESHOLD`` — доля прокрученной высоты, при которой
+# срабатывает автодогрузка (0.85 = когда пользователь долистал до
+# 85 % текущей видимой области). ``_SCROLL_THROTTLE_MS`` — троттл
+# ``on_scroll``-событий: события в Flet 0.84+ прилетают пачками, и
+# без троттла каждая пачка дёргала бы ``body.update()`` (см.
+# исторический баг в ``stats/time_check.py``, этап 1.7.1). Связка
+# «100 мс throttle + ``_is_loading_more``-guard» гарантирует ровно
+# один реальный вызов ``_append_page()`` на событие скролла.
+_PAGE_SIZE = 50
+_NEXT_PAGE_SIZE = 100
+_SCROLL_LOAD_THRESHOLD = 0.85
+_SCROLL_THROTTLE_MS = 100
+
 # Колонки таблицы: (key, label, width, alignment).
 _COL_DATE = ("date", "Дата", 110, ft.Alignment.CENTER_LEFT)
 _COL_STUDENT = ("student", "Ученик", 240, ft.Alignment.CENTER_LEFT)
@@ -79,14 +99,6 @@ _PANEL_SHADOW = ft.BoxShadow(
     color=ft.Colors.with_opacity(0.12, "#0F172A"),
     offset=ft.Offset(0, 18),
 )
-
-
-def _panel_gradient() -> ft.LinearGradient:
-    return ft.LinearGradient(
-        begin=ft.Alignment.TOP_LEFT,
-        end=ft.Alignment.BOTTOM_RIGHT,
-        colors=["#FFFFFF", Theme.ADMIN_SURFACE_TINT],
-    )
 
 
 def _metric_card(label: str, value: str, icon: str, color: str) -> ft.Container:
@@ -454,6 +466,16 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     records: list[list[str]] = admin_svc.read_records(db_path)
     classes: list[str] = admin_svc.collect_classes(records)
     filtered_indices: list[int] = list(range(len(records)))
+    # ``ordered_indices`` — индексы в порядке отображения (новые сверху).
+    # Хранится отдельно от ``filtered_indices``, чтобы ``_append_page``
+    # знал, какие именно строки достраивать после очередного скролла.
+    ordered_indices: list[int] = []
+    # Сколько строк уже вставлено в ``list_view.controls``. Сбрасывается
+    # в ``_refresh()`` при смене фильтров; растёт в ``_append_page()``.
+    displayed_count: int = 0
+    # Guard от повторных ``on_scroll``-срабатываний пока чанк ещё не
+    # дорендерился. См. комментарий у ``_SCROLL_THROTTLE_MS``.
+    is_loading_more: bool = False
     selected_idx: int = -1
 
     # row containers, ключ = orig_idx; нужны для обновления подсветки
@@ -474,11 +496,68 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     )
 
     # ---- list view --------------------------------------------------
+    # ``item_extent`` фиксирует высоту строки на стороне Flutter —
+    # ListView пропускает per-item measure pass и рендерит только
+    # видимое окно (огромный выигрыш CPU на 1000+ записях; такой же
+    # приём используется в ``stats/time_check.py``).
+    #
+    # ``on_scroll`` + ``scroll_interval=100`` дают throttled-события,
+    # на которых сидит автодогрузка следующего чанка (``_on_scroll``).
     list_view = ft.ListView(
         controls=[],
         expand=True,
         spacing=0,
         padding=0,
+        item_extent=_ROW_HEIGHT,
+        cache_extent=_ROW_HEIGHT * 4,
+        scroll_interval=_SCROLL_THROTTLE_MS,
+    )
+
+    # Индикатор подгрузки следующего чанка — узкая ProgressBar поверх
+    # таблицы. Видна только пока ``_append_page()`` работает; в обычном
+    # состоянии скрыта.
+    loading_bar = ft.ProgressBar(
+        value=None,
+        color=Theme.PRIMARY,
+        bgcolor=ft.Colors.with_opacity(0.10, Theme.PRIMARY),
+        visible=False,
+        height=3,
+    )
+
+    # «Показать ещё»-футер: текст-статус + кнопка. Управляется
+    # ``_refresh_footer``; кликом по кнопке запускается ``_append_page``,
+    # тот же метод вызывается и из ``_on_scroll``. Двойной вход не
+    # страшен — ``is_loading_more`` guard сериализует вызовы.
+    more_status = ft.Text(
+        "",
+        size=Theme.SIZE_SMALL,
+        color=Theme.TEXT_MUTED,
+    )
+    more_btn = ft.OutlinedButton(
+        content=ft.Text(
+            "Показать ещё",
+            color=Theme.PRIMARY,
+            weight=ft.FontWeight.W_600,
+            size=Theme.SIZE_NORMAL,
+        ),
+        style=ft.ButtonStyle(
+            side=ft.BorderSide(1, Theme.PRIMARY),
+            overlay_color=Theme.PRIMARY_LIGHT,
+            shape=ft.RoundedRectangleBorder(radius=10),
+        ),
+        visible=False,
+    )
+    footer = ft.Container(
+        content=ft.Row(
+            [more_btn, more_status],
+            spacing=12,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        padding=ft.padding.symmetric(horizontal=16, vertical=10),
+        alignment=ft.Alignment.CENTER_LEFT,
+        bgcolor=Theme.BG_SUBTLE,
+        border=ft.border.only(top=ft.BorderSide(1, Theme.DIVIDER)),
+        visible=False,
     )
     empty_state = ft.Container(
         content=ft.Column(
@@ -674,22 +753,111 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             date_to=date_to_field.value or "",
         )
 
+    def _refresh_footer() -> None:
+        """Обновляет статус «X из Y» и видимость кнопки «Показать ещё»."""
+        total = len(ordered_indices)
+        shown = displayed_count
+        if total == 0:
+            footer.visible = False
+            more_btn.visible = False
+            more_status.value = ""
+        elif shown >= total:
+            # Все строки уже отрендерены — кнопка прячется, текст
+            # уточняет финальное число (на больших выборках это полезный
+            # «якорь» подсказывающий, что данные подгружены целиком).
+            footer.visible = total > _PAGE_SIZE
+            more_btn.visible = False
+            more_status.value = f"Показаны все {total} записей"
+        else:
+            footer.visible = True
+            more_btn.visible = True
+            remaining = total - shown
+            next_n = min(_NEXT_PAGE_SIZE, remaining)
+            more_btn.content = ft.Text(
+                f"Показать ещё {next_n}",
+                color=Theme.PRIMARY,
+                weight=ft.FontWeight.W_600,
+                size=Theme.SIZE_NORMAL,
+            )
+            more_status.value = f"Показано {shown} из {total}"
+        _safe_update(footer)
+        _safe_update(more_btn)
+        _safe_update(more_status)
+
+    def _append_page(chunk_size: int) -> None:
+        """Достраивает следующие ``chunk_size`` строк в ``list_view``.
+
+        Вызывается из ``_on_more`` (клик по «Показать ещё»), из
+        ``_on_scroll`` (автодогрузка по скроллу), и в самом конце
+        ``_refresh()``. Защищён ``is_loading_more``-флагом — несколько
+        одновременных вызовов сериализуются в один реальный.
+        """
+        nonlocal displayed_count, is_loading_more
+        total = len(ordered_indices)
+        if displayed_count >= total or is_loading_more:
+            return
+        is_loading_more = True
+        loading_bar.visible = True
+        _safe_update(loading_bar)
+        try:
+            end_idx = min(displayed_count + chunk_size, total)
+            new_rows: list[ft.Container] = []
+            for i in range(displayed_count, end_idx):
+                orig_idx = ordered_indices[i]
+                summary = admin_svc.summarize(records[orig_idx], orig_idx)
+                row = _build_row(summary)
+                row_refs[orig_idx] = row
+                new_rows.append(row)
+            list_view.controls.extend(new_rows)
+            displayed_count = end_idx
+            _safe_update(list_view)
+            _refresh_footer()
+        finally:
+            loading_bar.visible = False
+            is_loading_more = False
+            _safe_update(loading_bar)
+
+    def _on_more(_e: ft.ControlEvent) -> None:
+        _append_page(_NEXT_PAGE_SIZE)
+
+    more_btn.on_click = _on_more
+
+    def _on_scroll(e: ft.ControlEvent) -> None:
+        """Автодогрузка при достижении ~85 % текущей видимой области.
+
+        Flet 0.84+ присылает события пачками — мы:
+        1. дросселируем их на стороне Flet (``on_scroll_interval=100``);
+        2. на нашей стороне ставим ``is_loading_more``-guard, чтобы
+           ``_append_page()`` точно не запускался параллельно.
+        """
+        if is_loading_more or displayed_count >= len(ordered_indices):
+            return
+        try:
+            pixels = float(getattr(e, "pixels", 0) or 0)
+            max_extent = float(getattr(e, "max_scroll_extent", 0) or 0)
+        except (TypeError, ValueError):
+            return
+        if max_extent <= 0:
+            return
+        if pixels >= _SCROLL_LOAD_THRESHOLD * max_extent:
+            _append_page(_NEXT_PAGE_SIZE)
+
+    list_view.on_scroll = _on_scroll
+
     def _refresh() -> None:
-        nonlocal filtered_indices
+        """Полная пересборка таблицы: пересчитываем фильтры и рендерим
+        первый чанк ``_PAGE_SIZE``. Остальное догружается лениво."""
+        nonlocal filtered_indices, ordered_indices, displayed_count
+        nonlocal is_loading_more
         criteria = _current_criteria()
         filtered_indices = admin_svc.filter_records(records, criteria)
         # Новые сверху — как в tk-версии.
-        ordered = list(reversed(filtered_indices))
+        ordered_indices = list(reversed(filtered_indices))
 
-        rows: list[ft.Container] = []
+        list_view.controls = []
         row_refs.clear()
-        for idx in ordered:
-            summary = admin_svc.summarize(records[idx], idx)
-            row = _build_row(summary)
-            row_refs[idx] = row
-            rows.append(row)
-
-        list_view.controls = rows
+        displayed_count = 0
+        is_loading_more = False
 
         total = len(records)
         shown = len(filtered_indices)
@@ -708,6 +876,11 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         _safe_update(counter)
         _safe_update(list_view)
         _safe_update(empty_state)
+
+        if shown > 0:
+            _append_page(_PAGE_SIZE)
+        else:
+            _refresh_footer()
 
     # ---- selection (visual highlight only) --------------------------
     def _on_select(orig_idx: int) -> None:
@@ -1394,7 +1567,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
 
     table_card = ft.Container(
         content=ft.Column(
-            [header_row, list_view, empty_state],
+            [header_row, loading_bar, list_view, empty_state, footer],
             spacing=0,
             expand=True,
         ),
@@ -1414,7 +1587,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             expand=True,
         ),
         expand=True,
-        gradient=_panel_gradient(),
+        bgcolor=Theme.BG_BASE,
     )
 
     # Первичный рендер.
