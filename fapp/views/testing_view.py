@@ -960,6 +960,7 @@ class _DraftDialog:
         self._stroke_bounds: list[tuple[float, float, float, float]] = []
         self._last_draw_update_at = 0.0
         self._last_erase_at = 0.0
+        self._stroke_layer = self._new_stroke_layer()
 
         self.canvas_image = ft.Image(
             src=self._render_png_data_uri(),
@@ -977,6 +978,11 @@ class _DraftDialog:
         xs = [pt[0] for pt in points]
         ys = [pt[1] for pt in points]
         return min(xs), min(ys), max(xs), max(ys)
+
+    def _new_stroke_layer(self) -> Image.Image:
+        return Image.new(
+            "RGBA", (self._DIALOG_WIDTH, self._DIALOG_HEIGHT), (0, 0, 0, 0)
+        )
 
     @staticmethod
     def _draw_stroke(
@@ -997,26 +1003,31 @@ class _DraftDialog:
             for x, y in (stroke[0], stroke[-1]):
                 draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
 
-    def _render_png(self) -> str:
-        image = Image.new(
-            "RGBA", (self._DIALOG_WIDTH, self._DIALOG_HEIGHT), (0, 0, 0, 0)
-        )
+    def _draw_on_layer(
+        self, image: Image.Image, stroke: list[tuple[float, float]]
+    ) -> None:
         draw = ImageDraw.Draw(image)
-        for stroke in self.strokes:
-            self._draw_stroke(
-                draw, stroke, color=self._PENCIL_COLOR, width=self._PENCIL_WIDTH
-            )
-        if self.current_stroke:
-            self._draw_stroke(
-                draw,
-                self.current_stroke,
-                color=self._PENCIL_COLOR,
-                width=self._PENCIL_WIDTH,
-            )
+        self._draw_stroke(
+            draw, stroke, color=self._PENCIL_COLOR, width=self._PENCIL_WIDTH
+        )
 
+    def _rebuild_stroke_layer(self) -> None:
+        self._stroke_layer = self._new_stroke_layer()
+        for stroke in self.strokes:
+            self._draw_on_layer(self._stroke_layer, stroke)
+
+    @staticmethod
+    def _encode_png(image: Image.Image) -> str:
         buffer = BytesIO()
-        image.save(buffer, format="PNG", optimize=True)
+        image.save(buffer, format="PNG")
         return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+    def _render_png(self) -> str:
+        if self.current_stroke:
+            image = self._stroke_layer.copy()
+            self._draw_on_layer(image, self.current_stroke)
+            return self._encode_png(image)
+        return self._encode_png(self._stroke_layer)
 
     def _render_png_data_uri(self) -> str:
         return "data:image/png;base64," + self._render_png()
@@ -1056,6 +1067,7 @@ class _DraftDialog:
             stroke = self.current_stroke
             self.strokes.append(stroke)
             self._stroke_bounds.append(self._bounds(stroke))
+            self._draw_on_layer(self._stroke_layer, stroke)
             self.current_stroke = []
             self._render_and_update()
 
@@ -1117,6 +1129,7 @@ class _DraftDialog:
         if removed:
             self.strokes[:] = survivors
             self._stroke_bounds[:] = survivor_bounds
+            self._rebuild_stroke_layer()
             self._render_and_update()
 
     def _on_secondary_tap_down(self, e: ft.TapEvent) -> None:
@@ -1138,6 +1151,7 @@ class _DraftDialog:
         self.strokes.clear()
         self._stroke_bounds.clear()
         self.current_stroke = []
+        self._stroke_layer = self._new_stroke_layer()
         self._last_draw_update_at = 0.0
         self._last_erase_at = 0.0
         self._render_and_update()
