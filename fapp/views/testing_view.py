@@ -90,6 +90,10 @@ class TestingController:
         self.state.selected_student = None
         self.state.current_session = None
         self._restore_window_close()
+        try:
+            self.page.window.full_screen = False
+        except Exception:
+            pass
         SetupPanel(self).render()
 
     def start_test(self, *, restore: bool, test_date: date) -> None:
@@ -120,6 +124,10 @@ class TestingController:
     def back_to_main(self) -> None:
         self._teardown_active_area()
         self._restore_window_close()
+        try:
+            self.page.window.full_screen = False
+        except Exception:
+            pass
         self.page.go("/")
 
     def _teardown_active_area(self) -> None:
@@ -492,6 +500,7 @@ class ActiveTestArea:
         self._timer_future: Future | None = None
 
     def render(self) -> None:
+        self.page.window.full_screen = True
         self._install_window_close_handler()
 
         toolbar_controls = [self.task_title, ft.Container(expand=True)]
@@ -879,7 +888,7 @@ class ActiveTestArea:
         )
         show_snackbar(self.page, "Черновик сохранён.", bgcolor=Theme.SUCCESS)
         self.state.finished = True
-        self.controller.render_selector()
+        self.controller.back_to_main()
 
     def _finish(self, _e: ft.ControlEvent) -> None:
         self._commit_active_time()
@@ -919,7 +928,7 @@ class ActiveTestArea:
                     "В меню",
                     on_click=lambda _evt: (
                         close_dialog(self.page, dlg),
-                        self.controller.render_selector(),
+                        self.controller.back_to_main(),
                     ),
                 )
             ],
