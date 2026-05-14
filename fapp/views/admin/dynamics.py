@@ -411,7 +411,7 @@ def build_dynamics_panel(page: ft.Page) -> ft.Control:
                 chart_png = _render_chart_png(skill_data, d_from, d_to, color)
                 chart_b64 = base64.b64encode(chart_png).decode("ascii")
                 chart_control: ft.Control = ft.Image(
-                    src_base64=chart_b64,
+                    src="data:image/png;base64," + chart_b64,
                     fit=ft.BoxFit.CONTAIN,
                     height=140,
                 )
