@@ -341,12 +341,18 @@ class SetupPanel:
 
 
 # ---------------------------------------------------------------------------
-# Сайдбар: одна кнопка-задание
+# Сайдбар: строка задания с ответом
 # ---------------------------------------------------------------------------
 
 
-class _TaskButton:
-    def __init__(self, idx: int, on_click: Callable[[int], None]) -> None:
+class _TaskAnswerRow:
+    def __init__(
+        self,
+        idx: int,
+        on_click: Callable[[int], None],
+        on_change: Callable[[int, str], None],
+        on_submit: Callable[[int], None],
+    ) -> None:
         self.idx = idx
         self.text = ft.Text(
             str(idx + 1),
@@ -354,7 +360,7 @@ class _TaskButton:
             text_align=ft.TextAlign.CENTER,
             color=Theme.TEXT_PRIMARY,
         )
-        self.container = ft.Container(
+        self.number = ft.Container(
             width=45,
             height=45,
             border_radius=12,
@@ -362,6 +368,31 @@ class _TaskButton:
             on_click=lambda _e, i=idx: on_click(i),
             alignment=ft.Alignment.CENTER,
             content=self.text,
+        )
+        self.answer_field = ft.TextField(
+            value="",
+            hint_text="Ответ",
+            height=40,
+            expand=True,
+            text_size=Theme.SIZE_NORMAL,
+            color=Theme.TEXT_PRIMARY,
+            bgcolor=Theme.BG_PANEL,
+            fill_color=Theme.BG_PANEL,
+            filled=True,
+            border_color=Theme.BORDER_STRONG,
+            focused_border_color=Theme.PRIMARY,
+            border_width=1,
+            focused_border_width=2,
+            content_padding=ft.padding.symmetric(horizontal=10, vertical=6),
+            text_style=ft.TextStyle(color=Theme.TEXT_PRIMARY, size=Theme.SIZE_NORMAL),
+            hint_style=ft.TextStyle(color=Theme.TEXT_MUTED, size=Theme.SIZE_SMALL),
+            on_change=lambda e, i=idx: on_change(i, e.control.value or ""),
+            on_submit=lambda _e, i=idx: on_submit(i),
+        )
+        self.container = ft.Row(
+            [self.number, self.answer_field],
+            spacing=10,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
 
     def render(self, *, active: bool, answered: bool) -> None:
@@ -387,9 +418,13 @@ class _TaskButton:
                 Theme.TEXT_PRIMARY,
             )
 
-        self.container.bgcolor = bg
-        self.container.border = ft.border.all(border_w, border_color)
+        self.number.bgcolor = bg
+        self.number.border = ft.border.all(border_w, border_color)
         self.text.color = text_color
+
+    def set_answer(self, value: str) -> None:
+        if self.answer_field.value != value:
+            self.answer_field.value = value
 
 
 # ---------------------------------------------------------------------------
@@ -430,22 +465,25 @@ class ActiveTestArea:
         self.active_answer_field.on_change = self._on_answer_change
         self.active_answer_field.on_submit = self._on_answer_submit
 
-        self.task_buttons: list[_TaskButton] = [
-            _TaskButton(idx, self.switch_task) for idx in range(10)
+        self.task_rows: list[_TaskAnswerRow] = [
+            _TaskAnswerRow(
+                idx,
+                self.switch_task,
+                self._on_sidebar_answer_change,
+                self._on_sidebar_answer_submit,
+            )
+            for idx in range(10)
         ]
-        self._task_grid_container = ft.Container(
+        self._task_list_container = ft.Container(
+            expand=True,
             padding=15,
             bgcolor=Theme.BG_PANEL,
             border_radius=16,
             border=ft.border.all(1, Theme.BORDER),
-            alignment=ft.Alignment.CENTER,
-            content=ft.Row(
-                [tb.container for tb in self.task_buttons],
-                wrap=True,
-                width=270,
-                spacing=8,
-                run_spacing=8,
-                alignment=ft.MainAxisAlignment.CENTER,
+            content=ft.Column(
+                [row.container for row in self.task_rows],
+                spacing=10,
+                scroll=ft.ScrollMode.AUTO,
             ),
         )
         self._timer_future: Future | None = None
@@ -584,8 +622,7 @@ class ActiveTestArea:
                         ),
                     ),
                     ft.Text("Навигация по заданиям:", color=Theme.TEXT_SECONDARY),
-                    self._task_grid_container,
-                    ft.Container(expand=True),
+                    self._task_list_container,
                     # Обновленные кнопки управления тестом
                     ft.OutlinedButton(
                         content=ft.Text(
@@ -682,27 +719,43 @@ class ActiveTestArea:
         self.image_holder.src = self.session.images[index]
         self.active_answer_field.value = self.state.answers[index]
 
-        self.refresh_task_grid(update_ui=not _initial)
+        self.refresh_task_list(update_ui=not _initial)
         if not _initial:
             self.page.update()
             self.active_answer_field.focus()
 
-    def refresh_task_grid(self, *, update_ui: bool = True) -> None:
-        for idx, btn in enumerate(self.task_buttons):
-            btn.render(
+    def refresh_task_list(self, *, update_ui: bool = True) -> None:
+        for idx, row in enumerate(self.task_rows):
+            row.set_answer(self.state.answers[idx])
+            row.render(
                 active=idx == self.state.active_task,
                 answered=bool(self.state.answers[idx].strip()),
             )
         if update_ui:
-            self._task_grid_container.update()
+            self._task_list_container.update()
 
     def _on_answer_change(self, e: ft.ControlEvent) -> None:
-        self.state.answers[self.state.active_task] = e.control.value or ""
-        self.refresh_task_grid()
+        idx = self.state.active_task
+        self.state.answers[idx] = e.control.value or ""
+        self.task_rows[idx].set_answer(self.state.answers[idx])
+        self.refresh_task_list()
 
     def _on_answer_submit(self, _e: ft.ControlEvent) -> None:
         if self.state.active_task < 9:
             self.switch_task(self.state.active_task + 1)
+        else:
+            show_snackbar(self.page, "Ответ сохранён", bgcolor=Theme.SUCCESS)
+
+    def _on_sidebar_answer_change(self, idx: int, value: str) -> None:
+        self.state.answers[idx] = value
+        if idx == self.state.active_task:
+            self.active_answer_field.value = value
+            self.active_answer_field.update()
+        self.refresh_task_list()
+
+    def _on_sidebar_answer_submit(self, idx: int) -> None:
+        if idx < 9:
+            self.switch_task(idx + 1)
         else:
             show_snackbar(self.page, "Ответ сохранён", bgcolor=Theme.SUCCESS)
 
