@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import os
-import sys
 import time
 from concurrent.futures import Future
 from dataclasses import dataclass, field
@@ -794,7 +793,10 @@ class ActiveTestArea:
                 return
 
             def yes(_e):
-                sys.exit(0)
+                close_dialog(self.page, dlg)
+                self.state.close_dialog_ref.clear()
+                self.state.finished = True
+                self.controller.back_to_main()
 
             def no(_e):
                 close_dialog(self.page, dlg)
