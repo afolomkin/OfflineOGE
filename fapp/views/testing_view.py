@@ -30,6 +30,8 @@ from fapp.views.stats._form import (
 from fapp.views.testing import services
 from fapp.views.testing.services import FinishResult, Student, TestingSession
 
+from fapp.views.admin.messages_panel import _MessageManager as MessageManager
+
 # ---------------------------------------------------------------------------
 # Состояние экрана
 # ---------------------------------------------------------------------------
@@ -540,6 +542,17 @@ class ActiveTestArea:
             )
         )
 
+        self._mail_badge_text = ft.Text("", size=Theme.SIZE_SMALL, weight=ft.FontWeight.W_600)
+        self._mail_btn = _toolbar_button(
+            icons.MAIL_OUTLINE,
+            "Почта",
+            self._open_mail,
+            bgcolor=Theme.BG_ACTIVE,
+            text_color=Theme.TEXT_PRIMARY,
+        )
+        toolbar_controls.append(self._mail_btn)
+        self._update_mail_badge()
+
         main_area = ft.Container(
             padding=ft.padding.all(20),
             expand=True,
@@ -895,6 +908,221 @@ class ActiveTestArea:
     def _open_draft(self, _e: ft.ControlEvent) -> None:
         image_src = self.session.images[self.state.active_task]
         open_dialog(self.page, _DraftDialog(self.page, image_src=image_src).build())
+
+    # ---- Mail (student chat) -------------------------------------------------
+
+    def _get_msg_manager(self) -> MessageManager:
+        db_path = os.path.join(state.filepath, "database.db")
+        return MessageManager(db_path)
+
+    def _update_mail_badge(self) -> None:
+        try:
+            mgr = self._get_msg_manager()
+            count = mgr.get_unread_count(self.session.student.id, for_student=True)
+            btn = self._mail_btn
+            label = f"Почта ({count})" if count > 0 else "Почта"
+            if isinstance(btn, ft.FilledTonalButton) and isinstance(btn.content, ft.Row):
+                for c in btn.content.controls:
+                    if isinstance(c, ft.Text):
+                        c.value = label
+                        break
+        except Exception:
+            pass
+
+    def _open_mail(self, _e: ft.ControlEvent) -> None:
+        mgr = self._get_msg_manager()
+        sid = self.session.student.id
+        filepath = state.filepath or ""
+        mgr.mark_all_as_read(sid, reader_type="student")
+        self._update_mail_badge()
+
+        loaded_ids: set[int] = set()
+        reply_to: dict[str, Any] = {"msg": None}
+        selected_image: dict[str, str | None] = {"path": None}
+        messages_col = ft.Column(scroll=ft.ScrollMode.AUTO, expand=True, spacing=4)
+        input_tf = ft.TextField(
+            hint_text="Введите сообщение…",
+            text_size=Theme.SIZE_NORMAL,
+            border_radius=10,
+            border_color=Theme.BORDER,
+            focused_border_color=Theme.PRIMARY,
+            multiline=True, min_lines=1, max_lines=3,
+            expand=True,
+            on_submit=lambda _e2: _send(),
+        )
+        reply_preview = ft.Container(visible=False)
+        attach_preview = ft.Container(visible=False)
+
+        def _bubble(msg: dict[str, Any]) -> ft.Control:
+            is_teacher = msg["sender_type"] == "teacher"
+            bubble_bg = Theme.BG_PANEL if is_teacher else Theme.PRIMARY
+            text_color = Theme.TEXT_PRIMARY if is_teacher else Theme.TEXT_ON_PRIMARY
+            align = ft.MainAxisAlignment.START if is_teacher else ft.MainAxisAlignment.END
+
+            items: list[ft.Control] = []
+            if msg.get("reply_to_message_id") and msg.get("reply_to_text"):
+                sender = "Учитель" if msg.get("reply_to_sender_type") == "teacher" else "Вы"
+                rt = msg["reply_to_text"][:100] + "…" if len(msg.get("reply_to_text", "")) > 100 else msg.get("reply_to_text", "")
+                items.append(ft.Container(
+                    content=ft.Column([
+                        ft.Text(sender, size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD, color=Theme.TEXT_TERTIARY),
+                        ft.Text(rt, size=Theme.SIZE_SMALL, color=Theme.TEXT_TERTIARY),
+                    ], spacing=2, tight=True),
+                    bgcolor=Theme.BG_HOVER,
+                    border=ft.border.only(left=ft.BorderSide(3, Theme.PRIMARY)),
+                    border_radius=6,
+                    padding=ft.padding.symmetric(horizontal=10, vertical=6),
+                    margin=ft.margin.only(bottom=4),
+                ))
+
+            if msg.get("task_image"):
+                try:
+                    from fapp.views.admin.messages_panel import _image_to_b64, _open_image_viewer
+                    b64 = _image_to_b64(filepath, msg["task_image"], max_w=300)
+                    if b64:
+                        items.append(ft.GestureDetector(
+                            content=ft.Image(
+                                src="data:image/png;base64," + b64, fit=ft.BoxFit.CONTAIN,
+                                width=300, border_radius=ft.border_radius.all(8),
+                            ),
+                            on_tap=lambda _e2, ti=msg["task_image"]: _open_image_viewer(self.page, filepath, ti),
+                        ))
+                except Exception:
+                    pass
+
+            if msg["message_text"]:
+                items.append(ft.Text(msg["message_text"], color=text_color, size=Theme.SIZE_NORMAL, selectable=True))
+
+            from fapp.views.admin.messages_panel import _time_str
+            time_row: list[ft.Control] = [
+                ft.Text(_time_str(msg["timestamp"]), size=9, color=text_color if not is_teacher else Theme.TEXT_MUTED),
+            ]
+            if is_teacher:
+                time_row.append(ft.TextButton(
+                    "Ответить", style=ft.ButtonStyle(color=Theme.SUCCESS, padding=ft.padding.all(0)),
+                    on_click=lambda _e2, m=msg: _set_reply(m),
+                ))
+            items.append(ft.Row(time_row, spacing=4, alignment=ft.MainAxisAlignment.END))
+
+            return ft.Row([ft.Container(
+                content=ft.Column(items, spacing=4, tight=True),
+                bgcolor=bubble_bg, border_radius=15,
+                padding=ft.padding.symmetric(horizontal=14, vertical=10),
+                width=420,
+            )], alignment=align)
+
+        def _load() -> None:
+            messages_col.controls.clear()
+            loaded_ids.clear()
+            msgs = mgr.get_messages(sid)
+            if not msgs:
+                messages_col.controls.append(ft.Container(
+                    content=ft.Text("Пока нет сообщений\nНапишите первое сообщение учителю!", color=Theme.TEXT_MUTED),
+                    padding=60, alignment=ft.Alignment.CENTER,
+                ))
+            else:
+                first_unread = None
+                for i, m in enumerate(msgs):
+                    if m["sender_type"] == "teacher" and m["is_read"] == 0:
+                        first_unread = i
+                        break
+                for i, m in enumerate(msgs):
+                    if first_unread is not None and i == first_unread:
+                        messages_col.controls.append(ft.Container(
+                            content=ft.Text("— Новые сообщения —", color=Theme.DANGER, weight=ft.FontWeight.BOLD, text_align=ft.TextAlign.CENTER),
+                            padding=ft.padding.symmetric(vertical=8),
+                        ))
+                    messages_col.controls.append(_bubble(m))
+                    loaded_ids.add(m["message_id"])
+            self.page.update()
+
+        def _send() -> None:
+            text = (input_tf.value or "").strip()
+            task_img = selected_image["path"]
+            if not text and not task_img:
+                return
+            reply_id = reply_to["msg"].get("message_id") if reply_to["msg"] else None
+            try:
+                mgr.send_message(
+                    student_id=sid, sender_type="student",
+                    message_text=text, sender_id=sid,
+                    task_image=task_img, reply_to_message_id=reply_id,
+                )
+                input_tf.value = ""
+                selected_image["path"] = None
+                attach_preview.visible = False
+                reply_to["msg"] = None
+                reply_preview.visible = False
+                _load()
+            except Exception as exc:
+                show_snackbar(self.page, f"Ошибка отправки: {exc}", bgcolor=Theme.DANGER)
+
+        def _set_reply(m: dict[str, Any]) -> None:
+            reply_to["msg"] = m
+            rt = m.get("message_text", "")[:80]
+            reply_preview.content = ft.Row([
+                ft.Icon(icons.REPLY, size=14, color=Theme.PRIMARY),
+                ft.Text(f"↩ {rt}", size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY, expand=True),
+                ft.IconButton(icon=icons.CLOSE, icon_size=14, icon_color=Theme.DANGER,
+                              on_click=lambda _e2: _cancel_reply(), width=24, height=24),
+            ], spacing=4)
+            reply_preview.visible = True
+            self.page.update()
+
+        def _cancel_reply() -> None:
+            reply_to["msg"] = None
+            reply_preview.visible = False
+            self.page.update()
+
+        def _on_attach(_e2: Any = None) -> None:
+            from fapp.views.admin.messages_panel import _open_image_selector
+            _open_image_selector(self.page, filepath, sid, _on_img)
+
+        def _on_img(rel: str) -> None:
+            selected_image["path"] = rel
+            attach_preview.content = ft.Row([
+                ft.Icon(icons.IMAGE, color=Theme.PRIMARY, size=14),
+                ft.Text(os.path.basename(rel), size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY, expand=True),
+                ft.IconButton(icon=icons.CLOSE, icon_size=14, icon_color=Theme.DANGER,
+                              on_click=lambda _e2: _rm_attach(), width=24, height=24),
+            ], spacing=4)
+            attach_preview.visible = True
+            self.page.update()
+
+        def _rm_attach() -> None:
+            selected_image["path"] = None
+            attach_preview.visible = False
+            self.page.update()
+
+        _load()
+        student_info = self.session.student
+        dlg = ft.AlertDialog(
+            modal=True,
+            bgcolor=Theme.BG_PANEL,
+            shape=ft.RoundedRectangleBorder(radius=12),
+            title=ft.Text("Чат с учителем", color=Theme.TEXT_PRIMARY, weight=ft.FontWeight.BOLD),
+            content=ft.Container(
+                width=700, height=550,
+                content=ft.Column([
+                    messages_col,
+                    reply_preview,
+                    attach_preview,
+                    ft.Row([
+                        ft.IconButton(icon=icons.ATTACH_FILE, icon_size=20, icon_color=Theme.TEXT_SECONDARY,
+                                      tooltip="Прикрепить", on_click=_on_attach),
+                        input_tf,
+                        ft.FilledButton(
+                            content=ft.Text("Отправить", color=Theme.TEXT_ON_PRIMARY, weight=ft.FontWeight.W_600),
+                            on_click=lambda _e2: _send(),
+                            style=ft.ButtonStyle(bgcolor=Theme.PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
+                        ),
+                    ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ], spacing=4, expand=True),
+            ),
+            actions=[ft.TextButton("Закрыть", on_click=lambda _e2: close_dialog(self.page, dlg))],
+        )
+        dlg.on_dismiss = lambda _e2: close_dialog(self.page, dlg)
+        open_dialog(self.page, dlg)
 
     def _save_later(self, _e: ft.ControlEvent) -> None:
         self._commit_active_time()

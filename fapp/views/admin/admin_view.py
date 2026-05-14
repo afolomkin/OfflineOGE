@@ -41,6 +41,7 @@ from fapp.views.admin.records_panel import build_records_panel
 from fapp.views.admin.settings_panel import build_settings_panel
 from fapp.views.admin.low_coverage import build_low_coverage_panel
 from fapp.views.admin.skills_panel import build_skills_panel
+from fapp.views.admin.messages_panel import build_messages_panel
 from fapp.views.admin.theory_report import build_theory_report
 from fapp.views.admin.usage_report import build_usage_report
 from fapp.views.admin.users_panel import build_users_panel
@@ -145,7 +146,7 @@ def _items() -> list[_AdminItem]:
             label="Переписка",
             icon=icons.CHAT_BUBBLE_OUTLINE,
             section="Прочее",
-            stub_hint="Переписка с учениками появится в одном из следующих этапов.",
+            builder=build_messages_panel,
         ),
         _AdminItem(
             key="skill_labeler",
