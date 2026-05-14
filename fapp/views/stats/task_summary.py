@@ -27,6 +27,7 @@ import flet_charts as fc
 from fapp.services import db as db_helpers
 from fapp.state import state
 from fapp.theme import Theme
+from fapp.views._loading import loading_panel
 from fapp.views.stats._form import (
     empty_option,
     primary_button,
@@ -170,6 +171,7 @@ def _build_heatmap_tab(
             _set_holder(plot_holder, _placeholder("Некорректный формат даты (YYYY-MM-DD)."))
             return
 
+        _set_holder(plot_holder, loading_panel("Строим карту...", "Считаем ошибки и рендерим heatmap."))
         records = _load_simple_records(db_path, sel_class, start_d, end_d)
         if not records:
             _set_holder(plot_holder, _placeholder("Нет данных за выбранный период."))

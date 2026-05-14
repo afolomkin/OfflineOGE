@@ -52,6 +52,7 @@ from fapp.services.stats import compute_top_bar_stats
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import show_snackbar
+from fapp.views._loading import skeleton_lines
 from fapp.views.about_dialog import show_about
 
 
@@ -396,15 +397,35 @@ def _build_top_bar(page: ft.Page) -> ft.Control:
       пользователь тащит окно.
     * Свернуть / Развернуть-восстановить / Закрыть — справа.
     """
-    stats = compute_top_bar_stats(state.filepath)
-
-    info_text = (
-        f"Заданий в тренажёре: {stats.task_count}. "
-        f"Самый трудолюбивый: {stats.top_student_name} "
-        f"({stats.top_student_tests} шт). "
-        f"Тестов пройдено: {stats.total_tests}. "
-        f"{state.vers}".strip()
+    info_label = ft.Text(
+        "Загружаем сводку...",
+        size=Theme.SIZE_SMALL,
+        color=Theme.SIDEBAR_TEXT,
+        weight=ft.FontWeight.W_500,
+        max_lines=1,
+        overflow=ft.TextOverflow.ELLIPSIS,
+        expand=True,
     )
+
+    async def load_top_bar_stats() -> None:
+        await asyncio.sleep(0.05)
+        stats = compute_top_bar_stats(state.filepath)
+        info_label.value = (
+            f"Заданий в тренажёре: {stats.task_count}. "
+            f"Самый трудолюбивый: {stats.top_student_name} "
+            f"({stats.top_student_tests} шт). "
+            f"Тестов пройдено: {stats.total_tests}. "
+            f"{state.vers}".strip()
+        )
+        try:
+            info_label.update()
+        except Exception:
+            pass
+
+    try:
+        page.run_task(load_top_bar_stats)
+    except Exception:
+        pass
 
     drag_zone = ft.WindowDragArea(
         content=ft.Container(
@@ -415,15 +436,7 @@ def _build_top_bar(page: ft.Page) -> ft.Control:
                         size=Theme.SIZE_NORMAL,
                         color=Theme.PRIMARY,
                     ),
-                    ft.Text(
-                        info_text,
-                        size=Theme.SIZE_SMALL,
-                        color=Theme.SIDEBAR_TEXT,
-                        weight=ft.FontWeight.W_500,
-                        max_lines=1,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                        expand=True,
-                    ),
+                    info_label,
                 ],
                 spacing=10,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -531,21 +544,23 @@ def _chart_card(
 
 
 def _loading_chart() -> ft.Control:
-    return ft.Column(
-        [
-            ft.Container(expand=True),
-            ft.Icon(icons.INSIGHTS, size=36, color=Theme.TEXT_MUTED),
-            ft.Text(
-                "Загрузка...",
-                size=Theme.SIZE_SMALL,
-                color=Theme.TEXT_MUTED,
-                text_align=ft.TextAlign.CENTER,
-            ),
-            ft.Container(expand=True),
-        ],
-        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        alignment=ft.MainAxisAlignment.CENTER,
-        spacing=4,
+    return ft.Container(
+        content=ft.Column(
+            [
+                ft.ProgressRing(width=26, height=26, stroke_width=3, color=Theme.PRIMARY),
+                ft.Text(
+                    "Загрузка графика...",
+                    size=Theme.SIZE_SMALL,
+                    color=Theme.TEXT_MUTED,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+                skeleton_lines(3),
+            ],
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            alignment=ft.MainAxisAlignment.CENTER,
+            spacing=10,
+        ),
+        alignment=ft.Alignment.CENTER,
         expand=True,
     )
 
@@ -642,6 +657,10 @@ def _build_charts_grid(page: ft.Page) -> ft.Control:
         ]
         for slot, builder in zip(chart_slots, builders):
             slot.content = builder()
+            try:
+                slot.update()
+            except Exception:
+                pass
         try:
             grid.update()
         except Exception:

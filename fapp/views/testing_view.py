@@ -20,6 +20,7 @@ from fapp import icons
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
+from fapp.views._loading import loading_panel
 from fapp.views.stats._form import (
     empty_option,
     secondary_button,
@@ -102,17 +103,30 @@ class TestingController:
                 self.page, "Выберите ученика полностью.", bgcolor=Theme.WARNING
             )
             return
+        self.content.content = _shell(
+            self.page,
+            title="Тестирование",
+            subtitle="Сборка варианта ОГЭ",
+            body=loading_panel(
+                "Собираем вариант...",
+                "Загружаем задания, ответы и изображения.",
+            ),
+            on_back=lambda _e: self.render_selector(),
+        )
+        self.page.update()
         try:
             session = services.build_session(
                 state.filepath, student, restore=restore, test_date=test_date
             )
         except Exception as exc:
+            self.render_selector()
             show_snackbar(
                 self.page, f"Ошибка сборки варианта: {exc}", bgcolor=Theme.DANGER
             )
             return
 
         if len(session.images) < 10:
+            self.render_selector()
             show_snackbar(self.page, "В банке не хватает файлов.", bgcolor=Theme.DANGER)
             return
 
