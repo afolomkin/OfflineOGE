@@ -213,9 +213,9 @@ def _render_heatmap_png(
     import matplotlib.pyplot as plt
     from matplotlib.figure import Figure
 
-    fig_width = max(14, len(all_skill_ids) * 0.5)
-    fig_height = max(6, len(fio_list) * 0.5 + 1)
-    fig = Figure(figsize=(fig_width, fig_height), dpi=90)
+    fig_width = max(20, len(all_skill_ids) * 0.7)
+    fig_height = max(10, len(fio_list) * 0.6 + 2)
+    fig = Figure(figsize=(fig_width, fig_height), dpi=100)
     fig.patch.set_facecolor("white")
     ax = fig.add_subplot(111)
     ax.set_facecolor("white")
@@ -288,7 +288,7 @@ def _render_rating_png(
     matplotlib.use("Agg")
     from matplotlib.figure import Figure
 
-    fig = Figure(figsize=(12, max(6, len(skill_avgs) * 0.35)), dpi=90)
+    fig = Figure(figsize=(16, max(10, len(skill_avgs) * 0.45)), dpi=100)
     fig.patch.set_facecolor("white")
     ax = fig.add_subplot(111)
     ax.set_facecolor("white")
@@ -489,9 +489,11 @@ def build_analytics_panel(page: ft.Page) -> ft.Control:
 
         load_btn = ui.primary_button("Загрузить", _load)
         return ft.Column([
-            ft.Row([class_dd, show_zero, show_full, load_btn],
-                   spacing=8, wrap=True,
-                   vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Row(
+                [class_dd, show_zero, show_full, ft.Container(expand=True), load_btn],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
             chart_area,
         ], spacing=8, expand=True)
 
