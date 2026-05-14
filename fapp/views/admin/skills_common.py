@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import asyncio
 import inspect
 import os
 import sqlite3
@@ -411,10 +412,12 @@ def export_csv(
     if not rows_list:
         show_snackbar(page, "Нет данных для экспорта.", bgcolor=Theme.WARNING)
         return
+    saved = {"done": False}
 
     def _save_path(path: str | None) -> None:
-        if not path:
+        if not path or saved["done"]:
             return
+        saved["done"] = True
         if not path.lower().endswith(".csv"):
             path = path + ".csv"
         try:
@@ -426,21 +429,39 @@ def export_csv(
         except Exception as exc:
             show_snackbar(page, f"Ошибка записи CSV: {exc}", bgcolor=Theme.DANGER)
 
-    picker = ft.FilePicker()
-    picker.on_result = lambda e: _save_path(e.path)
-    page.overlay.append(picker)
-    page.update()
-
     async def _pick_and_save() -> None:
+        picker = ft.FilePicker()
+        picker.on_result = lambda e: _save_path(e.path)
+        if picker not in page.overlay:
+            page.overlay.append(picker)
+        page.update()
+        await asyncio.sleep(0)
+        result = await picker.save_file(
+            dialog_title="Сохранить CSV",
+            file_name=file_name,
+            file_type=ft.FilePickerFileType.CUSTOM,
+            allowed_extensions=["csv"],
+        )
+        _save_path(result)
+
+    try:
+        page.run_task(_pick_and_save)
+    except Exception:
+        picker = ft.FilePicker()
+        picker.on_result = lambda e: _save_path(e.path)
+        if picker not in page.overlay:
+            page.overlay.append(picker)
+        page.update()
         result = picker.save_file(
             dialog_title="Сохранить CSV",
             file_name=file_name,
+            file_type=ft.FilePickerFileType.CUSTOM,
             allowed_extensions=["csv"],
         )
         if inspect.isawaitable(result):
-            _save_path(await result)
-
-    page.run_task(_pick_and_save)
+            show_snackbar(page, "Диалог сохранения недоступен.", bgcolor=Theme.WARNING)
+        else:
+            _save_path(result)
 
 
 def timestamped_csv_name(prefix: str) -> str:
