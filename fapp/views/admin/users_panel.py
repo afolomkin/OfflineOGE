@@ -353,6 +353,7 @@ def _dialog_field(
     value: str = "",
     keyboard_type: ft.KeyboardType | None = None,
     autofocus: bool = False,
+    subtle: bool = False,
 ) -> ft.TextField:
     return ft.TextField(
         label=label,
@@ -365,10 +366,10 @@ def _dialog_field(
         bgcolor=Theme.BG_SUBTLE,
         fill_color=Theme.BG_SUBTLE,
         filled=True,
-        border_color=Theme.BORDER,
-        focused_border_color=Theme.PRIMARY,
+        border_color="transparent" if subtle else Theme.BORDER,
+        focused_border_color=Theme.BORDER_STRONG if subtle else Theme.PRIMARY,
         border_width=1,
-        focused_border_width=2,
+        focused_border_width=1 if subtle else 2,
         border_radius=10,
         label_style=ft.TextStyle(color=Theme.TEXT_TERTIARY, size=Theme.SIZE_SMALL),
         content_padding=ft.padding.symmetric(horizontal=12, vertical=10),
@@ -629,8 +630,8 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             content=_text_cell(
                 student.klass or "—",
                 color=Theme.TEXT_SECONDARY,
-                weight=ft.FontWeight.W_600,
-                size=Theme.SIZE_SMALL,
+                weight=ft.FontWeight.W_700,
+                size=Theme.SIZE_NORMAL,
             ),
             bgcolor=ft.Colors.with_opacity(0.09, Theme.PRIMARY),
             border=ft.border.all(1, ft.Colors.with_opacity(0.22, Theme.PRIMARY)),
@@ -805,12 +806,14 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             width=188,
             value=_format_avg(student.avg) if student else "",
             keyboard_type=ft.KeyboardType.NUMBER,
+            subtle=True,
         )
         level_inp = _dialog_field(
             "Уровень",
             width=188,
             value=str(student.level) if student else "0",
             keyboard_type=ft.KeyboardType.NUMBER,
+            subtle=True,
         )
         error_text = ft.Text("", color=Theme.DANGER, size=Theme.SIZE_SMALL)
         dialog_body = ft.Container(
@@ -867,6 +870,14 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             content=dialog_body,
         )
 
+        def _close_student_dialog() -> None:
+            dialog.open = False
+            try:
+                page.overlay.remove(dialog)
+            except ValueError:
+                pass
+            page.update()
+
         def _save(_evt: ft.ControlEvent | None = None) -> None:
             klass = (klass_inp.value or "").strip()
             lname = (lname_inp.value or "").strip()
@@ -900,7 +911,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                         break
             else:
                 students.append(payload)
-            close_dialog(page, dialog)
+            _close_student_dialog()
             _refresh_class_options()
             _select(payload.id)
             _refresh_table()
@@ -911,7 +922,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             )
 
         def _cancel(_evt: ft.ControlEvent) -> None:
-            close_dialog(page, dialog)
+            _close_student_dialog()
 
         level_inp.on_submit = _save
         dialog.actions = [
