@@ -519,8 +519,8 @@ def build_admin_view(page: ft.Page) -> ft.View:
             on_click=toggle_sidebar,
             bgcolor=Theme.PRIMARY,
         ),
-        left=12,
-        top=12,
+        left=22,
+        top=72,
         visible=False,
     )
     content_area = ft.Container(
