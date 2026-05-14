@@ -62,37 +62,6 @@ _CARD_SHADOW = [
         offset=ft.Offset(0, 1),
     ),
 ]
-_SOFT_SHADOW = ft.BoxShadow(
-    spread_radius=-10,
-    blur_radius=28,
-    color=ft.Colors.with_opacity(0.16, "#0F172A"),
-    offset=ft.Offset(0, 16),
-)
-
-
-def _modern_chip(text: str, icon: str, color: str) -> ft.Container:
-    return ft.Container(
-        content=ft.Row(
-            [
-                ft.Icon(icon, size=15, color=color),
-                ft.Text(
-                    text,
-                    size=Theme.SIZE_SMALL,
-                    weight=ft.FontWeight.W_600,
-                    color=Theme.TEXT_SECONDARY,
-                ),
-            ],
-            spacing=6,
-            tight=True,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        padding=ft.padding.symmetric(horizontal=12, vertical=7),
-        bgcolor=ft.Colors.with_opacity(0.78, Theme.BG_PANEL),
-        border=ft.border.all(1, ft.Colors.with_opacity(0.75, Theme.BORDER)),
-        border_radius=999,
-    )
-
-
 @dataclass(frozen=True)
 class _AdminItem:
     """Один пункт левого меню админ-панели."""
@@ -408,36 +377,6 @@ def build_admin_view(page: ft.Page) -> ft.View:
         expand=True,
     )
 
-    # Шапка контента: крупный заголовок + подсказка (Theme-friendly).
-    active_title = ft.Text(
-        "",
-        size=28,
-        weight=ft.FontWeight.W_700,
-        color=Theme.TEXT_PRIMARY,
-    )
-    active_subtitle = ft.Text(
-        "",
-        size=Theme.SIZE_NORMAL,
-        color=Theme.TEXT_TERTIARY,
-    )
-    active_header = ft.Container(
-        content=ft.Row(
-            [
-                ft.Column(
-                    [active_title, active_subtitle],
-                    spacing=3,
-                    tight=True,
-                    expand=True,
-                ),
-                _modern_chip("Flet UI", icons.AUTO_FIX_NORMAL, Theme.PRIMARY),
-                _modern_chip("Live DB", icons.TABLE_CHART, Theme.SUCCESS),
-            ],
-            spacing=10,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        padding=ft.padding.only(left=28, right=28, top=24, bottom=14),
-    )
-
     def select_item(item: _AdminItem) -> None:
         if item.key == "exit":
             page.go("/")
@@ -447,7 +386,6 @@ def build_admin_view(page: ft.Page) -> ft.View:
                 btn.data["active"] = key == item.key
             _apply_state(btn, key == item.key, False)
             _safe_update(btn)
-        active_title.value = item.label
         content_switcher.content = ft.Container(
             content=loading_panel("Загрузка раздела...", f"Готовим «{item.label}»."),
             bgcolor=Theme.BG_GLASS,
@@ -457,10 +395,8 @@ def build_admin_view(page: ft.Page) -> ft.View:
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
             expand=True,
         )
-        _safe_update(active_title)
         _safe_update(content_switcher)
         if item.builder is not None:
-            active_subtitle.value = "Раздел доступен в Flet"
             try:
                 new_panel = item.builder(page)
             except Exception as exc:  # pragma: no cover — defensive
@@ -470,7 +406,6 @@ def build_admin_view(page: ft.Page) -> ft.View:
                     f"Ошибка: {exc}",
                 )
         else:
-            active_subtitle.value = "Раздел пока доступен только в tkinter"
             new_panel = build_stub_panel(item.label, item.stub_hint)
         content_switcher.content = ft.Container(
             content=new_panel,
@@ -481,8 +416,6 @@ def build_admin_view(page: ft.Page) -> ft.View:
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
             expand=True,
         )
-        _safe_update(active_title)
-        _safe_update(active_subtitle)
         _safe_update(content_switcher)
 
     # ----------------------------------------------------------- Sidebar
@@ -513,11 +446,6 @@ def build_admin_view(page: ft.Page) -> ft.View:
                             size=26,
                             weight=ft.FontWeight.W_700,
                             color=Theme.SIDEBAR_TEXT,
-                        ),
-                        ft.Text(
-                            "Современная панель управления",
-                            size=Theme.SIZE_SMALL,
-                            color=Theme.SIDEBAR_TEXT_MUTED,
                         ),
                     ],
                     spacing=2,
@@ -579,11 +507,7 @@ def build_admin_view(page: ft.Page) -> ft.View:
 
     # --------------------------------------------------------- Workspace
     content_area = ft.Container(
-        content=ft.Column(
-            [active_header, content_switcher],
-            spacing=0,
-            expand=True,
-        ),
+        content=content_switcher,
         expand=True,
         bgcolor="transparent",
         padding=ft.padding.only(left=22, right=26, top=6, bottom=24),
