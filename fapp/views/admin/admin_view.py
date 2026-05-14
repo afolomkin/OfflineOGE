@@ -45,6 +45,7 @@ from fapp.views.admin.users_panel import build_users_panel
 # UX-замок, не криптография.
 ADMIN_PASSWORD = base64.b64decode("b0NHOU5B").decode("ascii")
 SIDEBAR_WIDTH = 320
+COLLAPSED_SIDEBAR_WIDTH = 72
 TRANSITION_MS = 220
 HOVER_ANIM_MS = 140
 
@@ -408,16 +409,13 @@ def build_admin_view(page: ft.Page) -> ft.View:
     # ----------------------------------------------------------- Sidebar
     sidebar_state = {"collapsed": False}
     sidebar: ft.Container
-    collapsed_toggle: ft.Container
 
     def toggle_sidebar(_e: ft.ControlEvent | None = None) -> None:
         sidebar_state["collapsed"] = not sidebar_state["collapsed"]
         collapsed = sidebar_state["collapsed"]
-        sidebar.width = 0 if collapsed else SIDEBAR_WIDTH
-        sidebar.opacity = 0 if collapsed else 1
-        collapsed_toggle.visible = collapsed
+        sidebar.width = COLLAPSED_SIDEBAR_WIDTH if collapsed else SIDEBAR_WIDTH
+        sidebar.content = collapsed_sidebar_content if collapsed else expanded_sidebar_content
         _safe_update(sidebar)
-        _safe_update(collapsed_toggle)
 
     sidebar_header = ft.Container(
         content=ft.Row(
@@ -480,30 +478,51 @@ def build_admin_view(page: ft.Page) -> ft.View:
     exit_btn = _make_nav_button(exit_item, select_item)
     button_refs[exit_item.key] = exit_btn
 
-    sidebar = ft.Container(
-        content=ft.Column(
-            [
-                sidebar_header,
-                ft.Container(
-                    content=ft.Column(
-                        nav_children,
-                        spacing=0,
-                        scroll=ft.ScrollMode.AUTO,
-                        expand=True,
-                    ),
+    expanded_sidebar_content = ft.Column(
+        [
+            sidebar_header,
+            ft.Container(
+                content=ft.Column(
+                    nav_children,
+                    spacing=0,
+                    scroll=ft.ScrollMode.AUTO,
                     expand=True,
                 ),
-                sidebar_divider,
-                exit_btn,
-                ft.Container(height=12),
-            ],
-            spacing=0,
-            expand=True,
-        ),
+                expand=True,
+            ),
+            sidebar_divider,
+            exit_btn,
+            ft.Container(height=12),
+        ],
+        spacing=0,
+        expand=True,
+    )
+    collapsed_sidebar_content = ft.Column(
+        [
+            ft.Container(
+                content=ft.IconButton(
+                    icon=icons.ARROW_FORWARD,
+                    icon_color=Theme.SIDEBAR_TEXT,
+                    tooltip="Показать меню",
+                    on_click=toggle_sidebar,
+                    bgcolor=Theme.PRIMARY,
+                ),
+                width=COLLAPSED_SIDEBAR_WIDTH,
+                padding=ft.padding.only(top=26),
+                alignment=ft.Alignment.CENTER,
+            ),
+            ft.Container(expand=True),
+        ],
+        spacing=0,
+        expand=True,
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+
+    sidebar = ft.Container(
+        content=expanded_sidebar_content,
         width=SIDEBAR_WIDTH,
         bgcolor=Theme.SIDEBAR,
         animate=ft.Animation(220, ft.AnimationCurve.EASE_IN_OUT),
-        animate_opacity=ft.Animation(160, ft.AnimationCurve.EASE_IN_OUT),
         clip_behavior=ft.ClipBehavior.HARD_EDGE,
         border=ft.border.only(
             right=ft.BorderSide(1, ft.Colors.with_opacity(0.75, Theme.SIDEBAR_DIVIDER))
@@ -511,23 +530,8 @@ def build_admin_view(page: ft.Page) -> ft.View:
     )
 
     # --------------------------------------------------------- Workspace
-    collapsed_toggle = ft.Container(
-        content=ft.IconButton(
-            icon=icons.ARROW_FORWARD,
-            icon_color=Theme.TEXT_ON_PRIMARY,
-            tooltip="Показать меню",
-            on_click=toggle_sidebar,
-            bgcolor=Theme.PRIMARY,
-        ),
-        left=22,
-        top=72,
-        visible=False,
-    )
     content_area = ft.Container(
-        content=ft.Stack(
-            [content_switcher, collapsed_toggle],
-            expand=True,
-        ),
+        content=content_switcher,
         expand=True,
         bgcolor="transparent",
     )
