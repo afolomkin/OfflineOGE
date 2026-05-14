@@ -486,79 +486,90 @@ def build_admin_view(page: ft.Page) -> ft.View:
         _safe_update(content_switcher)
 
     # ----------------------------------------------------------- Sidebar
-    sidebar_children: list[ft.Control] = [
-        ft.Container(
-            content=ft.Column(
-                [
-                    ft.Container(
-                        content=ft.Icon(
-                            icons.ADMIN_PANEL_SETTINGS_OUTLINED,
-                            size=30,
+    sidebar_header = ft.Container(
+        content=ft.Column(
+            [
+                ft.Container(
+                    content=ft.Icon(
+                        icons.ADMIN_PANEL_SETTINGS_OUTLINED,
+                        size=30,
+                        color=Theme.SIDEBAR_TEXT,
+                    ),
+                    width=54,
+                    height=54,
+                    border_radius=18,
+                    bgcolor=Theme.PRIMARY,
+                    shadow=ft.BoxShadow(
+                        spread_radius=-4,
+                        blur_radius=18,
+                        color=ft.Colors.with_opacity(0.46, Theme.PRIMARY),
+                        offset=ft.Offset(0, 10),
+                    ),
+                ),
+                ft.Column(
+                    [
+                        ft.Text(
+                            "Admin OS",
+                            size=26,
+                            weight=ft.FontWeight.W_700,
                             color=Theme.SIDEBAR_TEXT,
                         ),
-                        width=54,
-                        height=54,
-                        border_radius=18,
-                        bgcolor=Theme.PRIMARY,
-                        shadow=ft.BoxShadow(
-                            spread_radius=-4,
-                            blur_radius=18,
-                            color=ft.Colors.with_opacity(0.46, Theme.PRIMARY),
-                            offset=ft.Offset(0, 10),
+                        ft.Text(
+                            "Современная панель управления",
+                            size=Theme.SIZE_SMALL,
+                            color=Theme.SIDEBAR_TEXT_MUTED,
                         ),
-                    ),
-                    ft.Column(
-                        [
-                            ft.Text(
-                                "Admin OS",
-                                size=26,
-                                weight=ft.FontWeight.W_700,
-                                color=Theme.SIDEBAR_TEXT,
-                            ),
-                            ft.Text(
-                                "Современная панель управления",
-                                size=Theme.SIZE_SMALL,
-                                color=Theme.SIDEBAR_TEXT_MUTED,
-                            ),
-                        ],
-                        spacing=2,
-                        tight=True,
-                    ),
-                ],
-                spacing=12,
-            ),
-            padding=ft.padding.only(left=24, right=24, top=26, bottom=18),
+                    ],
+                    spacing=2,
+                    tight=True,
+                ),
+            ],
+            spacing=12,
         ),
-    ]
+        padding=ft.padding.only(left=24, right=24, top=26, bottom=18),
+    )
+    nav_children: list[ft.Control] = []
 
     last_section: str | None = None
     for item in items:
         if item.section == "exit":
             continue
         if item.section != last_section:
-            sidebar_children.append(_section_label(item.section))
+            nav_children.append(_section_label(item.section))
             last_section = item.section
         btn = _make_nav_button(item, select_item)
         button_refs[item.key] = btn
-        sidebar_children.append(btn)
+        nav_children.append(btn)
 
-    sidebar_children.append(ft.Container(expand=True))
-    sidebar_children.append(
-        ft.Divider(
-            height=1,
-            thickness=1,
-            color=ft.Colors.with_opacity(0.72, Theme.SIDEBAR_DIVIDER),
-        )
+    sidebar_divider = ft.Divider(
+        height=1,
+        thickness=1,
+        color=ft.Colors.with_opacity(0.72, Theme.SIDEBAR_DIVIDER),
     )
     exit_item = next(it for it in items if it.key == "exit")
     exit_btn = _make_nav_button(exit_item, select_item)
     button_refs[exit_item.key] = exit_btn
-    sidebar_children.append(exit_btn)
-    # Нижний отступ чтобы кнопка «На главную» не лепилась к краю.
-    sidebar_children.append(ft.Container(height=12))
 
     sidebar = ft.Container(
-        content=ft.Column(sidebar_children, spacing=0, expand=True),
+        content=ft.Column(
+            [
+                sidebar_header,
+                ft.Container(
+                    content=ft.Column(
+                        nav_children,
+                        spacing=0,
+                        scroll=ft.ScrollMode.AUTO,
+                        expand=True,
+                    ),
+                    expand=True,
+                ),
+                sidebar_divider,
+                exit_btn,
+                ft.Container(height=12),
+            ],
+            spacing=0,
+            expand=True,
+        ),
         width=SIDEBAR_WIDTH,
         bgcolor=Theme.SIDEBAR,
         border=ft.border.only(
