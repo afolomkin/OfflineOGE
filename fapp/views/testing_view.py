@@ -962,7 +962,7 @@ class _DraftDialog:
         self._last_erase_at = 0.0
 
         self.canvas_image = ft.Image(
-            src_base64=self._render_png(),
+            src=self._render_png_data_uri(),
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
             fit=ft.BoxFit.CONTAIN,
@@ -1018,8 +1018,11 @@ class _DraftDialog:
         image.save(buffer, format="PNG", optimize=True)
         return base64.b64encode(buffer.getvalue()).decode("ascii")
 
+    def _render_png_data_uri(self) -> str:
+        return "data:image/png;base64," + self._render_png()
+
     def _render_and_update(self) -> None:
-        self.canvas_image.src_base64 = self._render_png()
+        self.canvas_image.src = self._render_png_data_uri()
         self.canvas_image.update()
 
     # ----- ЛКМ: Быстрое рисование (1 штрих = список точек) -----
