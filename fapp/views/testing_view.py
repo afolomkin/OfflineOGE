@@ -14,6 +14,7 @@ from io import BytesIO
 from typing import Callable
 
 import flet as ft
+import flet.canvas as cv
 from PIL import Image, ImageDraw
 
 from fapp import icons
@@ -943,6 +944,12 @@ def _segment_distance_sq(
     return (px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2
 
 
+def _point_distance_sq(
+    px: float, py: float, x: float, y: float
+) -> float:
+    return (px - x) ** 2 + (py - y) ** 2
+
+
 @dataclass
 class _DraftStroke:
     points: list[tuple[float, float]]
@@ -975,6 +982,21 @@ class _DraftDialog:
         self.image_src = image_src
         self.strokes: list[_DraftStroke] = []
         self.current_stroke: list[tuple[float, float]] = []
+        self.current_path = cv.Path(
+            paint=ft.Paint(
+                color=ft.Colors.with_opacity(1, Theme.DANGER),
+                stroke_width=self._PENCIL_WIDTH,
+                style=ft.PaintingStyle.STROKE,
+                stroke_cap=ft.StrokeCap.ROUND,
+                stroke_join=ft.StrokeJoin.ROUND,
+            )
+        )
+        self.current_path.elements = []
+        self.current_canvas = cv.Canvas(
+            shapes=[self.current_path],
+            width=self._DIALOG_WIDTH,
+            height=self._DIALOG_HEIGHT,
+        )
         self._last_draw_update_at = 0.0
         self._last_erase_at = 0.0
         self._empty_src = self._encode_image(
@@ -983,20 +1005,6 @@ class _DraftDialog:
         self._tiles = self._make_tiles()
         self._canvas_stack: ft.Stack | None = None
         self._background_controls: list[ft.Control] = []
-
-        self._current_image = ft.Image(
-            src=self._empty_src,
-            width=1,
-            height=1,
-            fit=ft.BoxFit.FILL,
-        )
-        self._current_layer = ft.Container(
-            left=0,
-            top=0,
-            width=1,
-            height=1,
-            content=self._current_image,
-        )
 
     def _event_point(self, e: ft.ControlEvent) -> tuple[float, float] | None:
         pos = getattr(e, "local_position", None)
@@ -1084,28 +1092,6 @@ class _DraftDialog:
         encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
         return "data:image/png;base64," + encoded
 
-    def _stroke_image(
-        self, points: list[tuple[float, float]]
-    ) -> tuple[str, int, int, int, int]:
-        min_x, min_y, max_x, max_y = self._bounds(points)
-        padding = self._PENCIL_WIDTH + 3
-        left = max(0, int(min_x) - padding)
-        top = max(0, int(min_y) - padding)
-        right = min(self._DIALOG_WIDTH, int(max_x) + padding + 1)
-        bottom = min(self._DIALOG_HEIGHT, int(max_y) + padding + 1)
-        width = max(1, right - left)
-        height = max(1, bottom - top)
-
-        image = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        shifted = [(x - left, y - top) for x, y in points]
-        self._draw_stroke(
-            ImageDraw.Draw(image),
-            shifted,
-            color=self._PENCIL_COLOR,
-            width=self._PENCIL_WIDTH,
-        )
-        return self._encode_image(image), left, top, width, height
-
     def _draw_on_tile(
         self, tile: _DraftTile, points: list[tuple[float, float]]
     ) -> None:
@@ -1165,27 +1151,38 @@ class _DraftDialog:
         for idx in dirty_indices:
             self._update_tile(self._tiles[idx])
 
-    def _reset_current_layer(self) -> None:
-        self._current_layer.left = 0
-        self._current_layer.top = 0
-        self._current_layer.width = 1
-        self._current_layer.height = 1
-        self._current_image.width = 1
-        self._current_image.height = 1
-        self._current_image.src = self._empty_src
+    def _erase_stroke_points(
+        self, stroke: _DraftStroke, x: float, y: float
+    ) -> list[_DraftStroke]:
+        r2 = self._ERASER_RADIUS * self._ERASER_RADIUS
+        pieces: list[_DraftStroke] = []
+        piece: list[tuple[float, float]] = []
+        prev_erased = False
 
-    def _render_current_stroke(self) -> None:
-        if not self.current_stroke:
-            return
-        src, left, top, width, height = self._stroke_image(self.current_stroke)
-        self._current_layer.left = left
-        self._current_layer.top = top
-        self._current_layer.width = width
-        self._current_layer.height = height
-        self._current_image.width = width
-        self._current_image.height = height
-        self._current_image.src = src
-        self._current_layer.update()
+        for index, (px, py) in enumerate(stroke.points):
+            point_erased = _point_distance_sq(px, py, x, y) <= r2
+            if not point_erased and index > 0:
+                prev_x, prev_y = stroke.points[index - 1]
+                point_erased = _segment_distance_sq(x, y, prev_x, prev_y, px, py) <= r2
+            if point_erased:
+                if piece:
+                    pieces.append(_DraftStroke(points=piece, bounds=self._bounds(piece)))
+                    piece = []
+                prev_erased = True
+            else:
+                if index > 0 and prev_erased:
+                    prev_x, prev_y = stroke.points[index - 1]
+                    if _point_distance_sq(prev_x, prev_y, x, y) > r2:
+                        piece.append((prev_x, prev_y))
+                piece.append((px, py))
+                prev_erased = False
+
+        if piece:
+            pieces.append(_DraftStroke(points=piece, bounds=self._bounds(piece)))
+        return pieces
+
+    def _reset_current_path(self) -> None:
+        self.current_path.elements = []
 
     # ----- ЛКМ: Быстрое рисование (1 штрих = список точек) -----
     def _pan_start(self, e: ft.DragStartEvent) -> None:
@@ -1194,8 +1191,9 @@ class _DraftDialog:
             return
 
         self.current_stroke = [pt]
+        self.current_path.elements = [cv.Path.MoveTo(*pt)]
         self._last_draw_update_at = time.perf_counter()
-        self._render_current_stroke()
+        self.current_canvas.update()
 
     def _pan_update(self, e: ft.DragUpdateEvent) -> None:
         if not self.current_stroke:
@@ -1209,10 +1207,11 @@ class _DraftDialog:
             return
 
         self.current_stroke.append(pt)
+        self.current_path.elements.append(cv.Path.LineTo(*pt))
         now = time.perf_counter()
         if now - self._last_draw_update_at >= self._LIVE_UPDATE_INTERVAL:
             self._last_draw_update_at = now
-            self._render_current_stroke()
+            self.current_canvas.update()
 
     def _pan_end(self, _e: ft.DragEndEvent) -> None:
         if not self.current_stroke or self._canvas_stack is None:
@@ -1222,9 +1221,9 @@ class _DraftDialog:
         bounds = self._bounds(points)
         self.strokes.append(_DraftStroke(points=points.copy(), bounds=bounds))
         self.current_stroke = []
-        self._reset_current_layer()
+        self._reset_current_path()
         self._commit_stroke_to_tiles(points, bounds)
-        self._current_layer.update()
+        self.current_canvas.update()
 
     # ----- ПКМ: Быстрый ластик для штрихов (Stroke Eraser) -----
     def _erase_at(self, x: float, y: float) -> None:
@@ -1233,10 +1232,9 @@ class _DraftDialog:
             return
         self._last_erase_at = now
 
-        r2 = self._ERASER_RADIUS * self._ERASER_RADIUS
         survivors = []
         dirty_indices: set[int] = set()
-        removed = False
+        changed = False
 
         for stroke in self.strokes:
             min_x, min_y, max_x, max_y = stroke.bounds
@@ -1249,38 +1247,17 @@ class _DraftDialog:
                 survivors.append(stroke)
                 continue
 
-            hit = False
-            if len(stroke.points) == 1:
-                px, py = stroke.points[0]
-                hit = (x - px) ** 2 + (y - py) ** 2 <= r2
-            else:
-                prev_x, prev_y = stroke.points[0]
-
-            for ex, ey in stroke.points[1:]:
-                if prev_x is not None:
-                    # Быстрый AABB фильтр перед сложной математикой
-                    min_x, max_x = (prev_x, ex) if prev_x < ex else (ex, prev_x)
-                    min_y, max_y = (prev_y, ey) if prev_y < ey else (ey, prev_y)
-
-                    if (
-                        x + self._ERASER_RADIUS >= min_x
-                        and x - self._ERASER_RADIUS <= max_x
-                        and y + self._ERASER_RADIUS >= min_y
-                        and y - self._ERASER_RADIUS <= max_y
-                    ):
-                        if _segment_distance_sq(x, y, prev_x, prev_y, ex, ey) <= r2:
-                            hit = True
-                            break
-
-                prev_x, prev_y = ex, ey
-
-            if hit:
-                removed = True
+            pieces = self._erase_stroke_points(stroke, x, y)
+            if len(pieces) != 1 or pieces[0].points != stroke.points:
+                changed = True
                 dirty_indices.update(self._tile_indices_for_bounds(stroke.bounds))
+                for piece in pieces:
+                    dirty_indices.update(self._tile_indices_for_bounds(piece.bounds))
+                    survivors.append(piece)
             else:
                 survivors.append(stroke)
 
-        if removed and self._canvas_stack is not None:
+        if changed and self._canvas_stack is not None:
             self.strokes[:] = survivors
             self._rebuild_tiles(dirty_indices)
             self._canvas_stack.update()
@@ -1305,17 +1282,22 @@ class _DraftDialog:
         self.current_stroke = []
         self._last_draw_update_at = 0.0
         self._last_erase_at = 0.0
-        self._reset_current_layer()
+        self._reset_current_path()
         for tile in self._tiles:
             self._reset_tile(tile)
         if self._canvas_stack is not None:
             self._canvas_stack.update()
             for tile in self._tiles:
                 tile.image_control.update()
+            self.current_canvas.update()
 
     def build(self) -> ft.AlertDialog:
         self._background_controls = [
-            ft.Container(width=self._DIALOG_WIDTH, height=self._DIALOG_HEIGHT)
+            ft.Container(
+                width=self._DIALOG_WIDTH,
+                height=self._DIALOG_HEIGHT,
+                bgcolor=ft.Colors.WHITE,
+            )
         ]
         if self.image_src:
             self._background_controls.append(
@@ -1330,7 +1312,7 @@ class _DraftDialog:
             controls=[
                 *self._background_controls,
                 *[tile.control for tile in self._tiles],
-                self._current_layer,
+                self.current_canvas,
             ],
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
