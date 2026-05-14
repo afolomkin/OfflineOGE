@@ -22,14 +22,14 @@ from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
 
 
 _ALL_CLASSES_OPTION = "__all__"
-_ROW_HEIGHT = 64
+_ROW_HEIGHT = 52
 _TABLE_ROW_HOVER = Theme.BG_HOVER
 _TABLE_ROW_SELECTED = Theme.PRIMARY_LIGHT
 
-_COL_CLASS = (90, 0)
+_COL_CLASS = (72, 0)
 _COL_STUDENT = (260, 2)
-_COL_AVG = (120, 0)
-_COL_LEVEL = (110, 0)
+_COL_AVG = (70, 0)
+_COL_LEVEL = (70, 0)
 _COL_ID = (80, 0)
 _COL_ACTIONS = (104, 0)
 _PANEL_SHADOW = ft.BoxShadow(
@@ -320,7 +320,7 @@ def _data_cell(
         content=content,
         width=None if expand else width,
         expand=expand if expand else None,
-        padding=ft.padding.symmetric(horizontal=12, vertical=0),
+        padding=ft.padding.symmetric(horizontal=8, vertical=0),
         alignment=align,
     )
 
@@ -597,14 +597,14 @@ def build_users_panel(page: ft.Page) -> ft.Control:
         return ft.Container(
             content=ft.Text(
                 _format_avg(student.avg),
-                size=Theme.SIZE_NORMAL,
+                size=Theme.SIZE_SMALL,
                 weight=ft.FontWeight.BOLD,
                 color=fg,
             ),
-            bgcolor=bg,
-            border=ft.border.all(1, ft.Colors.with_opacity(0.35, fg)),
-            border_radius=999,
-            padding=ft.padding.symmetric(horizontal=12, vertical=5),
+            bgcolor=ft.Colors.with_opacity(0.10, fg),
+            border=ft.border.all(0.5, ft.Colors.with_opacity(0.25, fg)),
+            border_radius=4,
+            padding=ft.padding.symmetric(horizontal=6, vertical=1),
             alignment=ft.Alignment.CENTER,
         )
 
@@ -631,12 +631,11 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                 student.klass or "—",
                 color=Theme.TEXT_SECONDARY,
                 weight=ft.FontWeight.W_700,
-                size=Theme.SIZE_LARGE,
+                size=Theme.SIZE_NORMAL,
             ),
             bgcolor=ft.Colors.with_opacity(0.09, Theme.PRIMARY),
-            border=ft.border.all(1, ft.Colors.with_opacity(0.22, Theme.PRIMARY)),
-            border_radius=999,
-            padding=ft.padding.symmetric(horizontal=10, vertical=4),
+            border_radius=6,
+            padding=ft.padding.symmetric(horizontal=8, vertical=2),
         )
         level_chip = ft.Container(
             content=_text_cell(
@@ -644,11 +643,8 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                 color=Theme.TEXT_SECONDARY,
                 weight=ft.FontWeight.W_600,
             ),
-            bgcolor=Theme.BG_SUBTLE,
-            border=ft.border.all(1, ft.Colors.with_opacity(0.85, Theme.BORDER)),
-            border_radius=999,
-            padding=ft.padding.symmetric(horizontal=12, vertical=5),
-            alignment=ft.Alignment.CENTER,
+            border_radius=6,
+            padding=ft.padding.symmetric(horizontal=6, vertical=2),
         )
         edit_btn = _action_icon(
             icons.EDIT,
@@ -801,20 +797,8 @@ def build_users_panel(page: ft.Page) -> ft.Control:
         och_inp = _dialog_field(
             "Отчество", width=188, value=student.och if student else ""
         )
-        avg_inp = _dialog_field(
-            "Средний балл",
-            width=80,
-            value=_format_avg(student.avg) if student else "",
-            keyboard_type=ft.KeyboardType.NUMBER,
-            borderless=True,
-        )
-        level_inp = _dialog_field(
-            "Уровень",
-            width=80,
-            value=str(student.level) if student else "0",
-            keyboard_type=ft.KeyboardType.NUMBER,
-            borderless=True,
-        )
+        avg_value = _format_avg(student.avg) if student else "0.0"
+        level_value = str(student.level) if student else "0"
         error_text = ft.Text("", color=Theme.DANGER, size=Theme.SIZE_SMALL)
         dialog_body = ft.Container(
             content=ft.Column(
@@ -827,14 +811,10 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                     ),
                     ft.Row([klass_inp, lname_inp], spacing=12),
                     ft.Row([fname_inp, och_inp], spacing=12),
-                    ft.Divider(height=16, color=Theme.DIVIDER),
-                    ft.Text(
-                        "Учебные показатели",
-                        size=Theme.SIZE_SMALL,
-                        weight=ft.FontWeight.BOLD,
-                        color=Theme.TEXT_TERTIARY,
-                    ),
-                    ft.Row([avg_inp, level_inp], spacing=12),
+                    ft.Row([
+                        ft.Text(f"Ср. балл: {avg_value}", size=Theme.SIZE_NORMAL, color=Theme.TEXT_TERTIARY),
+                        ft.Text(f"Уровень: {level_value}", size=Theme.SIZE_NORMAL, color=Theme.TEXT_TERTIARY),
+                    ], spacing=24),
                     error_text,
                 ],
                 spacing=10,
@@ -853,8 +833,8 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             lname = (lname_inp.value or "").strip()
             fname = (fname_inp.value or "").strip()
             och = (och_inp.value or "").strip()
-            avg = _parse_float(avg_inp.value or "")
-            level = _parse_int(level_inp.value or "")
+            avg = _parse_float(avg_value)
+            level = _parse_int(level_value)
             if not all([klass, lname, fname, och]) or avg is None or level is None:
                 error_text.value = "Заполните ФИО/класс и проверьте числа"
                 _safe_update(error_text)
@@ -894,7 +874,6 @@ def build_users_panel(page: ft.Page) -> ft.Control:
         def _cancel(_evt: ft.ControlEvent) -> None:
             _close_student_dialog()
 
-        level_inp.on_submit = _save
         dialog = ft.AlertDialog(
             modal=True,
             shape=ft.RoundedRectangleBorder(radius=18),
