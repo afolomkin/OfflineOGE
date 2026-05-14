@@ -945,14 +945,21 @@ class _DraftDialog:
     _DIALOG_WIDTH, _DIALOG_HEIGHT = 1000, 700
     _PENCIL_WIDTH = 3
     _ERASER_RADIUS = 25
+    _RDP_EPSILON = 2.0
+    _DRAW_UPDATE_INTERVAL = 0.05
+    _ERASE_INTERVAL = 0.03
+    _MIN_POINT_DISTANCE_SQ = 1.0
 
     def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
         self.page = page
         self.image_src = image_src
         self.shapes: list[cv.Shape] = []
+        self._shape_bounds: dict[int, tuple[float, float, float, float]] = {}
 
         self.current_path: cv.Path | None = None
-        self._throttle_counter = 0
+        self._current_points: list[tuple[float, float]] = []
+        self._last_draw_update_at = 0.0
+        self._last_erase_at = 0.0
 
         self.canvas = cv.Canvas(
             shapes=self.shapes, width=self._DIALOG_WIDTH, height=self._DIALOG_HEIGHT
@@ -962,12 +969,65 @@ class _DraftDialog:
         pos = getattr(e, "local_position", None)
         return (float(pos.x), float(pos.y)) if pos else None
 
+    @staticmethod
+    def _path_elements(points: list[tuple[float, float]]):
+        if not points:
+            return []
+        return [cv.Path.MoveTo(*points[0]), *[cv.Path.LineTo(*pt) for pt in points[1:]]]
+
+    @staticmethod
+    def _bounds(points: list[tuple[float, float]]) -> tuple[float, float, float, float]:
+        xs = [pt[0] for pt in points]
+        ys = [pt[1] for pt in points]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    @staticmethod
+    def _rdp(
+        points: list[tuple[float, float]], epsilon: float = _RDP_EPSILON
+    ) -> list[tuple[float, float]]:
+        if len(points) <= 2:
+            return points.copy()
+
+        epsilon_sq = epsilon * epsilon
+        keep = [False] * len(points)
+        keep[0] = keep[-1] = True
+        stack = [(0, len(points) - 1)]
+
+        while stack:
+            start, end = stack.pop()
+            ax, ay = points[start]
+            bx, by = points[end]
+            max_dist_sq = -1.0
+            max_idx = start
+
+            for idx in range(start + 1, end):
+                px, py = points[idx]
+                dist_sq = _segment_distance_sq(px, py, ax, ay, bx, by)
+                if dist_sq > max_dist_sq:
+                    max_dist_sq = dist_sq
+                    max_idx = idx
+
+            if max_dist_sq > epsilon_sq:
+                keep[max_idx] = True
+                stack.append((start, max_idx))
+                stack.append((max_idx, end))
+
+        return [pt for idx, pt in enumerate(points) if keep[idx]]
+
+    def _update_current_path(self) -> None:
+        if self.current_path is None or not self._current_points:
+            return
+        simplified = self._rdp(self._current_points)
+        self.current_path.elements = self._path_elements(simplified)
+        self._shape_bounds[id(self.current_path)] = self._bounds(simplified)
+
     # ----- ЛКМ: Быстрое рисование (1 штрих = 1 cv.Path) -----
     def _pan_start(self, e: ft.DragStartEvent) -> None:
         pt = self._event_point(e)
         if not pt:
             return
 
+        self._current_points = [pt]
         self.current_path = cv.Path(
             elements=[cv.Path.MoveTo(*pt)],
             paint=ft.Paint(
@@ -978,7 +1038,8 @@ class _DraftDialog:
             ),
         )
         self.shapes.append(self.current_path)
-        self.canvas.update()
+        self._shape_bounds[id(self.current_path)] = (*pt, *pt)
+        self._last_draw_update_at = time.perf_counter()
 
     def _pan_update(self, e: ft.DragUpdateEvent) -> None:
         if not self.current_path:
@@ -987,24 +1048,30 @@ class _DraftDialog:
         if not pt:
             return
 
-        self.current_path.elements.append(cv.Path.LineTo(*pt))
+        last_x, last_y = self._current_points[-1]
+        if (pt[0] - last_x) ** 2 + (pt[1] - last_y) ** 2 < self._MIN_POINT_DISTANCE_SQ:
+            return
 
-        # Throttling: шлём по вебсокету не каждый пиксель, а пачками по 3
-        self._throttle_counter += 1
-        if self._throttle_counter % 3 == 0:
+        self._current_points.append(pt)
+        now = time.perf_counter()
+        if now - self._last_draw_update_at >= self._DRAW_UPDATE_INTERVAL:
+            self._update_current_path()
+            self._last_draw_update_at = now
             self.canvas.update()
 
     def _pan_end(self, _e: ft.DragEndEvent) -> None:
         if self.current_path:
+            self._update_current_path()
             self.canvas.update()
         self.current_path = None
+        self._current_points = []
 
     # ----- ПКМ: Быстрый ластик для штрихов (Stroke Eraser) -----
     def _erase_at(self, x: float, y: float) -> None:
-        # Пропускаем лишние вычисления (Throttling для ластика)
-        self._throttle_counter += 1
-        if self._throttle_counter % 2 != 0:
+        now = time.perf_counter()
+        if now - self._last_erase_at < self._ERASE_INTERVAL:
             return
+        self._last_erase_at = now
 
         r2 = self._ERASER_RADIUS * self._ERASER_RADIUS
         survivors = []
@@ -1014,6 +1081,18 @@ class _DraftDialog:
             if not isinstance(shape, cv.Path) or not shape.elements:
                 survivors.append(shape)
                 continue
+
+            bounds = self._shape_bounds.get(id(shape))
+            if bounds is not None:
+                min_x, min_y, max_x, max_y = bounds
+                if (
+                    x + self._ERASER_RADIUS < min_x
+                    or x - self._ERASER_RADIUS > max_x
+                    or y + self._ERASER_RADIUS < min_y
+                    or y - self._ERASER_RADIUS > max_y
+                ):
+                    survivors.append(shape)
+                    continue
 
             hit = False
             prev_x, prev_y = None, None
@@ -1047,6 +1126,11 @@ class _DraftDialog:
 
         if removed:
             self.shapes[:] = survivors
+            self._shape_bounds = {
+                id(shape): self._shape_bounds[id(shape)]
+                for shape in survivors
+                if isinstance(shape, cv.Path) and id(shape) in self._shape_bounds
+            }
             self.canvas.update()
 
     def _on_secondary_tap_down(self, e: ft.TapEvent) -> None:
@@ -1066,7 +1150,11 @@ class _DraftDialog:
 
     def _clear(self, _e: ft.ControlEvent) -> None:
         self.shapes.clear()
+        self._shape_bounds.clear()
         self.current_path = None
+        self._current_points = []
+        self._last_draw_update_at = 0.0
+        self._last_erase_at = 0.0
         self.canvas.update()
 
     def build(self) -> ft.AlertDialog:
