@@ -37,6 +37,9 @@ from fapp.views._loading import loading_panel
 from fapp.views.admin._stub import build_stub_panel
 from fapp.views.admin.records_panel import build_records_panel
 from fapp.views.admin.settings_panel import build_settings_panel
+from fapp.views.admin.low_coverage import build_low_coverage_panel
+from fapp.views.admin.skills_panel import build_skills_panel
+from fapp.views.admin.usage_report import build_usage_report
 from fapp.views.admin.users_panel import build_users_panel
 
 
@@ -97,21 +100,21 @@ def _items() -> list[_AdminItem]:
             label="Навыки ученика",
             icon=icons.PSYCHOLOGY,
             section="Навыки",
-            stub_hint="Панель навыков ученика появится в одном из следующих этапов.",
+            builder=build_skills_panel,
         ),
         _AdminItem(
             key="skills_report",
             label="Отчёт навыков",
             icon=icons.INSIGHTS,
             section="Навыки",
-            stub_hint="Отчёт об использовании навыков пока доступен только в tkinter.",
+            builder=build_usage_report,
         ),
         _AdminItem(
             key="problem_skills",
             label="Проблемные навыки",
             icon=icons.WARNING_AMBER,
             section="Навыки",
-            stub_hint="Список проблемных навыков пока доступен только в tkinter.",
+            builder=build_low_coverage_panel,
         ),
         _AdminItem(
             key="dynamics",
