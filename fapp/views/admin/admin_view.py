@@ -386,14 +386,9 @@ def build_admin_view(page: ft.Page) -> ft.View:
                 btn.data["active"] = key == item.key
             _apply_state(btn, key == item.key, False)
             _safe_update(btn)
-        content_switcher.content = ft.Container(
-            content=loading_panel("Загрузка раздела...", f"Готовим «{item.label}»."),
-            bgcolor=Theme.BG_GLASS,
-            border_radius=24,
-            border=ft.border.all(1, ft.Colors.with_opacity(0.72, Theme.BORDER)),
-            shadow=_CARD_SHADOW,
-            clip_behavior=ft.ClipBehavior.HARD_EDGE,
-            expand=True,
+        content_switcher.content = loading_panel(
+            "Загрузка раздела...",
+            f"Готовим «{item.label}».",
         )
         _safe_update(content_switcher)
         if item.builder is not None:
@@ -407,20 +402,25 @@ def build_admin_view(page: ft.Page) -> ft.View:
                 )
         else:
             new_panel = build_stub_panel(item.label, item.stub_hint)
-        content_switcher.content = ft.Container(
-            content=new_panel,
-            bgcolor=Theme.BG_GLASS,
-            border_radius=24,
-            border=ft.border.all(1, ft.Colors.with_opacity(0.72, Theme.BORDER)),
-            shadow=_CARD_SHADOW,
-            clip_behavior=ft.ClipBehavior.HARD_EDGE,
-            expand=True,
-        )
+        content_switcher.content = new_panel
         _safe_update(content_switcher)
 
     # ----------------------------------------------------------- Sidebar
+    sidebar_state = {"collapsed": False}
+    sidebar: ft.Container
+    collapsed_toggle: ft.Container
+
+    def toggle_sidebar(_e: ft.ControlEvent | None = None) -> None:
+        sidebar_state["collapsed"] = not sidebar_state["collapsed"]
+        collapsed = sidebar_state["collapsed"]
+        sidebar.width = 0 if collapsed else SIDEBAR_WIDTH
+        sidebar.opacity = 0 if collapsed else 1
+        collapsed_toggle.visible = collapsed
+        _safe_update(sidebar)
+        _safe_update(collapsed_toggle)
+
     sidebar_header = ft.Container(
-        content=ft.Column(
+        content=ft.Row(
             [
                 ft.Container(
                     content=ft.Icon(
@@ -439,20 +439,22 @@ def build_admin_view(page: ft.Page) -> ft.View:
                         offset=ft.Offset(0, 10),
                     ),
                 ),
-                ft.Column(
-                    [
-                        ft.Text(
-                            "Admin OS",
-                            size=26,
-                            weight=ft.FontWeight.W_700,
-                            color=Theme.SIDEBAR_TEXT,
-                        ),
-                    ],
-                    spacing=2,
-                    tight=True,
+                ft.Text(
+                    "Admin OS",
+                    size=26,
+                    weight=ft.FontWeight.W_700,
+                    color=Theme.SIDEBAR_TEXT,
+                    expand=True,
+                ),
+                ft.IconButton(
+                    icon=icons.ARROW_BACK,
+                    icon_color=Theme.SIDEBAR_TEXT,
+                    tooltip="Скрыть меню",
+                    on_click=toggle_sidebar,
                 ),
             ],
             spacing=12,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
         padding=ft.padding.only(left=24, right=24, top=26, bottom=18),
     )
@@ -500,17 +502,34 @@ def build_admin_view(page: ft.Page) -> ft.View:
         ),
         width=SIDEBAR_WIDTH,
         bgcolor=Theme.SIDEBAR,
+        animate=ft.Animation(220, ft.AnimationCurve.EASE_IN_OUT),
+        animate_opacity=ft.Animation(160, ft.AnimationCurve.EASE_IN_OUT),
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
         border=ft.border.only(
             right=ft.BorderSide(1, ft.Colors.with_opacity(0.75, Theme.SIDEBAR_DIVIDER))
         ),
     )
 
     # --------------------------------------------------------- Workspace
+    collapsed_toggle = ft.Container(
+        content=ft.IconButton(
+            icon=icons.ARROW_FORWARD,
+            icon_color=Theme.TEXT_ON_PRIMARY,
+            tooltip="Показать меню",
+            on_click=toggle_sidebar,
+            bgcolor=Theme.PRIMARY,
+        ),
+        left=12,
+        top=12,
+        visible=False,
+    )
     content_area = ft.Container(
-        content=content_switcher,
+        content=ft.Stack(
+            [content_switcher, collapsed_toggle],
+            expand=True,
+        ),
         expand=True,
         bgcolor="transparent",
-        padding=ft.padding.only(left=22, right=26, top=6, bottom=24),
     )
 
     workspace = ft.Container(
