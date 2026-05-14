@@ -16,6 +16,7 @@ import math
 
 import flet as ft
 import flet_charts as fc
+from app.core import settings_repo  # type: ignore[import-untyped]
 
 from fapp import icons
 from fapp.services.stats import (
@@ -36,6 +37,22 @@ from fapp.theme import Theme
 
 
 # ----------------------------------------------------------------- helpers
+
+def _ensure_graph_date_range() -> None:
+    if state.graph_start_date or state.graph_end_date or not state.filepath:
+        return
+    try:
+        start, end = settings_repo.get_date_range(
+            state.filepath,
+            default_start="2022-09-01",
+            default_end="2026-12-31",
+        )
+        state.graph_start_date = start
+        state.graph_end_date = end
+    except Exception:
+        state.graph_start_date = "2022-09-01"
+        state.graph_end_date = "2026-12-31"
+
 
 def _no_data(message: str = "Нет данных") -> ft.Control:
     """Стандартный плейсхолдер «нет данных» в теле карточки.
@@ -100,6 +117,8 @@ def build_solutions_chart() -> ft.Control:
     if not state.filepath:
         return _no_data("Не задан рабочий каталог (set.txt)")
 
+    _ensure_graph_date_range()
+    _ensure_graph_date_range()
     start_60, end_60, start_30, end_30 = gather_default_periods()
     tasks_left, percent_left = gather_solutions_statistics(state.filepath, start_60, end_60)
     _, percent_right = gather_solutions_statistics(state.filepath, start_30, end_30)
@@ -390,6 +409,7 @@ def build_top_rating_chart() -> ft.Control:
     if not state.filepath:
         return _no_data("Не задан рабочий каталог (set.txt)")
 
+    _ensure_graph_date_range()
     snapshots = gather_top_students_by_rating(
         state.filepath,
         _parse_date(state.graph_start_date),
@@ -431,6 +451,7 @@ def build_top_avg_chart() -> ft.Control:
     if not state.filepath:
         return _no_data("Не задан рабочий каталог (set.txt)")
 
+    _ensure_graph_date_range()
     snapshots = gather_top_students_by_avg(
         state.filepath,
         _parse_date(state.graph_start_date),

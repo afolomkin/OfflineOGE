@@ -28,11 +28,6 @@ import traceback
 
 import flet as ft
 
-from fapp.views.admin import build_admin_view
-from fapp.views.main_view import build_main_view
-from fapp.views.stats_view import build_stats_view
-from fapp.views.testing_view import build_testing_view
-
 
 def _fallback_view(error: BaseException) -> ft.View:
     """View-заглушка с трассировкой, если рендер главного экрана упал.
@@ -90,13 +85,21 @@ def install(page: ft.Page) -> None:
         active = (route or page.route or "/") or "/"
         print(f"[fapp.router] render route={active!r}", file=sys.stderr)
         try:
+            from fapp.views.main_view import build_main_view
+
             page.views.clear()
             page.views.append(build_main_view(page))
             if active == "/testing":
+                from fapp.views.testing_view import build_testing_view
+
                 page.views.append(build_testing_view(page))
             elif active == "/stats":
+                from fapp.views.stats_view import build_stats_view
+
                 page.views.append(build_stats_view(page))
             elif active == "/admin":
+                from fapp.views.admin import build_admin_view
+
                 page.views.append(build_admin_view(page))
         except Exception as exc:  # pragma: no cover — диагностика на проде
             traceback.print_exc()

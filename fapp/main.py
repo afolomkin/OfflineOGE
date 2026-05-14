@@ -3,9 +3,7 @@
 Минимальный аналог ``app/main.py``:
 
 1. Прочитать ``set.txt`` (путь к рабочей папке).
-2. Поднять диапазон дат для графиков из таблицы ``settings`` базы
-   ``database.db`` (через существующий ``app.core.settings_repo``).
-3. Запустить ``flet.app(target=...)`` — нативное окно (``FLET_APP``).
+2. Запустить ``flet.app(target=...)`` — нативное окно (``FLET_APP``).
 
 В Phase 0 на Flet перенесено только главное окно. Кнопки
 «Тестирование», «Статистика», «Администратор» пока показывают
@@ -24,8 +22,6 @@ import os
 import sys
 
 import flet as ft
-
-from app.core import settings_repo  # type: ignore[import-untyped]
 
 from fapp import router
 from fapp.state import state
@@ -49,18 +45,6 @@ def _bootstrap_state() -> None:
     ``app/main.py`` записывает в ``app._state``."""
     state.vers = VERS
     state.filepath = _read_filepath()
-
-    if state.filepath:
-        try:
-            start, end = settings_repo.get_date_range(
-                state.filepath,
-                default_start="2022-09-01",
-                default_end="2026-12-31",
-            )
-            state.graph_start_date = start
-            state.graph_end_date = end
-        except Exception as exc:  # pragma: no cover — не валим приложение из-за БД
-            print(f"[fapp] Не удалось прочитать диапазон дат графиков: {exc}", file=sys.stderr)
 
 
 def _flet_target(page: ft.Page) -> None:
