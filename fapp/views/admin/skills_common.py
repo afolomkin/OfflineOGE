@@ -4,7 +4,6 @@ from __future__ import annotations
 import csv
 import os
 import sqlite3
-import tempfile
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any, Callable
@@ -412,9 +411,9 @@ def export_csv(
         show_snackbar(page, "Нет данных для экспорта.", bgcolor=Theme.WARNING)
         return
     try:
-        path = os.path.join(tempfile.gettempdir(), file_name)
-        if not path.lower().endswith(".csv"):
-            path = path + ".csv"
+        path = _ask_csv_save_path(file_name)
+        if not path:
+            return
         with open(path, "w", encoding="utf-8-sig", newline="") as fp:
             writer = csv.writer(fp)
             writer.writerow(headers)
@@ -422,6 +421,23 @@ def export_csv(
         show_snackbar(page, f"CSV сохранён: {path}", bgcolor=Theme.SUCCESS)
     except Exception as exc:
         show_snackbar(page, f"Ошибка записи CSV: {exc}", bgcolor=Theme.DANGER)
+
+
+def _ask_csv_save_path(file_name: str) -> str:
+    import tkinter as tk
+    import tkinter.filedialog
+
+    root = tk.Tk()
+    try:
+        root.withdraw()
+        return tkinter.filedialog.asksaveasfilename(
+            title="Сохранить CSV",
+            defaultextension=".csv",
+            filetypes=[("CSV files", "*.csv")],
+            initialfile=file_name,
+        )
+    finally:
+        root.destroy()
 
 
 def timestamped_csv_name(prefix: str) -> str:
