@@ -128,6 +128,11 @@ class TestingController:
             self.page.window.full_screen = False
         except Exception:
             pass
+        try:
+            while len(self.page.views) > 1:
+                self.page.views.pop()
+        except Exception:
+            pass
         self.page.go("/")
 
     def _teardown_active_area(self) -> None:
