@@ -1061,7 +1061,7 @@ class ActiveTestArea:
             reply_to["msg"] = m
             rt = m.get("message_text", "")[:80]
             reply_preview.content = ft.Row([
-                ft.Icon(ft.icons.REPLY, size=14, color=Theme.PRIMARY),
+                ft.Icon(icons.REPLY, size=14, color=Theme.PRIMARY),
                 ft.Text(f"↩ {rt}", size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY, expand=True),
                 ft.IconButton(icon=icons.CLOSE, icon_size=14, icon_color=Theme.DANGER,
                               on_click=lambda _e2: _cancel_reply(), width=24, height=24),
@@ -1081,7 +1081,7 @@ class ActiveTestArea:
         def _on_img(rel: str) -> None:
             selected_image["path"] = rel
             attach_preview.content = ft.Row([
-                ft.Icon(ft.icons.IMAGE, color=Theme.PRIMARY, size=14),
+                ft.Icon(icons.IMAGE, color=Theme.PRIMARY, size=14),
                 ft.Text(os.path.basename(rel), size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY, expand=True),
                 ft.IconButton(icon=icons.CLOSE, icon_size=14, icon_color=Theme.DANGER,
                               on_click=lambda _e2: _rm_attach(), width=24, height=24),
@@ -1108,7 +1108,7 @@ class ActiveTestArea:
                     reply_preview,
                     attach_preview,
                     ft.Row([
-                        ft.IconButton(icon=ft.icons.ATTACH_FILE, icon_size=20, icon_color=Theme.TEXT_SECONDARY,
+                        ft.IconButton(icon=icons.ATTACH_FILE, icon_size=20, icon_color=Theme.TEXT_SECONDARY,
                                       tooltip="Прикрепить", on_click=_on_attach),
                         input_tf,
                         ft.FilledButton(
