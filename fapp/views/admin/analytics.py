@@ -494,7 +494,7 @@ def build_analytics_panel(page: ft.Page) -> ft.Control:
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            chart_area,
+            ft.Column([chart_area], scroll=ft.ScrollMode.AUTO, expand=True),
         ], spacing=8, expand=True)
 
     # ---- Tab 2: Rating ----
@@ -549,7 +549,7 @@ def build_analytics_panel(page: ft.Page) -> ft.Control:
         return ft.Column([
             ft.Row([class_dd, load_btn], spacing=8,
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            chart_area,
+            ft.Column([chart_area], scroll=ft.ScrollMode.AUTO, expand=True),
         ], spacing=8, expand=True)
 
     # ---- Tab 3: Progress ----
@@ -603,7 +603,7 @@ def build_analytics_panel(page: ft.Page) -> ft.Control:
         return ft.Column([
             ft.Row([class_dd, load_btn], spacing=8,
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            chart_area,
+            ft.Column([chart_area], scroll=ft.ScrollMode.AUTO, expand=True),
         ], spacing=8, expand=True)
 
     # ---- Tab 4: Compare ----
@@ -674,7 +674,7 @@ def build_analytics_panel(page: ft.Page) -> ft.Control:
             ft.Row([class_dd, student1_dd, student2_dd, cmp_btn],
                    spacing=8, wrap=True,
                    vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            chart_area,
+            ft.Column([chart_area], scroll=ft.ScrollMode.AUTO, expand=True),
         ], spacing=8, expand=True)
 
     # ---- Tabs ----
