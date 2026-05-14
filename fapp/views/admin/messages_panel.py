@@ -203,35 +203,57 @@ def _image_to_b64(filepath: str, task_image: str, max_w: int = 300) -> str | Non
         return None
 
 
-def _task_image_options(filepath: str, student_id: int) -> list[tuple[str, str]]:
-    """Return list of (relative_path, display_label) for task images."""
-    results: list[tuple[str, str]] = []
+def _load_student_tests(db_path: str, filepath: str, student_id: int) -> list[dict[str, Any]]:
+    """Load test history for a student, returning list of test dicts sorted newest first."""
+    tests: list[dict[str, Any]] = []
     try:
-        import json
-        saved_file = os.path.join(filepath, f"saved_data_{student_id}.json")
-        if os.path.exists(saved_file):
-            with open(saved_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            variant = data.get("variant", "")
-            if variant:
-                variant_dir = os.path.join(filepath, str(variant))
-                if os.path.isdir(variant_dir):
-                    for fname in sorted(os.listdir(variant_dir)):
-                        if fname.lower().endswith((".jpg", ".jpeg", ".png")):
-                            rel = f"{variant}/{fname}"
-                            results.append((rel, f"Вариант {variant}: {fname}"))
+        conn = sqlite3.connect(db_path)
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT COALESCE(klass,''), lname, fname, COALESCE(och,'') "
+            "FROM students WHERE id=? LIMIT 1",
+            (student_id,),
+        )
+        row = cur.fetchone()
+        conn.close()
+    except Exception:
+        row = None
+    if not row:
+        return tests
+    si = {"class": row[0].strip(), "lname": row[1].strip(), "fname": row[2].strip(), "och": (row[3] or "").strip()}
+    try:
+        from app.core import test_history_repo
+        for line in test_history_repo.iter_legacy_lines(db_path):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split("|")
+            if len(parts) < 49:
+                continue
+            if (parts[3].strip() == si["class"] and parts[4].strip() == si["lname"]
+                    and parts[5].strip() == si["fname"] and parts[6].strip() == si["och"]):
+                variant = parts[0].strip()
+                td: dict[str, Any] = {"variant": variant, "date": parts[2].strip(), "task_files": [], "answers": [], "scores": []}
+                for i in range(10):
+                    td["task_files"].append(parts[7 + i].strip() if len(parts) > 7 + i else "")
+                    td["answers"].append(parts[17 + i].strip() if len(parts) > 17 + i else "")
+                    try:
+                        td["scores"].append(int(parts[27 + i].strip()) if len(parts) > 27 + i else 1)
+                    except ValueError:
+                        td["scores"].append(1)
+                tests.append(td)
     except Exception:
         pass
-    for task_dir in sorted(os.listdir(filepath)):
-        task_path = os.path.join(filepath, task_dir)
-        if not os.path.isdir(task_path) or not task_dir.isdigit():
-            continue
-        for fname in sorted(os.listdir(task_path)):
-            if fname.lower().endswith((".jpg", ".jpeg", ".png")):
-                rel = f"{task_dir}/{fname}"
-                if (rel, f"Зад. {task_dir}: {fname}") not in results:
-                    results.append((rel, f"Зад. {task_dir}: {fname}"))
-    return results
+    tests.sort(key=lambda t: t["date"], reverse=True)
+    return tests
+
+
+def _load_correct_answers(filepath: str) -> dict[str, str]:
+    try:
+        from app.core.tasks_repository import get_answer_map
+        return get_answer_map(filepath)
+    except Exception:
+        return {}
 
 
 # ---------------------------------------------------------------------------
@@ -308,36 +330,127 @@ def _open_student_picker(
 
 
 # ---------------------------------------------------------------------------
-# Image selector dialog
+# Image selector dialog (two-column: tests ↔ tasks with thumbnails)
 # ---------------------------------------------------------------------------
 
 def _open_image_selector(
     page: ft.Page, filepath: str, student_id: int, callback: Callable[[str], None],
 ) -> None:
-    options = _task_image_options(filepath, student_id)
-    list_col = ft.Column(scroll=ft.ScrollMode.AUTO, expand=True, spacing=4)
+    db_path = os.path.join(filepath, "database.db")
+    tests = _load_student_tests(db_path, filepath, student_id)
+    answers_map = _load_correct_answers(filepath)
+
+    tests_col = ft.Column(scroll=ft.ScrollMode.AUTO, expand=True, spacing=4)
+    tasks_col = ft.Column(scroll=ft.ScrollMode.AUTO, expand=True, spacing=6)
+    tasks_title = ft.Text("Выберите тест слева", size=Theme.SIZE_LARGE, weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY)
+
+    dlg: ft.AlertDialog | None = None
 
     def _pick(rel_path: str) -> None:
-        close_dialog(page, dlg)
+        if dlg:
+            close_dialog(page, dlg)
         callback(rel_path)
 
-    for rel, label in options:
-        list_col.controls.append(
-            ft.ListTile(
-                leading=ft.Icon(icons.IMAGE, color=Theme.PRIMARY),
-                title=ft.Text(label, color=Theme.TEXT_PRIMARY, size=Theme.SIZE_NORMAL),
-                on_click=lambda _e, r=rel: _pick(r),
+    def _show_tasks(test: dict[str, Any]) -> None:
+        tasks_col.controls.clear()
+        tasks_title.value = f"Задания варианта {test['variant']}"
+        for i in range(10):
+            tf = test["task_files"][i]
+            if not tf:
+                continue
+            score = test["scores"][i]
+            student_ans = test["answers"][i]
+            correct_ans = answers_map.get(tf, "")
+            rel_path = f"{i + 1}/{tf}"
+            border_color = Theme.DANGER if score == 0 else Theme.BORDER
+
+            thumb_b64 = _image_to_b64(filepath, rel_path, max_w=200)
+            thumb_widget: ft.Control
+            if thumb_b64:
+                thumb_widget = ft.Container(
+                    content=ft.Image(src="data:image/png;base64," + thumb_b64, fit=ft.BoxFit.CONTAIN, width=180, height=140),
+                    border=ft.border.all(2, border_color),
+                    border_radius=6,
+                    ink=True,
+                    on_click=lambda _e, rp=rel_path: _pick(rp),
+                    tooltip="Нажмите для выбора",
+                )
+            else:
+                thumb_widget = ft.Container(
+                    content=ft.Text("Нет изображения", color=Theme.TEXT_MUTED, size=Theme.SIZE_SMALL),
+                    width=180, height=80, alignment=ft.alignment.center,
+                    border=ft.border.all(1, Theme.BORDER), border_radius=6,
+                )
+
+            ans_color = Theme.DANGER if score == 0 else Theme.SUCCESS
+            info_controls: list[ft.Control] = [
+                ft.Text(f"Задание {i + 1}", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY, size=Theme.SIZE_NORMAL),
+                ft.Text(tf, size=Theme.SIZE_SMALL, color=Theme.TEXT_MUTED),
+            ]
+            if student_ans:
+                info_controls.append(ft.Text(f"Ответ: {student_ans}", size=Theme.SIZE_SMALL, color=ans_color, weight=ft.FontWeight.W_600))
+            if correct_ans:
+                info_controls.append(ft.Text(f"Верно: {correct_ans}", size=Theme.SIZE_SMALL, color=Theme.PRIMARY))
+            info_controls.append(
+                ft.TextButton("Выбрать", on_click=lambda _e, rp=rel_path: _pick(rp)),
             )
+
+            card = ft.Container(
+                content=ft.Row([
+                    ft.Column(info_controls, spacing=2, width=180),
+                    thumb_widget,
+                ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.START),
+                padding=10,
+                border=ft.border.all(2 if score == 0 else 1, border_color),
+                border_radius=8,
+                bgcolor=Theme.BG_CARD if hasattr(Theme, "BG_CARD") else Theme.BG_PANEL,
+            )
+            tasks_col.controls.append(card)
+        if not tasks_col.controls:
+            tasks_col.controls.append(ft.Text("Нет заданий", color=Theme.TEXT_MUTED))
+        page.update()
+
+    if not tests:
+        tests_col.controls.append(
+            ft.Text("У ученика пока нет пройденных тестов", color=Theme.TEXT_MUTED, text_align=ft.TextAlign.CENTER),
         )
-    if not list_col.controls:
-        list_col.controls.append(
-            ft.Text("Нет доступных изображений", color=Theme.TEXT_MUTED, text_align=ft.TextAlign.CENTER),
-        )
+    else:
+        for test in tests:
+            tests_col.controls.append(
+                ft.Container(
+                    content=ft.Column([
+                        ft.Text(f"Вариант {test['variant']}", weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY, size=Theme.SIZE_NORMAL),
+                        ft.Text(test["date"] or "Дата неизвестна", size=Theme.SIZE_SMALL, color=Theme.TEXT_MUTED),
+                    ], spacing=2),
+                    padding=ft.padding.symmetric(horizontal=12, vertical=8),
+                    border_radius=8,
+                    ink=True,
+                    on_click=lambda _e, t=test: _show_tasks(t),
+                    bgcolor=Theme.BG_PANEL,
+                )
+            )
+
+    left_panel = ft.Container(
+        width=260,
+        content=ft.Column([
+            ft.Text("Тесты ученика", size=Theme.SIZE_LARGE, weight=ft.FontWeight.BOLD, color=Theme.TEXT_PRIMARY),
+            tests_col,
+        ], spacing=8, expand=True),
+        padding=10,
+    )
+    right_panel = ft.Container(
+        expand=True,
+        content=ft.Column([tasks_title, tasks_col], spacing=8, expand=True),
+        padding=10,
+    )
 
     dlg = ft.AlertDialog(
         modal=True,
-        title=ft.Text("Выберите изображение задания", color=Theme.TEXT_PRIMARY, weight=ft.FontWeight.BOLD),
-        content=ft.Container(width=500, height=400, content=list_col),
+        title=ft.Text("Выберите задание из тестов ученика", color=Theme.TEXT_PRIMARY, weight=ft.FontWeight.BOLD),
+        content=ft.Container(
+            width=900, height=600,
+            content=ft.Row([left_panel, ft.VerticalDivider(color=Theme.DIVIDER), right_panel], expand=True, spacing=0),
+        ),
         actions=[ft.TextButton("Отмена", on_click=lambda _e: close_dialog(page, dlg))],
         bgcolor=Theme.BG_PANEL,
         shape=ft.RoundedRectangleBorder(radius=12),
@@ -681,15 +794,19 @@ def build_messages_panel(page: ft.Page) -> ft.Control:
 
     def _on_image_selected(rel_path: str) -> None:
         selected_image["path"] = rel_path
-        attachment_preview.content = ft.Row([
-            ft.Icon(icons.IMAGE, color=Theme.PRIMARY, size=16),
-            ft.Text(os.path.basename(rel_path), size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY, expand=True),
-            ft.IconButton(
-                icon=icons.CLOSE, icon_size=14, icon_color=Theme.DANGER,
-                on_click=lambda _e: _remove_attachment(),
-                width=24, height=24,
-            ),
-        ], spacing=4)
+        thumb_b64 = _image_to_b64(filepath, rel_path, max_w=120)
+        preview_controls: list[ft.Control] = []
+        if thumb_b64:
+            preview_controls.append(
+                ft.Image(src="data:image/png;base64," + thumb_b64, width=80, height=60, fit=ft.BoxFit.CONTAIN),
+            )
+        preview_controls.append(ft.Icon(icons.IMAGE, color=Theme.PRIMARY, size=16))
+        preview_controls.append(ft.Text(os.path.basename(rel_path), size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY, expand=True))
+        preview_controls.append(ft.IconButton(
+            icon=icons.CLOSE, icon_size=14, icon_color=Theme.DANGER,
+            on_click=lambda _e: _remove_attachment(), width=24, height=24,
+        ))
+        attachment_preview.content = ft.Row(preview_controls, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER)
         attachment_preview.visible = True
         page.update()
 
