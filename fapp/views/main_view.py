@@ -37,6 +37,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import threading
@@ -52,14 +53,6 @@ from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import show_snackbar
 from fapp.views.about_dialog import show_about
-from fapp.views.main_charts import (
-    build_class_averages_chart,
-    build_class_skills_chart,
-    build_dynamics_chart,
-    build_solutions_chart,
-    build_top_avg_chart,
-    build_top_rating_chart,
-)
 
 
 # ----------------------------------------------------------------------- sidebar
@@ -537,48 +530,70 @@ def _chart_card(
     )
 
 
-def _build_charts_grid() -> ft.Control:
+def _loading_chart() -> ft.Control:
+    return ft.Column(
+        [
+            ft.Container(expand=True),
+            ft.Icon(icons.INSIGHTS, size=36, color=Theme.TEXT_MUTED),
+            ft.Text(
+                "Загрузка...",
+                size=Theme.SIZE_SMALL,
+                color=Theme.TEXT_MUTED,
+                text_align=ft.TextAlign.CENTER,
+            ),
+            ft.Container(expand=True),
+        ],
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        alignment=ft.MainAxisAlignment.CENTER,
+        spacing=4,
+        expand=True,
+    )
+
+
+def _build_charts_grid(page: ft.Page) -> ft.Control:
     """Собирает 2×3 сетку карточек правой панели.
 
     Все 6 ячеек — живые графики (см. ``fapp.views.main_charts``).
     Логика 1:1 с оригинальным «Старым MainPanel» (``ax1``..``ax6``),
     но отрисовка нативная через ``flet_charts``.
     """
+    chart_slots = [ft.Container(content=_loading_chart(), expand=True) for _ in range(6)]
+
     cells: list[ft.Control] = [
         _chart_card(
             "Решаемость заданий",
             icons.BAR_CHART,
-            build_solutions_chart(),
+            chart_slots[0],
             accent=Theme.PRIMARY,
         ),
         _chart_card(
             "Топ учеников (рейтинг)",
             icons.EMOJI_EVENTS,
-            build_top_rating_chart(),
+            chart_slots[1],
             accent=Theme.SUCCESS,
         ),
         _chart_card(
             "Средний балл / тесты по классам",
             icons.SCHOOL,
-            build_class_averages_chart(),
+            chart_slots[2],
             accent=Theme.INFO,
         ),
         _chart_card(
             "Навыки по классам",
             icons.PSYCHOLOGY,
-            build_class_skills_chart(),
+            chart_slots[3],
             accent=Theme.PRIMARY,
         ),
         _chart_card(
             "Топ учеников (средний балл)",
             icons.STAR_OUTLINE,
-            build_top_avg_chart(),
+            chart_slots[4],
             accent=Theme.WARNING,
         ),
         _chart_card(
             "Динамика тестирования / теория",
             icons.TIMELINE,
-            build_dynamics_chart(),
+            chart_slots[5],
             accent=Theme.INFO,
         ),
     ]
@@ -595,7 +610,7 @@ def _build_charts_grid() -> ft.Control:
             vertical_alignment=ft.CrossAxisAlignment.STRETCH,
         )
 
-    return ft.Container(
+    grid = ft.Container(
         content=ft.Column(
             [row_of(0), row_of(3)],
             spacing=14,
@@ -606,13 +621,45 @@ def _build_charts_grid() -> ft.Control:
         expand=True,
     )
 
+    async def load_charts() -> None:
+        await asyncio.sleep(0.05)
+        from fapp.views.main_charts import (
+            build_class_averages_chart,
+            build_class_skills_chart,
+            build_dynamics_chart,
+            build_solutions_chart,
+            build_top_avg_chart,
+            build_top_rating_chart,
+        )
+
+        builders = [
+            build_solutions_chart,
+            build_top_rating_chart,
+            build_class_averages_chart,
+            build_class_skills_chart,
+            build_top_avg_chart,
+            build_dynamics_chart,
+        ]
+        for slot, builder in zip(chart_slots, builders):
+            slot.content = builder()
+        try:
+            grid.update()
+        except Exception:
+            pass
+
+    try:
+        page.run_task(load_charts)
+    except Exception:
+        pass
+    return grid
+
 
 def _build_right_panel(page: ft.Page) -> ft.Control:
     """Правая часть главного окна: info-полоса + сетка графиков."""
     return ft.Column(
         [
             _build_top_bar(page),
-            _build_charts_grid(),
+            _build_charts_grid(page),
         ],
         spacing=0,
         expand=True,
