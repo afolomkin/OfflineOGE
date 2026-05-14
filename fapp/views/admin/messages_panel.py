@@ -324,7 +324,7 @@ def _open_image_selector(
     for rel, label in options:
         list_col.controls.append(
             ft.ListTile(
-                leading=ft.Icon(icons.IMAGE, color=Theme.PRIMARY),
+                leading=ft.Icon(ft.icons.IMAGE, color=Theme.PRIMARY),
                 title=ft.Text(label, color=Theme.TEXT_PRIMARY, size=Theme.SIZE_NORMAL),
                 on_click=lambda _e, r=rel: _pick(r),
             )
@@ -682,7 +682,7 @@ def build_messages_panel(page: ft.Page) -> ft.Control:
     def _on_image_selected(rel_path: str) -> None:
         selected_image["path"] = rel_path
         attachment_preview.content = ft.Row([
-            ft.Icon(icons.IMAGE, color=Theme.PRIMARY, size=16),
+            ft.Icon(ft.icons.IMAGE, color=Theme.PRIMARY, size=16),
             ft.Text(os.path.basename(rel_path), size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY, expand=True),
             ft.IconButton(
                 icon=icons.CLOSE, icon_size=14, icon_color=Theme.DANGER,
@@ -753,7 +753,7 @@ def build_messages_panel(page: ft.Page) -> ft.Control:
                         tooltip="Обновить", on_click=lambda _e: _load_chats(),
                     ),
                     ft.IconButton(
-                        icon=icons.ADD, icon_size=20, icon_color=Theme.SUCCESS,
+                        icon=ft.icons.ADD, icon_size=20, icon_color=Theme.SUCCESS,
                         tooltip="Новый чат", on_click=_new_chat,
                     ),
                 ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
@@ -788,7 +788,7 @@ def build_messages_panel(page: ft.Page) -> ft.Control:
             ft.Container(
                 content=ft.Row([
                     ft.IconButton(
-                        icon=icons.ATTACH_FILE, icon_size=20,
+                        icon=ft.icons.ATTACH_FILE, icon_size=20,
                         icon_color=Theme.TEXT_SECONDARY,
                         tooltip="Прикрепить изображение", on_click=_on_attach,
                     ),
