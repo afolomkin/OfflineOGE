@@ -33,6 +33,7 @@ import flet as ft
 
 from fapp import icons
 from fapp.theme import Theme
+from fapp.views._loading import loading_panel
 from fapp.views.admin._stub import build_stub_panel
 from fapp.views.admin.records_panel import build_records_panel
 from fapp.views.admin.settings_panel import build_settings_panel
@@ -447,6 +448,17 @@ def build_admin_view(page: ft.Page) -> ft.View:
             _apply_state(btn, key == item.key, False)
             _safe_update(btn)
         active_title.value = item.label
+        content_switcher.content = ft.Container(
+            content=loading_panel("Загрузка раздела...", f"Готовим «{item.label}»."),
+            bgcolor=Theme.BG_GLASS,
+            border_radius=24,
+            border=ft.border.all(1, ft.Colors.with_opacity(0.72, Theme.BORDER)),
+            shadow=_CARD_SHADOW,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            expand=True,
+        )
+        _safe_update(active_title)
+        _safe_update(content_switcher)
         if item.builder is not None:
             active_subtitle.value = "Раздел доступен в Flet"
             try:

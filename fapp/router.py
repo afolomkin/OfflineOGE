@@ -28,6 +28,9 @@ import traceback
 
 import flet as ft
 
+from fapp.theme import Theme
+from fapp.views._loading import loading_panel
+
 
 def _fallback_view(error: BaseException) -> ft.View:
     """View-заглушка с трассировкой, если рендер главного экрана упал.
@@ -78,6 +81,21 @@ def _fallback_view(error: BaseException) -> ft.View:
     )
 
 
+def _route_loading_view(route: str, title: str) -> ft.View:
+    return ft.View(
+        route=route,
+        controls=[
+            ft.Container(
+                content=loading_panel(title, "Готовим экран на слабом ПК."),
+                bgcolor=Theme.BG_BASE,
+                expand=True,
+            )
+        ],
+        padding=ft.padding.all(0),
+        bgcolor=Theme.BG_BASE,
+    )
+
+
 def install(page: ft.Page) -> None:
     """Регистрирует обработчики маршрутов на ``page`` и сразу рендерит ``page.route``."""
 
@@ -90,16 +108,25 @@ def install(page: ft.Page) -> None:
             page.views.clear()
             page.views.append(build_main_view(page))
             if active == "/testing":
+                page.views.append(_route_loading_view("/testing", "Загрузка тестирования..."))
+                page.update()
                 from fapp.views.testing_view import build_testing_view
 
+                page.views.pop()
                 page.views.append(build_testing_view(page))
             elif active == "/stats":
+                page.views.append(_route_loading_view("/stats", "Открываем статистику..."))
+                page.update()
                 from fapp.views.stats_view import build_stats_view
 
+                page.views.pop()
                 page.views.append(build_stats_view(page))
             elif active == "/admin":
+                page.views.append(_route_loading_view("/admin", "Открываем админ-панель..."))
+                page.update()
                 from fapp.views.admin import build_admin_view
 
+                page.views.pop()
                 page.views.append(build_admin_view(page))
         except Exception as exc:  # pragma: no cover — диагностика на проде
             traceback.print_exc()

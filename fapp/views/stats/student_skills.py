@@ -20,6 +20,7 @@ import flet as ft
 from fapp import icons
 from fapp.theme import Theme
 from fapp.state import state
+from fapp.views._loading import loading_panel
 from fapp.views.stats._form import primary_button, styled_dropdown, styled_option
 from fapp.views.stats._radar import (
     group_skills_by_task_type,
@@ -157,6 +158,7 @@ def build_student_skills_panel(page: ft.Page) -> ft.Control:
             _set_report(report_area, _placeholder("Ученик не найден в БД."))
             return
 
+        _set_report(report_area, loading_panel("Загружаем отчёт...", "Собираем навыки ученика."))
         data = manager._get_report_data(student_id, db_path)
         if not data:
             _set_report(report_area, _placeholder("Данные навыков не найдены."))
@@ -462,11 +464,13 @@ def _render_report(
         view_mode["mode"] = mode
         if mode == "graphs":
             # Лениво строим — это рендер 1..10 PNG-полярников.
-            graphs_holder.content = _build_graphs_view()
+            graphs_holder.content = loading_panel("Строим графики...", "Рендерим radar-диаграммы навыков.")
             graphs_holder.visible = True
             filter_row.visible = False
             table_holder.visible = False
             summary_box.visible = False
+            page.update()
+            graphs_holder.content = _build_graphs_view()
             _set_button_label("К таблице", icons.TABLE_CHART)
         else:
             graphs_holder.visible = False

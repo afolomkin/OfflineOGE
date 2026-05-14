@@ -23,6 +23,7 @@ PNG и встраиваются как ``ft.Image`` — нативные Flet-ч
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Callable
 
@@ -30,6 +31,7 @@ import flet as ft
 
 from fapp import icons
 from fapp.theme import Theme
+from fapp.views._loading import loading_panel
 from fapp.views.stats.class_dynamics import build_class_dynamics_panel
 from fapp.views.stats.class_skills import build_class_skills_panel
 from fapp.views.stats.class_summary import build_class_summary_panel
@@ -144,9 +146,18 @@ def build_stats_view(page: ft.Page) -> ft.View:
             _safe_update(btn)
         active_title.value = item.label
         active_hint.value = item.hint
-        content_holder.content = item.builder(page)
+        content_holder.content = loading_panel(
+            "Загрузка раздела...",
+            f"Готовим «{item.label}».",
+        )
         _safe_update(content_holder)
         _safe_update(active_header)
+        try:
+            page.run_task(_load_stats_panel, item, content_holder, page)
+        except Exception:
+            content_holder.content = item.builder(page)
+            _safe_update(content_holder)
+            _safe_update(active_header)
 
     active_title = ft.Text(
         items[0].label,
@@ -272,8 +283,10 @@ def build_stats_view(page: ft.Page) -> ft.View:
         border=ft.border.only(right=ft.BorderSide(1, Theme.BORDER)),
     )
 
-    # стартовый контент = первый пункт
-    content_holder.content = items[0].builder(page)
+    content_holder.content = loading_panel(
+        "Загрузка статистики...",
+        f"Готовим «{items[0].label}».",
+    )
     content_area = ft.Container(
         content=ft.Column(
             [active_header, content_holder],
@@ -284,6 +297,10 @@ def build_stats_view(page: ft.Page) -> ft.View:
         padding=ft.padding.all(8),
         bgcolor=Theme.BG_BASE,
     )
+    try:
+        page.run_task(_load_initial_stats_panel, items[0], content_holder, page)
+    except Exception:
+        content_holder.content = items[0].builder(page)
 
     # Оборачиваем Row в Container(expand=True) — в новых Flet/Flutter
     # без этого вложенный Row не получает высоты от View.
@@ -396,3 +413,23 @@ def _safe_update(control: ft.Control) -> None:
         control.update()
     except Exception as exc:  # pragma: no cover — defensive
         print(f"[fapp] stats view update skipped: {exc}")
+
+
+async def _load_initial_stats_panel(
+    item: _MenuItem,
+    content_holder: ft.Container,
+    page: ft.Page,
+) -> None:
+    await asyncio.sleep(0.05)
+    content_holder.content = item.builder(page)
+    _safe_update(content_holder)
+
+
+async def _load_stats_panel(
+    item: _MenuItem,
+    content_holder: ft.Container,
+    page: ft.Page,
+) -> None:
+    await asyncio.sleep(0.05)
+    content_holder.content = item.builder(page)
+    _safe_update(content_holder)
