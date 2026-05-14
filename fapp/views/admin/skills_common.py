@@ -2,10 +2,9 @@
 from __future__ import annotations
 
 import csv
-import asyncio
-import inspect
 import os
 import sqlite3
+import tempfile
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any, Callable
@@ -412,56 +411,17 @@ def export_csv(
     if not rows_list:
         show_snackbar(page, "Нет данных для экспорта.", bgcolor=Theme.WARNING)
         return
-    saved = {"done": False}
-
-    def _save_path(path: str | None) -> None:
-        if not path or saved["done"]:
-            return
-        saved["done"] = True
+    try:
+        path = os.path.join(tempfile.gettempdir(), file_name)
         if not path.lower().endswith(".csv"):
             path = path + ".csv"
-        try:
-            with open(path, "w", encoding="utf-8-sig", newline="") as fp:
-                writer = csv.writer(fp)
-                writer.writerow(headers)
-                writer.writerows(rows_list)
-            show_snackbar(page, f"Сохранено: {path}", bgcolor=Theme.SUCCESS)
-        except Exception as exc:
-            show_snackbar(page, f"Ошибка записи CSV: {exc}", bgcolor=Theme.DANGER)
-
-    async def _pick_and_save() -> None:
-        picker = ft.FilePicker()
-        picker.on_result = lambda e: _save_path(e.path)
-        if picker not in page.overlay:
-            page.overlay.append(picker)
-        page.update()
-        await asyncio.sleep(0)
-        result = await picker.save_file(
-            dialog_title="Сохранить CSV",
-            file_name=file_name,
-            file_type=ft.FilePickerFileType.CUSTOM,
-            allowed_extensions=["csv"],
-        )
-        _save_path(result)
-
-    try:
-        page.run_task(_pick_and_save)
-    except Exception:
-        picker = ft.FilePicker()
-        picker.on_result = lambda e: _save_path(e.path)
-        if picker not in page.overlay:
-            page.overlay.append(picker)
-        page.update()
-        result = picker.save_file(
-            dialog_title="Сохранить CSV",
-            file_name=file_name,
-            file_type=ft.FilePickerFileType.CUSTOM,
-            allowed_extensions=["csv"],
-        )
-        if inspect.isawaitable(result):
-            show_snackbar(page, "Диалог сохранения недоступен.", bgcolor=Theme.WARNING)
-        else:
-            _save_path(result)
+        with open(path, "w", encoding="utf-8-sig", newline="") as fp:
+            writer = csv.writer(fp)
+            writer.writerow(headers)
+            writer.writerows(rows_list)
+        show_snackbar(page, f"CSV сохранён: {path}", bgcolor=Theme.SUCCESS)
+    except Exception as exc:
+        show_snackbar(page, f"Ошибка записи CSV: {exc}", bgcolor=Theme.DANGER)
 
 
 def timestamped_csv_name(prefix: str) -> str:
