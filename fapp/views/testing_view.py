@@ -11,6 +11,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import date
 from io import BytesIO
+from math import hypot
 from typing import Callable
 
 import flet as ft
@@ -950,6 +951,18 @@ def _point_distance_sq(
     return (px - x) ** 2 + (py - y) ** 2
 
 
+def _extend_bounds(
+    bounds: tuple[float, float, float, float],
+    point: tuple[float, float],
+) -> tuple[float, float, float, float]:
+    return (
+        min(bounds[0], point[0]),
+        min(bounds[1], point[1]),
+        max(bounds[2], point[0]),
+        max(bounds[3], point[1]),
+    )
+
+
 @dataclass
 class _DraftStroke:
     points: list[tuple[float, float]]
@@ -976,6 +989,7 @@ class _DraftDialog:
     _MIN_POINT_DISTANCE_SQ = 1.0
     _TILE_SIZE = 100
     _RENDER_SCALE = 3
+    _SMOOTH_STEP = 2.0
     _PENCIL_COLOR = (220, 50, 50, 255)
 
     def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
@@ -1087,6 +1101,43 @@ class _DraftDialog:
             for x, y in (stroke[0], stroke[-1]):
                 draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
 
+    def _smoothed_points(
+        self, points: list[tuple[float, float]]
+    ) -> list[tuple[float, float]]:
+        if len(points) < 3:
+            return points
+
+        smoothed: list[tuple[float, float]] = [points[0]]
+        step = self._SMOOTH_STEP
+        for index in range(1, len(points) - 1):
+            prev_x, prev_y = points[index - 1]
+            curr_x, curr_y = points[index]
+            next_x, next_y = points[index + 1]
+            control_x = (prev_x + curr_x + next_x) / 3
+            control_y = (prev_y + curr_y + next_y) / 3
+            end_x = (curr_x + next_x) / 2
+            end_y = (curr_y + next_y) / 2
+
+            start_x, start_y = smoothed[-1]
+            distance = max(1.0, hypot(end_x - start_x, end_y - start_y))
+            segments = max(1, int(distance / step))
+            for segment in range(1, segments + 1):
+                t = segment / segments
+                inv = 1.0 - t
+                smoothed.append(
+                    (
+                        inv * inv * start_x
+                        + 2 * inv * t * control_x
+                        + t * t * end_x,
+                        inv * inv * start_y
+                        + 2 * inv * t * control_y
+                        + t * t * end_y,
+                    )
+                )
+
+        smoothed.append(points[-1])
+        return smoothed
+
     def _draw_antialiased_stroke(
         self, image: Image.Image, stroke: list[tuple[float, float]]
     ) -> None:
@@ -1094,7 +1145,7 @@ class _DraftDialog:
         scaled = Image.new(
             "RGBA", (image.width * scale, image.height * scale), (0, 0, 0, 0)
         )
-        points = [(x * scale, y * scale) for x, y in stroke]
+        points = [(x * scale, y * scale) for x, y in self._smoothed_points(stroke)]
         self._draw_stroke(
             ImageDraw.Draw(scaled),
             points,
@@ -1175,13 +1226,15 @@ class _DraftDialog:
 
         for index, (px, py) in enumerate(stroke.points):
             point_erased = any(
-                _point_distance_sq(px, py, x, y) <= r2 for x, y in points
+                _point_distance_sq(px, py, erase_x, erase_y) <= r2
+                for erase_x, erase_y in points
             )
             if not point_erased and index > 0:
                 prev_x, prev_y = stroke.points[index - 1]
                 point_erased = any(
-                    _segment_distance_sq(x, y, prev_x, prev_y, px, py) <= r2
-                    for x, y in points
+                    _segment_distance_sq(erase_x, erase_y, prev_x, prev_y, px, py)
+                    <= r2
+                    for erase_x, erase_y in points
                 )
             if point_erased:
                 if piece:
@@ -1191,7 +1244,10 @@ class _DraftDialog:
             else:
                 if index > 0 and prev_erased:
                     prev_x, prev_y = stroke.points[index - 1]
-                    if _point_distance_sq(prev_x, prev_y, x, y) > r2:
+                    if not any(
+                        _point_distance_sq(prev_x, prev_y, erase_x, erase_y) <= r2
+                        for erase_x, erase_y in points
+                    ):
                         piece.append((prev_x, prev_y))
                 piece.append((px, py))
                 prev_erased = False
@@ -1199,6 +1255,24 @@ class _DraftDialog:
         if piece:
             pieces.append(_DraftStroke(points=piece, bounds=self._bounds(piece)))
         return pieces
+
+    def _stroke_touches_eraser(
+        self, stroke: _DraftStroke, eraser_points: list[tuple[float, float]]
+    ) -> bool:
+        r2 = self._ERASER_RADIUS * self._ERASER_RADIUS
+        for px, py in stroke.points:
+            if any(_point_distance_sq(px, py, x, y) <= r2 for x, y in eraser_points):
+                return True
+
+        for prev, current in zip(stroke.points, stroke.points[1:]):
+            prev_x, prev_y = prev
+            curr_x, curr_y = current
+            if any(
+                _segment_distance_sq(x, y, prev_x, prev_y, curr_x, curr_y) <= r2
+                for x, y in eraser_points
+            ):
+                return True
+        return False
 
     def _reset_current_path(self) -> None:
         self.current_path.elements = []
@@ -1257,28 +1331,29 @@ class _DraftDialog:
         eraser_points = self._pending_eraser_points
         self._pending_eraser_points = []
         self._last_erase_flush_at = now
+        eraser_bounds = (
+            eraser_points[0][0],
+            eraser_points[0][1],
+            eraser_points[0][0],
+            eraser_points[0][1],
+        )
+        for point in eraser_points[1:]:
+            eraser_bounds = _extend_bounds(eraser_bounds, point)
 
         survivors = []
         dirty_indices: set[int] = set()
         changed = False
 
         for stroke in self.strokes:
-            min_x, min_y, max_x, max_y = stroke.bounds
-            relevant_points = [
-                (x, y)
-                for x, y in eraser_points
-                if (
-                    x + self._ERASER_RADIUS >= min_x
-                    and x - self._ERASER_RADIUS <= max_x
-                    and y + self._ERASER_RADIUS >= min_y
-                    and y - self._ERASER_RADIUS <= max_y
-                )
-            ]
-            if not relevant_points:
+            if not self._intersects(stroke.bounds, eraser_bounds, self._ERASER_RADIUS):
                 survivors.append(stroke)
                 continue
 
-            pieces = self._erase_stroke_points(stroke, relevant_points)
+            if not self._stroke_touches_eraser(stroke, eraser_points):
+                survivors.append(stroke)
+                continue
+
+            pieces = self._erase_stroke_points(stroke, eraser_points)
             if len(pieces) != 1 or pieces[0].points != stroke.points:
                 changed = True
                 dirty_indices.update(self._tile_indices_for_bounds(stroke.bounds))
