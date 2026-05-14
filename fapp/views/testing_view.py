@@ -1079,13 +1079,19 @@ class ActiveTestArea:
             _open_image_selector(self.page, filepath, sid, _on_img)
 
         def _on_img(rel: str) -> None:
+            from fapp.views.admin.messages_panel import _image_to_b64
             selected_image["path"] = rel
-            attach_preview.content = ft.Row([
-                ft.Icon(icons.IMAGE, color=Theme.PRIMARY, size=14),
-                ft.Text(os.path.basename(rel), size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY, expand=True),
-                ft.IconButton(icon=icons.CLOSE, icon_size=14, icon_color=Theme.DANGER,
-                              on_click=lambda _e2: _rm_attach(), width=24, height=24),
-            ], spacing=4)
+            preview_controls: list[ft.Control] = []
+            thumb_b64 = _image_to_b64(filepath, rel, max_w=120)
+            if thumb_b64:
+                preview_controls.append(
+                    ft.Image(src="data:image/png;base64," + thumb_b64, width=60, height=45, fit=ft.BoxFit.CONTAIN),
+                )
+            preview_controls.append(ft.Icon(icons.IMAGE, color=Theme.PRIMARY, size=14))
+            preview_controls.append(ft.Text(os.path.basename(rel), size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY, expand=True))
+            preview_controls.append(ft.IconButton(icon=icons.CLOSE, icon_size=14, icon_color=Theme.DANGER,
+                                                  on_click=lambda _e2: _rm_attach(), width=24, height=24))
+            attach_preview.content = ft.Row(preview_controls, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER)
             attach_preview.visible = True
             self.page.update()
 
