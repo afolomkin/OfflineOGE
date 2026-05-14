@@ -544,7 +544,7 @@ class ActiveTestArea:
 
         self._mail_badge_text = ft.Text("", size=Theme.SIZE_SMALL, weight=ft.FontWeight.W_600)
         self._mail_btn = _toolbar_button(
-            icons.MAIL_OUTLINE,
+            icons.CHAT_BUBBLE_OUTLINE,
             "Почта",
             self._open_mail,
             bgcolor=Theme.BG_ACTIVE,
