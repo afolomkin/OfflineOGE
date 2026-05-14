@@ -22,9 +22,9 @@ from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
 
 
 _ALL_CLASSES_OPTION = "__all__"
-_ROW_HEIGHT = 58
-_TABLE_ROW_HOVER = "#F8FBFF"
-_TABLE_ROW_SELECTED = "#EAF4FF"
+_ROW_HEIGHT = 64
+_TABLE_ROW_HOVER = Theme.BG_HOVER
+_TABLE_ROW_SELECTED = Theme.PRIMARY_LIGHT
 
 _COL_CLASS = (90, 0)
 _COL_STUDENT = (260, 2)
@@ -37,6 +37,12 @@ _PANEL_SHADOW = ft.BoxShadow(
     blur_radius=28,
     color=ft.Colors.with_opacity(0.12, "#0F172A"),
     offset=ft.Offset(0, 18),
+)
+_SOFT_SHADOW = ft.BoxShadow(
+    spread_radius=-8,
+    blur_radius=22,
+    color=ft.Colors.with_opacity(0.10, "#0F172A"),
+    offset=ft.Offset(0, 12),
 )
 
 
@@ -58,10 +64,10 @@ def _metric_card(
             [
                 ft.Container(
                     content=ft.Icon(icon, size=18, color=color),
-                    width=38,
-                    height=38,
+                    width=42,
+                    height=42,
                     alignment=ft.Alignment.CENTER,
-                    bgcolor=ft.Colors.with_opacity(0.12, color),
+                    bgcolor=ft.Colors.with_opacity(0.13, color),
                     border_radius=12,
                 ),
                 ft.Column(
@@ -82,10 +88,11 @@ def _metric_card(
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             tight=True,
         ),
-        padding=ft.padding.symmetric(horizontal=14, vertical=12),
-        bgcolor=ft.Colors.with_opacity(0.78, Theme.BG_PANEL),
-        border=ft.border.all(1, ft.Colors.with_opacity(0.78, Theme.BORDER)),
+        padding=ft.padding.symmetric(horizontal=16, vertical=14),
+        bgcolor=Theme.BG_PANEL,
+        border=ft.border.all(1, ft.Colors.with_opacity(0.82, Theme.BORDER)),
         border_radius=18,
+        shadow=_SOFT_SHADOW,
     )
 
 
@@ -313,8 +320,58 @@ def _data_cell(
         content=content,
         width=None if expand else width,
         expand=expand if expand else None,
-        padding=ft.padding.symmetric(horizontal=10, vertical=0),
+        padding=ft.padding.symmetric(horizontal=12, vertical=0),
         alignment=align,
+    )
+
+
+def _header_cell(
+    label: str,
+    width: int,
+    expand: int = 0,
+    *,
+    align: ft.Alignment,
+) -> ft.Container:
+    return _data_cell(
+        ft.Text(
+            label.upper(),
+            size=Theme.SIZE_SMALL,
+            color=Theme.TEXT_TERTIARY,
+            weight=ft.FontWeight.BOLD,
+            no_wrap=True,
+        ),
+        width,
+        expand,
+        align=align,
+    )
+
+
+def _dialog_field(
+    label: str,
+    *,
+    width: int,
+    value: str = "",
+    keyboard_type: ft.KeyboardType | None = None,
+    autofocus: bool = False,
+) -> ft.TextField:
+    return ft.TextField(
+        label=label,
+        width=width,
+        value=value,
+        keyboard_type=keyboard_type,
+        autofocus=autofocus,
+        text_size=Theme.SIZE_NORMAL,
+        color=Theme.TEXT_PRIMARY,
+        bgcolor=Theme.BG_SUBTLE,
+        fill_color=Theme.BG_SUBTLE,
+        filled=True,
+        border_color=Theme.BORDER,
+        focused_border_color=Theme.PRIMARY,
+        border_width=1,
+        focused_border_width=2,
+        border_radius=10,
+        label_style=ft.TextStyle(color=Theme.TEXT_TERTIARY, size=Theme.SIZE_SMALL),
+        content_padding=ft.padding.symmetric(horizontal=12, vertical=10),
     )
 
 
@@ -420,6 +477,12 @@ def build_users_panel(page: ft.Page) -> ft.Control:
         color=Theme.TEXT_TERTIARY,
     )
     counter_text = ft.Text("", size=Theme.SIZE_SMALL, color=Theme.TEXT_TERTIARY)
+    student_metric = ft.Text(
+        "0",
+        size=Theme.SIZE_XLARGE,
+        color=Theme.TEXT_PRIMARY,
+        weight=ft.FontWeight.W_700,
+    )
     class_metric = ft.Text(
         "0",
         size=Theme.SIZE_XLARGE,
@@ -452,6 +515,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
         alignment=ft.Alignment.CENTER,
         expand=True,
         visible=False,
+        padding=ft.padding.all(40),
     )
 
     def _row_apply_state(row: ft.Container, selected: bool, hovering: bool) -> None:
@@ -537,9 +601,9 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                 color=fg,
             ),
             bgcolor=bg,
-            border=ft.border.all(1, fg),
-            border_radius=8,
-            padding=ft.padding.symmetric(horizontal=10, vertical=4),
+            border=ft.border.all(1, ft.Colors.with_opacity(0.35, fg)),
+            border_radius=999,
+            padding=ft.padding.symmetric(horizontal=12, vertical=5),
             alignment=ft.Alignment.CENTER,
         )
 
@@ -568,10 +632,10 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                 weight=ft.FontWeight.W_600,
                 size=Theme.SIZE_SMALL,
             ),
-            bgcolor=Theme.BG_SUBTLE,
-            border=ft.border.all(1, Theme.BORDER),
-            border_radius=6,
-            padding=ft.padding.symmetric(horizontal=8, vertical=2),
+            bgcolor=ft.Colors.with_opacity(0.09, Theme.PRIMARY),
+            border=ft.border.all(1, ft.Colors.with_opacity(0.22, Theme.PRIMARY)),
+            border_radius=999,
+            padding=ft.padding.symmetric(horizontal=10, vertical=4),
         )
         level_chip = ft.Container(
             content=_text_cell(
@@ -579,10 +643,10 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                 color=Theme.TEXT_SECONDARY,
                 weight=ft.FontWeight.W_600,
             ),
-            bgcolor=Theme.BG_CARD,
-            border=ft.border.all(1, Theme.BORDER),
-            border_radius=6,
-            padding=ft.padding.symmetric(horizontal=10, vertical=4),
+            bgcolor=Theme.BG_SUBTLE,
+            border=ft.border.all(1, ft.Colors.with_opacity(0.85, Theme.BORDER)),
+            border_radius=999,
+            padding=ft.padding.symmetric(horizontal=12, vertical=5),
             alignment=ft.Alignment.CENTER,
         )
         edit_btn = _action_icon(
@@ -624,6 +688,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             height=_ROW_HEIGHT,
             bgcolor=Theme.BG_PANEL,
             border=ft.border.only(bottom=ft.BorderSide(1, Theme.DIVIDER)),
+            padding=ft.padding.symmetric(vertical=2),
             on_click=lambda _e, item_id=sid: _select(item_id),
             animate=ft.Animation(duration=120, curve=ft.AnimationCurve.EASE_OUT),
             data={"selected": sid == selected_id, "hover": False},
@@ -649,13 +714,16 @@ def build_users_panel(page: ft.Page) -> ft.Control:
         total = len(students)
         if filters["query"] or filters["klass"] != _ALL_CLASSES_OPTION:
             counter_text.value = f"Показано: {shown} из {total}"
+            student_metric.value = str(shown)
         else:
             counter_text.value = f"Всего учеников: {total}"
+            student_metric.value = str(total)
         empty_state.visible = shown == 0
         list_view.visible = shown > 0
         empty_state.expand = shown == 0
         list_view.expand = shown > 0
         _safe_update(counter_text)
+        _safe_update(student_metric)
         _safe_update(list_view)
         _safe_update(empty_state)
 
@@ -717,32 +785,87 @@ def build_users_panel(page: ft.Page) -> ft.Control:
 
     def _show_student_dialog(student: StudentRow | None = None) -> None:
         is_edit = student is not None
-        klass_inp = ft.TextField(
-            label="Класс", width=320, value=student.klass if student else ""
+        klass_inp = _dialog_field(
+            "Класс",
+            width=188,
+            value=student.klass if student else "",
+            autofocus=True,
         )
-        lname_inp = ft.TextField(
-            label="Фамилия", width=320, value=student.lname if student else ""
+        lname_inp = _dialog_field(
+            "Фамилия", width=188, value=student.lname if student else ""
         )
-        fname_inp = ft.TextField(
-            label="Имя", width=320, value=student.fname if student else ""
+        fname_inp = _dialog_field(
+            "Имя", width=188, value=student.fname if student else ""
         )
-        och_inp = ft.TextField(
-            label="Отчество", width=320, value=student.och if student else ""
+        och_inp = _dialog_field(
+            "Отчество", width=188, value=student.och if student else ""
         )
-        avg_inp = ft.TextField(
-            label="Средний балл",
-            width=150,
+        avg_inp = _dialog_field(
+            "Средний балл",
+            width=188,
             value=_format_avg(student.avg) if student else "",
             keyboard_type=ft.KeyboardType.NUMBER,
         )
-        level_inp = ft.TextField(
-            label="Уровень",
-            width=150,
+        level_inp = _dialog_field(
+            "Уровень",
+            width=188,
             value=str(student.level) if student else "0",
             keyboard_type=ft.KeyboardType.NUMBER,
         )
         error_text = ft.Text("", color=Theme.DANGER, size=Theme.SIZE_SMALL)
-        dialog: ft.AlertDialog | None = None
+        dialog_body = ft.Container(
+            content=ft.Column(
+                [
+                    ft.Text(
+                        "Основные данные",
+                        size=Theme.SIZE_SMALL,
+                        weight=ft.FontWeight.BOLD,
+                        color=Theme.TEXT_TERTIARY,
+                    ),
+                    ft.Row([klass_inp, lname_inp], spacing=12),
+                    ft.Row([fname_inp, och_inp], spacing=12),
+                    ft.Divider(height=16, color=Theme.DIVIDER),
+                    ft.Text(
+                        "Учебные показатели",
+                        size=Theme.SIZE_SMALL,
+                        weight=ft.FontWeight.BOLD,
+                        color=Theme.TEXT_TERTIARY,
+                    ),
+                    ft.Row([avg_inp, level_inp], spacing=12),
+                    error_text,
+                ],
+                spacing=10,
+                tight=True,
+            ),
+            width=388,
+            padding=ft.padding.only(top=6),
+        )
+        dialog = ft.AlertDialog(
+            modal=True,
+            shape=ft.RoundedRectangleBorder(radius=18),
+            bgcolor=Theme.BG_PANEL,
+            title=ft.Row(
+                [
+                    ft.Container(
+                        content=ft.Icon(icons.PERSON, size=20, color=Theme.PRIMARY),
+                        width=38,
+                        height=38,
+                        alignment=ft.Alignment.CENTER,
+                        bgcolor=Theme.PRIMARY_LIGHT,
+                        border_radius=12,
+                    ),
+                    ft.Text(
+                        "Редактировать ученика" if is_edit else "Добавить ученика",
+                        size=Theme.SIZE_XLARGE,
+                        weight=ft.FontWeight.BOLD,
+                        color=Theme.TEXT_PRIMARY,
+                    ),
+                ],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            content=dialog_body,
+        )
 
         def _save(_evt: ft.ControlEvent | None = None) -> None:
             klass = (klass_inp.value or "").strip()
@@ -777,7 +900,6 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                         break
             else:
                 students.append(payload)
-            assert dialog is not None
             close_dialog(page, dialog)
             _refresh_class_options()
             _select(payload.id)
@@ -789,68 +911,39 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             )
 
         def _cancel(_evt: ft.ControlEvent) -> None:
-            assert dialog is not None
             close_dialog(page, dialog)
 
         level_inp.on_submit = _save
-        dialog = ft.AlertDialog(
-            modal=True,
-            shape=ft.RoundedRectangleBorder(radius=14),
-            title=ft.Row(
-                [
-                    ft.Icon(icons.PERSON, size=22, color=Theme.PRIMARY),
-                    ft.Text(
-                        "Редактировать ученика" if is_edit else "Добавить ученика",
-                        size=Theme.SIZE_LARGE,
-                        weight=ft.FontWeight.BOLD,
-                        color=Theme.TEXT_PRIMARY,
-                    ),
-                ],
-                spacing=8,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        dialog.actions = [
+            ft.OutlinedButton(
+                content=ft.Text(
+                    "Отмена",
+                    weight=ft.FontWeight.W_600,
+                    size=Theme.SIZE_NORMAL,
+                    color=Theme.TEXT_SECONDARY,
+                ),
+                style=ft.ButtonStyle(
+                    shape=ft.RoundedRectangleBorder(radius=10),
+                    side=ft.BorderSide(1, Theme.BORDER_STRONG),
+                ),
+                on_click=_cancel,
             ),
-            content=ft.Container(
-                content=ft.Column(
-                    [
-                        klass_inp,
-                        lname_inp,
-                        fname_inp,
-                        och_inp,
-                        ft.Row([avg_inp, level_inp], spacing=20),
-                        error_text,
-                    ],
-                    spacing=10,
-                    tight=True,
+            ft.FilledButton(
+                content=ft.Text(
+                    "Сохранить",
+                    color=Theme.TEXT_ON_PRIMARY,
+                    weight=ft.FontWeight.W_600,
+                    size=Theme.SIZE_NORMAL,
                 ),
-                width=360,
+                style=ft.ButtonStyle(
+                    bgcolor=Theme.PRIMARY,
+                    color=Theme.TEXT_ON_PRIMARY,
+                    overlay_color=Theme.PRIMARY_HOVER,
+                    shape=ft.RoundedRectangleBorder(radius=10),
+                ),
+                on_click=_save,
             ),
-            actions=[
-                ft.TextButton(
-                    content=ft.Text(
-                        "Отмена",
-                        weight=ft.FontWeight.W_600,
-                        size=Theme.SIZE_NORMAL,
-                        color=Theme.TEXT_SECONDARY,
-                    ),
-                    on_click=_cancel,
-                ),
-                ft.FilledButton(
-                    content=ft.Text(
-                        "Сохранить",
-                        color=Theme.TEXT_ON_PRIMARY,
-                        weight=ft.FontWeight.W_600,
-                        size=Theme.SIZE_NORMAL,
-                    ),
-                    style=ft.ButtonStyle(
-                        bgcolor=Theme.PRIMARY,
-                        color=Theme.TEXT_ON_PRIMARY,
-                        overlay_color=Theme.PRIMARY_HOVER,
-                        shape=ft.RoundedRectangleBorder(radius=8),
-                    ),
-                    on_click=_save,
-                ),
-            ],
-        )
+        ]
         open_dialog(page, dialog)
 
     def _show_delete_dialog(student: StudentRow) -> None:
@@ -933,6 +1026,18 @@ def build_users_panel(page: ft.Page) -> ft.Control:
 
     search_field = _build_search_field(_on_search)
     class_filter = _build_class_dropdown([], _on_class_select)
+    add_btn_style = ft.ButtonStyle(
+        bgcolor=Theme.PRIMARY,
+        color=Theme.TEXT_ON_PRIMARY,
+        overlay_color=Theme.PRIMARY_HOVER,
+        shape=ft.RoundedRectangleBorder(radius=10),
+    )
+    outline_btn_style = ft.ButtonStyle(
+        shape=ft.RoundedRectangleBorder(radius=10),
+        side=ft.BorderSide(1, Theme.BORDER_STRONG),
+        color=Theme.TEXT_SECONDARY,
+        overlay_color=Theme.BG_HOVER,
+    )
     add_btn = ft.FilledButton(
         content=ft.Row(
             [
@@ -947,11 +1052,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             spacing=6,
             tight=True,
         ),
-        style=ft.ButtonStyle(
-            bgcolor=Theme.PRIMARY,
-            color=Theme.TEXT_ON_PRIMARY,
-            shape=ft.RoundedRectangleBorder(radius=8),
-        ),
+        style=add_btn_style,
         on_click=lambda _e: _show_student_dialog(None),
     )
     reload_btn = ft.OutlinedButton(
@@ -963,6 +1064,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             spacing=6,
             tight=True,
         ),
+        style=outline_btn_style,
         on_click=_on_reload,
     )
     recalc_btn = ft.OutlinedButton(
@@ -978,27 +1080,24 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             spacing=6,
             tight=True,
         ),
+        style=outline_btn_style,
         on_click=_on_recalc,
     )
 
     header_row = ft.Container(
         content=ft.Row(
             [
-                _data_cell(_text_cell("Класс", weight=ft.FontWeight.BOLD), *_COL_CLASS),
-                _data_cell(
-                    _text_cell("Ученик", weight=ft.FontWeight.BOLD), *_COL_STUDENT
-                ),
-                _data_cell(
-                    _text_cell("Ср. балл", weight=ft.FontWeight.BOLD), *_COL_AVG
-                ),
-                _data_cell(
-                    _text_cell("Уровень", weight=ft.FontWeight.BOLD),
+                _header_cell("Класс", *_COL_CLASS, align=ft.Alignment.CENTER_LEFT),
+                _header_cell("Ученик", *_COL_STUDENT, align=ft.Alignment.CENTER_LEFT),
+                _header_cell("Ср. балл", *_COL_AVG, align=ft.Alignment.CENTER_LEFT),
+                _header_cell(
+                    "Уровень",
                     *_COL_LEVEL,
                     align=ft.Alignment.CENTER,
                 ),
-                _data_cell(_text_cell("ID", weight=ft.FontWeight.BOLD), *_COL_ID),
-                _data_cell(
-                    _text_cell("Действия", weight=ft.FontWeight.BOLD),
+                _header_cell("ID", *_COL_ID, align=ft.Alignment.CENTER_LEFT),
+                _header_cell(
+                    "Действия",
                     *_COL_ACTIONS,
                     align=ft.Alignment.CENTER_RIGHT,
                 ),
@@ -1006,7 +1105,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             spacing=0,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        height=42,
+        height=44,
         bgcolor=Theme.BG_SUBTLE,
         border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
     )
@@ -1015,12 +1114,13 @@ def build_users_panel(page: ft.Page) -> ft.Control:
         bgcolor=Theme.BG_PANEL,
         border=ft.border.all(1, ft.Colors.with_opacity(0.75, Theme.BORDER)),
         border_radius=18,
+        margin=ft.margin.only(left=22, right=22, bottom=22),
         shadow=_PANEL_SHADOW,
         clip_behavior=ft.ClipBehavior.HARD_EDGE,
         expand=True,
     )
 
-    toolbar = ft.Container(
+    controls_card = ft.Container(
         content=ft.Column(
             [
                 ft.Row(
@@ -1042,7 +1142,10 @@ def build_users_panel(page: ft.Page) -> ft.Control:
         ),
         bgcolor=Theme.BG_PANEL,
         padding=ft.padding.all(16),
-        border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
+        border=ft.border.all(1, ft.Colors.with_opacity(0.75, Theme.BORDER)),
+        border_radius=18,
+        shadow=_SOFT_SHADOW,
+        margin=ft.margin.only(left=22, right=22, bottom=18),
     )
 
     body = ft.Column(
@@ -1051,14 +1154,14 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                 content=ft.Row(
                     [
                         ft.Column(
-                            [title_text, subtitle_text],
+                            [title_text, subtitle_text, counter_text],
                             spacing=3,
                             tight=True,
                             expand=True,
                         ),
                         _metric_card(
                             "Ученики",
-                            counter_text,
+                            student_metric,
                             icons.PERSON,
                             Theme.PRIMARY,
                         ),
@@ -1074,10 +1177,9 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                 ),
                 padding=ft.padding.only(left=24, right=24, top=24, bottom=18),
             ),
-            toolbar,
+            controls_card,
             ft.Container(
                 content=table_card,
-                padding=ft.padding.only(left=22, right=22, top=18, bottom=22),
                 expand=True,
             ),
         ],
