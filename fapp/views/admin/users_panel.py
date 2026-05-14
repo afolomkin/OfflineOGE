@@ -353,7 +353,7 @@ def _dialog_field(
     value: str = "",
     keyboard_type: ft.KeyboardType | None = None,
     autofocus: bool = False,
-    subtle: bool = False,
+    borderless: bool = False,
 ) -> ft.TextField:
     return ft.TextField(
         label=label,
@@ -366,10 +366,10 @@ def _dialog_field(
         bgcolor=Theme.BG_SUBTLE,
         fill_color=Theme.BG_SUBTLE,
         filled=True,
-        border_color="transparent" if subtle else Theme.BORDER,
-        focused_border_color=Theme.BORDER_STRONG if subtle else Theme.PRIMARY,
+        border_color="transparent" if borderless else Theme.BORDER,
+        focused_border_color="transparent" if borderless else Theme.PRIMARY,
         border_width=1,
-        focused_border_width=1 if subtle else 2,
+        focused_border_width=1 if borderless else 2,
         border_radius=10,
         label_style=ft.TextStyle(color=Theme.TEXT_TERTIARY, size=Theme.SIZE_SMALL),
         content_padding=ft.padding.symmetric(horizontal=12, vertical=10),
@@ -631,7 +631,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                 student.klass or "—",
                 color=Theme.TEXT_SECONDARY,
                 weight=ft.FontWeight.W_700,
-                size=Theme.SIZE_NORMAL,
+                size=Theme.SIZE_LARGE,
             ),
             bgcolor=ft.Colors.with_opacity(0.09, Theme.PRIMARY),
             border=ft.border.all(1, ft.Colors.with_opacity(0.22, Theme.PRIMARY)),
@@ -806,14 +806,14 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             width=188,
             value=_format_avg(student.avg) if student else "",
             keyboard_type=ft.KeyboardType.NUMBER,
-            subtle=True,
+            borderless=True,
         )
         level_inp = _dialog_field(
             "Уровень",
             width=188,
             value=str(student.level) if student else "0",
             keyboard_type=ft.KeyboardType.NUMBER,
-            subtle=True,
+            borderless=True,
         )
         error_text = ft.Text("", color=Theme.DANGER, size=Theme.SIZE_SMALL)
         dialog_body = ft.Container(
@@ -843,40 +843,10 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             width=388,
             padding=ft.padding.only(top=6),
         )
-        dialog = ft.AlertDialog(
-            modal=True,
-            shape=ft.RoundedRectangleBorder(radius=18),
-            bgcolor=Theme.BG_PANEL,
-            title=ft.Row(
-                [
-                    ft.Container(
-                        content=ft.Icon(icons.PERSON, size=20, color=Theme.PRIMARY),
-                        width=38,
-                        height=38,
-                        alignment=ft.Alignment.CENTER,
-                        bgcolor=Theme.PRIMARY_LIGHT,
-                        border_radius=12,
-                    ),
-                    ft.Text(
-                        "Редактировать ученика" if is_edit else "Добавить ученика",
-                        size=Theme.SIZE_XLARGE,
-                        weight=ft.FontWeight.BOLD,
-                        color=Theme.TEXT_PRIMARY,
-                    ),
-                ],
-                spacing=8,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
-            content=dialog_body,
-        )
+        dialog: ft.AlertDialog
 
         def _close_student_dialog() -> None:
-            dialog.open = False
-            try:
-                page.overlay.remove(dialog)
-            except ValueError:
-                pass
-            page.update()
+            close_dialog(page, dialog)
 
         def _save(_evt: ft.ControlEvent | None = None) -> None:
             klass = (klass_inp.value or "").strip()
@@ -925,36 +895,63 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             _close_student_dialog()
 
         level_inp.on_submit = _save
-        dialog.actions = [
-            ft.OutlinedButton(
-                content=ft.Text(
-                    "Отмена",
-                    weight=ft.FontWeight.W_600,
-                    size=Theme.SIZE_NORMAL,
-                    color=Theme.TEXT_SECONDARY,
-                ),
-                style=ft.ButtonStyle(
-                    shape=ft.RoundedRectangleBorder(radius=10),
-                    side=ft.BorderSide(1, Theme.BORDER_STRONG),
-                ),
-                on_click=_cancel,
+        dialog = ft.AlertDialog(
+            modal=True,
+            shape=ft.RoundedRectangleBorder(radius=18),
+            bgcolor=Theme.BG_PANEL,
+            title=ft.Row(
+                [
+                    ft.Container(
+                        content=ft.Icon(icons.PERSON, size=20, color=Theme.PRIMARY),
+                        width=38,
+                        height=38,
+                        alignment=ft.Alignment.CENTER,
+                        bgcolor=Theme.PRIMARY_LIGHT,
+                        border_radius=12,
+                    ),
+                    ft.Text(
+                        "Редактировать ученика" if is_edit else "Добавить ученика",
+                        size=Theme.SIZE_XLARGE,
+                        weight=ft.FontWeight.BOLD,
+                        color=Theme.TEXT_PRIMARY,
+                    ),
+                ],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
-            ft.FilledButton(
-                content=ft.Text(
-                    "Сохранить",
-                    color=Theme.TEXT_ON_PRIMARY,
-                    weight=ft.FontWeight.W_600,
-                    size=Theme.SIZE_NORMAL,
+            content=dialog_body,
+            actions=[
+                ft.OutlinedButton(
+                    content=ft.Text(
+                        "Отмена",
+                        weight=ft.FontWeight.W_600,
+                        size=Theme.SIZE_NORMAL,
+                        color=Theme.TEXT_SECONDARY,
+                    ),
+                    style=ft.ButtonStyle(
+                        shape=ft.RoundedRectangleBorder(radius=10),
+                        side=ft.BorderSide(1, Theme.BORDER_STRONG),
+                    ),
+                    on_click=_cancel,
                 ),
-                style=ft.ButtonStyle(
-                    bgcolor=Theme.PRIMARY,
-                    color=Theme.TEXT_ON_PRIMARY,
-                    overlay_color=Theme.PRIMARY_HOVER,
-                    shape=ft.RoundedRectangleBorder(radius=10),
+                ft.FilledButton(
+                    content=ft.Text(
+                        "Сохранить",
+                        color=Theme.TEXT_ON_PRIMARY,
+                        weight=ft.FontWeight.W_600,
+                        size=Theme.SIZE_NORMAL,
+                    ),
+                    style=ft.ButtonStyle(
+                        bgcolor=Theme.PRIMARY,
+                        color=Theme.TEXT_ON_PRIMARY,
+                        overlay_color=Theme.PRIMARY_HOVER,
+                        shape=ft.RoundedRectangleBorder(radius=10),
+                    ),
+                    on_click=_save,
                 ),
-                on_click=_save,
-            ),
-        ]
+            ],
+            on_dismiss=lambda: close_dialog(page, dialog),
+        )
         open_dialog(page, dialog)
 
     def _show_delete_dialog(student: StudentRow) -> None:
