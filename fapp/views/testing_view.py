@@ -756,6 +756,7 @@ class ActiveTestArea:
                         style=ft.ButtonStyle(color=Theme.TEXT_PRIMARY),
                     ),
                 ],
+                on_dismiss=no,
             )
             self.state.close_dialog_ref.append(dlg)
             open_dialog(self.page, dlg)
@@ -804,6 +805,7 @@ class ActiveTestArea:
                 )
             ],
         )
+        dlg.on_dismiss = lambda _evt: close_dialog(self.page, dlg)
         open_dialog(self.page, dlg)
 
     def _open_draft(self, _e: ft.ControlEvent) -> None:
@@ -1045,6 +1047,7 @@ class _DraftDialog:
             bgcolor=Theme.BG_PANEL,
             border_radius=12,
             border=ft.border.all(1, Theme.BORDER),
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
             content=ft.Stack(
                 controls=layers, width=self._DIALOG_WIDTH, height=self._DIALOG_HEIGHT
             ),
@@ -1086,6 +1089,7 @@ class _DraftDialog:
                 ),
             ],
         )
+        dlg.on_dismiss = lambda _e: close_dialog(self.page, dlg)
         return dlg
 
 
