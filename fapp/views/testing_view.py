@@ -11,7 +11,6 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import date
 from io import BytesIO
-from math import hypot
 from typing import Callable
 
 import flet as ft
@@ -933,36 +932,6 @@ class ActiveTestArea:
 # ---------------------------------------------------------------------------
 
 
-def _segment_distance_sq(
-    px: float, py: float, ax: float, ay: float, bx: float, by: float
-) -> float:
-    """Квадрат расстояния от точки до отрезка (для ластика)."""
-    dx, dy = bx - ax, by - ay
-    seg_len_sq = dx * dx + dy * dy
-    if seg_len_sq == 0.0:
-        return (px - ax) ** 2 + (py - ay) ** 2
-    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / seg_len_sq))
-    return (px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2
-
-
-def _point_distance_sq(
-    px: float, py: float, x: float, y: float
-) -> float:
-    return (px - x) ** 2 + (py - y) ** 2
-
-
-def _extend_bounds(
-    bounds: tuple[float, float, float, float],
-    point: tuple[float, float],
-) -> tuple[float, float, float, float]:
-    return (
-        min(bounds[0], point[0]),
-        min(bounds[1], point[1]),
-        max(bounds[2], point[0]),
-        max(bounds[3], point[1]),
-    )
-
-
 @dataclass
 class _DraftStroke:
     points: list[tuple[float, float]]
@@ -985,11 +954,9 @@ class _DraftDialog:
     _PENCIL_WIDTH = 3
     _ERASER_RADIUS = 25
     _LIVE_UPDATE_INTERVAL = 0.03
-    _ERASE_FLUSH_INTERVAL = 0.12
     _MIN_POINT_DISTANCE_SQ = 1.0
     _TILE_SIZE = 100
     _RENDER_SCALE = 3
-    _SMOOTH_STEP = 2.0
     _PENCIL_COLOR = (220, 50, 50, 255)
 
     def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
@@ -1013,8 +980,7 @@ class _DraftDialog:
             height=self._DIALOG_HEIGHT,
         )
         self._last_draw_update_at = 0.0
-        self._last_erase_flush_at = 0.0
-        self._pending_eraser_points: list[tuple[float, float]] = []
+        self._last_erase_point: tuple[float, float] | None = None
         self._empty_src = self._encode_image(
             Image.new("RGBA", (1, 1), (0, 0, 0, 0))
         )
@@ -1101,43 +1067,6 @@ class _DraftDialog:
             for x, y in (stroke[0], stroke[-1]):
                 draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
 
-    def _smoothed_points(
-        self, points: list[tuple[float, float]]
-    ) -> list[tuple[float, float]]:
-        if len(points) < 3:
-            return points
-
-        smoothed: list[tuple[float, float]] = [points[0]]
-        step = self._SMOOTH_STEP
-        for index in range(1, len(points) - 1):
-            prev_x, prev_y = points[index - 1]
-            curr_x, curr_y = points[index]
-            next_x, next_y = points[index + 1]
-            control_x = (prev_x + curr_x + next_x) / 3
-            control_y = (prev_y + curr_y + next_y) / 3
-            end_x = (curr_x + next_x) / 2
-            end_y = (curr_y + next_y) / 2
-
-            start_x, start_y = smoothed[-1]
-            distance = max(1.0, hypot(end_x - start_x, end_y - start_y))
-            segments = max(1, int(distance / step))
-            for segment in range(1, segments + 1):
-                t = segment / segments
-                inv = 1.0 - t
-                smoothed.append(
-                    (
-                        inv * inv * start_x
-                        + 2 * inv * t * control_x
-                        + t * t * end_x,
-                        inv * inv * start_y
-                        + 2 * inv * t * control_y
-                        + t * t * end_y,
-                    )
-                )
-
-        smoothed.append(points[-1])
-        return smoothed
-
     def _draw_antialiased_stroke(
         self, image: Image.Image, stroke: list[tuple[float, float]]
     ) -> None:
@@ -1145,7 +1074,7 @@ class _DraftDialog:
         scaled = Image.new(
             "RGBA", (image.width * scale, image.height * scale), (0, 0, 0, 0)
         )
-        points = [(x * scale, y * scale) for x, y in self._smoothed_points(stroke)]
+        points = [(x * scale, y * scale) for x, y in stroke]
         self._draw_stroke(
             ImageDraw.Draw(scaled),
             points,
@@ -1168,6 +1097,20 @@ class _DraftDialog:
         shifted = [(x - tile.left, y - tile.top) for x, y in points]
         self._draw_antialiased_stroke(tile.image, shifted)
 
+    def _erase_on_tile(
+        self, tile: _DraftTile, points: list[tuple[float, float]]
+    ) -> None:
+        shifted = [(x - tile.left, y - tile.top) for x, y in points]
+        mask = Image.new("L", (tile.width, tile.height), 0)
+        self._draw_stroke(
+            ImageDraw.Draw(mask),
+            shifted,
+            color=255,
+            width=self._ERASER_RADIUS * 2,
+        )
+        transparent = self._new_tile_image(tile.width, tile.height)
+        tile.image = Image.composite(transparent, tile.image, mask)
+
     def _tile_bounds(self, tile: _DraftTile) -> tuple[float, float, float, float]:
         return (
             tile.left,
@@ -1177,12 +1120,13 @@ class _DraftDialog:
         )
 
     def _tile_indices_for_bounds(
-        self, bounds: tuple[float, float, float, float]
+        self, bounds: tuple[float, float, float, float], *, padding: float | None = None
     ) -> list[int]:
+        padding = self._PENCIL_WIDTH + 3 if padding is None else padding
         return [
             idx
             for idx, tile in enumerate(self._tiles)
-            if self._intersects(bounds, self._tile_bounds(tile), self._PENCIL_WIDTH + 3)
+            if self._intersects(bounds, self._tile_bounds(tile), padding)
         ]
 
     def _update_tile(self, tile: _DraftTile) -> None:
@@ -1196,83 +1140,10 @@ class _DraftDialog:
     def _commit_stroke_to_tiles(
         self, points: list[tuple[float, float]], bounds: tuple[float, float, float, float]
     ) -> None:
-        for idx in self._tile_indices_for_bounds(bounds):
+        for idx in self._tile_indices_for_bounds(bounds, padding=self._ERASER_RADIUS + 3):
             tile = self._tiles[idx]
             self._draw_on_tile(tile, points)
             self._update_tile(tile)
-
-    def _rebuild_tiles(self, dirty_indices: set[int]) -> None:
-        for idx in dirty_indices:
-            self._reset_tile(self._tiles[idx])
-
-        for stroke in self.strokes:
-            for idx in dirty_indices:
-                tile = self._tiles[idx]
-                if self._intersects(
-                    stroke.bounds, self._tile_bounds(tile), self._PENCIL_WIDTH + 3
-                ):
-                    self._draw_on_tile(tile, stroke.points)
-
-        for idx in dirty_indices:
-            self._update_tile(self._tiles[idx])
-
-    def _erase_stroke_points(
-        self, stroke: _DraftStroke, points: list[tuple[float, float]]
-    ) -> list[_DraftStroke]:
-        r2 = self._ERASER_RADIUS * self._ERASER_RADIUS
-        pieces: list[_DraftStroke] = []
-        piece: list[tuple[float, float]] = []
-        prev_erased = False
-
-        for index, (px, py) in enumerate(stroke.points):
-            point_erased = any(
-                _point_distance_sq(px, py, erase_x, erase_y) <= r2
-                for erase_x, erase_y in points
-            )
-            if not point_erased and index > 0:
-                prev_x, prev_y = stroke.points[index - 1]
-                point_erased = any(
-                    _segment_distance_sq(erase_x, erase_y, prev_x, prev_y, px, py)
-                    <= r2
-                    for erase_x, erase_y in points
-                )
-            if point_erased:
-                if piece:
-                    pieces.append(_DraftStroke(points=piece, bounds=self._bounds(piece)))
-                    piece = []
-                prev_erased = True
-            else:
-                if index > 0 and prev_erased:
-                    prev_x, prev_y = stroke.points[index - 1]
-                    if not any(
-                        _point_distance_sq(prev_x, prev_y, erase_x, erase_y) <= r2
-                        for erase_x, erase_y in points
-                    ):
-                        piece.append((prev_x, prev_y))
-                piece.append((px, py))
-                prev_erased = False
-
-        if piece:
-            pieces.append(_DraftStroke(points=piece, bounds=self._bounds(piece)))
-        return pieces
-
-    def _stroke_touches_eraser(
-        self, stroke: _DraftStroke, eraser_points: list[tuple[float, float]]
-    ) -> bool:
-        r2 = self._ERASER_RADIUS * self._ERASER_RADIUS
-        for px, py in stroke.points:
-            if any(_point_distance_sq(px, py, x, y) <= r2 for x, y in eraser_points):
-                return True
-
-        for prev, current in zip(stroke.points, stroke.points[1:]):
-            prev_x, prev_y = prev
-            curr_x, curr_y = current
-            if any(
-                _segment_distance_sq(x, y, prev_x, prev_y, curr_x, curr_y) <= r2
-                for x, y in eraser_points
-            ):
-                return True
-        return False
 
     def _reset_current_path(self) -> None:
         self.current_path.elements = []
@@ -1318,97 +1189,47 @@ class _DraftDialog:
         self._commit_stroke_to_tiles(points, bounds)
         self.current_canvas.update()
 
-    def _erase_pending_points(self, *, force: bool = False) -> None:
-        if not self._pending_eraser_points:
-            return
-        now = time.perf_counter()
-        if (
-            not force
-            and now - self._last_erase_flush_at < self._ERASE_FLUSH_INTERVAL
-        ):
-            return
-
-        eraser_points = self._pending_eraser_points
-        self._pending_eraser_points = []
-        self._last_erase_flush_at = now
-        eraser_bounds = (
-            eraser_points[0][0],
-            eraser_points[0][1],
-            eraser_points[0][0],
-            eraser_points[0][1],
-        )
-        for point in eraser_points[1:]:
-            eraser_bounds = _extend_bounds(eraser_bounds, point)
-
-        survivors = []
-        dirty_indices: set[int] = set()
-        changed = False
-
-        for stroke in self.strokes:
-            if not self._intersects(stroke.bounds, eraser_bounds, self._ERASER_RADIUS):
-                survivors.append(stroke)
-                continue
-
-            if not self._stroke_touches_eraser(stroke, eraser_points):
-                survivors.append(stroke)
-                continue
-
-            pieces = self._erase_stroke_points(stroke, eraser_points)
-            if len(pieces) != 1 or pieces[0].points != stroke.points:
-                changed = True
-                dirty_indices.update(self._tile_indices_for_bounds(stroke.bounds))
-                for piece in pieces:
-                    dirty_indices.update(self._tile_indices_for_bounds(piece.bounds))
-                    survivors.append(piece)
-            else:
-                survivors.append(stroke)
-
-        if changed and self._canvas_stack is not None:
-            self.strokes[:] = survivors
-            self._rebuild_tiles(dirty_indices)
-            self._canvas_stack.update()
-
     # ----- ПКМ: Быстрый ластик для штрихов (Stroke Eraser) -----
-    def _erase_at(self, x: float, y: float, *, force: bool = False) -> None:
-        self._pending_eraser_points.append((x, y))
-        self._erase_pending_points(force=force)
+    def _erase_at(self, x: float, y: float) -> None:
+        points = [(x, y)]
+        if self._last_erase_point is not None:
+            points.insert(0, self._last_erase_point)
+        self._last_erase_point = (x, y)
 
-    def _finish_erase(self, e: ft.ControlEvent) -> None:
-        pt = self._event_point(e)
-        if pt:
-            self._pending_eraser_points.append(pt)
-        self._erase_pending_points(force=True)
-
-    def _erase_now(self, x: float, y: float) -> None:
-        self._erase_at(x, y, force=True)
-
-    def _erase_drag(self, x: float, y: float) -> None:
-        self._erase_at(x, y)
+        bounds = self._bounds(points)
+        for idx in self._tile_indices_for_bounds(bounds):
+            tile = self._tiles[idx]
+            self._erase_on_tile(tile, points)
+            self._update_tile(tile)
 
     def _on_secondary_tap_down(self, e: ft.TapEvent) -> None:
         pt = self._event_point(e)
         if pt:
-            self._erase_now(*pt)
+            self._last_erase_point = None
+            self._erase_at(*pt)
 
     def _on_right_pan_start(self, e: ft.PointerEvent) -> None:
+        self._last_erase_point = None
         pt = self._event_point(e)
         if pt:
-            self._erase_drag(*pt)
+            self._erase_at(*pt)
 
     def _on_right_pan_update(self, e: ft.PointerEvent) -> None:
         pt = self._event_point(e)
         if pt:
-            self._erase_drag(*pt)
+            self._erase_at(*pt)
 
     def _on_right_pan_end(self, e: ft.PointerEvent) -> None:
-        self._finish_erase(e)
+        pt = self._event_point(e)
+        if pt:
+            self._erase_at(*pt)
+        self._last_erase_point = None
 
     def _clear(self, _e: ft.ControlEvent) -> None:
         self.strokes.clear()
         self.current_stroke = []
-        self._pending_eraser_points = []
         self._last_draw_update_at = 0.0
-        self._last_erase_flush_at = 0.0
+        self._last_erase_point = None
         self._reset_current_path()
         for tile in self._tiles:
             self._reset_tile(tile)
