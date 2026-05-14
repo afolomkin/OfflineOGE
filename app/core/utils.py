@@ -361,11 +361,9 @@ class Utils:
                     task = parts[i]
                     response_index = i + 19
                     try:
-                        response = int(parts[response_index])
-                    except ValueError as e:
-
-                        print(f"Ошибка в данных ответа: {e}")
-                        continue
+                        response = int(float(parts[response_index]))
+                    except (ValueError, TypeError):
+                        response = 0
 
 
                     if task not in tasks_results:

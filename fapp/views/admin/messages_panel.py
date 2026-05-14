@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import os
 import sqlite3
 from datetime import datetime
@@ -38,7 +39,7 @@ class _MessageManager:
         sender_type: str,
         message_text: str,
         sender_id: int | None = None,
-        task_image: str | None = None,
+        task_images: list[str] | None = None,
         reply_to_message_id: int | None = None,
     ) -> int:
         conn = self._conn()
@@ -49,9 +50,10 @@ class _MessageManager:
         if "reply_to_message_id" not in cols:
             cur.execute("ALTER TABLE messages ADD COLUMN reply_to_message_id INTEGER")
             conn.commit()
+        task_image_str = json.dumps(task_images, ensure_ascii=False) if task_images else None
         cur.execute(
             "INSERT INTO messages (sender_type,sender_id,student_id,message_text,timestamp,is_read,task_image,reply_to_message_id) VALUES (?,?,?,?,?,0,?,?)",
-            (sender_type, sender_id, student_id, message_text, ts, task_image, reply_to_message_id),
+            (sender_type, sender_id, student_id, message_text, ts, task_image_str, reply_to_message_id),
         )
         conn.commit()
         mid = cur.lastrowid
@@ -77,6 +79,15 @@ class _MessageManager:
             )
         rows = [dict(r) for r in cur.fetchall()]
         conn.close()
+        for row in rows:
+            raw = row.get("task_image")
+            if raw:
+                try:
+                    row["task_images"] = json.loads(raw)
+                except (json.JSONDecodeError, TypeError):
+                    row["task_images"] = [raw]
+            else:
+                row["task_images"] = []
         return rows
 
     def get_unread_count(self, student_id: int, for_student: bool = True) -> int:
@@ -346,9 +357,16 @@ def _open_image_selector(
 
     dlg: ft.AlertDialog | None = None
 
+    def _close_selector() -> None:
+        dlg.open = False
+        page.dialog = dlg
+        page.update()
+
+    def _cancel(_e: Any = None) -> None:
+        _close_selector()
+
     def _pick(rel_path: str) -> None:
-        if dlg:
-            close_dialog(page, dlg)
+        _close_selector()
         callback(rel_path)
 
     def _show_tasks(test: dict[str, Any]) -> None:
@@ -440,7 +458,17 @@ def _open_image_selector(
     )
     right_panel = ft.Container(
         expand=True,
-        content=ft.Column([tasks_title, tasks_col], spacing=8, expand=True),
+        content=ft.Column([
+            tasks_title,
+            tasks_col,
+            ft.Container(
+                content=ft.Row([
+                    ft.Container(expand=True),
+                    ft.TextButton("Отмена", on_click=_cancel, style=ft.ButtonStyle(color=Theme.TEXT_SECONDARY)),
+                ]),
+                padding=ft.padding.only(top=8),
+            ),
+        ], spacing=8, expand=True),
         padding=10,
     )
 
@@ -451,7 +479,7 @@ def _open_image_selector(
             width=900, height=600,
             content=ft.Row([left_panel, ft.VerticalDivider(color=Theme.DIVIDER), right_panel], expand=True, spacing=0),
         ),
-        actions=[ft.TextButton("Отмена", on_click=lambda _e: close_dialog(page, dlg))],
+        on_dismiss=_close_selector,
         bgcolor=Theme.BG_PANEL,
         shape=ft.RoundedRectangleBorder(radius=12),
     )
@@ -495,7 +523,7 @@ def build_messages_panel(page: ft.Page) -> ft.Control:
 
     selected: dict[str, int | None] = {"student_id": None}
     loaded_ids: set[int] = set()
-    selected_image: dict[str, str | None] = {"path": None}
+    selected_images: list[str] = []
     auto_refresh_running: dict[str, bool] = {"active": True}
 
     # ---- Left panel controls ----
@@ -702,20 +730,21 @@ def build_messages_panel(page: ft.Page) -> ft.Control:
                 )
             )
 
-        if msg.get("task_image"):
-            b64 = _image_to_b64(filepath, msg["task_image"], max_w=300)
-            if b64:
-                bubble_items.append(
-                    ft.GestureDetector(
-                        content=ft.Image(
-                            src="data:image/png;base64," + b64,
-                            fit=ft.BoxFit.CONTAIN,
-                            width=300,
-                            border_radius=ft.border_radius.all(8),
-                        ),
-                        on_tap=lambda _e, ti=msg["task_image"]: _open_image_viewer(page, filepath, ti),
+        if msg.get("task_images"):
+            for ti in msg["task_images"]:
+                b64 = _image_to_b64(filepath, ti, max_w=300)
+                if b64:
+                    bubble_items.append(
+                        ft.GestureDetector(
+                            content=ft.Image(
+                                src="data:image/png;base64," + b64,
+                                fit=ft.BoxFit.CONTAIN,
+                                width=300,
+                                border_radius=ft.border_radius.all(8),
+                            ),
+                            on_tap=lambda _e, img=ti: _open_image_viewer(page, filepath, img),
+                        )
                     )
-                )
 
         if msg["message_text"]:
             bubble_items.append(
@@ -739,11 +768,14 @@ def build_messages_panel(page: ft.Page) -> ft.Control:
             )
         bubble_items.append(ft.Row(time_row_items, spacing=4, alignment=ft.MainAxisAlignment.END))
 
+        border_style = ft.border.all(1, Theme.PRIMARY if is_teacher else Theme.BORDER)
+
         return ft.Row(
             [
                 ft.Container(
                     content=ft.Column(bubble_items, spacing=4, tight=True),
                     bgcolor=bubble_bg,
+                    border=border_style,
                     border_radius=15,
                     padding=ft.padding.symmetric(horizontal=14, vertical=10),
                     width=420,
@@ -766,8 +798,8 @@ def build_messages_panel(page: ft.Page) -> ft.Control:
             show_snackbar(page, "Выберите чат", bgcolor=Theme.WARNING)
             return
         text = (input_tf.value or "").strip()
-        task_img = selected_image["path"]
-        if not text and not task_img:
+        task_imgs = selected_images.copy() if selected_images else None
+        if not text and not task_imgs:
             return
         try:
             mgr.send_message(
@@ -775,10 +807,10 @@ def build_messages_panel(page: ft.Page) -> ft.Control:
                 sender_type="teacher",
                 message_text=text,
                 sender_id=None,
-                task_image=task_img,
+                task_images=task_imgs,
             )
             input_tf.value = ""
-            selected_image["path"] = None
+            selected_images.clear()
             attachment_preview.visible = False
             _load_messages()
             _load_chats()
@@ -793,27 +825,46 @@ def build_messages_panel(page: ft.Page) -> ft.Control:
         _open_image_selector(page, filepath, sid, _on_image_selected)
 
     def _on_image_selected(rel_path: str) -> None:
-        selected_image["path"] = rel_path
-        thumb_b64 = _image_to_b64(filepath, rel_path, max_w=120)
-        preview_controls: list[ft.Control] = []
-        if thumb_b64:
-            preview_controls.append(
-                ft.Image(src="data:image/png;base64," + thumb_b64, width=80, height=60, fit=ft.BoxFit.CONTAIN),
+        if rel_path not in selected_images:
+            selected_images.append(rel_path)
+        _update_attachment_preview()
+
+    def _update_attachment_preview() -> None:
+        if not selected_images:
+            attachment_preview.visible = False
+            page.update()
+            return
+        items: list[ft.Control] = []
+        for img_path in selected_images:
+            thumb_b64 = _image_to_b64(filepath, img_path, max_w=120)
+            row_items: list[ft.Control] = []
+            if thumb_b64:
+                row_items.append(
+                    ft.Image(src="data:image/png;base64," + thumb_b64, width=60, height=45, fit=ft.BoxFit.CONTAIN),
+                )
+            row_items.append(ft.Text(os.path.basename(img_path), size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY, expand=True))
+            row_items.append(ft.IconButton(
+                icon=icons.CLOSE, icon_size=14, icon_color=Theme.DANGER,
+                on_click=lambda _e, p=img_path: _remove_attachment(p), width=24, height=24,
+            ))
+            items.append(
+                ft.Container(
+                    content=ft.Row(row_items, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                    border=ft.border.all(1, Theme.BORDER),
+                    border_radius=8,
+                    padding=4,
+                )
             )
-        preview_controls.append(ft.Icon(icons.IMAGE, color=Theme.PRIMARY, size=16))
-        preview_controls.append(ft.Text(os.path.basename(rel_path), size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY, expand=True))
-        preview_controls.append(ft.IconButton(
-            icon=icons.CLOSE, icon_size=14, icon_color=Theme.DANGER,
-            on_click=lambda _e: _remove_attachment(), width=24, height=24,
-        ))
-        attachment_preview.content = ft.Row(preview_controls, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+        attachment_preview.content = ft.Row(items, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER, scroll=ft.ScrollMode.AUTO)
         attachment_preview.visible = True
         page.update()
 
-    def _remove_attachment() -> None:
-        selected_image["path"] = None
-        attachment_preview.visible = False
-        page.update()
+    def _remove_attachment(img_path: str | None = None) -> None:
+        if img_path:
+            selected_images.remove(img_path)
+        else:
+            selected_images.clear()
+        _update_attachment_preview()
 
     def _new_chat(_e: Any = None) -> None:
         _open_student_picker(page, db_path, cache, _on_student_picked)
@@ -904,10 +955,12 @@ def build_messages_panel(page: ft.Page) -> ft.Control:
             attachment_preview,
             ft.Container(
                 content=ft.Row([
-                    ft.IconButton(
-                        icon=icons.ATTACH_FILE, icon_size=20,
-                        icon_color=Theme.TEXT_SECONDARY,
-                        tooltip="Прикрепить изображение", on_click=_on_attach,
+                    ft.FilledTonalButton(
+                        content=ft.Text("📎 Прикрепить"),
+                        on_click=_on_attach,
+                        style=ft.ButtonStyle(
+                            shape=ft.RoundedRectangleBorder(radius=10),
+                        ),
                     ),
                     input_tf,
                     ft.FilledButton(

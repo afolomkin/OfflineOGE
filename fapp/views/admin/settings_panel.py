@@ -492,18 +492,58 @@ def build_settings_panel(page: ft.Page) -> ft.Control:
         height=44,
     )
 
-    tabs = ft.Tabs(
-        selected_index=0,
-        animation_duration=200,
-        tabs=[
-            ft.Tab(text="Название организации", content=tab_org),
-            ft.Tab(text="Путь к данным", content=tab_path),
-            ft.Tab(text="Интервал данных", content=tab_dates),
-            ft.Tab(text="Уровень теории", content=tab_theory),
-            ft.Tab(text="Контроль интернета", content=tab_internet),
-        ],
-        expand=True,
+    panels = [
+        ("Название организации", tab_org),
+        ("Путь к данным", tab_path),
+        ("Интервал данных", tab_dates),
+        ("Уровень теории", tab_theory),
+        ("Контроль интернета", tab_internet),
+    ]
+    tab_holder = ft.Container(content=panels[0][1], expand=True)
+    tab_buttons: list[ft.Container] = []
+    tab_state = {"i": 0}
+
+    def _select_tab(i: int) -> None:
+        tab_state["i"] = i
+        for idx, btn in enumerate(tab_buttons):
+            active = idx == i
+            btn.bgcolor = Theme.PRIMARY if active else Theme.BG_PANEL
+            try:
+                btn.update()
+            except Exception:
+                pass
+        tab_holder.content = panels[i][1]
+        try:
+            tab_holder.update()
+        except Exception:
+            pass
+
+    for i, (label, _panel) in enumerate(panels):
+        is_first = i == 0
+        btn = ft.Container(
+            content=ft.Text(
+                label,
+                size=Theme.SIZE_NORMAL,
+                weight=ft.FontWeight.W_600,
+                color=Theme.TEXT_ON_PRIMARY if is_first else Theme.TEXT_PRIMARY,
+                text_align=ft.TextAlign.CENTER,
+            ),
+            bgcolor=Theme.PRIMARY if is_first else Theme.BG_PANEL,
+            border=ft.border.all(1, Theme.PRIMARY),
+            padding=ft.padding.symmetric(horizontal=18, vertical=10),
+            on_click=lambda _e, ix=i: _select_tab(ix),
+            ink=True,
+        )
+        tab_buttons.append(btn)
+
+    tab_bar = ft.Container(
+        content=ft.Row(tab_buttons, spacing=0, wrap=False),
+        padding=ft.padding.symmetric(horizontal=12, vertical=10),
+        bgcolor=Theme.BG_SUBTLE,
+        border=ft.border.only(bottom=ft.BorderSide(1, Theme.BORDER)),
     )
+
+    tabs = ft.Column([tab_bar, tab_holder], spacing=0, expand=True)
 
     bottom_bar = ft.Container(
         content=ft.Row(

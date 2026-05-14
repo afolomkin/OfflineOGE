@@ -580,8 +580,7 @@ class ActiveTestArea:
                         content=ft.Row(
                             [
                                 ft.IconButton(
-                                    icon=getattr(icons, "ARROW_BACK", None)
-                                    or ft.icons.ARROW_BACK,
+                                    icon=icons.ARROW_BACK,
                                     icon_size=24,
                                     icon_color=Theme.PRIMARY,
                                     bgcolor=Theme.PRIMARY_LIGHT,
@@ -590,8 +589,7 @@ class ActiveTestArea:
                                 ),
                                 self.active_answer_field,
                                 ft.IconButton(
-                                    icon=getattr(icons, "ARROW_FORWARD", None)
-                                    or ft.icons.ARROW_FORWARD,
+                                    icon=icons.ARROW_FORWARD,
                                     icon_size=24,
                                     icon_color=Theme.PRIMARY,
                                     bgcolor=Theme.PRIMARY_LIGHT,
@@ -938,7 +936,7 @@ class ActiveTestArea:
 
         loaded_ids: set[int] = set()
         reply_to: dict[str, Any] = {"msg": None}
-        selected_image: dict[str, str | None] = {"path": None}
+        selected_images: list[str] = []
         messages_col = ft.Column(scroll=ft.ScrollMode.AUTO, expand=True, spacing=4)
         input_tf = ft.TextField(
             hint_text="Введите сообщение…",
@@ -975,18 +973,19 @@ class ActiveTestArea:
                     margin=ft.margin.only(bottom=4),
                 ))
 
-            if msg.get("task_image"):
+            if msg.get("task_images"):
                 try:
                     from fapp.views.admin.messages_panel import _image_to_b64, _open_image_viewer
-                    b64 = _image_to_b64(filepath, msg["task_image"], max_w=300)
-                    if b64:
-                        items.append(ft.GestureDetector(
-                            content=ft.Image(
-                                src="data:image/png;base64," + b64, fit=ft.BoxFit.CONTAIN,
-                                width=300, border_radius=ft.border_radius.all(8),
-                            ),
-                            on_tap=lambda _e2, ti=msg["task_image"]: _open_image_viewer(self.page, filepath, ti),
-                        ))
+                    for ti in msg["task_images"]:
+                        b64 = _image_to_b64(filepath, ti, max_w=300)
+                        if b64:
+                            items.append(ft.GestureDetector(
+                                content=ft.Image(
+                                    src="data:image/png;base64," + b64, fit=ft.BoxFit.CONTAIN,
+                                    width=300, border_radius=ft.border_radius.all(8),
+                                ),
+                                on_tap=lambda _e2, img=ti: _open_image_viewer(self.page, filepath, img),
+                            ))
                 except Exception:
                     pass
 
@@ -1004,9 +1003,11 @@ class ActiveTestArea:
                 ))
             items.append(ft.Row(time_row, spacing=4, alignment=ft.MainAxisAlignment.END))
 
+            border_style = ft.border.all(1, Theme.PRIMARY if not is_teacher else Theme.BORDER)
+
             return ft.Row([ft.Container(
                 content=ft.Column(items, spacing=4, tight=True),
-                bgcolor=bubble_bg, border_radius=15,
+                bgcolor=bubble_bg, border=border_style, border_radius=15,
                 padding=ft.padding.symmetric(horizontal=14, vertical=10),
                 width=420,
             )], alignment=align)
@@ -1038,18 +1039,18 @@ class ActiveTestArea:
 
         def _send() -> None:
             text = (input_tf.value or "").strip()
-            task_img = selected_image["path"]
-            if not text and not task_img:
+            task_imgs = selected_images.copy() if selected_images else None
+            if not text and not task_imgs:
                 return
             reply_id = reply_to["msg"].get("message_id") if reply_to["msg"] else None
             try:
                 mgr.send_message(
                     student_id=sid, sender_type="student",
                     message_text=text, sender_id=sid,
-                    task_image=task_img, reply_to_message_id=reply_id,
+                    task_images=task_imgs, reply_to_message_id=reply_id,
                 )
                 input_tf.value = ""
-                selected_image["path"] = None
+                selected_images.clear()
                 attach_preview.visible = False
                 reply_to["msg"] = None
                 reply_preview.visible = False
@@ -1078,27 +1079,47 @@ class ActiveTestArea:
             from fapp.views.admin.messages_panel import _open_image_selector
             _open_image_selector(self.page, filepath, sid, _on_img)
 
-        def _on_img(rel: str) -> None:
-            from fapp.views.admin.messages_panel import _image_to_b64
-            selected_image["path"] = rel
-            preview_controls: list[ft.Control] = []
-            thumb_b64 = _image_to_b64(filepath, rel, max_w=120)
-            if thumb_b64:
-                preview_controls.append(
-                    ft.Image(src="data:image/png;base64," + thumb_b64, width=60, height=45, fit=ft.BoxFit.CONTAIN),
+        def _update_attach_preview() -> None:
+            if not selected_images:
+                attach_preview.visible = False
+                self.page.update()
+                return
+            items: list[ft.Control] = []
+            for img_path in selected_images:
+                from fapp.views.admin.messages_panel import _image_to_b64
+                thumb_b64 = _image_to_b64(filepath, img_path, max_w=120)
+                row_items: list[ft.Control] = []
+                if thumb_b64:
+                    row_items.append(
+                        ft.Image(src="data:image/png;base64," + thumb_b64, width=60, height=45, fit=ft.BoxFit.CONTAIN),
+                    )
+                row_items.append(ft.Text(os.path.basename(img_path), size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY, expand=True))
+                row_items.append(ft.IconButton(
+                    icon=icons.CLOSE, icon_size=14, icon_color=Theme.DANGER,
+                    on_click=lambda _e2, p=img_path: _rm_attach(p), width=24, height=24,
+                ))
+                items.append(
+                    ft.Container(
+                        content=ft.Row(row_items, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                        border=ft.border.all(1, Theme.BORDER),
+                        border_radius=8, padding=4,
+                    )
                 )
-            preview_controls.append(ft.Icon(icons.IMAGE, color=Theme.PRIMARY, size=14))
-            preview_controls.append(ft.Text(os.path.basename(rel), size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY, expand=True))
-            preview_controls.append(ft.IconButton(icon=icons.CLOSE, icon_size=14, icon_color=Theme.DANGER,
-                                                  on_click=lambda _e2: _rm_attach(), width=24, height=24))
-            attach_preview.content = ft.Row(preview_controls, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            attach_preview.content = ft.Row(items, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER, scroll=ft.ScrollMode.AUTO)
             attach_preview.visible = True
             self.page.update()
 
-        def _rm_attach() -> None:
-            selected_image["path"] = None
-            attach_preview.visible = False
-            self.page.update()
+        def _on_img(rel: str) -> None:
+            if rel not in selected_images:
+                selected_images.append(rel)
+            _update_attach_preview()
+
+        def _rm_attach(img_path: str | None = None) -> None:
+            if img_path:
+                selected_images.remove(img_path)
+            else:
+                selected_images.clear()
+            _update_attach_preview()
 
         _load()
         student_info = self.session.student
@@ -1114,8 +1135,10 @@ class ActiveTestArea:
                     reply_preview,
                     attach_preview,
                     ft.Row([
-                        ft.IconButton(icon=icons.ATTACH_FILE, icon_size=20, icon_color=Theme.TEXT_SECONDARY,
-                                      tooltip="Прикрепить", on_click=_on_attach),
+                        ft.FilledTonalButton(
+                            content=ft.Text("📎 Прикрепить"),
+                            on_click=_on_attach,
+                        ),
                         input_tf,
                         ft.FilledButton(
                             content=ft.Text("Отправить", color=Theme.TEXT_ON_PRIMARY, weight=ft.FontWeight.W_600),
@@ -1619,8 +1642,7 @@ def _shell(
                     content=ft.Row(
                         [
                             ft.IconButton(
-                                getattr(icons, "ARROW_BACK", None)
-                                or ft.icons.ARROW_BACK,
+                                icons.ARROW_BACK,
                                 on_click=on_back or (lambda _e: page.go("/")),
                             ),
                             ft.Column(

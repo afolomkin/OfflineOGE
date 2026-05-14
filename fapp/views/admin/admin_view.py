@@ -17,9 +17,10 @@
   пунктов сайдбара контент сменяется через ``ft.AnimatedSwitcher``
   (FADE, 220 мс), что даёт плавное появление вместо «прыжка».
 
-Из 15 пунктов на Flet полностью реализованы: «Записи», «Пользователи»,
-«Настройка»; остальные показывают единый ``_stub`` с напоминанием
-запустить tkinter-UI. Builder каждого пункта вызывается лениво,
+17 пунктов (16 рабочих + «На главную»). На Flet реализованы:
+«Записи», «Пользователи», «Настройка», «Список заданий»,
+«Добавление задания», «Ошибки»; остальные — ``_stub``
+с напоминанием запустить tkinter-UI. Билдеры вызываются лениво,
 исключения внутри builder ловятся и выводятся в стуб.
 """
 
@@ -45,6 +46,12 @@ from fapp.views.admin.messages_panel import build_messages_panel
 from fapp.views.admin.theory_report import build_theory_report
 from fapp.views.admin.usage_report import build_usage_report
 from fapp.views.admin.users_panel import build_users_panel
+from fapp.views.admin.skill_labeler import build_skill_labeler_panel
+from fapp.views.admin.task_list import build_task_list
+from fapp.views.admin.task_add import build_task_add
+from fapp.views.admin.task_errors import build_task_errors
+from fapp.views.admin.level_recalc import build_level_recalc_panel
+from fapp.views.admin.level_reset import build_level_reset_panel
 
 
 # UI-gate из ``app/admin/panel.py``. Пароль хранится в base64 не как
@@ -100,27 +107,6 @@ def _items() -> list[_AdminItem]:
             builder=build_users_panel,
         ),
         _AdminItem(
-            key="skills",
-            label="Навыки ученика",
-            icon=icons.PSYCHOLOGY,
-            section="Навыки",
-            builder=build_skills_panel,
-        ),
-        _AdminItem(
-            key="skills_report",
-            label="Отчёт навыков",
-            icon=icons.INSIGHTS,
-            section="Навыки",
-            builder=build_usage_report,
-        ),
-        _AdminItem(
-            key="problem_skills",
-            label="Проблемные навыки",
-            icon=icons.WARNING_AMBER,
-            section="Навыки",
-            builder=build_low_coverage_panel,
-        ),
-        _AdminItem(
             key="dynamics",
             label="Динамика",
             icon=icons.TIMELINE,
@@ -142,6 +128,48 @@ def _items() -> list[_AdminItem]:
             builder=build_theory_report,
         ),
         _AdminItem(
+            key="task_list",
+            label="Список заданий",
+            icon=icons.ASSIGNMENT,
+            section="Задания",
+            builder=build_task_list,
+        ),
+        _AdminItem(
+            key="task_add",
+            label="Добавить задание",
+            icon=icons.ADD,
+            section="Задания",
+            builder=build_task_add,
+        ),
+        _AdminItem(
+            key="task_errors",
+            label="Ошибки",
+            icon=icons.WARNING_AMBER,
+            section="Задания",
+            builder=build_task_errors,
+        ),
+        _AdminItem(
+            key="skills",
+            label="Навыки ученика",
+            icon=icons.PSYCHOLOGY,
+            section="Навыки",
+            builder=build_skills_panel,
+        ),
+        _AdminItem(
+            key="skills_report",
+            label="Отчёт навыков",
+            icon=icons.INSIGHTS,
+            section="Навыки",
+            builder=build_usage_report,
+        ),
+        _AdminItem(
+            key="problem_skills",
+            label="Проблемные навыки",
+            icon=icons.WARNING_AMBER,
+            section="Навыки",
+            builder=build_low_coverage_panel,
+        ),
+        _AdminItem(
             key="messages",
             label="Переписка",
             icon=icons.CHAT_BUBBLE_OUTLINE,
@@ -153,28 +181,21 @@ def _items() -> list[_AdminItem]:
             label="Редактор навыков",
             icon=icons.EDIT_NOTE,
             section="Прочее",
-            stub_hint="Редактор навыков пока доступен только в tkinter.",
-        ),
-        _AdminItem(
-            key="answers_editor",
-            label="Задания для тестов",
-            icon=icons.ASSIGNMENT,
-            section="Прочее",
-            stub_hint="Редактор заданий пока доступен только в tkinter.",
+            builder=build_skill_labeler_panel,
         ),
         _AdminItem(
             key="level_recalc",
             label="Пересчёт уровня",
             icon=icons.AUTO_FIX_NORMAL,
             section="Прочее",
-            stub_hint="Пересчёт уровня заданий пока доступен только в tkinter.",
+            builder=build_level_recalc_panel,
         ),
         _AdminItem(
             key="level_reset",
             label="Сброс уровней",
             icon=icons.REFRESH,
             section="Прочее",
-            stub_hint="Сброс уровней заданий пока доступен только в tkinter.",
+            builder=build_level_reset_panel,
         ),
         _AdminItem(
             key="settings",
