@@ -481,7 +481,7 @@ def build_analytics_panel(page: ft.Page) -> ft.Control:
             try:
                 b64 = _render_heatmap_png(fio_list, final_sids, students_skills, skill_info)
                 chart_area.content = ft.Image(
-                    src_base64=b64, fit=ft.BoxFit.CONTAIN,
+                    src="data:image/png;base64," + b64, fit=ft.BoxFit.CONTAIN,
                 )
             except Exception as exc:
                 chart_area.content = ui.placeholder(f"Ошибка отрисовки: {exc}")
@@ -538,7 +538,7 @@ def build_analytics_panel(page: ft.Page) -> ft.Control:
 
             try:
                 b64 = _render_rating_png(skill_avgs, _get_skill_names(db_path), kl)
-                chart_area.content = ft.Image(src_base64=b64, fit=ft.BoxFit.CONTAIN)
+                chart_area.content = ft.Image(src="data:image/png;base64," + b64, fit=ft.BoxFit.CONTAIN)
             except Exception as exc:
                 chart_area.content = ui.placeholder(f"Ошибка отрисовки: {exc}")
             page.update()
@@ -592,7 +592,7 @@ def build_analytics_panel(page: ft.Page) -> ft.Control:
                 b64 = _render_progress_png(
                     sorted_skills, _get_skill_names(db_path), kl, total_students,
                 )
-                chart_area.content = ft.Image(src_base64=b64, fit=ft.BoxFit.CONTAIN)
+                chart_area.content = ft.Image(src="data:image/png;base64," + b64, fit=ft.BoxFit.CONTAIN)
             except Exception as exc:
                 chart_area.content = ui.placeholder(f"Ошибка отрисовки: {exc}")
             page.update()
@@ -662,7 +662,7 @@ def build_analytics_panel(page: ft.Page) -> ft.Control:
 
             try:
                 b64 = _render_compare_png(sk1, sk2, _get_skill_names(db_path), s1, s2)
-                chart_area.content = ft.Image(src_base64=b64, fit=ft.BoxFit.CONTAIN)
+                chart_area.content = ft.Image(src="data:image/png;base64," + b64, fit=ft.BoxFit.CONTAIN)
             except Exception as exc:
                 chart_area.content = ui.placeholder(f"Ошибка отрисовки: {exc}")
             page.update()
@@ -715,10 +715,11 @@ def build_analytics_panel(page: ft.Page) -> ft.Control:
         tab_buttons[key] = btn
         tab_row_controls.append(btn)
 
-    def _apply_period(_e: ft.ControlEvent | None = None) -> None:
+    def _on_date_change(_e: ft.ControlEvent | None = None) -> None:
         _switch_tab(current_tab["key"])
 
-    apply_btn = ui.primary_button("Применить период", _apply_period)
+    date_from_tf.on_change = _on_date_change
+    date_to_tf.on_change = _on_date_change
 
     tab_content.content = _build_heatmap_tab()
 
@@ -728,7 +729,7 @@ def build_analytics_panel(page: ft.Page) -> ft.Control:
         icon=icons.QUERY_STATS,
         body=ft.Column([
             ft.Row(
-                [date_from_tf, date_to_tf, apply_btn],
+                [date_from_tf, date_to_tf],
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 wrap=True,
