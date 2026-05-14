@@ -24,23 +24,14 @@ PNG и встраиваются как ``ft.Image`` — нативные Flet-ч
 from __future__ import annotations
 
 import asyncio
+from importlib import import_module
 from dataclasses import dataclass
-from typing import Callable
 
 import flet as ft
 
 from fapp import icons
 from fapp.theme import Theme
 from fapp.views._loading import loading_panel
-from fapp.views.stats.class_dynamics import build_class_dynamics_panel
-from fapp.views.stats.class_skills import build_class_skills_panel
-from fapp.views.stats.class_summary import build_class_summary_panel
-from fapp.views.stats.student_skills import build_student_skills_panel
-from fapp.views.stats.student_summary import build_student_summary_panel
-from fapp.views.stats.task_summary import build_task_summary_panel
-from fapp.views.stats.theory_analysis import build_theory_analysis_panel
-from fapp.views.stats.theory_graph import build_theory_graph_panel
-from fapp.views.stats.time_check import build_time_check_panel
 
 
 STATS_MENU_HOVER_BG = "#DDE3EA"
@@ -54,7 +45,13 @@ class _MenuItem:
     label: str
     icon: str
     hint: str
-    builder: Callable[[ft.Page], ft.Control]
+    module: str
+    builder_name: str
+
+    def build(self, page: ft.Page) -> ft.Control:
+        module = import_module(self.module)
+        builder = getattr(module, self.builder_name)
+        return builder(page)
 
 
 def _menu_items() -> list[_MenuItem]:
@@ -65,63 +62,72 @@ def _menu_items() -> list[_MenuItem]:
             label="Статистика класса",
             icon=icons.SCHOOL,
             hint="таблица, оценки, журнал и CSV",
-            builder=build_class_summary_panel,
+            module="fapp.views.stats.class_summary",
+            builder_name="build_class_summary_panel",
         ),
         _MenuItem(
             key="task_summary",
             label="Статистика по заданиям",
             icon=icons.BAR_CHART,
             hint="карта проблем, ученик, рост класса",
-            builder=build_task_summary_panel,
+            module="fapp.views.stats.task_summary",
+            builder_name="build_task_summary_panel",
         ),
         _MenuItem(
             key="class_dynamics",
             label="Динамика класса",
             icon=icons.TIMELINE,
             hint="динамика оценок по ученикам",
-            builder=build_class_dynamics_panel,
+            module="fapp.views.stats.class_dynamics",
+            builder_name="build_class_dynamics_panel",
         ),
         _MenuItem(
             key="student_summary",
             label="Индивидуальный анализ",
             icon=icons.EMOJI_EVENTS,
             hint="сравнение периодов ученика",
-            builder=build_student_summary_panel,
+            module="fapp.views.stats.student_summary",
+            builder_name="build_student_summary_panel",
         ),
         _MenuItem(
             key="theory_analysis",
             label="Анализ использования теории",
             icon=icons.PSYCHOLOGY,
             hint="П1 vs П2 по открытиям теории",
-            builder=build_theory_analysis_panel,
+            module="fapp.views.stats.theory_analysis",
+            builder_name="build_theory_analysis_panel",
         ),
         _MenuItem(
             key="theory_graph",
             label="График использования теории",
             icon=icons.TIMELINE,
             hint="графики по классам и периодам",
-            builder=build_theory_graph_panel,
+            module="fapp.views.stats.theory_graph",
+            builder_name="build_theory_graph_panel",
         ),
         _MenuItem(
             key="student_skills",
             label="Навыки ученика",
             icon=icons.PSYCHOLOGY,
             hint="таблица и диаграмма навыков",
-            builder=build_student_skills_panel,
+            module="fapp.views.stats.student_skills",
+            builder_name="build_student_skills_panel",
         ),
         _MenuItem(
             key="class_skills",
             label="Навыки класса",
             icon=icons.SCHOOL,
             hint="сводка навыков и сортировка",
-            builder=build_class_skills_panel,
+            module="fapp.views.stats.class_skills",
+            builder_name="build_class_skills_panel",
         ),
         _MenuItem(
             key="time_check",
             label="Проверка времени",
             icon=icons.STAR_OUTLINE,
             hint="быстрые решения и подозрительные ответы",
-            builder=build_time_check_panel,
+            module="fapp.views.stats.time_check",
+            builder_name="build_time_check_panel",
         ),
     ]
 
@@ -155,7 +161,7 @@ def build_stats_view(page: ft.Page) -> ft.View:
         try:
             page.run_task(_load_stats_panel, item, content_holder, page)
         except Exception:
-            content_holder.content = item.builder(page)
+            content_holder.content = item.build(page)
             _safe_update(content_holder)
             _safe_update(active_header)
 
@@ -300,7 +306,7 @@ def build_stats_view(page: ft.Page) -> ft.View:
     try:
         page.run_task(_load_initial_stats_panel, items[0], content_holder, page)
     except Exception:
-        content_holder.content = items[0].builder(page)
+        content_holder.content = items[0].build(page)
 
     # Оборачиваем Row в Container(expand=True) — в новых Flet/Flutter
     # без этого вложенный Row не получает высоты от View.
@@ -421,7 +427,7 @@ async def _load_initial_stats_panel(
     page: ft.Page,
 ) -> None:
     await asyncio.sleep(0.05)
-    content_holder.content = item.builder(page)
+    content_holder.content = item.build(page)
     _safe_update(content_holder)
 
 
@@ -431,5 +437,5 @@ async def _load_stats_panel(
     page: ft.Page,
 ) -> None:
     await asyncio.sleep(0.05)
-    content_holder.content = item.builder(page)
+    content_holder.content = item.build(page)
     _safe_update(content_holder)

@@ -13,8 +13,6 @@ from io import BytesIO
 from typing import Callable
 
 import flet as ft
-import flet.canvas as cv
-from PIL import Image, ImageDraw
 
 from fapp import icons
 from fapp.state import state
@@ -974,7 +972,7 @@ class _DraftTile:
     top: int
     width: int
     height: int
-    image: Image.Image
+    image: object
     image_control: ft.Image
     control: ft.Control
 
@@ -990,11 +988,17 @@ class _DraftDialog:
     _PENCIL_COLOR = (220, 50, 50, 255)
 
     def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
+        import flet.canvas as cv
+        from PIL import Image, ImageDraw
+
+        self._cv = cv
+        self._image = Image
+        self._image_draw = ImageDraw
         self.page = page
         self.image_src = image_src
         self.strokes: list[_DraftStroke] = []
         self.current_stroke: list[tuple[float, float]] = []
-        self.current_path = cv.Path(
+        self.current_path = self._cv.Path(
             paint=ft.Paint(
                 color=ft.Colors.with_opacity(1, Theme.DANGER),
                 stroke_width=self._PENCIL_WIDTH,
@@ -1004,7 +1008,7 @@ class _DraftDialog:
             )
         )
         self.current_path.elements = []
-        self.current_canvas = cv.Canvas(
+        self.current_canvas = self._cv.Canvas(
             shapes=[self.current_path],
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
@@ -1012,7 +1016,7 @@ class _DraftDialog:
         self._last_draw_update_at = 0.0
         self._last_erase_point: tuple[float, float] | None = None
         self._empty_src = self._encode_image(
-            Image.new("RGBA", (1, 1), (0, 0, 0, 0))
+            self._image.new("RGBA", (1, 1), (0, 0, 0, 0))
         )
         self._tiles = self._make_tiles()
         self._canvas_stack: ft.Stack | None = None
@@ -1041,9 +1045,8 @@ class _DraftDialog:
             or a[1] - padding > b[3]
         )
 
-    @staticmethod
-    def _new_tile_image(width: int, height: int) -> Image.Image:
-        return Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    def _new_tile_image(self, width: int, height: int) -> object:
+        return self._image.new("RGBA", (width, height), (0, 0, 0, 0))
 
     def _make_tiles(self) -> list[_DraftTile]:
         tiles: list[_DraftTile] = []
@@ -1080,7 +1083,7 @@ class _DraftDialog:
 
     @staticmethod
     def _draw_stroke(
-        draw: ImageDraw.ImageDraw,
+        draw: object,
         stroke: list[tuple[float, float]],
         *,
         color: tuple[int, int, int, int],
@@ -1098,24 +1101,24 @@ class _DraftDialog:
                 draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
 
     def _draw_antialiased_stroke(
-        self, image: Image.Image, stroke: list[tuple[float, float]]
+        self, image: object, stroke: list[tuple[float, float]]
     ) -> None:
         scale = self._RENDER_SCALE
-        scaled = Image.new(
+        scaled = self._image.new(
             "RGBA", (image.width * scale, image.height * scale), (0, 0, 0, 0)
         )
         points = [(x * scale, y * scale) for x, y in stroke]
         self._draw_stroke(
-            ImageDraw.Draw(scaled),
+            self._image_draw.Draw(scaled),
             points,
             color=self._PENCIL_COLOR,
             width=self._PENCIL_WIDTH * scale,
         )
-        resample = getattr(Image.Resampling, "LANCZOS", Image.LANCZOS)
+        resample = getattr(self._image.Resampling, "LANCZOS", self._image.LANCZOS)
         image.alpha_composite(scaled.resize(image.size, resample))
 
     @staticmethod
-    def _encode_image(image: Image.Image) -> str:
+    def _encode_image(image: object) -> str:
         buffer = BytesIO()
         image.save(buffer, format="PNG")
         encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
@@ -1131,15 +1134,15 @@ class _DraftDialog:
         self, tile: _DraftTile, points: list[tuple[float, float]]
     ) -> None:
         shifted = [(x - tile.left, y - tile.top) for x, y in points]
-        mask = Image.new("L", (tile.width, tile.height), 0)
+        mask = self._image.new("L", (tile.width, tile.height), 0)
         self._draw_stroke(
-            ImageDraw.Draw(mask),
+            self._image_draw.Draw(mask),
             shifted,
             color=255,
             width=self._ERASER_RADIUS * 2,
         )
         transparent = self._new_tile_image(tile.width, tile.height)
-        tile.image = Image.composite(transparent, tile.image, mask)
+        tile.image = self._image.composite(transparent, tile.image, mask)
 
     def _tile_bounds(self, tile: _DraftTile) -> tuple[float, float, float, float]:
         return (
@@ -1185,7 +1188,7 @@ class _DraftDialog:
             return
 
         self.current_stroke = [pt]
-        self.current_path.elements = [cv.Path.MoveTo(*pt)]
+        self.current_path.elements = [self._cv.Path.MoveTo(*pt)]
         self._last_draw_update_at = time.perf_counter()
         self.current_canvas.update()
 
@@ -1201,7 +1204,7 @@ class _DraftDialog:
             return
 
         self.current_stroke.append(pt)
-        self.current_path.elements.append(cv.Path.LineTo(*pt))
+        self.current_path.elements.append(self._cv.Path.LineTo(*pt))
         now = time.perf_counter()
         if now - self._last_draw_update_at >= self._LIVE_UPDATE_INTERVAL:
             self._last_draw_update_at = now
