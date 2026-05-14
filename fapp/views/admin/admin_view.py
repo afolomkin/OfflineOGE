@@ -35,10 +35,13 @@ from fapp import icons
 from fapp.theme import Theme
 from fapp.views._loading import loading_panel
 from fapp.views.admin._stub import build_stub_panel
+from fapp.views.admin.analytics import build_analytics_panel
+from fapp.views.admin.dynamics import build_dynamics_panel
 from fapp.views.admin.records_panel import build_records_panel
 from fapp.views.admin.settings_panel import build_settings_panel
 from fapp.views.admin.low_coverage import build_low_coverage_panel
 from fapp.views.admin.skills_panel import build_skills_panel
+from fapp.views.admin.theory_report import build_theory_report
 from fapp.views.admin.usage_report import build_usage_report
 from fapp.views.admin.users_panel import build_users_panel
 
@@ -121,21 +124,21 @@ def _items() -> list[_AdminItem]:
             label="Динамика",
             icon=icons.TIMELINE,
             section="Аналитика",
-            stub_hint="Динамика навыков пока доступна только в tkinter.",
+            builder=build_dynamics_panel,
         ),
         _AdminItem(
             key="analytics",
             label="Аналитика навыков",
             icon=icons.QUERY_STATS,
             section="Аналитика",
-            stub_hint="Аналитика навыков пока доступна только в tkinter.",
+            builder=build_analytics_panel,
         ),
         _AdminItem(
             key="theory_report",
             label="Отчёт по теории",
             icon=icons.MENU_BOOK,
             section="Аналитика",
-            stub_hint="Отчёт по теории пока доступен только в tkinter.",
+            builder=build_theory_report,
         ),
         _AdminItem(
             key="messages",
