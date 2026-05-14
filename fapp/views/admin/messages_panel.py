@@ -43,42 +43,46 @@ class _MessageManager:
         reply_to_message_id: int | None = None,
     ) -> int:
         conn = self._conn()
-        cur = conn.cursor()
-        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        cur.execute("PRAGMA table_info(messages)")
-        cols = [c[1] for c in cur.fetchall()]
-        if "reply_to_message_id" not in cols:
-            cur.execute("ALTER TABLE messages ADD COLUMN reply_to_message_id INTEGER")
+        try:
+            cur = conn.cursor()
+            ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            cur.execute("PRAGMA table_info(messages)")
+            cols = [c[1] for c in cur.fetchall()]
+            if "reply_to_message_id" not in cols:
+                cur.execute("ALTER TABLE messages ADD COLUMN reply_to_message_id INTEGER")
+                conn.commit()
+            task_image_str = json.dumps(task_images, ensure_ascii=False) if task_images else None
+            cur.execute(
+                "INSERT INTO messages (sender_type,sender_id,student_id,message_text,timestamp,is_read,task_image,reply_to_message_id) VALUES (?,?,?,?,?,0,?,?)",
+                (sender_type, sender_id, student_id, message_text, ts, task_image_str, reply_to_message_id),
+            )
             conn.commit()
-        task_image_str = json.dumps(task_images, ensure_ascii=False) if task_images else None
-        cur.execute(
-            "INSERT INTO messages (sender_type,sender_id,student_id,message_text,timestamp,is_read,task_image,reply_to_message_id) VALUES (?,?,?,?,?,0,?,?)",
-            (sender_type, sender_id, student_id, message_text, ts, task_image_str, reply_to_message_id),
-        )
-        conn.commit()
-        mid = cur.lastrowid
-        conn.close()
-        return mid  # type: ignore[return-value]
+            mid = cur.lastrowid
+            return mid  # type: ignore[return-value]
+        finally:
+            conn.close()
 
     def get_messages(self, student_id: int, limit: int = 100) -> list[dict[str, Any]]:
         conn = self._conn()
-        cur = conn.cursor()
-        cur.execute("PRAGMA table_info(messages)")
-        cols = [c[1] for c in cur.fetchall()]
-        if "reply_to_message_id" in cols:
-            cur.execute(
-                "SELECT m.message_id, m.sender_type, m.sender_id, m.student_id, m.message_text, m.timestamp, m.is_read, m.task_image, m.reply_to_message_id, "
-                "r.message_text as reply_to_text, r.sender_type as reply_to_sender_type, r.task_image as reply_to_task_image "
-                "FROM messages m LEFT JOIN messages r ON m.reply_to_message_id = r.message_id WHERE m.student_id = ? ORDER BY m.timestamp ASC LIMIT ?",
-                (student_id, limit),
-            )
-        else:
-            cur.execute(
-                "SELECT message_id, sender_type, sender_id, student_id, message_text, timestamp, is_read, task_image FROM messages WHERE student_id = ? ORDER BY timestamp ASC LIMIT ?",
-                (student_id, limit),
-            )
-        rows = [dict(r) for r in cur.fetchall()]
-        conn.close()
+        try:
+            cur = conn.cursor()
+            cur.execute("PRAGMA table_info(messages)")
+            cols = [c[1] for c in cur.fetchall()]
+            if "reply_to_message_id" in cols:
+                cur.execute(
+                    "SELECT m.message_id, m.sender_type, m.sender_id, m.student_id, m.message_text, m.timestamp, m.is_read, m.task_image, m.reply_to_message_id, "
+                    "r.message_text as reply_to_text, r.sender_type as reply_to_sender_type, r.task_image as reply_to_task_image "
+                    "FROM messages m LEFT JOIN messages r ON m.reply_to_message_id = r.message_id WHERE m.student_id = ? ORDER BY m.timestamp ASC LIMIT ?",
+                    (student_id, limit),
+                )
+            else:
+                cur.execute(
+                    "SELECT message_id, sender_type, sender_id, student_id, message_text, timestamp, is_read, task_image FROM messages WHERE student_id = ? ORDER BY timestamp ASC LIMIT ?",
+                    (student_id, limit),
+                )
+            rows = [dict(r) for r in cur.fetchall()]
+        finally:
+            conn.close()
         for row in rows:
             raw = row.get("task_image")
             if raw:
@@ -92,43 +96,53 @@ class _MessageManager:
 
     def get_unread_count(self, student_id: int, for_student: bool = True) -> int:
         conn = self._conn()
-        cur = conn.cursor()
-        st = "teacher" if for_student else "student"
-        cur.execute("SELECT COUNT(*) FROM messages WHERE student_id=? AND sender_type=? AND is_read=0", (student_id, st))
-        n = cur.fetchone()[0]
-        conn.close()
-        return n
+        try:
+            cur = conn.cursor()
+            st = "teacher" if for_student else "student"
+            cur.execute("SELECT COUNT(*) FROM messages WHERE student_id=? AND sender_type=? AND is_read=0", (student_id, st))
+            n = cur.fetchone()[0]
+            return n
+        finally:
+            conn.close()
 
     def mark_as_read(self, message_id: int) -> None:
         conn = self._conn()
-        conn.execute("UPDATE messages SET is_read=1 WHERE message_id=?", (message_id,))
-        conn.commit()
-        conn.close()
+        try:
+            conn.execute("UPDATE messages SET is_read=1 WHERE message_id=?", (message_id,))
+            conn.commit()
+        finally:
+            conn.close()
 
     def mark_all_as_read(self, student_id: int, reader_type: str = "student") -> None:
         conn = self._conn()
-        st = "teacher" if reader_type == "student" else "student"
-        conn.execute("UPDATE messages SET is_read=1 WHERE student_id=? AND sender_type=? AND is_read=0", (student_id, st))
-        conn.commit()
-        conn.close()
+        try:
+            st = "teacher" if reader_type == "student" else "student"
+            conn.execute("UPDATE messages SET is_read=1 WHERE student_id=? AND sender_type=? AND is_read=0", (student_id, st))
+            conn.commit()
+        finally:
+            conn.close()
 
     def get_all_student_ids_with_messages(self) -> list[int]:
         conn = self._conn()
-        cur = conn.cursor()
-        cur.execute("SELECT DISTINCT student_id FROM messages ORDER BY student_id")
-        ids = [r[0] for r in cur.fetchall()]
-        conn.close()
-        return ids
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT DISTINCT student_id FROM messages ORDER BY student_id")
+            ids = [r[0] for r in cur.fetchall()]
+            return ids
+        finally:
+            conn.close()
 
     def get_chat_summary(self, student_id: int) -> dict[str, Any]:
         conn = self._conn()
-        cur = conn.cursor()
-        cur.execute("SELECT message_text, timestamp, sender_type FROM messages WHERE student_id=? ORDER BY timestamp DESC LIMIT 1", (student_id,))
-        last = cur.fetchone()
-        unread = self.get_unread_count(student_id, for_student=False)
-        cur.execute("SELECT COUNT(*) FROM messages WHERE student_id=?", (student_id,))
-        total = cur.fetchone()[0]
-        conn.close()
+        try:
+            cur = conn.cursor()
+            cur.execute("SELECT message_text, timestamp, sender_type FROM messages WHERE student_id=? ORDER BY timestamp DESC LIMIT 1", (student_id,))
+            last = cur.fetchone()
+            unread = self.get_unread_count(student_id, for_student=False)
+            cur.execute("SELECT COUNT(*) FROM messages WHERE student_id=?", (student_id,))
+            total = cur.fetchone()[0]
+        finally:
+            conn.close()
         return {
             "student_id": student_id,
             "last_message": last["message_text"] if last else "",
@@ -140,9 +154,11 @@ class _MessageManager:
 
     def delete_message(self, message_id: int) -> None:
         conn = self._conn()
-        conn.execute("DELETE FROM messages WHERE message_id=?", (message_id,))
-        conn.commit()
-        conn.close()
+        try:
+            conn.execute("DELETE FROM messages WHERE message_id=?", (message_id,))
+            conn.commit()
+        finally:
+            conn.close()
 
 
 def _read_students(db_path: str) -> list[dict[str, Any]]:
@@ -150,13 +166,15 @@ def _read_students(db_path: str) -> list[dict[str, Any]]:
         return []
     try:
         conn = sqlite3.connect(db_path)
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT COALESCE(klass,''), lname, fname, COALESCE(och,''), COALESCE(avg,0.0), COALESCE(level,0), id "
-            "FROM students ORDER BY klass, lname, fname"
-        )
-        rows = cur.fetchall()
-        conn.close()
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT COALESCE(klass,''), lname, fname, COALESCE(och,''), COALESCE(avg,0.0), COALESCE(level,0), id "
+                "FROM students ORDER BY klass, lname, fname"
+            )
+            rows = cur.fetchall()
+        finally:
+            conn.close()
     except Exception:
         return []
     return [{"klass": r[0] or "", "lname": r[1] or "", "fname": r[2] or "", "och": r[3] or "", "avg": float(r[4]) if r[4] is not None else 0.0, "level": int(r[5]) if r[5] is not None else 0, "id": int(r[6])} for r in rows]
@@ -336,6 +354,7 @@ def _open_student_picker(
         bgcolor=Theme.BG_PANEL,
         shape=ft.RoundedRectangleBorder(radius=12),
     )
+    dlg.on_dismiss = lambda _e: close_dialog(page, dlg)
     _render()
     open_dialog(page, dlg)
 
@@ -508,6 +527,7 @@ def _open_image_viewer(page: ft.Page, filepath: str, task_image: str) -> None:
         bgcolor=Theme.BG_PANEL,
         shape=ft.RoundedRectangleBorder(radius=12),
     )
+    dlg.on_dismiss = lambda _e: close_dialog(page, dlg)
     open_dialog(page, dlg)
 
 

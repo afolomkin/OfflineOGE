@@ -302,7 +302,7 @@ def _render_rating_png(
         labels = [skill_names.get(sid, "?")[:40] for sid in sids]
         pcts = [a * 100 for a in avgs]
         colors = [
-            Theme.DANGER if p < 30 else "#f59e0b" if p < 60 else Theme.SUCCESS
+            Theme.DANGER if p < 30 else Theme.AMBER if p < 60 else Theme.SUCCESS
             for p in pcts
         ]
         ax.barh(range(len(labels)), pcts, color=colors, height=0.7)
@@ -343,7 +343,7 @@ def _render_progress_png(
         labels = [skill_names.get(sid, str(sid))[:30] for sid in sids]
         pcts = [c / total_students * 100 for c in counts]
         colors = [
-            Theme.SUCCESS if p > 70 else "#f59e0b" if p > 40 else Theme.DANGER
+            Theme.SUCCESS if p > 70 else Theme.AMBER if p > 40 else Theme.DANGER
             for p in pcts
         ]
         ax.barh(range(len(labels)), pcts, color=colors, height=0.7)

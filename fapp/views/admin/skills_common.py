@@ -19,7 +19,7 @@ from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
 _PANEL_SHADOW = ft.BoxShadow(
     spread_radius=-10,
     blur_radius=28,
-    color=ft.Colors.with_opacity(0.12, "#0F172A"),
+    color=ft.Colors.with_opacity(0.12, Theme.SHADOW_COLOR),
     offset=ft.Offset(0, 18),
 )
 

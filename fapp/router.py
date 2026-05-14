@@ -49,23 +49,23 @@ def _fallback_view(error: BaseException) -> ft.View:
                             "Не удалось построить главный экран",
                             size=20,
                             weight=ft.FontWeight.BOLD,
-                            color="#B91C1C",
+                            color=Theme.DANGER_HOVER,
                         ),
                         ft.Text(
                             "Скопируйте текст ниже и пришлите его в чат:",
                             size=14,
-                            color="#374151",
+                            color=Theme.TEXT_SECONDARY,
                         ),
                         ft.Container(
                             content=ft.Text(
                                 tb,
                                 size=12,
-                                color="#111827",
+                                color=Theme.TEXT_PRIMARY,
                                 selectable=True,
-                                font_family="monospace",
+                                # font_family removed (unsupported in Flet 0.84+)
                             ),
                             padding=ft.padding.all(12),
-                            bgcolor="#F3F4F6",
+                            bgcolor=Theme.BG_CARD,
                             border_radius=6,
                         ),
                     ],
@@ -77,7 +77,7 @@ def _fallback_view(error: BaseException) -> ft.View:
             ),
         ],
         padding=ft.padding.all(0),
-        bgcolor="#FFFFFF",
+        bgcolor=Theme.BG_PANEL,
     )
 
 

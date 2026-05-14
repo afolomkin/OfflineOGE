@@ -17,6 +17,8 @@ import traceback
 
 import flet as ft
 
+from fapp.theme import Theme
+
 
 def open_dialog(page: ft.Page, dialog: ft.AlertDialog) -> None:
     """Открывает ``ft.AlertDialog`` на странице, не падая на разных версиях Flet."""
@@ -50,12 +52,12 @@ def show_snackbar(
                 ft.Container(
                     width=8,
                     height=8,
-                    bgcolor="#FFFFFF" if bgcolor else "#2563EB",
+                    bgcolor=Theme.TEXT_ON_PRIMARY if bgcolor else Theme.SNACKBAR_DEFAULT,
                     border_radius=99,
                 ),
                 ft.Text(
                     message,
-                    color="#FFFFFF" if bgcolor else None,
+                    color=Theme.TEXT_ON_PRIMARY if bgcolor else None,
                     weight=ft.FontWeight.W_600,
                 ),
             ],

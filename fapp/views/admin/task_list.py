@@ -94,7 +94,7 @@ def _open_text_editor(page: ft.Page, on_saved) -> None:
         border_color=Theme.BORDER,
         focused_border_color=Theme.PRIMARY,
         border_radius=8,
-        text_style=ft.TextStyle(font_family="monospace"),
+        text_style=ft.TextStyle(color=Theme.TEXT_PRIMARY, size=Theme.SIZE_SMALL),
     )
     dialog = ft.AlertDialog(
         modal=True,

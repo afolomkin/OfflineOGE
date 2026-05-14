@@ -1209,6 +1209,10 @@ class ActiveTestArea:
                 )
             ],
         )
+        dlg.on_dismiss = lambda _evt: (
+            close_dialog(self.page, dlg),
+            self.controller.back_to_main(),
+        )
         open_dialog(self.page, dlg)
 
 
@@ -1467,11 +1471,40 @@ class _DraftDialog:
             self._last_draw_update_at = now
             self.current_canvas.update()
 
+    @staticmethod
+    def _rdp_simplify(
+        points: list[tuple[float, float]], epsilon: float = 1.0,
+    ) -> list[tuple[float, float]]:
+        if len(points) <= 2:
+            return points
+        sx, sy = points[0]
+        ex, ey = points[-1]
+        dx, dy = ex - sx, ey - sy
+        line_len_sq = dx * dx + dy * dy
+        max_dist = 0.0
+        max_idx = 0
+        for i in range(1, len(points) - 1):
+            px, py = points[i]
+            if line_len_sq < 1e-12:
+                dist = ((px - sx) ** 2 + (py - sy) ** 2) ** 0.5
+            else:
+                t = max(0.0, min(1.0, ((px - sx) * dx + (py - sy) * dy) / line_len_sq))
+                proj_x, proj_y = sx + t * dx, sy + t * dy
+                dist = ((px - proj_x) ** 2 + (py - proj_y) ** 2) ** 0.5
+            if dist > max_dist:
+                max_dist = dist
+                max_idx = i
+        if max_dist > epsilon:
+            left = _DraftDialog._rdp_simplify(points[: max_idx + 1], epsilon)
+            right = _DraftDialog._rdp_simplify(points[max_idx:], epsilon)
+            return left[:-1] + right
+        return [points[0], points[-1]]
+
     def _pan_end(self, _e: ft.DragEndEvent) -> None:
         if not self.current_stroke or self._canvas_stack is None:
             return
 
-        points = self.current_stroke
+        points = self._rdp_simplify(self.current_stroke, epsilon=1.5)
         bounds = self._bounds(points)
         self.strokes.append(_DraftStroke(points=points.copy(), bounds=bounds))
         self.current_stroke = []

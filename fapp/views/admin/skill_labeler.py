@@ -106,10 +106,8 @@ def build_skill_labeler_panel(page: ft.Page) -> ft.Control:
             body=ui.placeholder("Сначала выберите рабочий каталог с database.db."),
         )
 
-    # ---- dialog close helper (direct, bypasses broken close_dialog) ----
     def _close(d: ft.AlertDialog) -> None:
-        d.open = False
-        page.update()
+        close_dialog(page, d)
 
     # ---- state ----
     ctx: dict[str, Any] = {
@@ -606,6 +604,7 @@ def build_skill_labeler_panel(page: ft.Page) -> ft.Control:
                 ft.FilledButton("Добавить", on_click=lambda _e: _do_add_skills(dlg, checkboxes, existing_ids)),
             ],
         )
+        dlg.on_dismiss = lambda _e: _close(dlg)
         open_dialog(page, dlg)
 
     def _do_add_skills(
@@ -698,6 +697,7 @@ def build_skill_labeler_panel(page: ft.Page) -> ft.Control:
                 ft.FilledButton("Создать", on_click=lambda _e: _submit()),
             ],
         )
+        new_dlg.on_dismiss = lambda _e: _close(new_dlg)
         open_dialog(page, new_dlg)
 
     def _delete_selected() -> None:
@@ -720,13 +720,13 @@ def build_skill_labeler_panel(page: ft.Page) -> ft.Control:
         )
 
         def _do_delete(d: ft.AlertDialog) -> None:
-            d.open = False
-            page.update()
+            close_dialog(page, d)
             ctx["rows_data"] = [row for row in ctx["rows_data"] if row["skill_id"] != sid]
             ctx["unsaved"] = True
             _render_table(ctx["rows_data"])
             show_snackbar(page, "Навык удалён из задания", bgcolor=Theme.SUCCESS)
 
+        dlg.on_dismiss = lambda _e: _close(dlg)
         open_dialog(page, dlg)
 
     def _open_manage_dialog() -> None:
@@ -892,6 +892,7 @@ def build_skill_labeler_panel(page: ft.Page) -> ft.Control:
                     ft.FilledButton("Сохранить", on_click=lambda _e: _do_edit()),
                 ],
             )
+            edit_dlg.on_dismiss = lambda _e: _close(edit_dlg)
             open_dialog(page, edit_dlg)
 
         def _delete_skill_from_ref() -> None:
@@ -913,8 +914,7 @@ def build_skill_labeler_panel(page: ft.Page) -> ft.Control:
             )
 
             def _do_delete(d: ft.AlertDialog) -> None:
-                d.open = False
-                page.update()
+                close_dialog(page, d)
                 conn5 = _get_conn()
                 try:
                     conn5.execute("DELETE FROM task_skills WHERE skill_id = ?", (sid,))
@@ -983,6 +983,7 @@ def build_skill_labeler_panel(page: ft.Page) -> ft.Control:
                     ft.FilledButton("Создать", on_click=lambda _e: _do_create()),
                 ],
             )
+            create_dlg.on_dismiss = lambda _e: _close(create_dlg)
             open_dialog(page, create_dlg)
 
         _refresh_manage()
@@ -1028,6 +1029,7 @@ def build_skill_labeler_panel(page: ft.Page) -> ft.Control:
                 ft.FilledButton("Закрыть", on_click=lambda _e: _close(manage_dlg)),
             ],
         )
+        manage_dlg.on_dismiss = lambda _e: _close(manage_dlg)
         open_dialog(page, manage_dlg)
 
     # ---- edit priority on double-click (via row click) ----
@@ -1078,6 +1080,7 @@ def build_skill_labeler_panel(page: ft.Page) -> ft.Control:
                 ft.FilledButton("Сохранить", on_click=lambda _e: _save_priority()),
             ],
         )
+        prio_dlg.on_dismiss = lambda _e: _close(prio_dlg)
         open_dialog(page, prio_dlg)
 
     edit_prio_btn = ui.secondary_button("Изменить приоритет", lambda _e: _edit_priority())
