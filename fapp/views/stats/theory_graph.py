@@ -25,6 +25,7 @@ import flet as ft
 
 from fapp.state import state
 from fapp.theme import Theme
+from fapp.views._loading import loading_panel
 from fapp.views.stats._form import primary_button, styled_textfield
 
 import matplotlib
@@ -152,6 +153,7 @@ def build_theory_graph_panel(page: ft.Page) -> ft.Control:
             _set_holder(plot_holder, _placeholder("Некорректный формат даты."))
             return
 
+        _set_holder(plot_holder, loading_panel("Строим график...", "Рендерим PNG для выбранных классов."))
         png = _render_grid_png(
             db_path=db_path,
             classes=selected,

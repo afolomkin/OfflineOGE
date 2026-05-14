@@ -17,9 +17,10 @@
   пунктов сайдбара контент сменяется через ``ft.AnimatedSwitcher``
   (FADE, 220 мс), что даёт плавное появление вместо «прыжка».
 
-Из 15 пунктов на Flet полностью реализованы: «Записи», «Пользователи»,
-«Настройка»; остальные показывают единый ``_stub`` с напоминанием
-запустить tkinter-UI. Builder каждого пункта вызывается лениво,
+17 пунктов (16 рабочих + «На главную»). На Flet реализованы:
+«Записи», «Пользователи», «Настройка», «Список заданий»,
+«Добавление задания», «Ошибки»; остальные — ``_stub``
+с напоминанием запустить tkinter-UI. Билдеры вызываются лениво,
 исключения внутри builder ловятся и выводятся в стуб.
 """
 
@@ -33,10 +34,24 @@ import flet as ft
 
 from fapp import icons
 from fapp.theme import Theme
+from fapp.views._loading import loading_panel
 from fapp.views.admin._stub import build_stub_panel
+from fapp.views.admin.analytics import build_analytics_panel
+from fapp.views.admin.dynamics import build_dynamics_panel
 from fapp.views.admin.records_panel import build_records_panel
 from fapp.views.admin.settings_panel import build_settings_panel
+from fapp.views.admin.low_coverage import build_low_coverage_panel
+from fapp.views.admin.skills_panel import build_skills_panel
+from fapp.views.admin.messages_panel import build_messages_panel
+from fapp.views.admin.theory_report import build_theory_report
+from fapp.views.admin.usage_report import build_usage_report
 from fapp.views.admin.users_panel import build_users_panel
+from fapp.views.admin.skill_labeler import build_skill_labeler_panel
+from fapp.views.admin.task_list import build_task_list
+from fapp.views.admin.task_add import build_task_add
+from fapp.views.admin.task_errors import build_task_errors
+from fapp.views.admin.level_recalc import build_level_recalc_panel
+from fapp.views.admin.level_reset import build_level_reset_panel
 
 
 # UI-gate из ``app/admin/panel.py``. Пароль хранится в base64 не как
@@ -44,6 +59,7 @@ from fapp.views.admin.users_panel import build_users_panel
 # UX-замок, не криптография.
 ADMIN_PASSWORD = base64.b64decode("b0NHOU5B").decode("ascii")
 SIDEBAR_WIDTH = 320
+COLLAPSED_SIDEBAR_WIDTH = 72
 TRANSITION_MS = 220
 HOVER_ANIM_MS = 140
 
@@ -51,47 +67,16 @@ _CARD_SHADOW = [
     ft.BoxShadow(
         spread_radius=-8,
         blur_radius=32,
-        color=ft.Colors.with_opacity(0.20, "#0F172A"),
+        color=ft.Colors.with_opacity(0.20, Theme.SHADOW_COLOR),
         offset=ft.Offset(0, 20),
     ),
     ft.BoxShadow(
         spread_radius=0,
         blur_radius=1,
-        color=ft.Colors.with_opacity(0.08, "#0F172A"),
+        color=ft.Colors.with_opacity(0.08, Theme.SHADOW_COLOR),
         offset=ft.Offset(0, 1),
     ),
 ]
-_SOFT_SHADOW = ft.BoxShadow(
-    spread_radius=-10,
-    blur_radius=28,
-    color=ft.Colors.with_opacity(0.16, "#0F172A"),
-    offset=ft.Offset(0, 16),
-)
-
-
-def _modern_chip(text: str, icon: str, color: str) -> ft.Container:
-    return ft.Container(
-        content=ft.Row(
-            [
-                ft.Icon(icon, size=15, color=color),
-                ft.Text(
-                    text,
-                    size=Theme.SIZE_SMALL,
-                    weight=ft.FontWeight.W_600,
-                    color=Theme.TEXT_SECONDARY,
-                ),
-            ],
-            spacing=6,
-            tight=True,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        padding=ft.padding.symmetric(horizontal=12, vertical=7),
-        bgcolor=ft.Colors.with_opacity(0.78, Theme.BG_PANEL),
-        border=ft.border.all(1, ft.Colors.with_opacity(0.75, Theme.BORDER)),
-        border_radius=999,
-    )
-
-
 @dataclass(frozen=True)
 class _AdminItem:
     """Один пункт левого меню админ-панели."""
@@ -122,81 +107,95 @@ def _items() -> list[_AdminItem]:
             builder=build_users_panel,
         ),
         _AdminItem(
-            key="skills",
-            label="Навыки ученика",
-            icon=icons.PSYCHOLOGY,
-            section="Навыки",
-            stub_hint="Панель навыков ученика появится в одном из следующих этапов.",
-        ),
-        _AdminItem(
-            key="skills_report",
-            label="Отчёт навыков",
-            icon=icons.INSIGHTS,
-            section="Навыки",
-            stub_hint="Отчёт об использовании навыков пока доступен только в tkinter.",
-        ),
-        _AdminItem(
-            key="problem_skills",
-            label="Проблемные навыки",
-            icon=icons.WARNING_AMBER,
-            section="Навыки",
-            stub_hint="Список проблемных навыков пока доступен только в tkinter.",
-        ),
-        _AdminItem(
             key="dynamics",
             label="Динамика",
             icon=icons.TIMELINE,
             section="Аналитика",
-            stub_hint="Динамика навыков пока доступна только в tkinter.",
+            builder=build_dynamics_panel,
         ),
         _AdminItem(
             key="analytics",
             label="Аналитика навыков",
             icon=icons.QUERY_STATS,
             section="Аналитика",
-            stub_hint="Аналитика навыков пока доступна только в tkinter.",
+            builder=build_analytics_panel,
         ),
         _AdminItem(
             key="theory_report",
             label="Отчёт по теории",
             icon=icons.MENU_BOOK,
             section="Аналитика",
-            stub_hint="Отчёт по теории пока доступен только в tkinter.",
+            builder=build_theory_report,
+        ),
+        _AdminItem(
+            key="task_list",
+            label="Список заданий",
+            icon=icons.ASSIGNMENT,
+            section="Задания",
+            builder=build_task_list,
+        ),
+        _AdminItem(
+            key="task_add",
+            label="Добавить задание",
+            icon=icons.ADD,
+            section="Задания",
+            builder=build_task_add,
+        ),
+        _AdminItem(
+            key="task_errors",
+            label="Ошибки",
+            icon=icons.WARNING_AMBER,
+            section="Задания",
+            builder=build_task_errors,
+        ),
+        _AdminItem(
+            key="skills",
+            label="Навыки ученика",
+            icon=icons.PSYCHOLOGY,
+            section="Навыки",
+            builder=build_skills_panel,
+        ),
+        _AdminItem(
+            key="skills_report",
+            label="Отчёт навыков",
+            icon=icons.INSIGHTS,
+            section="Навыки",
+            builder=build_usage_report,
+        ),
+        _AdminItem(
+            key="problem_skills",
+            label="Проблемные навыки",
+            icon=icons.WARNING_AMBER,
+            section="Навыки",
+            builder=build_low_coverage_panel,
         ),
         _AdminItem(
             key="messages",
             label="Переписка",
             icon=icons.CHAT_BUBBLE_OUTLINE,
             section="Прочее",
-            stub_hint="Переписка с учениками появится в одном из следующих этапов.",
+            builder=build_messages_panel,
         ),
         _AdminItem(
             key="skill_labeler",
             label="Редактор навыков",
             icon=icons.EDIT_NOTE,
             section="Прочее",
-            stub_hint="Редактор навыков пока доступен только в tkinter.",
-        ),
-        _AdminItem(
-            key="answers_editor",
-            label="Задания для тестов",
-            icon=icons.ASSIGNMENT,
-            section="Прочее",
-            stub_hint="Редактор заданий пока доступен только в tkinter.",
+            builder=build_skill_labeler_panel,
         ),
         _AdminItem(
             key="level_recalc",
             label="Пересчёт уровня",
             icon=icons.AUTO_FIX_NORMAL,
             section="Прочее",
-            stub_hint="Пересчёт уровня заданий пока доступен только в tkinter.",
+            builder=build_level_recalc_panel,
         ),
         _AdminItem(
             key="level_reset",
             label="Сброс уровней",
             icon=icons.REFRESH,
             section="Прочее",
-            stub_hint="Сброс уровней заданий пока доступен только в tkinter.",
+            builder=build_level_reset_panel,
         ),
         _AdminItem(
             key="settings",
@@ -407,36 +406,6 @@ def build_admin_view(page: ft.Page) -> ft.View:
         expand=True,
     )
 
-    # Шапка контента: крупный заголовок + подсказка (Theme-friendly).
-    active_title = ft.Text(
-        "",
-        size=28,
-        weight=ft.FontWeight.W_700,
-        color=Theme.TEXT_PRIMARY,
-    )
-    active_subtitle = ft.Text(
-        "",
-        size=Theme.SIZE_NORMAL,
-        color=Theme.TEXT_TERTIARY,
-    )
-    active_header = ft.Container(
-        content=ft.Row(
-            [
-                ft.Column(
-                    [active_title, active_subtitle],
-                    spacing=3,
-                    tight=True,
-                    expand=True,
-                ),
-                _modern_chip("Flet UI", icons.AUTO_FIX_NORMAL, Theme.PRIMARY),
-                _modern_chip("Live DB", icons.TABLE_CHART, Theme.SUCCESS),
-            ],
-            spacing=10,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        padding=ft.padding.only(left=28, right=28, top=24, bottom=14),
-    )
-
     def select_item(item: _AdminItem) -> None:
         if item.key == "exit":
             page.go("/")
@@ -446,9 +415,12 @@ def build_admin_view(page: ft.Page) -> ft.View:
                 btn.data["active"] = key == item.key
             _apply_state(btn, key == item.key, False)
             _safe_update(btn)
-        active_title.value = item.label
+        content_switcher.content = loading_panel(
+            "Загрузка раздела...",
+            f"Готовим «{item.label}».",
+        )
+        _safe_update(content_switcher)
         if item.builder is not None:
-            active_subtitle.value = "Раздел доступен в Flet"
             try:
                 new_panel = item.builder(page)
             except Exception as exc:  # pragma: no cover — defensive
@@ -458,97 +430,128 @@ def build_admin_view(page: ft.Page) -> ft.View:
                     f"Ошибка: {exc}",
                 )
         else:
-            active_subtitle.value = "Раздел пока доступен только в tkinter"
             new_panel = build_stub_panel(item.label, item.stub_hint)
-        content_switcher.content = ft.Container(
-            content=new_panel,
-            bgcolor=Theme.BG_GLASS,
-            border_radius=24,
-            border=ft.border.all(1, ft.Colors.with_opacity(0.72, Theme.BORDER)),
-            shadow=_CARD_SHADOW,
-            clip_behavior=ft.ClipBehavior.HARD_EDGE,
-            expand=True,
-        )
-        _safe_update(active_title)
-        _safe_update(active_subtitle)
+        content_switcher.content = new_panel
         _safe_update(content_switcher)
 
     # ----------------------------------------------------------- Sidebar
-    sidebar_children: list[ft.Control] = [
-        ft.Container(
-            content=ft.Column(
-                [
-                    ft.Container(
-                        content=ft.Icon(
-                            icons.ADMIN_PANEL_SETTINGS_OUTLINED,
-                            size=30,
-                            color=Theme.SIDEBAR_TEXT,
-                        ),
-                        width=54,
-                        height=54,
-                        border_radius=18,
-                        bgcolor=Theme.PRIMARY,
-                        shadow=ft.BoxShadow(
-                            spread_radius=-4,
-                            blur_radius=18,
-                            color=ft.Colors.with_opacity(0.46, Theme.PRIMARY),
-                            offset=ft.Offset(0, 10),
-                        ),
+    sidebar_state = {"collapsed": False}
+    sidebar: ft.Container
+
+    def toggle_sidebar(_e: ft.ControlEvent | None = None) -> None:
+        sidebar_state["collapsed"] = not sidebar_state["collapsed"]
+        collapsed = sidebar_state["collapsed"]
+        sidebar.width = COLLAPSED_SIDEBAR_WIDTH if collapsed else SIDEBAR_WIDTH
+        sidebar.content = collapsed_sidebar_content if collapsed else expanded_sidebar_content
+        _safe_update(sidebar)
+
+    sidebar_header = ft.Container(
+        content=ft.Row(
+            [
+                ft.Container(
+                    content=ft.Icon(
+                        icons.ADMIN_PANEL_SETTINGS_OUTLINED,
+                        size=30,
+                        color=Theme.SIDEBAR_TEXT,
                     ),
-                    ft.Column(
-                        [
-                            ft.Text(
-                                "Admin OS",
-                                size=26,
-                                weight=ft.FontWeight.W_700,
-                                color=Theme.SIDEBAR_TEXT,
-                            ),
-                            ft.Text(
-                                "Современная панель управления",
-                                size=Theme.SIZE_SMALL,
-                                color=Theme.SIDEBAR_TEXT_MUTED,
-                            ),
-                        ],
-                        spacing=2,
-                        tight=True,
+                    width=54,
+                    height=54,
+                    border_radius=18,
+                    bgcolor=Theme.PRIMARY,
+                    shadow=ft.BoxShadow(
+                        spread_radius=-4,
+                        blur_radius=18,
+                        color=ft.Colors.with_opacity(0.46, Theme.PRIMARY),
+                        offset=ft.Offset(0, 10),
                     ),
-                ],
-                spacing=12,
-            ),
-            padding=ft.padding.only(left=24, right=24, top=26, bottom=18),
+                ),
+                ft.Text(
+                    "Admin OS",
+                    size=26,
+                    weight=ft.FontWeight.W_700,
+                    color=Theme.SIDEBAR_TEXT,
+                    expand=True,
+                ),
+                ft.IconButton(
+                    icon=icons.ARROW_BACK,
+                    icon_color=Theme.SIDEBAR_TEXT,
+                    tooltip="Скрыть меню",
+                    on_click=toggle_sidebar,
+                ),
+            ],
+            spacing=12,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-    ]
+        padding=ft.padding.only(left=24, right=24, top=26, bottom=18),
+    )
+    nav_children: list[ft.Control] = []
 
     last_section: str | None = None
     for item in items:
         if item.section == "exit":
             continue
         if item.section != last_section:
-            sidebar_children.append(_section_label(item.section))
+            nav_children.append(_section_label(item.section))
             last_section = item.section
         btn = _make_nav_button(item, select_item)
         button_refs[item.key] = btn
-        sidebar_children.append(btn)
+        nav_children.append(btn)
 
-    sidebar_children.append(ft.Container(expand=True))
-    sidebar_children.append(
-        ft.Divider(
-            height=1,
-            thickness=1,
-            color=ft.Colors.with_opacity(0.72, Theme.SIDEBAR_DIVIDER),
-        )
+    sidebar_divider = ft.Divider(
+        height=1,
+        thickness=1,
+        color=ft.Colors.with_opacity(0.72, Theme.SIDEBAR_DIVIDER),
     )
     exit_item = next(it for it in items if it.key == "exit")
     exit_btn = _make_nav_button(exit_item, select_item)
     button_refs[exit_item.key] = exit_btn
-    sidebar_children.append(exit_btn)
-    # Нижний отступ чтобы кнопка «На главную» не лепилась к краю.
-    sidebar_children.append(ft.Container(height=12))
+
+    expanded_sidebar_content = ft.Column(
+        [
+            sidebar_header,
+            ft.Container(
+                content=ft.Column(
+                    nav_children,
+                    spacing=0,
+                    scroll=ft.ScrollMode.AUTO,
+                    expand=True,
+                ),
+                expand=True,
+            ),
+            sidebar_divider,
+            exit_btn,
+            ft.Container(height=12),
+        ],
+        spacing=0,
+        expand=True,
+    )
+    collapsed_sidebar_content = ft.Column(
+        [
+            ft.Container(
+                content=ft.IconButton(
+                    icon=icons.ARROW_FORWARD,
+                    icon_color=Theme.SIDEBAR_TEXT,
+                    tooltip="Показать меню",
+                    on_click=toggle_sidebar,
+                    bgcolor=Theme.PRIMARY,
+                ),
+                width=COLLAPSED_SIDEBAR_WIDTH,
+                padding=ft.padding.only(top=26),
+                alignment=ft.Alignment.CENTER,
+            ),
+            ft.Container(expand=True),
+        ],
+        spacing=0,
+        expand=True,
+        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+    )
 
     sidebar = ft.Container(
-        content=ft.Column(sidebar_children, spacing=0, expand=True),
+        content=expanded_sidebar_content,
         width=SIDEBAR_WIDTH,
         bgcolor=Theme.SIDEBAR,
+        animate=ft.Animation(220, ft.AnimationCurve.EASE_IN_OUT),
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
         border=ft.border.only(
             right=ft.BorderSide(1, ft.Colors.with_opacity(0.75, Theme.SIDEBAR_DIVIDER))
         ),
@@ -556,14 +559,9 @@ def build_admin_view(page: ft.Page) -> ft.View:
 
     # --------------------------------------------------------- Workspace
     content_area = ft.Container(
-        content=ft.Column(
-            [active_header, content_switcher],
-            spacing=0,
-            expand=True,
-        ),
+        content=content_switcher,
         expand=True,
         bgcolor="transparent",
-        padding=ft.padding.only(left=22, right=26, top=6, bottom=24),
     )
 
     workspace = ft.Container(

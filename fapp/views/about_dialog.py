@@ -98,6 +98,7 @@ def build_about_dialog(page: ft.Page) -> ft.AlertDialog:
         ],
         actions_alignment=ft.MainAxisAlignment.CENTER,
         bgcolor=Theme.BG_PANEL,
+        on_dismiss=_on_close,
     )
     return dialog
 

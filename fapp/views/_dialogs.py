@@ -12,7 +12,12 @@
 """
 from __future__ import annotations
 
+import sys
+import traceback
+
 import flet as ft
+
+from fapp.theme import Theme
 
 
 def open_dialog(page: ft.Page, dialog: ft.AlertDialog) -> None:
@@ -20,18 +25,17 @@ def open_dialog(page: ft.Page, dialog: ft.AlertDialog) -> None:
     if dialog not in page.overlay:
         page.overlay.append(dialog)
     dialog.open = True
-    _safe_page_update(page)
+    _safe_page_update(page, "open_dialog")
 
 
 def close_dialog(page: ft.Page, dialog: ft.AlertDialog) -> None:
     """Закрывает диалог, не вызывая удалённых API."""
     dialog.open = False
-    _safe_page_update(page)
-    try:
-        page.overlay.remove(dialog)
-    except ValueError:
-        pass
-    _safe_page_update(page)
+    if _safe_page_update(page, "close_dialog"):
+        try:
+            page.overlay.remove(dialog)
+        except ValueError:
+            pass
 
 
 def show_snackbar(
@@ -48,12 +52,12 @@ def show_snackbar(
                 ft.Container(
                     width=8,
                     height=8,
-                    bgcolor="#FFFFFF" if bgcolor else "#2563EB",
+                    bgcolor=Theme.TEXT_ON_PRIMARY if bgcolor else Theme.SNACKBAR_DEFAULT,
                     border_radius=99,
                 ),
                 ft.Text(
                     message,
-                    color="#FFFFFF" if bgcolor else None,
+                    color=Theme.TEXT_ON_PRIMARY if bgcolor else None,
                     weight=ft.FontWeight.W_600,
                 ),
             ],
@@ -70,11 +74,19 @@ def show_snackbar(
     if bar not in page.overlay:
         page.overlay.append(bar)
     bar.open = True
-    _safe_page_update(page)
+    _safe_page_update(page, "show_snackbar")
 
 
-def _safe_page_update(page: ft.Page) -> None:
+def _safe_page_update(page: ft.Page, context: str = "page_update") -> bool:
     try:
         page.update()
+        return True
     except Exception as exc:  # pragma: no cover — defensive
-        print(f"[fapp] page update skipped: {exc}")
+        print(
+            f"[fapp] page update skipped in {context}: "
+            f"{type(exc).__name__}: {exc}; route={page.route!r}; "
+            f"overlay={len(page.overlay)}",
+            file=sys.stderr,
+        )
+        traceback.print_exc()
+        return False

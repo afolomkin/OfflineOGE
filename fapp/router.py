@@ -28,10 +28,8 @@ import traceback
 
 import flet as ft
 
-from fapp.views.admin import build_admin_view
-from fapp.views.main_view import build_main_view
-from fapp.views.stats_view import build_stats_view
-from fapp.views.testing_view import build_testing_view
+from fapp.theme import Theme
+from fapp.views._loading import loading_panel
 
 
 def _fallback_view(error: BaseException) -> ft.View:
@@ -51,23 +49,23 @@ def _fallback_view(error: BaseException) -> ft.View:
                             "Не удалось построить главный экран",
                             size=20,
                             weight=ft.FontWeight.BOLD,
-                            color="#B91C1C",
+                            color=Theme.DANGER_HOVER,
                         ),
                         ft.Text(
                             "Скопируйте текст ниже и пришлите его в чат:",
                             size=14,
-                            color="#374151",
+                            color=Theme.TEXT_SECONDARY,
                         ),
                         ft.Container(
                             content=ft.Text(
                                 tb,
                                 size=12,
-                                color="#111827",
+                                color=Theme.TEXT_PRIMARY,
                                 selectable=True,
-                                font_family="monospace",
+                                # font_family removed (unsupported in Flet 0.84+)
                             ),
                             padding=ft.padding.all(12),
-                            bgcolor="#F3F4F6",
+                            bgcolor=Theme.BG_CARD,
                             border_radius=6,
                         ),
                     ],
@@ -79,7 +77,22 @@ def _fallback_view(error: BaseException) -> ft.View:
             ),
         ],
         padding=ft.padding.all(0),
-        bgcolor="#FFFFFF",
+        bgcolor=Theme.BG_PANEL,
+    )
+
+
+def _route_loading_view(route: str, title: str) -> ft.View:
+    return ft.View(
+        route=route,
+        controls=[
+            ft.Container(
+                content=loading_panel(title, "Готовим экран на слабом ПК."),
+                bgcolor=Theme.BG_BASE,
+                expand=True,
+            )
+        ],
+        padding=ft.padding.all(0),
+        bgcolor=Theme.BG_BASE,
     )
 
 
@@ -90,13 +103,30 @@ def install(page: ft.Page) -> None:
         active = (route or page.route or "/") or "/"
         print(f"[fapp.router] render route={active!r}", file=sys.stderr)
         try:
+            from fapp.views.main_view import build_main_view
+
             page.views.clear()
             page.views.append(build_main_view(page))
             if active == "/testing":
+                page.views.append(_route_loading_view("/testing", "Загрузка тестирования..."))
+                page.update()
+                from fapp.views.testing_view import build_testing_view
+
+                page.views.pop()
                 page.views.append(build_testing_view(page))
             elif active == "/stats":
+                page.views.append(_route_loading_view("/stats", "Открываем статистику..."))
+                page.update()
+                from fapp.views.stats_view import build_stats_view
+
+                page.views.pop()
                 page.views.append(build_stats_view(page))
             elif active == "/admin":
+                page.views.append(_route_loading_view("/admin", "Открываем админ-панель..."))
+                page.update()
+                from fapp.views.admin import build_admin_view
+
+                page.views.pop()
                 page.views.append(build_admin_view(page))
         except Exception as exc:  # pragma: no cover — диагностика на проде
             traceback.print_exc()

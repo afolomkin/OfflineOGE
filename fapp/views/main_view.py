@@ -37,6 +37,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import threading
@@ -51,15 +52,8 @@ from fapp.services.stats import compute_top_bar_stats
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import show_snackbar
+from fapp.views._loading import skeleton_lines
 from fapp.views.about_dialog import show_about
-from fapp.views.main_charts import (
-    build_class_averages_chart,
-    build_class_skills_chart,
-    build_dynamics_chart,
-    build_solutions_chart,
-    build_top_avg_chart,
-    build_top_rating_chart,
-)
 
 
 # ----------------------------------------------------------------------- sidebar
@@ -332,7 +326,7 @@ def _build_sidebar(page: ft.Page) -> ft.Control:
 
     items: list[ft.Control] = [
         _build_logo(page),
-        ft.Divider(height=1, thickness=1, color="#3A3A3A"),
+        ft.Divider(height=1, thickness=1, color=Theme.DARK_DIVIDER),
         ft.Container(height=8),
         _sidebar_button(page, icons.PLAY_CIRCLE_OUTLINE, "Тестирование", open_testing),
         _sidebar_button(page, icons.QUERY_STATS, "Статистика", open_stats),
@@ -341,7 +335,7 @@ def _build_sidebar(page: ft.Page) -> ft.Control:
         ),
         ft.Container(expand=True),
         _build_organization_footer(),
-        ft.Divider(height=1, thickness=1, color="#3A3A3A"),
+        ft.Divider(height=1, thickness=1, color=Theme.DARK_DIVIDER),
         _sidebar_button(page, icons.LOGOUT, "Выход", exit_handler),
     ]
 
@@ -372,7 +366,7 @@ def _window_button(
     подсветка фона при наведении (красная для «закрыть», серая
     для «свернуть/развернуть»).
     """
-    hover_bg = Theme.DANGER if danger else "#3A3A3A"
+    hover_bg = Theme.DANGER if danger else Theme.DARK_HOVER
 
     def _on_hover(e: ft.ControlEvent) -> None:
         cont: ft.Container = e.control  # type: ignore[assignment]
@@ -403,15 +397,35 @@ def _build_top_bar(page: ft.Page) -> ft.Control:
       пользователь тащит окно.
     * Свернуть / Развернуть-восстановить / Закрыть — справа.
     """
-    stats = compute_top_bar_stats(state.filepath)
-
-    info_text = (
-        f"Заданий в тренажёре: {stats.task_count}. "
-        f"Самый трудолюбивый: {stats.top_student_name} "
-        f"({stats.top_student_tests} шт). "
-        f"Тестов пройдено: {stats.total_tests}. "
-        f"{state.vers}".strip()
+    info_label = ft.Text(
+        "Загружаем сводку...",
+        size=Theme.SIZE_SMALL,
+        color=Theme.SIDEBAR_TEXT,
+        weight=ft.FontWeight.W_500,
+        max_lines=1,
+        overflow=ft.TextOverflow.ELLIPSIS,
+        expand=True,
     )
+
+    async def load_top_bar_stats() -> None:
+        await asyncio.sleep(0.05)
+        stats = compute_top_bar_stats(state.filepath)
+        info_label.value = (
+            f"Заданий в тренажёре: {stats.task_count}. "
+            f"Самый трудолюбивый: {stats.top_student_name} "
+            f"({stats.top_student_tests} шт). "
+            f"Тестов пройдено: {stats.total_tests}. "
+            f"{state.vers}".strip()
+        )
+        try:
+            info_label.update()
+        except Exception:
+            pass
+
+    try:
+        page.run_task(load_top_bar_stats)
+    except Exception:
+        pass
 
     drag_zone = ft.WindowDragArea(
         content=ft.Container(
@@ -422,15 +436,7 @@ def _build_top_bar(page: ft.Page) -> ft.Control:
                         size=Theme.SIZE_NORMAL,
                         color=Theme.PRIMARY,
                     ),
-                    ft.Text(
-                        info_text,
-                        size=Theme.SIZE_SMALL,
-                        color=Theme.SIDEBAR_TEXT,
-                        weight=ft.FontWeight.W_500,
-                        max_lines=1,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                        expand=True,
-                    ),
+                    info_label,
                 ],
                 spacing=10,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -537,48 +543,72 @@ def _chart_card(
     )
 
 
-def _build_charts_grid() -> ft.Control:
+def _loading_chart() -> ft.Control:
+    return ft.Container(
+        content=ft.Column(
+            [
+                ft.ProgressRing(width=26, height=26, stroke_width=3, color=Theme.PRIMARY),
+                ft.Text(
+                    "Загрузка графика...",
+                    size=Theme.SIZE_SMALL,
+                    color=Theme.TEXT_MUTED,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+                skeleton_lines(3),
+            ],
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            alignment=ft.MainAxisAlignment.CENTER,
+            spacing=10,
+        ),
+        alignment=ft.Alignment.CENTER,
+        expand=True,
+    )
+
+
+def _build_charts_grid(page: ft.Page) -> ft.Control:
     """Собирает 2×3 сетку карточек правой панели.
 
     Все 6 ячеек — живые графики (см. ``fapp.views.main_charts``).
     Логика 1:1 с оригинальным «Старым MainPanel» (``ax1``..``ax6``),
     но отрисовка нативная через ``flet_charts``.
     """
+    chart_slots = [ft.Container(content=_loading_chart(), expand=True) for _ in range(6)]
+
     cells: list[ft.Control] = [
         _chart_card(
             "Решаемость заданий",
             icons.BAR_CHART,
-            build_solutions_chart(),
+            chart_slots[0],
             accent=Theme.PRIMARY,
         ),
         _chart_card(
             "Топ учеников (рейтинг)",
             icons.EMOJI_EVENTS,
-            build_top_rating_chart(),
+            chart_slots[1],
             accent=Theme.SUCCESS,
         ),
         _chart_card(
             "Средний балл / тесты по классам",
             icons.SCHOOL,
-            build_class_averages_chart(),
+            chart_slots[2],
             accent=Theme.INFO,
         ),
         _chart_card(
             "Навыки по классам",
             icons.PSYCHOLOGY,
-            build_class_skills_chart(),
+            chart_slots[3],
             accent=Theme.PRIMARY,
         ),
         _chart_card(
             "Топ учеников (средний балл)",
             icons.STAR_OUTLINE,
-            build_top_avg_chart(),
+            chart_slots[4],
             accent=Theme.WARNING,
         ),
         _chart_card(
             "Динамика тестирования / теория",
             icons.TIMELINE,
-            build_dynamics_chart(),
+            chart_slots[5],
             accent=Theme.INFO,
         ),
     ]
@@ -595,7 +625,7 @@ def _build_charts_grid() -> ft.Control:
             vertical_alignment=ft.CrossAxisAlignment.STRETCH,
         )
 
-    return ft.Container(
+    grid = ft.Container(
         content=ft.Column(
             [row_of(0), row_of(3)],
             spacing=14,
@@ -606,13 +636,49 @@ def _build_charts_grid() -> ft.Control:
         expand=True,
     )
 
+    async def load_charts() -> None:
+        await asyncio.sleep(0.05)
+        from fapp.views.main_charts import (
+            build_class_averages_chart,
+            build_class_skills_chart,
+            build_dynamics_chart,
+            build_solutions_chart,
+            build_top_avg_chart,
+            build_top_rating_chart,
+        )
+
+        builders = [
+            build_solutions_chart,
+            build_top_rating_chart,
+            build_class_averages_chart,
+            build_class_skills_chart,
+            build_top_avg_chart,
+            build_dynamics_chart,
+        ]
+        for slot, builder in zip(chart_slots, builders):
+            slot.content = builder()
+            try:
+                slot.update()
+            except Exception:
+                pass
+        try:
+            grid.update()
+        except Exception:
+            pass
+
+    try:
+        page.run_task(load_charts)
+    except Exception:
+        pass
+    return grid
+
 
 def _build_right_panel(page: ft.Page) -> ft.Control:
     """Правая часть главного окна: info-полоса + сетка графиков."""
     return ft.Column(
         [
             _build_top_bar(page),
-            _build_charts_grid(),
+            _build_charts_grid(page),
         ],
         spacing=0,
         expand=True,

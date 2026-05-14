@@ -95,8 +95,28 @@ class Theme:
     ADMIN_ACCENT_ALT = "#2563EB"
     ADMIN_SURFACE_TINT = "#F3F8FF"
 
+    # ---------------------------------------------- status badge colors
+    BADGE_MASTERED_BG = "#D1FAE5"
+    BADGE_MASTERED_FG = "#065F46"
+    BADGE_PROGRESS_BG = "#FEF3C7"
+    BADGE_PROGRESS_FG = "#92400E"
+    BADGE_NOT_STARTED_BG = "#FEE2E2"
+    BADGE_NOT_STARTED_FG = "#991B1B"
+
+    # ------------------------------------------------- highlight cells
+    HIGHLIGHT_ERROR_BG = "#FFEBEE"
+    HIGHLIGHT_ERROR_CELL = "#E6B0AA"
+    HIGHLIGHT_ALT_ROW = "#F2F6FC"
+    HIGHLIGHT_FEW_BG = "#FFCCCB"
+
+    # -------------------------------------------------- misc surfaces
+    SHADOW_COLOR = "#0F172A"
+    DARK_DIVIDER = "#3A3A3A"
+    DARK_HOVER = "#3A3A3A"
+    SNACKBAR_DEFAULT = "#2563EB"
+    AMBER = "#F59E0B"
+
     # -------------------------------------------------------- chart palettes
-    # Те же цвета, что в matplotlib MainPanel — плавный визуальный переход.
     CHART_PERIOD_LEFT = "#FF7043"
     CHART_PERIOD_RIGHT = "#42A5F5"
     CHART_LEADERS = ["#ADD8E6", "#90EE90", "#FFB6C1", "#9370DB", "#FFDAB9"]

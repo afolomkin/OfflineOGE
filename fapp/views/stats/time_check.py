@@ -44,9 +44,9 @@ _HEADERS = (
 )
 
 # Цветовая раскраска ячеек заданий
-_BG_FAST_WRONG = "#E6B0AA"  # быстро + неверно
+_BG_FAST_WRONG = Theme.HIGHLIGHT_ERROR_CELL  # быстро + неверно
 _BG_FAST_RIGHT = Theme.DANGER  # быстро + верно (подозрительно)
-_FG_FAST = "#FFFFFF"
+_FG_FAST = Theme.TEXT_ON_PRIMARY
 
 
 def build_time_check_panel(page: ft.Page) -> ft.Control:
@@ -411,7 +411,7 @@ def _build_table_view(rows: list[dict], threshold: float) -> ft.Control:
             cell_w = _COL_WIDTHS[5 + i]
 
             if is_wrong and is_too_fast:
-                cells.append(_hl_cell(val_str, _BG_FAST_WRONG, "#000000", cell_w))
+                cells.append(_hl_cell(val_str, _BG_FAST_WRONG, Theme.TEXT_PRIMARY, cell_w))
             elif is_too_fast:
                 cells.append(_hl_cell(val_str, _BG_FAST_RIGHT, _FG_FAST, cell_w))
             else:

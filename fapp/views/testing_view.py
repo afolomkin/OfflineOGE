@@ -3,21 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
-import sys
 import time
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import date
+from io import BytesIO
 from typing import Callable
 
 import flet as ft
-import flet.canvas as cv
 
 from fapp import icons
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
+from fapp.views._loading import loading_panel
 from fapp.views.stats._form import (
     empty_option,
     secondary_button,
@@ -28,6 +29,8 @@ from fapp.views.stats._form import (
 )
 from fapp.views.testing import services
 from fapp.views.testing.services import FinishResult, Student, TestingSession
+
+from fapp.views.admin.messages_panel import _MessageManager as MessageManager
 
 # ---------------------------------------------------------------------------
 # Состояние экрана
@@ -87,6 +90,10 @@ class TestingController:
         self.state.selected_student = None
         self.state.current_session = None
         self._restore_window_close()
+        try:
+            self.page.window.full_screen = False
+        except Exception:
+            pass
         SetupPanel(self).render()
 
     def start_test(self, *, restore: bool, test_date: date) -> None:
@@ -96,17 +103,30 @@ class TestingController:
                 self.page, "Выберите ученика полностью.", bgcolor=Theme.WARNING
             )
             return
+        self.content.content = _shell(
+            self.page,
+            title="Тестирование",
+            subtitle="Сборка варианта ОГЭ",
+            body=loading_panel(
+                "Собираем вариант...",
+                "Загружаем задания, ответы и изображения.",
+            ),
+            on_back=lambda _e: self.render_selector(),
+        )
+        self.page.update()
         try:
             session = services.build_session(
                 state.filepath, student, restore=restore, test_date=test_date
             )
         except Exception as exc:
+            self.render_selector()
             show_snackbar(
                 self.page, f"Ошибка сборки варианта: {exc}", bgcolor=Theme.DANGER
             )
             return
 
         if len(session.images) < 10:
+            self.render_selector()
             show_snackbar(self.page, "В банке не хватает файлов.", bgcolor=Theme.DANGER)
             return
 
@@ -117,6 +137,15 @@ class TestingController:
     def back_to_main(self) -> None:
         self._teardown_active_area()
         self._restore_window_close()
+        try:
+            self.page.window.full_screen = False
+        except Exception:
+            pass
+        try:
+            while len(self.page.views) > 1:
+                self.page.views.pop()
+        except Exception:
+            pass
         self.page.go("/")
 
     def _teardown_active_area(self) -> None:
@@ -341,12 +370,18 @@ class SetupPanel:
 
 
 # ---------------------------------------------------------------------------
-# Сайдбар: одна кнопка-задание
+# Сайдбар: строка задания с ответом
 # ---------------------------------------------------------------------------
 
 
-class _TaskButton:
-    def __init__(self, idx: int, on_click: Callable[[int], None]) -> None:
+class _TaskAnswerRow:
+    def __init__(
+        self,
+        idx: int,
+        on_click: Callable[[int], None],
+        on_change: Callable[[int, str], None],
+        on_submit: Callable[[int], None],
+    ) -> None:
         self.idx = idx
         self.text = ft.Text(
             str(idx + 1),
@@ -354,7 +389,7 @@ class _TaskButton:
             text_align=ft.TextAlign.CENTER,
             color=Theme.TEXT_PRIMARY,
         )
-        self.container = ft.Container(
+        self.number = ft.Container(
             width=45,
             height=45,
             border_radius=12,
@@ -362,6 +397,31 @@ class _TaskButton:
             on_click=lambda _e, i=idx: on_click(i),
             alignment=ft.Alignment.CENTER,
             content=self.text,
+        )
+        self.answer_field = ft.TextField(
+            value="",
+            hint_text="Ответ",
+            height=40,
+            expand=True,
+            text_size=Theme.SIZE_NORMAL,
+            color=Theme.TEXT_PRIMARY,
+            bgcolor=Theme.BG_PANEL,
+            fill_color=Theme.BG_PANEL,
+            filled=True,
+            border_color=Theme.BORDER_STRONG,
+            focused_border_color=Theme.PRIMARY,
+            border_width=1,
+            focused_border_width=2,
+            content_padding=ft.padding.symmetric(horizontal=10, vertical=6),
+            text_style=ft.TextStyle(color=Theme.TEXT_PRIMARY, size=Theme.SIZE_NORMAL),
+            hint_style=ft.TextStyle(color=Theme.TEXT_MUTED, size=Theme.SIZE_SMALL),
+            on_change=lambda e, i=idx: on_change(i, e.control.value or ""),
+            on_submit=lambda _e, i=idx: on_submit(i),
+        )
+        self.container = ft.Row(
+            [self.number, self.answer_field],
+            spacing=10,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
 
     def render(self, *, active: bool, answered: bool) -> None:
@@ -387,9 +447,13 @@ class _TaskButton:
                 Theme.TEXT_PRIMARY,
             )
 
-        self.container.bgcolor = bg
-        self.container.border = ft.border.all(border_w, border_color)
+        self.number.bgcolor = bg
+        self.number.border = ft.border.all(border_w, border_color)
         self.text.color = text_color
+
+    def set_answer(self, value: str) -> None:
+        if self.answer_field.value != value:
+            self.answer_field.value = value
 
 
 # ---------------------------------------------------------------------------
@@ -430,27 +494,31 @@ class ActiveTestArea:
         self.active_answer_field.on_change = self._on_answer_change
         self.active_answer_field.on_submit = self._on_answer_submit
 
-        self.task_buttons: list[_TaskButton] = [
-            _TaskButton(idx, self.switch_task) for idx in range(10)
+        self.task_rows: list[_TaskAnswerRow] = [
+            _TaskAnswerRow(
+                idx,
+                self.switch_task,
+                self._on_sidebar_answer_change,
+                self._on_sidebar_answer_submit,
+            )
+            for idx in range(10)
         ]
-        self._task_grid_container = ft.Container(
+        self._task_list_container = ft.Container(
+            expand=True,
             padding=15,
             bgcolor=Theme.BG_PANEL,
             border_radius=16,
             border=ft.border.all(1, Theme.BORDER),
-            alignment=ft.Alignment.CENTER,
-            content=ft.Row(
-                [tb.container for tb in self.task_buttons],
-                wrap=True,
-                width=270,
-                spacing=8,
-                run_spacing=8,
-                alignment=ft.MainAxisAlignment.CENTER,
+            content=ft.Column(
+                [row.container for row in self.task_rows],
+                spacing=10,
+                scroll=ft.ScrollMode.AUTO,
             ),
         )
         self._timer_future: Future | None = None
 
     def render(self) -> None:
+        self.page.window.full_screen = True
         self._install_window_close_handler()
 
         toolbar_controls = [self.task_title, ft.Container(expand=True)]
@@ -473,6 +541,17 @@ class ActiveTestArea:
                 text_color=Theme.TEXT_PRIMARY,
             )
         )
+
+        self._mail_badge_text = ft.Text("", size=Theme.SIZE_SMALL, weight=ft.FontWeight.W_600)
+        self._mail_btn = _toolbar_button(
+            icons.CHAT_BUBBLE_OUTLINE,
+            "Почта",
+            self._open_mail,
+            bgcolor=Theme.BG_ACTIVE,
+            text_color=Theme.TEXT_PRIMARY,
+        )
+        toolbar_controls.append(self._mail_btn)
+        self._update_mail_badge()
 
         main_area = ft.Container(
             padding=ft.padding.all(20),
@@ -501,8 +580,7 @@ class ActiveTestArea:
                         content=ft.Row(
                             [
                                 ft.IconButton(
-                                    icon=getattr(icons, "ARROW_BACK", None)
-                                    or ft.icons.ARROW_BACK,
+                                    icon=icons.ARROW_BACK,
                                     icon_size=24,
                                     icon_color=Theme.PRIMARY,
                                     bgcolor=Theme.PRIMARY_LIGHT,
@@ -511,8 +589,7 @@ class ActiveTestArea:
                                 ),
                                 self.active_answer_field,
                                 ft.IconButton(
-                                    icon=getattr(icons, "ARROW_FORWARD", None)
-                                    or ft.icons.ARROW_FORWARD,
+                                    icon=icons.ARROW_FORWARD,
                                     icon_size=24,
                                     icon_color=Theme.PRIMARY,
                                     bgcolor=Theme.PRIMARY_LIGHT,
@@ -584,8 +661,7 @@ class ActiveTestArea:
                         ),
                     ),
                     ft.Text("Навигация по заданиям:", color=Theme.TEXT_SECONDARY),
-                    self._task_grid_container,
-                    ft.Container(expand=True),
+                    self._task_list_container,
                     # Обновленные кнопки управления тестом
                     ft.OutlinedButton(
                         content=ft.Text(
@@ -682,27 +758,43 @@ class ActiveTestArea:
         self.image_holder.src = self.session.images[index]
         self.active_answer_field.value = self.state.answers[index]
 
-        self.refresh_task_grid(update_ui=not _initial)
+        self.refresh_task_list(update_ui=not _initial)
         if not _initial:
             self.page.update()
             self.active_answer_field.focus()
 
-    def refresh_task_grid(self, *, update_ui: bool = True) -> None:
-        for idx, btn in enumerate(self.task_buttons):
-            btn.render(
+    def refresh_task_list(self, *, update_ui: bool = True) -> None:
+        for idx, row in enumerate(self.task_rows):
+            row.set_answer(self.state.answers[idx])
+            row.render(
                 active=idx == self.state.active_task,
                 answered=bool(self.state.answers[idx].strip()),
             )
         if update_ui:
-            self._task_grid_container.update()
+            self._task_list_container.update()
 
     def _on_answer_change(self, e: ft.ControlEvent) -> None:
-        self.state.answers[self.state.active_task] = e.control.value or ""
-        self.refresh_task_grid()
+        idx = self.state.active_task
+        self.state.answers[idx] = e.control.value or ""
+        self.task_rows[idx].set_answer(self.state.answers[idx])
+        self.refresh_task_list()
 
     def _on_answer_submit(self, _e: ft.ControlEvent) -> None:
         if self.state.active_task < 9:
             self.switch_task(self.state.active_task + 1)
+        else:
+            show_snackbar(self.page, "Ответ сохранён", bgcolor=Theme.SUCCESS)
+
+    def _on_sidebar_answer_change(self, idx: int, value: str) -> None:
+        self.state.answers[idx] = value
+        if idx == self.state.active_task:
+            self.active_answer_field.value = value
+            self.active_answer_field.update()
+        self.refresh_task_list()
+
+    def _on_sidebar_answer_submit(self, idx: int) -> None:
+        if idx < 9:
+            self.switch_task(idx + 1)
         else:
             show_snackbar(self.page, "Ответ сохранён", bgcolor=Theme.SUCCESS)
 
@@ -724,7 +816,10 @@ class ActiveTestArea:
                 return
 
             def yes(_e):
-                sys.exit(0)
+                close_dialog(self.page, dlg)
+                self.state.close_dialog_ref.clear()
+                self.state.finished = True
+                self.controller.back_to_main()
 
             def no(_e):
                 close_dialog(self.page, dlg)
@@ -756,6 +851,7 @@ class ActiveTestArea:
                         style=ft.ButtonStyle(color=Theme.TEXT_PRIMARY),
                     ),
                 ],
+                on_dismiss=no,
             )
             self.state.close_dialog_ref.append(dlg)
             open_dialog(self.page, dlg)
@@ -804,11 +900,258 @@ class ActiveTestArea:
                 )
             ],
         )
+        dlg.on_dismiss = lambda _evt: close_dialog(self.page, dlg)
         open_dialog(self.page, dlg)
 
     def _open_draft(self, _e: ft.ControlEvent) -> None:
         image_src = self.session.images[self.state.active_task]
         open_dialog(self.page, _DraftDialog(self.page, image_src=image_src).build())
+
+    # ---- Mail (student chat) -------------------------------------------------
+
+    def _get_msg_manager(self) -> MessageManager:
+        db_path = os.path.join(state.filepath, "database.db")
+        return MessageManager(db_path)
+
+    def _update_mail_badge(self) -> None:
+        try:
+            mgr = self._get_msg_manager()
+            count = mgr.get_unread_count(self.session.student.id, for_student=True)
+            btn = self._mail_btn
+            label = f"Почта ({count})" if count > 0 else "Почта"
+            if isinstance(btn, ft.FilledTonalButton) and isinstance(btn.content, ft.Row):
+                for c in btn.content.controls:
+                    if isinstance(c, ft.Text):
+                        c.value = label
+                        break
+        except Exception:
+            pass
+
+    def _open_mail(self, _e: ft.ControlEvent) -> None:
+        mgr = self._get_msg_manager()
+        sid = self.session.student.id
+        filepath = state.filepath or ""
+        mgr.mark_all_as_read(sid, reader_type="student")
+        self._update_mail_badge()
+
+        loaded_ids: set[int] = set()
+        reply_to: dict[str, Any] = {"msg": None}
+        selected_images: list[str] = []
+        messages_col = ft.Column(scroll=ft.ScrollMode.AUTO, expand=True, spacing=4)
+        input_tf = ft.TextField(
+            hint_text="Введите сообщение…",
+            text_size=Theme.SIZE_NORMAL,
+            border_radius=10,
+            border_color=Theme.BORDER,
+            focused_border_color=Theme.PRIMARY,
+            multiline=True, min_lines=1, max_lines=3,
+            expand=True,
+            on_submit=lambda _e2: _send(),
+        )
+        reply_preview = ft.Container(visible=False)
+        attach_preview = ft.Container(visible=False)
+
+        def _bubble(msg: dict[str, Any]) -> ft.Control:
+            is_teacher = msg["sender_type"] == "teacher"
+            bubble_bg = Theme.BG_PANEL if is_teacher else Theme.PRIMARY
+            text_color = Theme.TEXT_PRIMARY if is_teacher else Theme.TEXT_ON_PRIMARY
+            align = ft.MainAxisAlignment.START if is_teacher else ft.MainAxisAlignment.END
+
+            items: list[ft.Control] = []
+            if msg.get("reply_to_message_id") and msg.get("reply_to_text"):
+                sender = "Учитель" if msg.get("reply_to_sender_type") == "teacher" else "Вы"
+                rt = msg["reply_to_text"][:100] + "…" if len(msg.get("reply_to_text", "")) > 100 else msg.get("reply_to_text", "")
+                items.append(ft.Container(
+                    content=ft.Column([
+                        ft.Text(sender, size=Theme.SIZE_SMALL, weight=ft.FontWeight.BOLD, color=Theme.TEXT_TERTIARY),
+                        ft.Text(rt, size=Theme.SIZE_SMALL, color=Theme.TEXT_TERTIARY),
+                    ], spacing=2, tight=True),
+                    bgcolor=Theme.BG_HOVER,
+                    border=ft.border.only(left=ft.BorderSide(3, Theme.PRIMARY)),
+                    border_radius=6,
+                    padding=ft.padding.symmetric(horizontal=10, vertical=6),
+                    margin=ft.margin.only(bottom=4),
+                ))
+
+            if msg.get("task_images"):
+                try:
+                    from fapp.views.admin.messages_panel import _image_to_b64, _open_image_viewer
+                    for ti in msg["task_images"]:
+                        b64 = _image_to_b64(filepath, ti, max_w=300)
+                        if b64:
+                            items.append(ft.GestureDetector(
+                                content=ft.Image(
+                                    src="data:image/png;base64," + b64, fit=ft.BoxFit.CONTAIN,
+                                    width=300, border_radius=ft.border_radius.all(8),
+                                ),
+                                on_tap=lambda _e2, img=ti: _open_image_viewer(self.page, filepath, img),
+                            ))
+                except Exception:
+                    pass
+
+            if msg["message_text"]:
+                items.append(ft.Text(msg["message_text"], color=text_color, size=Theme.SIZE_NORMAL, selectable=True))
+
+            from fapp.views.admin.messages_panel import _time_str
+            time_row: list[ft.Control] = [
+                ft.Text(_time_str(msg["timestamp"]), size=9, color=text_color if not is_teacher else Theme.TEXT_MUTED),
+            ]
+            if is_teacher:
+                time_row.append(ft.TextButton(
+                    "Ответить", style=ft.ButtonStyle(color=Theme.SUCCESS, padding=ft.padding.all(0)),
+                    on_click=lambda _e2, m=msg: _set_reply(m),
+                ))
+            items.append(ft.Row(time_row, spacing=4, alignment=ft.MainAxisAlignment.END))
+
+            border_style = ft.border.all(1, Theme.PRIMARY if not is_teacher else Theme.BORDER)
+
+            return ft.Row([ft.Container(
+                content=ft.Column(items, spacing=4, tight=True),
+                bgcolor=bubble_bg, border=border_style, border_radius=15,
+                padding=ft.padding.symmetric(horizontal=14, vertical=10),
+                width=420,
+            )], alignment=align)
+
+        def _load() -> None:
+            messages_col.controls.clear()
+            loaded_ids.clear()
+            msgs = mgr.get_messages(sid)
+            if not msgs:
+                messages_col.controls.append(ft.Container(
+                    content=ft.Text("Пока нет сообщений\nНапишите первое сообщение учителю!", color=Theme.TEXT_MUTED),
+                    padding=60, alignment=ft.Alignment.CENTER,
+                ))
+            else:
+                first_unread = None
+                for i, m in enumerate(msgs):
+                    if m["sender_type"] == "teacher" and m["is_read"] == 0:
+                        first_unread = i
+                        break
+                for i, m in enumerate(msgs):
+                    if first_unread is not None and i == first_unread:
+                        messages_col.controls.append(ft.Container(
+                            content=ft.Text("— Новые сообщения —", color=Theme.DANGER, weight=ft.FontWeight.BOLD, text_align=ft.TextAlign.CENTER),
+                            padding=ft.padding.symmetric(vertical=8),
+                        ))
+                    messages_col.controls.append(_bubble(m))
+                    loaded_ids.add(m["message_id"])
+            self.page.update()
+
+        def _send() -> None:
+            text = (input_tf.value or "").strip()
+            task_imgs = selected_images.copy() if selected_images else None
+            if not text and not task_imgs:
+                return
+            reply_id = reply_to["msg"].get("message_id") if reply_to["msg"] else None
+            try:
+                mgr.send_message(
+                    student_id=sid, sender_type="student",
+                    message_text=text, sender_id=sid,
+                    task_images=task_imgs, reply_to_message_id=reply_id,
+                )
+                input_tf.value = ""
+                selected_images.clear()
+                attach_preview.visible = False
+                reply_to["msg"] = None
+                reply_preview.visible = False
+                _load()
+            except Exception as exc:
+                show_snackbar(self.page, f"Ошибка отправки: {exc}", bgcolor=Theme.DANGER)
+
+        def _set_reply(m: dict[str, Any]) -> None:
+            reply_to["msg"] = m
+            rt = m.get("message_text", "")[:80]
+            reply_preview.content = ft.Row([
+                ft.Icon(icons.REPLY, size=14, color=Theme.PRIMARY),
+                ft.Text(f"↩ {rt}", size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY, expand=True),
+                ft.IconButton(icon=icons.CLOSE, icon_size=14, icon_color=Theme.DANGER,
+                              on_click=lambda _e2: _cancel_reply(), width=24, height=24),
+            ], spacing=4)
+            reply_preview.visible = True
+            self.page.update()
+
+        def _cancel_reply() -> None:
+            reply_to["msg"] = None
+            reply_preview.visible = False
+            self.page.update()
+
+        def _on_attach(_e2: Any = None) -> None:
+            from fapp.views.admin.messages_panel import _open_image_selector
+            _open_image_selector(self.page, filepath, sid, _on_img)
+
+        def _update_attach_preview() -> None:
+            if not selected_images:
+                attach_preview.visible = False
+                self.page.update()
+                return
+            items: list[ft.Control] = []
+            for img_path in selected_images:
+                from fapp.views.admin.messages_panel import _image_to_b64
+                thumb_b64 = _image_to_b64(filepath, img_path, max_w=120)
+                row_items: list[ft.Control] = []
+                if thumb_b64:
+                    row_items.append(
+                        ft.Image(src="data:image/png;base64," + thumb_b64, width=60, height=45, fit=ft.BoxFit.CONTAIN),
+                    )
+                row_items.append(ft.Text(os.path.basename(img_path), size=Theme.SIZE_SMALL, color=Theme.TEXT_PRIMARY, expand=True))
+                row_items.append(ft.IconButton(
+                    icon=icons.CLOSE, icon_size=14, icon_color=Theme.DANGER,
+                    on_click=lambda _e2, p=img_path: _rm_attach(p), width=24, height=24,
+                ))
+                items.append(
+                    ft.Container(
+                        content=ft.Row(row_items, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                        border=ft.border.all(1, Theme.BORDER),
+                        border_radius=8, padding=4,
+                    )
+                )
+            attach_preview.content = ft.Row(items, spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER, scroll=ft.ScrollMode.AUTO)
+            attach_preview.visible = True
+            self.page.update()
+
+        def _on_img(rel: str) -> None:
+            if rel not in selected_images:
+                selected_images.append(rel)
+            _update_attach_preview()
+
+        def _rm_attach(img_path: str | None = None) -> None:
+            if img_path:
+                selected_images.remove(img_path)
+            else:
+                selected_images.clear()
+            _update_attach_preview()
+
+        _load()
+        student_info = self.session.student
+        dlg = ft.AlertDialog(
+            modal=True,
+            bgcolor=Theme.BG_PANEL,
+            shape=ft.RoundedRectangleBorder(radius=12),
+            title=ft.Text("Чат с учителем", color=Theme.TEXT_PRIMARY, weight=ft.FontWeight.BOLD),
+            content=ft.Container(
+                width=700, height=550,
+                content=ft.Column([
+                    messages_col,
+                    reply_preview,
+                    attach_preview,
+                    ft.Row([
+                        ft.FilledTonalButton(
+                            content=ft.Text("📎 Прикрепить"),
+                            on_click=_on_attach,
+                        ),
+                        input_tf,
+                        ft.FilledButton(
+                            content=ft.Text("Отправить", color=Theme.TEXT_ON_PRIMARY, weight=ft.FontWeight.W_600),
+                            on_click=lambda _e2: _send(),
+                            style=ft.ButtonStyle(bgcolor=Theme.PRIMARY, shape=ft.RoundedRectangleBorder(radius=10)),
+                        ),
+                    ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                ], spacing=4, expand=True),
+            ),
+            actions=[ft.TextButton("Закрыть", on_click=lambda _e2: close_dialog(self.page, dlg))],
+        )
+        dlg.on_dismiss = lambda _e2: close_dialog(self.page, dlg)
+        open_dialog(self.page, dlg)
 
     def _save_later(self, _e: ft.ControlEvent) -> None:
         self._commit_active_time()
@@ -821,7 +1164,7 @@ class ActiveTestArea:
         )
         show_snackbar(self.page, "Черновик сохранён.", bgcolor=Theme.SUCCESS)
         self.state.finished = True
-        self.controller.render_selector()
+        self.controller.back_to_main()
 
     def _finish(self, _e: ft.ControlEvent) -> None:
         self._commit_active_time()
@@ -861,145 +1204,335 @@ class ActiveTestArea:
                     "В меню",
                     on_click=lambda _evt: (
                         close_dialog(self.page, dlg),
-                        self.controller.render_selector(),
+                        self.controller.back_to_main(),
                     ),
                 )
             ],
+        )
+        dlg.on_dismiss = lambda _evt: (
+            close_dialog(self.page, dlg),
+            self.controller.back_to_main(),
         )
         open_dialog(self.page, dlg)
 
 
 # ---------------------------------------------------------------------------
-# Оптимизированный Черновик (Stroke Eraser + Throttling)
+# Оптимизированный Черновик (Pillow PNG + Stroke Eraser)
 # ---------------------------------------------------------------------------
 
 
-def _segment_distance_sq(
-    px: float, py: float, ax: float, ay: float, bx: float, by: float
-) -> float:
-    """Квадрат расстояния от точки до отрезка (для ластика)."""
-    dx, dy = bx - ax, by - ay
-    seg_len_sq = dx * dx + dy * dy
-    if seg_len_sq == 0.0:
-        return (px - ax) ** 2 + (py - ay) ** 2
-    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / seg_len_sq))
-    return (px - (ax + t * dx)) ** 2 + (py - (ay + t * dy)) ** 2
+@dataclass
+class _DraftStroke:
+    points: list[tuple[float, float]]
+    bounds: tuple[float, float, float, float]
+
+
+@dataclass
+class _DraftTile:
+    left: int
+    top: int
+    width: int
+    height: int
+    image: object
+    image_control: ft.Image
+    control: ft.Control
 
 
 class _DraftDialog:
     _DIALOG_WIDTH, _DIALOG_HEIGHT = 1000, 700
     _PENCIL_WIDTH = 3
     _ERASER_RADIUS = 25
+    _LIVE_UPDATE_INTERVAL = 0.03
+    _MIN_POINT_DISTANCE_SQ = 1.0
+    _TILE_SIZE = 100
+    _RENDER_SCALE = 3
+    _PENCIL_COLOR = (220, 50, 50, 255)
 
     def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
+        import flet.canvas as cv
+        from PIL import Image, ImageDraw
+
+        self._cv = cv
+        self._image = Image
+        self._image_draw = ImageDraw
         self.page = page
         self.image_src = image_src
-        self.shapes: list[cv.Shape] = []
-
-        self.current_path: cv.Path | None = None
-        self._throttle_counter = 0
-
-        self.canvas = cv.Canvas(
-            shapes=self.shapes, width=self._DIALOG_WIDTH, height=self._DIALOG_HEIGHT
+        self.strokes: list[_DraftStroke] = []
+        self.current_stroke: list[tuple[float, float]] = []
+        self.current_path = self._cv.Path(
+            paint=ft.Paint(
+                color=ft.Colors.with_opacity(1, Theme.DANGER),
+                stroke_width=self._PENCIL_WIDTH,
+                style=ft.PaintingStyle.STROKE,
+                stroke_cap=ft.StrokeCap.ROUND,
+                stroke_join=ft.StrokeJoin.ROUND,
+            )
         )
+        self.current_path.elements = []
+        self.current_canvas = self._cv.Canvas(
+            shapes=[self.current_path],
+            width=self._DIALOG_WIDTH,
+            height=self._DIALOG_HEIGHT,
+        )
+        self._last_draw_update_at = 0.0
+        self._last_erase_point: tuple[float, float] | None = None
+        self._empty_src = self._encode_image(
+            self._image.new("RGBA", (1, 1), (0, 0, 0, 0))
+        )
+        self._tiles = self._make_tiles()
+        self._canvas_stack: ft.Stack | None = None
+        self._background_controls: list[ft.Control] = []
 
     def _event_point(self, e: ft.ControlEvent) -> tuple[float, float] | None:
         pos = getattr(e, "local_position", None)
         return (float(pos.x), float(pos.y)) if pos else None
 
-    # ----- ЛКМ: Быстрое рисование (1 штрих = 1 cv.Path) -----
+    @staticmethod
+    def _bounds(points: list[tuple[float, float]]) -> tuple[float, float, float, float]:
+        xs = [pt[0] for pt in points]
+        ys = [pt[1] for pt in points]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    @staticmethod
+    def _intersects(
+        a: tuple[float, float, float, float],
+        b: tuple[float, float, float, float],
+        padding: float = 0.0,
+    ) -> bool:
+        return not (
+            a[2] + padding < b[0]
+            or a[0] - padding > b[2]
+            or a[3] + padding < b[1]
+            or a[1] - padding > b[3]
+        )
+
+    def _new_tile_image(self, width: int, height: int) -> object:
+        return self._image.new("RGBA", (width, height), (0, 0, 0, 0))
+
+    def _make_tiles(self) -> list[_DraftTile]:
+        tiles: list[_DraftTile] = []
+        for top in range(0, self._DIALOG_HEIGHT, self._TILE_SIZE):
+            height = min(self._TILE_SIZE, self._DIALOG_HEIGHT - top)
+            for left in range(0, self._DIALOG_WIDTH, self._TILE_SIZE):
+                width = min(self._TILE_SIZE, self._DIALOG_WIDTH - left)
+                image = self._new_tile_image(width, height)
+                image_control = ft.Image(
+                    src=self._empty_src,
+                    width=width,
+                    height=height,
+                    fit=ft.BoxFit.FILL,
+                )
+                control = ft.Container(
+                    left=left,
+                    top=top,
+                    width=width,
+                    height=height,
+                    content=image_control,
+                )
+                tiles.append(
+                    _DraftTile(
+                        left=left,
+                        top=top,
+                        width=width,
+                        height=height,
+                        image=image,
+                        image_control=image_control,
+                        control=control,
+                    )
+                )
+        return tiles
+
+    @staticmethod
+    def _draw_stroke(
+        draw: object,
+        stroke: list[tuple[float, float]],
+        *,
+        color: tuple[int, int, int, int],
+        width: int,
+    ) -> None:
+        if len(stroke) == 1:
+            x, y = stroke[0]
+            radius = width / 2
+            draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
+            return
+        if len(stroke) > 1:
+            draw.line(stroke, fill=color, width=width, joint="curve")
+            radius = width / 2
+            for x, y in (stroke[0], stroke[-1]):
+                draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
+
+    def _draw_antialiased_stroke(
+        self, image: object, stroke: list[tuple[float, float]]
+    ) -> None:
+        scale = self._RENDER_SCALE
+        scaled = self._image.new(
+            "RGBA", (image.width * scale, image.height * scale), (0, 0, 0, 0)
+        )
+        points = [(x * scale, y * scale) for x, y in stroke]
+        self._draw_stroke(
+            self._image_draw.Draw(scaled),
+            points,
+            color=self._PENCIL_COLOR,
+            width=self._PENCIL_WIDTH * scale,
+        )
+        resample = getattr(self._image.Resampling, "LANCZOS", self._image.LANCZOS)
+        image.alpha_composite(scaled.resize(image.size, resample))
+
+    @staticmethod
+    def _encode_image(image: object) -> str:
+        buffer = BytesIO()
+        image.save(buffer, format="PNG")
+        encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+        return "data:image/png;base64," + encoded
+
+    def _draw_on_tile(
+        self, tile: _DraftTile, points: list[tuple[float, float]]
+    ) -> None:
+        shifted = [(x - tile.left, y - tile.top) for x, y in points]
+        self._draw_antialiased_stroke(tile.image, shifted)
+
+    def _erase_on_tile(
+        self, tile: _DraftTile, points: list[tuple[float, float]]
+    ) -> None:
+        shifted = [(x - tile.left, y - tile.top) for x, y in points]
+        mask = self._image.new("L", (tile.width, tile.height), 0)
+        self._draw_stroke(
+            self._image_draw.Draw(mask),
+            shifted,
+            color=255,
+            width=self._ERASER_RADIUS * 2,
+        )
+        transparent = self._new_tile_image(tile.width, tile.height)
+        tile.image = self._image.composite(transparent, tile.image, mask)
+
+    def _tile_bounds(self, tile: _DraftTile) -> tuple[float, float, float, float]:
+        return (
+            tile.left,
+            tile.top,
+            tile.left + tile.width,
+            tile.top + tile.height,
+        )
+
+    def _tile_indices_for_bounds(
+        self, bounds: tuple[float, float, float, float], *, padding: float | None = None
+    ) -> list[int]:
+        padding = self._PENCIL_WIDTH + 3 if padding is None else padding
+        return [
+            idx
+            for idx, tile in enumerate(self._tiles)
+            if self._intersects(bounds, self._tile_bounds(tile), padding)
+        ]
+
+    def _update_tile(self, tile: _DraftTile) -> None:
+        tile.image_control.src = self._encode_image(tile.image)
+        tile.image_control.update()
+
+    def _reset_tile(self, tile: _DraftTile) -> None:
+        tile.image = self._new_tile_image(tile.width, tile.height)
+        tile.image_control.src = self._empty_src
+
+    def _commit_stroke_to_tiles(
+        self, points: list[tuple[float, float]], bounds: tuple[float, float, float, float]
+    ) -> None:
+        for idx in self._tile_indices_for_bounds(bounds, padding=self._ERASER_RADIUS + 3):
+            tile = self._tiles[idx]
+            self._draw_on_tile(tile, points)
+            self._update_tile(tile)
+
+    def _reset_current_path(self) -> None:
+        self.current_path.elements = []
+
+    # ----- ЛКМ: Быстрое рисование (1 штрих = список точек) -----
     def _pan_start(self, e: ft.DragStartEvent) -> None:
         pt = self._event_point(e)
         if not pt:
             return
 
-        self.current_path = cv.Path(
-            elements=[cv.Path.MoveTo(*pt)],
-            paint=ft.Paint(
-                color=Theme.DANGER,
-                stroke_width=self._PENCIL_WIDTH,
-                stroke_cap=ft.StrokeCap.ROUND,
-                style=ft.PaintingStyle.STROKE,
-            ),
-        )
-        self.shapes.append(self.current_path)
-        self.canvas.update()
+        self.current_stroke = [pt]
+        self.current_path.elements = [self._cv.Path.MoveTo(*pt)]
+        self._last_draw_update_at = time.perf_counter()
+        self.current_canvas.update()
 
     def _pan_update(self, e: ft.DragUpdateEvent) -> None:
-        if not self.current_path:
+        if not self.current_stroke:
             return
         pt = self._event_point(e)
         if not pt:
             return
 
-        self.current_path.elements.append(cv.Path.LineTo(*pt))
+        last_x, last_y = self.current_stroke[-1]
+        if (pt[0] - last_x) ** 2 + (pt[1] - last_y) ** 2 < self._MIN_POINT_DISTANCE_SQ:
+            return
 
-        # Throttling: шлём по вебсокету не каждый пиксель, а пачками по 3
-        self._throttle_counter += 1
-        if self._throttle_counter % 3 == 0:
-            self.canvas.update()
+        self.current_stroke.append(pt)
+        self.current_path.elements.append(self._cv.Path.LineTo(*pt))
+        now = time.perf_counter()
+        if now - self._last_draw_update_at >= self._LIVE_UPDATE_INTERVAL:
+            self._last_draw_update_at = now
+            self.current_canvas.update()
+
+    @staticmethod
+    def _rdp_simplify(
+        points: list[tuple[float, float]], epsilon: float = 1.0,
+    ) -> list[tuple[float, float]]:
+        if len(points) <= 2:
+            return points
+        sx, sy = points[0]
+        ex, ey = points[-1]
+        dx, dy = ex - sx, ey - sy
+        line_len_sq = dx * dx + dy * dy
+        max_dist = 0.0
+        max_idx = 0
+        for i in range(1, len(points) - 1):
+            px, py = points[i]
+            if line_len_sq < 1e-12:
+                dist = ((px - sx) ** 2 + (py - sy) ** 2) ** 0.5
+            else:
+                t = max(0.0, min(1.0, ((px - sx) * dx + (py - sy) * dy) / line_len_sq))
+                proj_x, proj_y = sx + t * dx, sy + t * dy
+                dist = ((px - proj_x) ** 2 + (py - proj_y) ** 2) ** 0.5
+            if dist > max_dist:
+                max_dist = dist
+                max_idx = i
+        if max_dist > epsilon:
+            left = _DraftDialog._rdp_simplify(points[: max_idx + 1], epsilon)
+            right = _DraftDialog._rdp_simplify(points[max_idx:], epsilon)
+            return left[:-1] + right
+        return [points[0], points[-1]]
 
     def _pan_end(self, _e: ft.DragEndEvent) -> None:
-        if self.current_path:
-            self.canvas.update()
-        self.current_path = None
+        if not self.current_stroke or self._canvas_stack is None:
+            return
+
+        points = self._rdp_simplify(self.current_stroke, epsilon=1.5)
+        bounds = self._bounds(points)
+        self.strokes.append(_DraftStroke(points=points.copy(), bounds=bounds))
+        self.current_stroke = []
+        self._reset_current_path()
+        self._commit_stroke_to_tiles(points, bounds)
+        self.current_canvas.update()
 
     # ----- ПКМ: Быстрый ластик для штрихов (Stroke Eraser) -----
     def _erase_at(self, x: float, y: float) -> None:
-        # Пропускаем лишние вычисления (Throttling для ластика)
-        self._throttle_counter += 1
-        if self._throttle_counter % 2 != 0:
-            return
+        points = [(x, y)]
+        if self._last_erase_point is not None:
+            points.insert(0, self._last_erase_point)
+        self._last_erase_point = (x, y)
 
-        r2 = self._ERASER_RADIUS * self._ERASER_RADIUS
-        survivors = []
-        removed = False
-
-        for shape in self.shapes:
-            if not isinstance(shape, cv.Path) or not shape.elements:
-                survivors.append(shape)
-                continue
-
-            hit = False
-            prev_x, prev_y = None, None
-
-            for el in shape.elements:
-                ex, ey = getattr(el, "x", None), getattr(el, "y", None)
-                if ex is None or ey is None:
-                    continue
-
-                if prev_x is not None:
-                    # Быстрый AABB фильтр перед сложной математикой
-                    min_x, max_x = (prev_x, ex) if prev_x < ex else (ex, prev_x)
-                    min_y, max_y = (prev_y, ey) if prev_y < ey else (ey, prev_y)
-
-                    if (
-                        x + self._ERASER_RADIUS >= min_x
-                        and x - self._ERASER_RADIUS <= max_x
-                        and y + self._ERASER_RADIUS >= min_y
-                        and y - self._ERASER_RADIUS <= max_y
-                    ):
-                        if _segment_distance_sq(x, y, prev_x, prev_y, ex, ey) <= r2:
-                            hit = True
-                            break
-
-                prev_x, prev_y = ex, ey
-
-            if hit:
-                removed = True
-            else:
-                survivors.append(shape)
-
-        if removed:
-            self.shapes[:] = survivors
-            self.canvas.update()
+        bounds = self._bounds(points)
+        for idx in self._tile_indices_for_bounds(bounds):
+            tile = self._tiles[idx]
+            self._erase_on_tile(tile, points)
+            self._update_tile(tile)
 
     def _on_secondary_tap_down(self, e: ft.TapEvent) -> None:
         pt = self._event_point(e)
         if pt:
+            self._last_erase_point = None
             self._erase_at(*pt)
 
     def _on_right_pan_start(self, e: ft.PointerEvent) -> None:
+        self._last_erase_point = None
         pt = self._event_point(e)
         if pt:
             self._erase_at(*pt)
@@ -1009,12 +1542,52 @@ class _DraftDialog:
         if pt:
             self._erase_at(*pt)
 
+    def _on_right_pan_end(self, e: ft.PointerEvent) -> None:
+        pt = self._event_point(e)
+        if pt:
+            self._erase_at(*pt)
+        self._last_erase_point = None
+
     def _clear(self, _e: ft.ControlEvent) -> None:
-        self.shapes.clear()
-        self.current_path = None
-        self.canvas.update()
+        self.strokes.clear()
+        self.current_stroke = []
+        self._last_draw_update_at = 0.0
+        self._last_erase_point = None
+        self._reset_current_path()
+        for tile in self._tiles:
+            self._reset_tile(tile)
+        if self._canvas_stack is not None:
+            self._canvas_stack.update()
+            for tile in self._tiles:
+                tile.image_control.update()
+            self.current_canvas.update()
 
     def build(self) -> ft.AlertDialog:
+        self._background_controls = [
+            ft.Container(
+                width=self._DIALOG_WIDTH,
+                height=self._DIALOG_HEIGHT,
+                bgcolor=ft.Colors.WHITE,
+            )
+        ]
+        if self.image_src:
+            self._background_controls.append(
+                ft.Image(
+                    src=self.image_src,
+                    fit=ft.BoxFit.CONTAIN,
+                    width=self._DIALOG_WIDTH,
+                    height=self._DIALOG_HEIGHT,
+                )
+            )
+        self._canvas_stack = ft.Stack(
+            controls=[
+                *self._background_controls,
+                *[tile.control for tile in self._tiles],
+                self.current_canvas,
+            ],
+            width=self._DIALOG_WIDTH,
+            height=self._DIALOG_HEIGHT,
+        )
         gesture = ft.GestureDetector(
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
@@ -1024,20 +1597,9 @@ class _DraftDialog:
             on_secondary_tap_down=self._on_secondary_tap_down,
             on_right_pan_start=self._on_right_pan_start,
             on_right_pan_update=self._on_right_pan_update,
-            content=self.canvas,
+            on_right_pan_end=self._on_right_pan_end,
+            content=self._canvas_stack,
         )
-
-        layers: list[ft.Control] = []
-        if self.image_src:
-            layers.append(
-                ft.Image(
-                    src=self.image_src,
-                    fit=ft.BoxFit.CONTAIN,
-                    width=self._DIALOG_WIDTH,
-                    height=self._DIALOG_HEIGHT,
-                )
-            )
-        layers.append(gesture)
 
         body = ft.Container(
             width=self._DIALOG_WIDTH,
@@ -1045,9 +1607,8 @@ class _DraftDialog:
             bgcolor=Theme.BG_PANEL,
             border_radius=12,
             border=ft.border.all(1, Theme.BORDER),
-            content=ft.Stack(
-                controls=layers, width=self._DIALOG_WIDTH, height=self._DIALOG_HEIGHT
-            ),
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            content=gesture,
         )
 
         title_row = ft.Row(
@@ -1086,6 +1647,7 @@ class _DraftDialog:
                 ),
             ],
         )
+        dlg.on_dismiss = lambda _e: close_dialog(self.page, dlg)
         return dlg
 
 
@@ -1113,8 +1675,7 @@ def _shell(
                     content=ft.Row(
                         [
                             ft.IconButton(
-                                getattr(icons, "ARROW_BACK", None)
-                                or ft.icons.ARROW_BACK,
+                                icons.ARROW_BACK,
                                 on_click=on_back or (lambda _e: page.go("/")),
                             ),
                             ft.Column(

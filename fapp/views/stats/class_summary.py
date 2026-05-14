@@ -27,7 +27,7 @@
 from __future__ import annotations
 
 import csv
-import inspect
+
 import os
 from datetime import date, datetime, timedelta
 from typing import Iterable
@@ -430,7 +430,7 @@ def _build_table_view(page: ft.Page, rows: list[dict], db_path: str) -> ft.Contr
     def _build_row(idx: int, rec: dict) -> ft.Control:
         has_zero = "0" in rec["scores"]
         bg_row = (
-            "#FFEBEE" if has_zero else (Theme.BG_PANEL if idx % 2 == 0 else Theme.BG_HOVER)
+            Theme.HIGHLIGHT_ERROR_BG if has_zero else (Theme.BG_PANEL if idx % 2 == 0 else Theme.BG_HOVER)
         )
         cells: list[ft.Control] = [
             _txt_cell(str(idx), bg_row, _COL_WIDTHS[0]),
@@ -443,7 +443,7 @@ def _build_table_view(page: ft.Page, rows: list[dict], db_path: str) -> ft.Contr
             score = rec["scores"][i]
             cell_w = _COL_WIDTHS[5 + i]
             if score == "0":
-                cells.append(_hl_cell(score, "#E6B0AA", "#000000", cell_w))
+                cells.append(_hl_cell(score, Theme.HIGHLIGHT_ERROR_CELL, Theme.TEXT_PRIMARY, cell_w))
             else:
                 cells.append(_txt_cell(score, bg_row, cell_w))
         cells.append(_txt_cell(str(rec["total"]), bg_row, _COL_WIDTHS[15], bold=True))
@@ -680,6 +680,7 @@ def _open_student_detail(page: ft.Page, rec: dict, db_path: str) -> None:
             )
         ],
     )
+    dlg.on_dismiss = lambda _e: close_dialog(page, dlg)
     open_dialog(page, dlg)
 
 
@@ -769,7 +770,7 @@ def _open_journal_dialog(
     sorted_students = sorted(journal.keys())
     for idx, student in enumerate(sorted_students):
         student_grades = journal[student]
-        bg = Theme.BG_PANEL if idx % 2 == 0 else "#F2F6FC"
+        bg = Theme.BG_PANEL if idx % 2 == 0 else Theme.HIGHLIGHT_ALT_ROW
         cells: list[ft.Control] = [
             ft.Container(
                 content=ft.Text(
@@ -819,7 +820,7 @@ def _open_journal_dialog(
                     text_align=ft.TextAlign.CENTER,
                 ),
                 width=col_w_avg,
-                bgcolor="#FFCCCB" if is_few else bg,
+                bgcolor=Theme.HIGHLIGHT_FEW_BG if is_few else bg,
                 padding=ft.padding.symmetric(horizontal=2, vertical=4),
             )
         )
@@ -865,6 +866,7 @@ def _open_journal_dialog(
             )
         ],
     )
+    dlg.on_dismiss = lambda _e: close_dialog(page, dlg)
     open_dialog(page, dlg)
 
 
@@ -903,24 +905,26 @@ def _export_csv(page: ft.Page, rows: list[dict]) -> None:
         except Exception as exc:  # pragma: no cover — best-effort
             show_snackbar(page, f"Ошибка записи CSV: {exc}", bgcolor=Theme.DANGER)
 
-    def _on_save(e: ft.FilePickerResultEvent) -> None:
-        _save_path(e.path)
+    import threading
 
-    picker = ft.FilePicker()
-    picker.on_result = _on_save
-    page.overlay.append(picker)
-    page.update()
+    def _pick_and_save() -> None:
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+            root = tk.Tk()
+            root.withdraw()
+            path = filedialog.asksaveasfilename(
+                title="Сохранить таблицу как CSV",
+                defaultextension=".csv",
+                filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+                initialfile="class_summary.csv",
+            )
+            root.destroy()
+            _save_path(path or None)
+        except Exception as exc:
+            show_snackbar(page, f"Ошибка диалога сохранения: {exc}", bgcolor=Theme.DANGER)
 
-    async def _pick_and_save() -> None:
-        result = picker.save_file(
-            dialog_title="Сохранить таблицу как CSV",
-            file_name="class_summary.csv",
-            allowed_extensions=["csv"],
-        )
-        if inspect.isawaitable(result):
-            _save_path(await result)
-
-    page.run_task(_pick_and_save)
+    threading.Thread(target=_pick_and_save, daemon=True).start()
 
 
 # ----------------------------------------------------------------- cells
