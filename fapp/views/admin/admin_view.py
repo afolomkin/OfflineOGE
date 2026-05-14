@@ -67,13 +67,13 @@ _CARD_SHADOW = [
     ft.BoxShadow(
         spread_radius=-8,
         blur_radius=32,
-        color=ft.Colors.with_opacity(0.20, "#0F172A"),
+        color=ft.Colors.with_opacity(0.20, Theme.SHADOW_COLOR),
         offset=ft.Offset(0, 20),
     ),
     ft.BoxShadow(
         spread_radius=0,
         blur_radius=1,
-        color=ft.Colors.with_opacity(0.08, "#0F172A"),
+        color=ft.Colors.with_opacity(0.08, Theme.SHADOW_COLOR),
         offset=ft.Offset(0, 1),
     ),
 ]

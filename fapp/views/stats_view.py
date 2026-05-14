@@ -34,7 +34,7 @@ from fapp.theme import Theme
 from fapp.views._loading import loading_panel
 
 
-STATS_MENU_HOVER_BG = "#DDE3EA"
+STATS_MENU_HOVER_BG = Theme.BORDER
 
 
 @dataclass(frozen=True)

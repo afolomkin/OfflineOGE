@@ -96,7 +96,7 @@ _TABLE_ROW_SELECTED = Theme.PRIMARY_LIGHT
 _PANEL_SHADOW = ft.BoxShadow(
     spread_radius=-10,
     blur_radius=28,
-    color=ft.Colors.with_opacity(0.12, "#0F172A"),
+    color=ft.Colors.with_opacity(0.12, Theme.SHADOW_COLOR),
     offset=ft.Offset(0, 18),
 )
 
@@ -1562,6 +1562,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                 ),
             ],
         )
+        dialog.on_dismiss = lambda _e: _close(False)
         open_dialog(page, dialog)
 
     # ---- toolbar wiring ---------------------------------------------

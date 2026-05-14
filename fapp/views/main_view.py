@@ -326,7 +326,7 @@ def _build_sidebar(page: ft.Page) -> ft.Control:
 
     items: list[ft.Control] = [
         _build_logo(page),
-        ft.Divider(height=1, thickness=1, color="#3A3A3A"),
+        ft.Divider(height=1, thickness=1, color=Theme.DARK_DIVIDER),
         ft.Container(height=8),
         _sidebar_button(page, icons.PLAY_CIRCLE_OUTLINE, "Тестирование", open_testing),
         _sidebar_button(page, icons.QUERY_STATS, "Статистика", open_stats),
@@ -335,7 +335,7 @@ def _build_sidebar(page: ft.Page) -> ft.Control:
         ),
         ft.Container(expand=True),
         _build_organization_footer(),
-        ft.Divider(height=1, thickness=1, color="#3A3A3A"),
+        ft.Divider(height=1, thickness=1, color=Theme.DARK_DIVIDER),
         _sidebar_button(page, icons.LOGOUT, "Выход", exit_handler),
     ]
 
@@ -366,7 +366,7 @@ def _window_button(
     подсветка фона при наведении (красная для «закрыть», серая
     для «свернуть/развернуть»).
     """
-    hover_bg = Theme.DANGER if danger else "#3A3A3A"
+    hover_bg = Theme.DANGER if danger else Theme.DARK_HOVER
 
     def _on_hover(e: ft.ControlEvent) -> None:
         cont: ft.Container = e.control  # type: ignore[assignment]

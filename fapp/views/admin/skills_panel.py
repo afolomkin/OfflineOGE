@@ -12,7 +12,6 @@ from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import show_snackbar
 from fapp.views.admin import skills_common as ui
-from fapp.views.stats._radar import group_skills_by_task_type, render_skill_radar_png
 
 try:
     from app.skills.reports import SkillReports  # type: ignore[import-untyped]
@@ -21,12 +20,12 @@ except Exception:  # pragma: no cover — legacy tk deps can be unavailable
 
 
 _STATUS_COLORS = {
-    "Освоен": ("#D1FAE5", "#065F46"),
-    "В процессе": ("#FEF3C7", "#92400E"),
-    "Не начат": ("#FEE2E2", "#991B1B"),
-    "mastered": ("#D1FAE5", "#065F46"),
-    "in_progress": ("#FEF3C7", "#92400E"),
-    "not_started": ("#FEE2E2", "#991B1B"),
+    "Освоен": (Theme.BADGE_MASTERED_BG, Theme.BADGE_MASTERED_FG),
+    "В процессе": (Theme.BADGE_PROGRESS_BG, Theme.BADGE_PROGRESS_FG),
+    "Не начат": (Theme.BADGE_NOT_STARTED_BG, Theme.BADGE_NOT_STARTED_FG),
+    "mastered": (Theme.BADGE_MASTERED_BG, Theme.BADGE_MASTERED_FG),
+    "in_progress": (Theme.BADGE_PROGRESS_BG, Theme.BADGE_PROGRESS_FG),
+    "not_started": (Theme.BADGE_NOT_STARTED_BG, Theme.BADGE_NOT_STARTED_FG),
 }
 _STATUS_LABELS = {
     "mastered": "Освоен",
@@ -269,6 +268,7 @@ def build_skills_panel(page: ft.Page) -> ft.Control:
             return cell
 
         def _build_graphs() -> ft.Control:
+            from fapp.views.stats._radar import group_skills_by_task_type, render_skill_radar_png
             cards = []
             tasks = group_skills_by_task_type(skills_dict.values())
             for task_type in sorted(tasks.keys(), key=lambda x: ui.sort_key(x)):

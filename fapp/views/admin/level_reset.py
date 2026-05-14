@@ -9,7 +9,7 @@ from app.core.tasks_repository import (
 from fapp import icons
 from fapp.state import state
 from fapp.theme import Theme
-from fapp.views._dialogs import open_dialog, show_snackbar
+from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
 
 _LEVEL_NAMES = {0: "лёгкий", 1: "средний", 2: "сложный"}
 
@@ -231,16 +231,12 @@ def build_level_reset_panel(page: ft.Page) -> ft.Control:
                     on_click=lambda e: _do_reset(dlg),
                 ),
             ],
-            on_dismiss=lambda: _close_dlg(dlg),
+            on_dismiss=lambda _e=None: _close_dlg(dlg),
         )
         open_dialog(page, dlg)
 
     def _close_dlg(dlg: ft.AlertDialog) -> None:
-        dlg.open = False
-        try:
-            page.update()
-        except Exception:
-            pass
+        close_dialog(page, dlg)
 
     def _do_reset(dlg: ft.AlertDialog) -> None:
         try:

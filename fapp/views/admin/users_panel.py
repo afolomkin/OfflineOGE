@@ -35,13 +35,13 @@ _COL_ACTIONS = (104, 0)
 _PANEL_SHADOW = ft.BoxShadow(
     spread_radius=-10,
     blur_radius=28,
-    color=ft.Colors.with_opacity(0.12, "#0F172A"),
+    color=ft.Colors.with_opacity(0.12, Theme.SHADOW_COLOR),
     offset=ft.Offset(0, 18),
 )
 _SOFT_SHADOW = ft.BoxShadow(
     spread_radius=-8,
     blur_radius=22,
-    color=ft.Colors.with_opacity(0.10, "#0F172A"),
+    color=ft.Colors.with_opacity(0.10, Theme.SHADOW_COLOR),
     offset=ft.Offset(0, 12),
 )
 
@@ -929,7 +929,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                     on_click=_save,
                 ),
             ],
-            on_dismiss=lambda: close_dialog(page, dialog),
+            on_dismiss=lambda _e=None: close_dialog(page, dialog),
         )
         open_dialog(page, dialog)
 
@@ -996,6 +996,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
                 ),
             ],
         )
+        dialog.on_dismiss = lambda _e: _close(False)
         open_dialog(page, dialog)
 
     def _do_delete(student: StudentRow) -> None:

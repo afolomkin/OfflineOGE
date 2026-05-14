@@ -141,27 +141,25 @@ def build_settings_panel(page: ft.Page) -> ft.Control:
         text_size=Theme.SIZE_NORMAL,
     )
 
-    folder_picker = ft.FilePicker()
-    if folder_picker not in page.overlay:
-        page.overlay.append(folder_picker)
-
-    def _on_folder_selected(e: ft.FilePickerResultEvent) -> None:
-        if e.path:
-            path_field.value = e.path
-            try:
-                path_field.update()
-            except Exception:
-                pass
-
-    folder_picker.on_result = _on_folder_selected
-
     def _open_picker(_e: ft.ControlEvent) -> None:
-        try:
-            folder_picker.get_directory_path(
-                dialog_title="Выберите рабочую директорию"
-            )
-        except Exception as exc:
-            show_snackbar(page, f"Не удалось открыть выбор папки: {exc}", bgcolor=Theme.DANGER)
+        import threading
+        def _pick() -> None:
+            try:
+                import tkinter as tk
+                from tkinter import filedialog
+                root = tk.Tk()
+                root.withdraw()
+                folder = filedialog.askdirectory(title="Выберите рабочую директорию")
+                root.destroy()
+                if folder:
+                    path_field.value = folder
+                    try:
+                        path_field.update()
+                    except Exception:
+                        pass
+            except Exception as exc:
+                show_snackbar(page, f"Не удалось открыть выбор папки: {exc}", bgcolor=Theme.DANGER)
+        threading.Thread(target=_pick, daemon=True).start()
 
     browse_btn = ft.OutlinedButton(
         content=ft.Row(
@@ -409,10 +407,11 @@ def build_settings_panel(page: ft.Page) -> ft.Control:
             f"📁 Текущее значение в БД: {current_status_text}",
             size=Theme.SIZE_NORMAL,
             weight=ft.FontWeight.BOLD,
-            color="#856404",
+            color=Theme.WARNING_HOVER,
         ),
-        bgcolor="#FFF3CD",
-        border=ft.border.all(1, "#FFEEBA"),
+        bgcolor=Theme.WARNING_LIGHT,
+        border=ft.border.all(1, Theme.WARNING),
+
         border_radius=8,
         padding=ft.padding.all(14),
     )
