@@ -24,12 +24,25 @@ NB: в новых сборках Flet (Flutter-embedder ≥ 0.27 / 1.x) перв
 from __future__ import annotations
 
 import sys
+import threading
 import traceback
 
 import flet as ft
 
 from fapp.theme import Theme
 from fapp.views._loading import loading_panel
+
+
+def _warm_matplotlib() -> None:
+    """Фоновый прогрев matplotlib — чтобы первый заход в
+    статистику/админку не ждал 1–3 с на импорт."""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        from matplotlib.backends.backend_agg import FigureCanvasAgg  # noqa: F401
+        from matplotlib.figure import Figure  # noqa: F401
+    except Exception:
+        pass
 
 
 def _fallback_view(error: BaseException) -> ft.View:
@@ -154,3 +167,6 @@ def install(page: ft.Page) -> None:
     # этот вызов не триггерит `on_route_change`, если `page.route` уже
     # равен "/", и окно остаётся пустым. Поэтому рисуем напрямую.
     render(page.route or "/")
+
+    # Фоновый прогрев matplotlib (после отрисовки интерфейса).
+    threading.Thread(target=_warm_matplotlib, daemon=True).start()

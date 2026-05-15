@@ -26,6 +26,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from dataclasses import dataclass
 from typing import Callable
@@ -388,6 +389,25 @@ def _apply_state(
 # --------------------------------------------------------------- view builder
 
 
+async def _async_load_panel(
+    item: _AdminItem,
+    content_switcher: ft.AnimatedSwitcher,
+    page: ft.Page,
+) -> None:
+    """Фоновая сборка панели админки — не блокирует event loop."""
+    await asyncio.sleep(0.05)
+    try:
+        panel = await asyncio.to_thread(item.builder, page)
+        content_switcher.content = panel
+    except Exception as exc:
+        print(f"[fapp.admin] builder failed for {item.key}: {exc}")
+        content_switcher.content = build_stub_panel(
+            f"Не удалось открыть «{item.label}»",
+            f"Ошибка: {exc}",
+        )
+    _safe_update(content_switcher)
+
+
 def build_admin_view(page: ft.Page) -> ft.View:
     """Собирает ``ft.View`` для маршрута ``/admin``."""
 
@@ -414,25 +434,19 @@ def build_admin_view(page: ft.Page) -> ft.View:
             if isinstance(btn.data, dict):
                 btn.data["active"] = key == item.key
             _apply_state(btn, key == item.key, False)
-            _safe_update(btn)
         content_switcher.content = loading_panel(
             "Загрузка раздела...",
             f"Готовим «{item.label}».",
         )
-        _safe_update(content_switcher)
+        try:
+            page.update()
+        except Exception:
+            pass
         if item.builder is not None:
-            try:
-                new_panel = item.builder(page)
-            except Exception as exc:  # pragma: no cover — defensive
-                print(f"[fapp.admin] builder failed for {item.key}: {exc}")
-                new_panel = build_stub_panel(
-                    f"Не удалось открыть «{item.label}»",
-                    f"Ошибка: {exc}",
-                )
+            page.run_task(_async_load_panel, item, content_switcher, page)
         else:
-            new_panel = build_stub_panel(item.label, item.stub_hint)
-        content_switcher.content = new_panel
-        _safe_update(content_switcher)
+            content_switcher.content = build_stub_panel(item.label, item.stub_hint)
+            _safe_update(content_switcher)
 
     # ----------------------------------------------------------- Sidebar
     sidebar_state = {"collapsed": False}

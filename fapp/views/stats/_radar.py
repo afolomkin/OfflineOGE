@@ -19,20 +19,21 @@ import io
 import textwrap
 from typing import Iterable
 
-import numpy as np
-
-# Принципиально используем backend Agg и Figure напрямую, чтобы:
-# (1) не зависеть от Tk (его в Flet-варианте нет);
-# (2) не дёргать глобальный `pyplot.figure()`, который держит фигуры в
-#     памяти до `plt.close()` — у нас на одного ученика может быть до
-#     10 диаграмм, и pyplot-stateful API утечёт.
-import matplotlib
-
-matplotlib.use("Agg")  # noqa: E402
-from matplotlib.backends.backend_agg import FigureCanvasAgg  # noqa: E402
-from matplotlib.figure import Figure  # noqa: E402
-
 from fapp.theme import Theme
+
+
+def _mpl():
+    """Lazy matplotlib import — первый вызов грузит один раз."""
+    if _mpl.cache is None:
+        import numpy as np
+        import matplotlib
+        matplotlib.use("Agg")
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.figure import Figure
+        _mpl.cache = (Figure, FigureCanvasAgg, np)
+    return _mpl.cache
+
+_mpl.cache = None
 
 
 def render_skill_radar_png(
@@ -54,6 +55,8 @@ def render_skill_radar_png(
     """
     if not skills:
         raise ValueError("skills must not be empty")
+
+    Figure, FigureCanvasAgg, np = _mpl()
 
     labels = [textwrap.fill(str(s["skill_name"]), width=18) for s in skills]
     values = [float(s["percent"] or 0.0) for s in skills]

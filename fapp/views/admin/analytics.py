@@ -196,10 +196,10 @@ def _get_skill_names(db_path: str) -> dict[str, str]:
 
 
 def _fig_to_b64(fig: Any) -> str:
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", bbox_inches="tight", dpi=100)
-    buf.seek(0)
-    return base64.b64encode(buf.read()).decode("ascii")
+    FigureCanvasAgg(fig).print_png(buf)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
 def _render_heatmap_png(

@@ -36,12 +36,18 @@ from fapp.views.stats._form import (
     styled_textfield,
 )
 
-import matplotlib
 
-matplotlib.use("Agg")  # noqa: E402
-import numpy as np  # noqa: E402
-from matplotlib.backends.backend_agg import FigureCanvasAgg  # noqa: E402
-from matplotlib.figure import Figure  # noqa: E402
+def _mpl():
+    if _mpl.cache is None:
+        import matplotlib
+        matplotlib.use("Agg")
+        import numpy as np
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.figure import Figure
+        _mpl.cache = (Figure, FigureCanvasAgg, np)
+    return _mpl.cache
+
+_mpl.cache = None
 
 try:
     from app.core import test_history_repo  # type: ignore[import-untyped]
@@ -215,6 +221,8 @@ def _render_heatmap_png(selected_class: str, records: list[dict]) -> bytes:
     Без ``scipy.ndimage`` — сглаживание делает сам matplotlib через
     ``imshow(interpolation='gaussian')``.
     """
+    Figure, FigureCanvasAgg, np = _mpl()
+
     daily: dict[date, list[list[int]]] = {}
     for rec in records:
         scores = [int(rec["tasks"].get(i, 0) or 0) for i in range(1, 11)]

@@ -456,6 +456,9 @@ def build_task_errors(page: ft.Page) -> ft.Control:
                     show_snackbar(page, f"Не удалось сохранить: {exc}", bgcolor=Theme.DANGER)
                     return
 
+            from fapp.views.testing.services import invalidate_task_cache
+            invalidate_task_cache(state.filepath)
+
             if do_cascade and test_history_repo is not None:
                 preview = _cascade_recalc(task_path, new_answer)
                 updates = preview.get("affected_update", [])

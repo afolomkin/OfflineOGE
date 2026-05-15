@@ -15,6 +15,7 @@ from typing import Callable
 import flet as ft
 
 from fapp import icons
+from fapp.services import data_cache
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
@@ -29,8 +30,6 @@ from fapp.views.stats._form import (
 )
 from fapp.views.testing import services
 from fapp.views.testing.services import FinishResult, Student, TestingSession
-
-from fapp.views.admin.messages_panel import _MessageManager as MessageManager
 
 # ---------------------------------------------------------------------------
 # Состояние экрана
@@ -71,9 +70,23 @@ class TestingController:
         self.state = ViewState()
         self.content = ft.Container(expand=True)
 
-        self.students = services.list_students(state.filepath) if state.filepath else []
+        # Кэшированные студенты из data_cache (читаются один раз при старте)
+        cached_students = data_cache.get_students(state.filepath) if state.filepath else []
+        self.students = [
+            Student(
+                id=s.id, klass=s.klass, lname=s.lname, fname=s.fname,
+                och=s.och, avg=s.avg, level=s.level,
+            )
+            for s in cached_students
+        ]
         self.grouped = services.group_students(self.students)
-        self.sessions = services.get_sessions(state.filepath) if state.filepath else {}
+
+        # Кэш сессий — читаем один раз, обновляем при save/delete
+        cached = state.extra.get("testing_sessions")
+        if cached is None:
+            cached = services.get_sessions(state.filepath) if state.filepath else {}
+            state.extra["testing_sessions"] = cached
+        self.sessions = cached
         self._active_area: ActiveTestArea | None = None
 
     def build_view(self) -> ft.View:
@@ -96,7 +109,7 @@ class TestingController:
             pass
         SetupPanel(self).render()
 
-    def start_test(self, *, restore: bool, test_date: date) -> None:
+    async def start_test(self, *, restore: bool, test_date: date) -> None:
         student = self.state.selected_student
         if student is None:
             show_snackbar(
@@ -115,8 +128,10 @@ class TestingController:
         )
         self.page.update()
         try:
-            session = services.build_session(
-                state.filepath, student, restore=restore, test_date=test_date
+            session = await asyncio.to_thread(
+                lambda: services.build_session(
+                    state.filepath, student, restore=restore, test_date=test_date
+                )
             )
         except Exception as exc:
             self.render_selector()
@@ -199,7 +214,7 @@ class SetupPanel:
             size=Theme.SIZE_NORMAL,
         )
         self.start_draft_btn = secondary_button(
-            "Продолжить черновик", lambda _e: self._start(restore=True)
+            "Продолжить черновик", lambda _e: asyncio.create_task(self._start(restore=True))
         )
         self.start_draft_btn.disabled = True
 
@@ -247,7 +262,7 @@ class SetupPanel:
                             [
                                 success_button(
                                     "Начать новый тест",
-                                    lambda _e: self._start(restore=False),
+                                    lambda _e: asyncio.create_task(self._start(restore=False)),
                                 ),
                                 self.start_draft_btn,
                             ],
@@ -356,7 +371,7 @@ class SetupPanel:
         if update_ui:
             self.page.update()
 
-    def _start(self, *, restore: bool) -> None:
+    async def _start(self, *, restore: bool) -> None:
         try:
             test_date = date.fromisoformat((self.date_tf.value or "").strip())
         except ValueError:
@@ -366,7 +381,7 @@ class SetupPanel:
                 bgcolor=Theme.WARNING,
             )
             return
-        self.controller.start_test(restore=restore, test_date=test_date)
+        await self.controller.start_test(restore=restore, test_date=test_date)
 
 
 # ---------------------------------------------------------------------------
@@ -662,7 +677,6 @@ class ActiveTestArea:
                     ),
                     ft.Text("Навигация по заданиям:", color=Theme.TEXT_SECONDARY),
                     self._task_list_container,
-                    # Обновленные кнопки управления тестом
                     ft.OutlinedButton(
                         content=ft.Text(
                             "Отложить на потом", weight=ft.FontWeight.W_600
@@ -909,7 +923,8 @@ class ActiveTestArea:
 
     # ---- Mail (student chat) -------------------------------------------------
 
-    def _get_msg_manager(self) -> MessageManager:
+    def _get_msg_manager(self):
+        from fapp.views.admin.messages_panel import _MessageManager as MessageManager
         db_path = os.path.join(state.filepath, "database.db")
         return MessageManager(db_path)
 
@@ -1162,6 +1177,8 @@ class ActiveTestArea:
             self.state.elapsed_times,
             time.perf_counter() - self.state.start_time,
         )
+        # Инвалидируем кэш сессий
+        state.extra["testing_sessions"] = services.get_sessions(state.filepath) if state.filepath else {}
         show_snackbar(self.page, "Черновик сохранён.", bgcolor=Theme.SUCCESS)
         self.state.finished = True
         self.controller.back_to_main()
@@ -1178,6 +1195,8 @@ class ActiveTestArea:
                 self._total_seconds(),
                 self.state.theory_used_tasks,
             )
+            # Инвалидируем кэш сессий (черновик удалён после завершения)
+            state.extra["testing_sessions"] = services.get_sessions(state.filepath) if state.filepath else {}
             self._show_result(res)
         except Exception as exc:
             self.state.finished = False

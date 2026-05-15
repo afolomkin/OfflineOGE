@@ -78,9 +78,11 @@ class SkillsUsageReportPanel:
 
             c.execute("""
                 SELECT s.skill_id, s.skill_name, s.task_type, s.priority,
-                       COUNT(ts.task_id) as usage_count
+                       COUNT(ts.task_id) as usage_count,
+                       COALESCE(MIN(t.level), -1) as task_level
                 FROM skills s
                 LEFT JOIN task_skills ts ON s.skill_id = ts.skill_id
+                LEFT JOIN tasks t ON ts.task_id = t.image_path
                 GROUP BY s.skill_id, s.skill_name, s.task_type, s.priority
                 ORDER BY usage_count ASC, s.skill_id ASC
             """)
@@ -103,6 +105,7 @@ class SkillsUsageReportPanel:
             if self._max_count == 0:
                 self._max_count = 1
 
+            self._level_cache = {row[0]: row[5] for row in skills_data}
 
             self._create_table(skills_data)
 
@@ -125,9 +128,9 @@ class SkillsUsageReportPanel:
         tree_frame.pack(fill="both", expand=True)
 
 
-        cols = ("skill_id", "task_type", "skill_name", "usage_count")
-        hdrs = ("ID", "Тип задания", "Название навыка", "Кол-во использований")
-        widths = (80, 130, 650, 200)
+        cols = ("skill_id", "task_type", "skill_name", "task_level", "usage_count")
+        hdrs = ("ID", "Тип задания", "Название навыка", "Уровень", "Кол-во использований")
+        widths = (80, 130, 550, 100, 150)
 
 
         style = ttk.Style()
@@ -164,8 +167,9 @@ class SkillsUsageReportPanel:
 
 
         for idx, row in enumerate(skills_data):
-            skill_id, skill_name, task_type, priority, usage_count = row
+            skill_id, skill_name, task_type, priority, usage_count, task_level = row
 
+            level_str = str(task_level) if task_level >= 0 else "-"
 
             if usage_count == 0:
                 bg_color = "#fecdd3"
@@ -184,6 +188,7 @@ class SkillsUsageReportPanel:
                     skill_id,
                     task_type if task_type else "-",
                     skill_name,
+                    level_str,
                     usage_count,
                 ),
                 tags=(tag_name,),
@@ -220,6 +225,7 @@ class SkillsUsageReportPanel:
             "skill_id": "ID",
             "task_type": "Тип задания",
             "skill_name": "Название навыка",
+            "task_level": "Уровень",
             "usage_count": "Кол-во использований",
         }
         arrow = " ▼" if reverse else " ▲"
@@ -278,9 +284,11 @@ class SkillsUsageReportPanel:
 
             c.execute("""
                 SELECT s.skill_id, s.skill_name, s.task_type, s.priority,
-                       COUNT(ts.task_id) as usage_count
+                       COUNT(ts.task_id) as usage_count,
+                       COALESCE(MIN(t.level), -1) as task_level
                 FROM skills s
                 LEFT JOIN task_skills ts ON s.skill_id = ts.skill_id
+                LEFT JOIN tasks t ON ts.task_id = t.image_path
                 GROUP BY s.skill_id, s.skill_name, s.task_type, s.priority
                 ORDER BY usage_count ASC, s.skill_id ASC
             """)
@@ -295,18 +303,21 @@ class SkillsUsageReportPanel:
                         "ID навыка",
                         "Название",
                         "Тип задания",
+                        "Уровень",
                         "Приоритет",
                         "Кол-во использований",
                     ]
                 )
 
                 for idx, row in enumerate(skills_data, 1):
-                    skill_id, skill_name, task_type, priority, usage_count = row
+                    skill_id, skill_name, task_type, priority, usage_count, task_level = row
+                    level_str = str(task_level) if task_level >= 0 else "-"
                     writer.writerow(
                         [
                             skill_id,
                             skill_name,
                             task_type,
+                            level_str,
                             priority if priority else "-",
                             usage_count,
                         ]
@@ -329,7 +340,7 @@ class SkillsUsageReportPanel:
 
 
         values = self.tree.item(selected_item, "values")
-        if not values or len(values) < 4:
+        if not values or len(values) < 5:
             return
 
         skill_id = values[0]

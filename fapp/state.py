@@ -19,6 +19,8 @@ class AppState:
 
     vers: str = ""
     filepath: str = ""  # рабочий каталог (содержит database.db, logo.png, ...)
+    organization_name: str = ""  # кэш get_setting("organization_name")
+    task_count: int = 0         # кэш count_tasks()
     graph_start_date: str = ""
     graph_end_date: str = ""
 

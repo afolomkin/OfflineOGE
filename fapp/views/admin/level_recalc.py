@@ -185,6 +185,9 @@ def build_level_recalc_panel(page: ft.Page) -> ft.Control:
 
                 update_task_level(state.filepath, task["image_path"], level)
 
+            from fapp.views.testing.services import invalidate_task_cache
+            invalidate_task_cache(state.filepath)
+
             lowered = len(list_bad)
             raised = len(list_good)
             unchanged = len(list_other)

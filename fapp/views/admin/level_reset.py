@@ -241,6 +241,8 @@ def build_level_reset_panel(page: ft.Page) -> ft.Control:
     def _do_reset(dlg: ft.AlertDialog) -> None:
         try:
             changed = reset_all_levels_to_reference(state.filepath)
+            from fapp.views.testing.services import invalidate_task_cache
+            invalidate_task_cache(state.filepath)
             _close_dlg(dlg)
             show_snackbar(
                 page,

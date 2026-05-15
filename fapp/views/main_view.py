@@ -47,13 +47,16 @@ from typing import Callable
 import flet as ft
 
 from fapp import icons
-from fapp.services.db import get_setting
-from fapp.services.stats import compute_top_bar_stats
+from fapp.services.stats import compute_top_bar_stats, TopBarStats
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import show_snackbar
 from fapp.views._loading import skeleton_lines
 from fapp.views.about_dialog import show_about
+
+# Счётчик перестроений главной вью — для отмены старых асинхронных задач
+# при навигации (пользователь ушёл со страницы, пока грузились графики).
+_view_build_id: int = 0
 
 
 # ----------------------------------------------------------------------- sidebar
@@ -277,7 +280,7 @@ def _build_organization_footer() -> ft.Control:
     Если ``organization_name`` не задан в БД ``settings`` — отдаём
     «пустой» Container, чтобы вертикальный отступ всё равно работал.
     """
-    org_name = (get_setting(state.filepath, "organization_name", "") or "").strip()
+    org_name = state.organization_name
     if not org_name:
         return ft.Container(height=0)
     return ft.Container(
@@ -407,11 +410,21 @@ def _build_top_bar(page: ft.Page) -> ft.Control:
         expand=True,
     )
 
+    build_id = _view_build_id
+
     async def load_top_bar_stats() -> None:
         await asyncio.sleep(0.05)
-        stats = compute_top_bar_stats(state.filepath)
+        if build_id != _view_build_id:
+            return
+        cached = state.extra.get("top_bar_stats")
+        if cached:
+            stats = cached
+        else:
+            stats = await asyncio.to_thread(compute_top_bar_stats, state.filepath)
+            state.extra["top_bar_stats"] = stats
+        task_count = state.task_count or stats.task_count
         info_label.value = (
-            f"Заданий в тренажёре: {stats.task_count}. "
+            f"Заданий в тренажёре: {task_count}. "
             f"Самый трудолюбивый: {stats.top_student_name} "
             f"({stats.top_student_tests} шт). "
             f"Тестов пройдено: {stats.total_tests}. "
@@ -565,6 +578,27 @@ def _loading_chart() -> ft.Control:
     )
 
 
+def _no_data_chart() -> ft.Control:
+    return ft.Container(
+        content=ft.Column(
+            [
+                ft.Icon(icons.INSIGHTS, size=36, color=Theme.TEXT_MUTED),
+                ft.Text(
+                    "Ошибка загрузки",
+                    size=Theme.SIZE_SMALL,
+                    color=Theme.TEXT_MUTED,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+            ],
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            alignment=ft.MainAxisAlignment.CENTER,
+            spacing=8,
+        ),
+        alignment=ft.Alignment.CENTER,
+        expand=True,
+    )
+
+
 def _build_charts_grid(page: ft.Page) -> ft.Control:
     """Собирает 2×3 сетку карточек правой панели.
 
@@ -636,8 +670,12 @@ def _build_charts_grid(page: ft.Page) -> ft.Control:
         expand=True,
     )
 
+    build_id = _view_build_id
+
     async def load_charts() -> None:
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0.02)
+        if build_id != _view_build_id:
+            return
         from fapp.views.main_charts import (
             build_class_averages_chart,
             build_class_skills_chart,
@@ -646,7 +684,6 @@ def _build_charts_grid(page: ft.Page) -> ft.Control:
             build_top_avg_chart,
             build_top_rating_chart,
         )
-
         builders = [
             build_solutions_chart,
             build_top_rating_chart,
@@ -655,16 +692,22 @@ def _build_charts_grid(page: ft.Page) -> ft.Control:
             build_top_avg_chart,
             build_dynamics_chart,
         ]
-        for slot, builder in zip(chart_slots, builders):
-            slot.content = builder()
+
+        async def build_one(slot, builder):
+            if build_id != _view_build_id:
+                return
             try:
-                slot.update()
+                result = await asyncio.to_thread(builder)
+                slot.content = result
             except Exception:
-                pass
-        try:
-            grid.update()
-        except Exception:
-            pass
+                slot.content = _no_data_chart()
+            if build_id == _view_build_id:
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+        await asyncio.gather(*[build_one(s, b) for s, b in zip(chart_slots, builders)])
 
     try:
         page.run_task(load_charts)
@@ -689,6 +732,8 @@ def _build_right_panel(page: ft.Page) -> ft.Control:
 
 def build_main_view(page: ft.Page) -> ft.View:
     """Возвращает Flet-View ``/`` (главный экран)."""
+    global _view_build_id
+    _view_build_id += 1
 
     # NB: title и размеры окна выставляются в `fapp.main._flet_target`
     # ДО роутинга; native title bar там же скрывается. Здесь дублируем

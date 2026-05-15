@@ -15,10 +15,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from app.core import log_repo, settings_repo, test_history_repo
-from app.core.tasks_repository import (
-    get_answer_map,
-    get_task_filenames_by_level_and_task_number,
-)
+from app.core.tasks_repository import get_answer_map
 
 
 @dataclass(frozen=True)
@@ -150,60 +147,6 @@ def generate_variant_number(base_path: str) -> str:
     raise RuntimeError("Не удалось подобрать уникальный номер варианта")
 
 
-def _get_student_skills(base_path: str, student_id: int) -> dict[str, float]:
-    try:
-        conn = sqlite3.connect(db_path(base_path))
-        try:
-            row = conn.execute(
-                "SELECT skills FROM students WHERE id = ?",
-                (student_id,),
-            ).fetchone()
-        finally:
-            conn.close()
-        if row and row[0]:
-            parsed = json.loads(row[0])
-            if isinstance(parsed, dict):
-                return {str(k): float(v) for k, v in parsed.items()}
-    except Exception as exc:
-        print(f"Ошибка получения навыков ученика: {exc}")
-    return {}
-
-
-def _batch_get_task_skills(
-    base_path: str,
-    filenames: list[str],
-    task_number: int,
-) -> dict[str, list[tuple[str, float, str]]]:
-    if not filenames:
-        return {}
-    try:
-        conn = sqlite3.connect(db_path(base_path))
-        try:
-            task_ids = [f"{task_number}/{filename}" for filename in filenames]
-            placeholders = ",".join(["?"] * len(task_ids))
-            rows = conn.execute(
-                f"""
-                SELECT ts.task_id, ts.skill_id, ts.weight, s.priority
-                FROM task_skills ts
-                JOIN skills s ON ts.skill_id = s.skill_id
-                WHERE ts.task_id IN ({placeholders})
-                """,
-                task_ids,
-            ).fetchall()
-        finally:
-            conn.close()
-    except Exception as exc:
-        print(f"Ошибка получения навыков заданий: {exc}")
-        return {}
-
-    result: dict[str, list[tuple[str, float, str]]] = {}
-    for task_id, skill_id, weight, priority in rows:
-        result.setdefault(str(task_id), []).append(
-            (str(skill_id), float(weight or 0.0), str(priority or "средний"))
-        )
-    return result
-
-
 def _weighted_choice_with_skills(
     files_with_names: list[tuple[str, str]],
     student_skills: dict[str, float],
@@ -242,22 +185,117 @@ def _weighted_choice_with_skills(
     return file_scores[-1][0]
 
 
-def generate_variant_images(base_path: str, student: Student) -> list[str]:
+def _get_task_cache(base_path: str) -> dict:
+    """Кэширует tasks + task_skills в state.extra (данные меняются редко)."""
+    from fapp.state import state
+
+    cache_key = f"_task_cache_{base_path}"
+    cached = state.extra.get(cache_key)
+    if cached is not None:
+        return cached
+
+    tasks_by_level: dict[int, dict[int, list[str]]] = {}
+    all_task_skills: dict[str, list[tuple[str, float, str]]] = {}
+
+    try:
+        conn = sqlite3.connect(db_path(base_path))
+        try:
+            # Все задания одним запросом
+            rows = conn.execute("SELECT image_path, level FROM tasks").fetchall()
+            for image_path, level in rows:
+                normalized = str(image_path).strip().replace("\\", "/").lstrip("/")
+                parts = normalized.split("/")
+                if len(parts) >= 2:
+                    try:
+                        task_num = int(parts[0])
+                        if 1 <= task_num <= 10:
+                            fname = parts[1]
+                            tasks_by_level.setdefault(int(level), {}).setdefault(task_num, []).append(fname)
+                    except ValueError:
+                        pass
+
+            # Все task_skills одним запросом
+            rows = conn.execute(
+                """
+                SELECT ts.task_id, ts.skill_id, ts.weight, s.priority
+                FROM task_skills ts
+                JOIN skills s ON ts.skill_id = s.skill_id
+                """
+            ).fetchall()
+            for task_id, skill_id, weight, priority in rows:
+                all_task_skills.setdefault(str(task_id), []).append(
+                    (str(skill_id), float(weight or 0.0), str(priority or "средний"))
+                )
+        finally:
+            conn.close()
+    except Exception:
+        pass
+
+    cache = {"tasks_by_level": tasks_by_level, "all_task_skills": all_task_skills}
+    state.extra[cache_key] = cache
+    return cache
+
+
+def invalidate_task_cache(base_path: str) -> None:
+    """Вызывать после изменения заданий/навыков в админке."""
+    from fapp.state import state
+    state.extra.pop(f"_task_cache_{base_path}", None)
+
+
+def _generate_variant_images_batch(base_path: str, student: Student) -> list[str]:
+    """Генерирует вариант: кэш задач + 1 запрос навыков + параллельный os.listdir."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    # 1. Кэш tasks + task_skills (из state.extra или 1 коннект)
+    task_cache = _get_task_cache(base_path)
+    tasks_by_level = task_cache["tasks_by_level"]
+    all_task_skills = task_cache["all_task_skills"]
+
+    # 2. Навыки студента (1 коннект)
+    student_skills: dict[str, float] = {}
+    try:
+        conn = sqlite3.connect(db_path(base_path))
+        row = conn.execute(
+            "SELECT skills FROM students WHERE id = ?",
+            (student.id,),
+        ).fetchone()
+        conn.close()
+        if row and row[0]:
+            parsed = json.loads(row[0])
+            if isinstance(parsed, dict):
+                student_skills = {str(k): float(v) for k, v in parsed.items()}
+    except Exception:
+        pass
+
+    # 3. Параллельный os.listdir для всех 10 папок
+    dir_contents: dict[int, list[str]] = {}
+    def _list_dir(task_number: int) -> tuple[int, list[str]]:
+        directory_path = os.path.join(base_path, str(task_number))
+        if os.path.exists(directory_path):
+            files = [
+                f for f in os.listdir(directory_path)
+                if os.path.isfile(os.path.join(directory_path, f))
+            ]
+            return task_number, files
+        return task_number, []
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        futures = [pool.submit(_list_dir, tn) for tn in range(1, 11)]
+        for f in futures:
+            tn, files = f.result()
+            dir_contents[tn] = files
+
+    # 4. Выбор заданий
     images: list[str] = []
-    student_skills = _get_student_skills(base_path, student.id)
+    student_level = int(student.level)
+    level_tasks = tasks_by_level.get(student_level, {})
 
     for task_number in range(1, 11):
-        directory_path = os.path.join(base_path, str(task_number))
-        files_list = [
-            filename
-            for filename in os.listdir(directory_path)
-            if os.path.isfile(os.path.join(directory_path, filename))
-        ] if os.path.exists(directory_path) else []
-
-        level_filenames = get_task_filenames_by_level_and_task_number(
-            base_path, student.level, task_number
-        )
+        files_list = dir_contents.get(task_number, [])
+        level_filenames = level_tasks.get(task_number, [])
         candidates = sorted(set(level_filenames) & set(files_list))
+
+        directory_path = os.path.join(base_path, str(task_number))
 
         if not candidates:
             if files_list:
@@ -268,7 +306,10 @@ def generate_variant_images(base_path: str, student: Student) -> list[str]:
             (os.path.join(directory_path, filename), filename)
             for filename in candidates
         ]
-        preloaded_skills = _batch_get_task_skills(base_path, candidates, task_number)
+        preloaded_skills = {
+            f"{task_number}/{fn}": all_task_skills.get(f"{task_number}/{fn}", [])
+            for fn in candidates
+        }
         selected = _weighted_choice_with_skills(
             files_with_names,
             student_skills,
@@ -279,6 +320,10 @@ def generate_variant_images(base_path: str, student: Student) -> list[str]:
             images.append(selected)
 
     return images
+
+
+def generate_variant_images(base_path: str, student: Student) -> list[str]:
+    return _generate_variant_images_batch(base_path, student)
 
 
 def build_session(

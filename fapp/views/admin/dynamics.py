@@ -203,6 +203,8 @@ def _render_chart_png(
     matplotlib.use("Agg")
     from matplotlib.figure import Figure
 
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
     fig = Figure(figsize=(8.5, 1.6), dpi=90)
     fig.patch.set_facecolor(Theme.BG_BASE)
     ax = fig.add_subplot(111)
@@ -229,9 +231,8 @@ def _render_chart_png(
     fig.tight_layout(pad=0.5)
 
     buf = io.BytesIO()
-    fig.savefig(buf, format="png", bbox_inches="tight")
-    buf.seek(0)
-    return buf.read()
+    FigureCanvasAgg(fig).print_png(buf)
+    return buf.getvalue()
 
 
 # ------------------------------------------------------------------ builder

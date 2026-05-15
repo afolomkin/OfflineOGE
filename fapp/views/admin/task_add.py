@@ -549,6 +549,8 @@ def build_task_add(page: ft.Page) -> ft.Control:
             from app.core.tasks_repository import upsert_task
 
             upsert_task(state.filepath, image_path_full, answer, level)
+            from fapp.views.testing.services import invalidate_task_cache
+            invalidate_task_cache(state.filepath)
         except Exception as exc:
             status_text.value = f"Не удалось сохранить: {exc}"
             status_text.color = Theme.DANGER

@@ -28,12 +28,18 @@ from fapp.theme import Theme
 from fapp.views._loading import loading_panel
 from fapp.views.stats._form import primary_button, styled_textfield
 
-import matplotlib
 
-matplotlib.use("Agg")  # noqa: E402
-import numpy as np  # noqa: E402
-from matplotlib.backends.backend_agg import FigureCanvasAgg  # noqa: E402
-from matplotlib.figure import Figure  # noqa: E402
+def _mpl():
+    if _mpl.cache is None:
+        import matplotlib
+        matplotlib.use("Agg")
+        import numpy as np
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.figure import Figure
+        _mpl.cache = (Figure, FigureCanvasAgg, np)
+    return _mpl.cache
+
+_mpl.cache = None
 
 try:
     from app.core import test_history_repo  # type: ignore[import-untyped]
@@ -268,6 +274,7 @@ def _render_grid_png(
     """Рисует матрицу «классы × {П1, П2}» одной картинкой и
     возвращает PNG-байты.
     """
+    Figure, FigureCanvasAgg, np = _mpl()
     cols = max(1, len(classes))
     fig = Figure(figsize=(5 * cols, 8.5), dpi=90)
     fig.patch.set_facecolor("white")
@@ -319,6 +326,7 @@ def _draw_class_period(
 ) -> None:
     """Один subplot: для класса × периода рисуем «без / нажали / сумма»."""
 
+    _, _, np = _mpl()
     nohints: dict[date, int] = defaultdict(int)
     used_count: dict[date, int] = defaultdict(int)
     used_sum: dict[date, int] = defaultdict(int)

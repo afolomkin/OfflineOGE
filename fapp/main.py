@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 
 import flet as ft
 
@@ -45,6 +46,40 @@ def _bootstrap_state() -> None:
     ``app/main.py`` записывает в ``app._state``."""
     state.vers = VERS
     state.filepath = _read_filepath()
+    if state.filepath:
+        from fapp.services.db import get_setting
+        state.organization_name = (
+            get_setting(state.filepath, "organization_name", "") or ""
+        ).strip()
+        # Фоновая предзагрузка ДО ft.app() — даёт фору 200-800 мс,
+        # пока Flutter-движок стартует. Прогреваем data_cache,
+        # task_count и flet_charts (import-time ~200 мс).
+        threading.Thread(target=_early_preload, daemon=True).start()
+
+
+def _early_preload() -> None:
+    """Предзагрузка: students + flet_charts + test_history_repo."""
+    fp = state.filepath
+    if not fp:
+        return
+    from fapp.services import data_cache
+    data_cache.get_students(fp)
+    if not state.task_count:
+        try:
+            from app.core.tasks_repository import count_tasks
+            state.task_count = max(0, int(count_tasks(fp)))
+        except Exception:
+            pass
+    try:
+        import flet_charts  # noqa: F401
+    except Exception:
+        pass
+    # Прогрев импорта test_history_repo (используется в gather_solutions_statistics)
+    try:
+        from app.core import test_history_repo  # noqa: F401
+        test_history_repo.iter_records  # ensure loaded
+    except Exception:
+        pass
 
 
 def _flet_target(page: ft.Page) -> None:
