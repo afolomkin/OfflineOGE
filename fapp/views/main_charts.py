@@ -12,6 +12,7 @@ import flet_charts as fc
 
 from fapp import icons
 from fapp.services.stats import (
+    MainDashboardStats,
     StudentSnapshot,
     gather_class_averages,
     gather_class_skills,
@@ -26,6 +27,12 @@ from fapp.services.stats import (
 )
 from fapp.state import state
 from fapp.theme import Theme
+
+
+def _dashboard_stats() -> MainDashboardStats | None:
+    from fapp.services.stats import get_cached_main_dashboard_stats
+
+    return get_cached_main_dashboard_stats(state.filepath) if state.filepath else None
 
 
 # ----------------------------------------------------------------- helpers
@@ -91,9 +98,13 @@ def build_solutions_chart() -> ft.Control:
     if not state.filepath:
         return _no_data("Не задан рабочий каталог (set.txt)")
     _ensure_graph_date_range()
-    start_60, end_60, start_30, end_30 = gather_default_periods()
-    tasks_left, percent_left = gather_solutions_statistics(state.filepath, start_60, end_60)
-    _, percent_right = gather_solutions_statistics(state.filepath, start_30, end_30)
+    cached = _dashboard_stats()
+    if cached is not None:
+        tasks_left, percent_left, percent_right, start_60, end_60, start_30, end_30 = cached.solutions
+    else:
+        start_60, end_60, start_30, end_30 = gather_default_periods()
+        tasks_left, percent_left = gather_solutions_statistics(state.filepath, start_60, end_60)
+        _, percent_right = gather_solutions_statistics(state.filepath, start_30, end_30)
     if not any(percent_left) and not any(percent_right):
         return _no_data("Нет данных за последние 60 дней")
 
@@ -238,7 +249,8 @@ def build_top_rating_chart() -> ft.Control:
     if not state.filepath:
         return _no_data("Не задан рабочий каталог (set.txt)")
     _ensure_graph_date_range()
-    snapshots = gather_top_students_by_rating(
+    cached = _dashboard_stats()
+    snapshots = cached.top_rating if cached is not None else gather_top_students_by_rating(
         state.filepath,
         _parse_date(state.graph_start_date),
         _parse_date(state.graph_end_date),
@@ -262,7 +274,8 @@ def build_top_avg_chart() -> ft.Control:
     if not state.filepath:
         return _no_data("Не задан рабочий каталог (set.txt)")
     _ensure_graph_date_range()
-    snapshots = gather_top_students_by_avg(
+    cached = _dashboard_stats()
+    snapshots = cached.top_avg if cached is not None else gather_top_students_by_avg(
         state.filepath,
         _parse_date(state.graph_start_date),
         _parse_date(state.graph_end_date),
@@ -320,12 +333,17 @@ def build_class_averages_chart() -> ft.Control:
     if not state.filepath:
         return _no_data("Не задан рабочий каталог (set.txt)")
 
-    avgs = gather_class_averages(state.filepath)
-    counts = gather_class_test_counts(
-        state.filepath,
-        _parse_date(state.graph_start_date),
-        _parse_date(state.graph_end_date),
-    )
+    cached = _dashboard_stats()
+    if cached is not None:
+        avgs = cached.class_averages
+        counts = cached.class_test_counts
+    else:
+        avgs = gather_class_averages(state.filepath)
+        counts = gather_class_test_counts(
+            state.filepath,
+            _parse_date(state.graph_start_date),
+            _parse_date(state.graph_end_date),
+        )
     if not avgs and not counts:
         return _no_data("Нет учеников в БД")
 
@@ -359,7 +377,8 @@ def build_class_averages_chart() -> ft.Control:
 def build_class_skills_chart() -> ft.Control:
     if not state.filepath:
         return _no_data("Не задан рабочий каталог (set.txt)")
-    data = gather_class_skills(state.filepath)
+    cached = _dashboard_stats()
+    data = cached.class_skills if cached is not None else gather_class_skills(state.filepath)
     if not data:
         return _no_data("Нет данных о навыках")
 
@@ -396,8 +415,13 @@ def build_dynamics_chart() -> ft.Control:
     if not state.filepath:
         return _no_data("Не задан рабочий каталог (set.txt)")
 
-    dyn = gather_testing_dynamics(state.filepath, days=30, step=3)
-    theory = gather_class_theory_usage(state.filepath, days=30)
+    cached = _dashboard_stats()
+    if cached is not None:
+        dyn = cached.testing_dynamics
+        theory = cached.class_theory_usage
+    else:
+        dyn = gather_testing_dynamics(state.filepath, days=30, step=3)
+        theory = gather_class_theory_usage(state.filepath, days=30)
     has_dyn = any(v for _, v in dyn)
     if not has_dyn and not theory:
         return _no_data("Нет данных за последний месяц")
