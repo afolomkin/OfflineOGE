@@ -5,15 +5,47 @@ from datetime import date, datetime, timedelta
 
 import flet as ft
 
-from app import _state as app_state
+from app.core import test_history_repo
 from app.core.tasks_repository import list_tasks, update_task_level
-from app.core.utils import Utils
 from fapp import icons
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import show_snackbar
 
 _DATE_FORMAT = "%Y-%m-%d"
+
+
+def _process_statistics(start_date_str: str, end_date_str: str) -> str | None:
+    start_date = datetime.strptime(start_date_str, _DATE_FORMAT)
+    end_date = datetime.strptime(end_date_str, _DATE_FORMAT)
+    db_path = os.path.join(state.filepath, "database.db")
+    tasks_results: dict[str, list[int]] = {}
+    for line in test_history_repo.iter_legacy_lines(db_path):
+        parts = line.strip().split("|")
+        if len(parts) < 38:
+            continue
+        try:
+            test_date = datetime.strptime(parts[2], _DATE_FORMAT)
+        except ValueError:
+            continue
+        if not (start_date <= test_date <= end_date):
+            continue
+        for i in range(7, 17):
+            task = parts[i]
+            if not task:
+                continue
+            try:
+                response = int(float(parts[i + 20]))
+            except (ValueError, TypeError, IndexError):
+                response = 0
+            if response in (0, 1):
+                tasks_results.setdefault(task, [0, 0])[response] += 1
+    if not tasks_results:
+        return None
+    return ";".join(
+        f"{task}: 0 - {results[0]}, 1 - {results[1]}"
+        for task, results in tasks_results.items()
+    )
 
 
 def _section_header(text: str) -> ft.Control:
@@ -101,8 +133,7 @@ def build_level_recalc_panel(page: ft.Page) -> ft.Control:
             pass
 
         try:
-            app_state.filepath = state.filepath
-            statistic_results = Utils.process_statistics(start_str, end_str)
+            statistic_results = _process_statistics(start_str, end_str)
         except Exception as exc:
             show_snackbar(page, f"Ошибка получения статистики: {exc}", bgcolor=Theme.DANGER)
             calc_btn.disabled = False

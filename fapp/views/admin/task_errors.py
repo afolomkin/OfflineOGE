@@ -224,6 +224,8 @@ def build_task_errors(page: ft.Page) -> ft.Control:
 
     title = ft.Text("Ошибки", size=28, weight=ft.FontWeight.W_700, color=Theme.TEXT_PRIMARY)
     counter = ft.Text("", size=Theme.SIZE_NORMAL, color=Theme.TEXT_TERTIARY)
+    mistakes_raw = []
+    answers = {}
 
     list_view = ft.ListView(controls=[], expand=True, spacing=0, padding=0, item_extent=ROW_HEIGHT)
     empty_state = ft.Container(
@@ -283,8 +285,8 @@ def build_task_errors(page: ft.Page) -> ft.Control:
         expand=True,
     )
 
-    def _refresh() -> None:
-        nonlocal search_query
+    def _load_data() -> None:
+        nonlocal mistakes_raw, answers
         try:
             mistakes_raw = count_mistakes_per_task(state.filepath)
         except Exception as exc:
@@ -295,6 +297,12 @@ def build_task_errors(page: ft.Page) -> ft.Control:
         except Exception as exc:
             show_snackbar(page, f"Не удалось загрузить ответы: {exc}", bgcolor=Theme.DANGER)
             answers = {}
+
+    def _refresh() -> None:
+        _load_data()
+        _render_rows(update=True)
+
+    def _render_rows(*, update: bool) -> None:
         q = search_query.strip().lower()
         mistakes = [(tp, c) for tp, c in mistakes_raw if not q or q in os.path.basename(tp).lower()] if q else list(mistakes_raw)
         rows: list[ft.Control] = []
@@ -323,9 +331,10 @@ def build_task_errors(page: ft.Page) -> ft.Control:
         counter.value = f"Заданий с ошибками: {total}"
         empty_state.visible = total == 0
         list_view.visible = total > 0
-        _safe_update(counter)
-        _safe_update(list_view)
-        _safe_update(empty_state)
+        if update:
+            _safe_update(counter)
+            _safe_update(list_view)
+            _safe_update(empty_state)
 
     def _hover_row(e: ft.ControlEvent, c: ft.Container) -> None:
         hovering = isinstance(e.data, str) and e.data.strip().lower() == "true" if isinstance(e.data, str) else bool(e.data)
@@ -335,7 +344,7 @@ def build_task_errors(page: ft.Page) -> ft.Control:
     def _on_search(e: ft.ControlEvent) -> None:
         nonlocal search_query
         search_query = e.control.value or ""
-        _refresh()
+        _render_rows(update=True)
 
     search_field.on_change = _on_search
 
@@ -630,5 +639,9 @@ def build_task_errors(page: ft.Page) -> ft.Control:
         spacing=0, expand=True,
     )
 
-    _render_list()
+    _load_data()
+    _render_rows(update=False)
+    content_area.content = ft.Container(
+        content=table_card, padding=ft.padding.symmetric(horizontal=22), expand=True,
+    )
     return ft.Container(content=body, expand=True, bgcolor=Theme.BG_BASE)

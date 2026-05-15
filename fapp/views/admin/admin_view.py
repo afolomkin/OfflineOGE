@@ -29,30 +29,16 @@ from __future__ import annotations
 import asyncio
 import base64
 from dataclasses import dataclass
+from importlib import import_module
 from typing import Callable
 
 import flet as ft
 
 from fapp import icons
+from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._loading import loading_panel
 from fapp.views.admin._stub import build_stub_panel
-from fapp.views.admin.analytics import build_analytics_panel
-from fapp.views.admin.dynamics import build_dynamics_panel
-from fapp.views.admin.records_panel import build_records_panel
-from fapp.views.admin.settings_panel import build_settings_panel
-from fapp.views.admin.low_coverage import build_low_coverage_panel
-from fapp.views.admin.skills_panel import build_skills_panel
-from fapp.views.admin.messages_panel import build_messages_panel
-from fapp.views.admin.theory_report import build_theory_report
-from fapp.views.admin.usage_report import build_usage_report
-from fapp.views.admin.users_panel import build_users_panel
-from fapp.views.admin.skill_labeler import build_skill_labeler_panel
-from fapp.views.admin.task_list import build_task_list
-from fapp.views.admin.task_add import build_task_add
-from fapp.views.admin.task_errors import build_task_errors
-from fapp.views.admin.level_recalc import build_level_recalc_panel
-from fapp.views.admin.level_reset import build_level_reset_panel
 
 
 # UI-gate из ``app/admin/panel.py``. Пароль хранится в base64 не как
@@ -78,6 +64,34 @@ _CARD_SHADOW = [
         offset=ft.Offset(0, 1),
     ),
 ]
+
+_PANEL_CACHE_KEY = "_admin_panel_cache"
+_PREFETCHED_KEY = "_admin_prefetched_keys"
+_BUILDING_KEY = "_admin_building_keys"
+
+
+def _panel_cache() -> dict[str, ft.Control]:
+    cache = state.extra.get(_PANEL_CACHE_KEY)
+    if isinstance(cache, dict):
+        return cache
+    cache = {}
+    state.extra[_PANEL_CACHE_KEY] = cache
+    return cache
+
+
+def invalidate_admin_panel_cache() -> None:
+    state.extra.pop(_PANEL_CACHE_KEY, None)
+    state.extra.pop(_PREFETCHED_KEY, None)
+    state.extra.pop(_BUILDING_KEY, None)
+
+
+def invalidate_admin_panel(key: str) -> None:
+    _panel_cache().pop(key, None)
+    prefetched = state.extra.get(_PREFETCHED_KEY)
+    if isinstance(prefetched, set):
+        prefetched.discard(key)
+
+
 @dataclass(frozen=True)
 class _AdminItem:
     """Один пункт левого меню админ-панели."""
@@ -87,7 +101,21 @@ class _AdminItem:
     icon: str
     section: str
     builder: Callable[[ft.Page], ft.Control] | None = None
+    module: str = ""
+    builder_name: str = ""
     stub_hint: str = ""
+
+    def has_builder(self) -> bool:
+        return self.builder is not None or bool(self.module and self.builder_name)
+
+    def build(self, page: ft.Page) -> ft.Control:
+        if self.builder is not None:
+            return self.builder(page)
+        if self.module and self.builder_name:
+            module = import_module(self.module)
+            builder = getattr(module, self.builder_name)
+            return builder(page)
+        return build_stub_panel(self.label, self.stub_hint)
 
 
 def _items() -> list[_AdminItem]:
@@ -98,112 +126,128 @@ def _items() -> list[_AdminItem]:
             label="Записи",
             icon=icons.TABLE_CHART,
             section="Основные",
-            builder=build_records_panel,
+            module="fapp.views.admin.records_panel",
+            builder_name="build_records_panel",
         ),
         _AdminItem(
             key="students",
             label="Пользователи",
             icon=icons.PERSON,
             section="Основные",
-            builder=build_users_panel,
+            module="fapp.views.admin.users_panel",
+            builder_name="build_users_panel",
         ),
         _AdminItem(
             key="dynamics",
             label="Динамика",
             icon=icons.TIMELINE,
             section="Аналитика",
-            builder=build_dynamics_panel,
+            module="fapp.views.admin.dynamics",
+            builder_name="build_dynamics_panel",
         ),
         _AdminItem(
             key="analytics",
             label="Аналитика навыков",
             icon=icons.QUERY_STATS,
             section="Аналитика",
-            builder=build_analytics_panel,
+            module="fapp.views.admin.analytics",
+            builder_name="build_analytics_panel",
         ),
         _AdminItem(
             key="theory_report",
             label="Отчёт по теории",
             icon=icons.MENU_BOOK,
             section="Аналитика",
-            builder=build_theory_report,
+            module="fapp.views.admin.theory_report",
+            builder_name="build_theory_report",
         ),
         _AdminItem(
             key="task_list",
             label="Список заданий",
             icon=icons.ASSIGNMENT,
             section="Задания",
-            builder=build_task_list,
+            module="fapp.views.admin.task_list",
+            builder_name="build_task_list",
         ),
         _AdminItem(
             key="task_add",
             label="Добавить задание",
             icon=icons.ADD,
             section="Задания",
-            builder=build_task_add,
+            module="fapp.views.admin.task_add",
+            builder_name="build_task_add",
         ),
         _AdminItem(
             key="task_errors",
             label="Ошибки",
             icon=icons.WARNING_AMBER,
             section="Задания",
-            builder=build_task_errors,
+            module="fapp.views.admin.task_errors",
+            builder_name="build_task_errors",
         ),
         _AdminItem(
             key="skills",
             label="Навыки ученика",
             icon=icons.PSYCHOLOGY,
             section="Навыки",
-            builder=build_skills_panel,
+            module="fapp.views.admin.skills_panel",
+            builder_name="build_skills_panel",
         ),
         _AdminItem(
             key="skills_report",
             label="Отчёт навыков",
             icon=icons.INSIGHTS,
             section="Навыки",
-            builder=build_usage_report,
+            module="fapp.views.admin.usage_report",
+            builder_name="build_usage_report",
         ),
         _AdminItem(
             key="problem_skills",
             label="Проблемные навыки",
             icon=icons.WARNING_AMBER,
             section="Навыки",
-            builder=build_low_coverage_panel,
+            module="fapp.views.admin.low_coverage",
+            builder_name="build_low_coverage_panel",
         ),
         _AdminItem(
             key="messages",
             label="Переписка",
             icon=icons.CHAT_BUBBLE_OUTLINE,
             section="Прочее",
-            builder=build_messages_panel,
+            module="fapp.views.admin.messages_panel",
+            builder_name="build_messages_panel",
         ),
         _AdminItem(
             key="skill_labeler",
             label="Редактор навыков",
             icon=icons.EDIT_NOTE,
             section="Прочее",
-            builder=build_skill_labeler_panel,
+            module="fapp.views.admin.skill_labeler",
+            builder_name="build_skill_labeler_panel",
         ),
         _AdminItem(
             key="level_recalc",
             label="Пересчёт уровня",
             icon=icons.AUTO_FIX_NORMAL,
             section="Прочее",
-            builder=build_level_recalc_panel,
+            module="fapp.views.admin.level_recalc",
+            builder_name="build_level_recalc_panel",
         ),
         _AdminItem(
             key="level_reset",
             label="Сброс уровней",
             icon=icons.REFRESH,
             section="Прочее",
-            builder=build_level_reset_panel,
+            module="fapp.views.admin.level_reset",
+            builder_name="build_level_reset_panel",
         ),
         _AdminItem(
             key="settings",
             label="Настройка",
             icon=icons.ADMIN_PANEL_SETTINGS_OUTLINED,
             section="Прочее",
-            builder=build_settings_panel,
+            module="fapp.views.admin.settings_panel",
+            builder_name="build_settings_panel",
         ),
         _AdminItem(
             key="exit",
@@ -395,10 +439,8 @@ async def _async_load_panel(
     page: ft.Page,
 ) -> None:
     """Фоновая сборка панели админки — не блокирует event loop."""
-    await asyncio.sleep(0.05)
     try:
-        panel = await asyncio.to_thread(item.builder, page)
-        content_switcher.content = panel
+        content_switcher.content = await _build_or_get_panel(item, page)
     except Exception as exc:
         print(f"[fapp.admin] builder failed for {item.key}: {exc}")
         content_switcher.content = build_stub_panel(
@@ -406,6 +448,54 @@ async def _async_load_panel(
             f"Ошибка: {exc}",
         )
     _safe_update(content_switcher)
+
+
+async def _build_or_get_panel(item: _AdminItem, page: ft.Page) -> ft.Control:
+    cache = _panel_cache()
+    cached = cache.get(item.key)
+    if cached is not None:
+        return cached
+    panel = await asyncio.to_thread(item.build, page)
+    cache[item.key] = panel
+    return panel
+
+
+async def _prefetch_admin_panel(item: _AdminItem, page: ft.Page) -> None:
+    if item.key == "exit" or not item.has_builder():
+        return
+    building = state.extra.setdefault(_BUILDING_KEY, set())
+    prefetched = state.extra.setdefault(_PREFETCHED_KEY, set())
+    if not isinstance(building, set) or not isinstance(prefetched, set):
+        return
+    if item.key in building or item.key in prefetched or item.key in _panel_cache():
+        return
+    building.add(item.key)
+    try:
+        _panel_cache()[item.key] = await _build_or_get_panel(item, page)
+        prefetched.add(item.key)
+    except Exception as exc:
+        print(f"[fapp.admin] prefetch skipped for {item.key}: {exc}")
+    finally:
+        building.discard(item.key)
+
+
+async def _prefetch_admin_panels(
+    page: ft.Page,
+    items: list[_AdminItem],
+    skip_key: str,
+) -> None:
+    for item in items:
+        if item.key == skip_key:
+            continue
+        await _prefetch_admin_panel(item, page)
+        await asyncio.sleep(0)
+
+
+def _start_prefetch(page: ft.Page, items: list[_AdminItem], *, skip_key: str) -> None:
+    try:
+        page.run_task(_prefetch_admin_panels, page, items, skip_key)
+    except Exception as exc:
+        print(f"[fapp.admin] prefetch start skipped: {exc}")
 
 
 def build_admin_view(page: ft.Page) -> ft.View:
@@ -430,11 +520,12 @@ def build_admin_view(page: ft.Page) -> ft.View:
         if item.key == "exit":
             page.go("/")
             return
+        cached = _panel_cache().get(item.key)
         for key, btn in button_refs.items():
             if isinstance(btn.data, dict):
                 btn.data["active"] = key == item.key
             _apply_state(btn, key == item.key, False)
-        content_switcher.content = loading_panel(
+        content_switcher.content = cached or loading_panel(
             "Загрузка раздела...",
             f"Готовим «{item.label}».",
         )
@@ -442,11 +533,15 @@ def build_admin_view(page: ft.Page) -> ft.View:
             page.update()
         except Exception:
             pass
-        if item.builder is not None:
+        if cached is not None:
+            _start_prefetch(page, items, skip_key=item.key)
+            return
+        if item.has_builder():
             page.run_task(_async_load_panel, item, content_switcher, page)
         else:
             content_switcher.content = build_stub_panel(item.label, item.stub_hint)
             _safe_update(content_switcher)
+        _start_prefetch(page, items, skip_key=item.key)
 
     # ----------------------------------------------------------- Sidebar
     sidebar_state = {"collapsed": False}

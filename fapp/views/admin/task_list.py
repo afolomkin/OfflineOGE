@@ -12,6 +12,8 @@ from fapp.theme import Theme
 from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
 
 ROW_HEIGHT = 44
+_TASKS_CACHE_KEY = "_admin_tasks_with_ids_cache"
+_INITIAL_ROWS = 100
 
 
 def _safe_update(control: ft.Control) -> None:
@@ -26,6 +28,11 @@ def _safe_update(control: ft.Control) -> None:
 
 
 def _load_tasks_with_ids(filepath: str) -> list[dict]:
+    cached = state.extra.get(_TASKS_CACHE_KEY)
+    if isinstance(cached, dict) and cached.get("filepath") == filepath:
+        tasks = cached.get("tasks")
+        if isinstance(tasks, list):
+            return tasks
     tasks = list_tasks(filepath)
     if not tasks:
         return tasks
@@ -38,7 +45,12 @@ def _load_tasks_with_ids(filepath: str) -> list[dict]:
     id_map = {row[1]: row[0] for row in id_rows}
     for t in tasks:
         t["id"] = id_map.get(t["image_path"], 0)
+    state.extra[_TASKS_CACHE_KEY] = {"filepath": filepath, "tasks": tasks}
     return tasks
+
+
+def _invalidate_tasks_cache() -> None:
+    state.extra.pop(_TASKS_CACHE_KEY, None)
 
 
 def _show_image_preview(page: ft.Page, image_path: str) -> None:
@@ -132,6 +144,7 @@ def _open_text_editor(page: ft.Page, on_saved) -> None:
         except Exception as exc:
             show_snackbar(page, f"Ошибка сохранения: {exc}", bgcolor=Theme.DANGER)
             return
+        _invalidate_tasks_cache()
         close_dialog(page, dialog)
         show_snackbar(page, "Таблица tasks сохранена", bgcolor=Theme.SUCCESS)
         on_saved()
@@ -246,46 +259,54 @@ def build_task_list(page: ft.Page) -> ft.Control:
         c.bgcolor = Theme.BG_HOVER if hovering else Theme.BG_PANEL
         _safe_update(c)
 
-    def _refresh() -> None:
-        nonlocal all_tasks
-        all_tasks = _load_tasks_with_ids(state.filepath)
-        visible = _filtered()
-        rows: list[ft.Control] = []
-        for task in visible:
-            level = task["level"]
-            ref_level = task["reference_level"]
-            level_color = Theme.DANGER if level != ref_level else Theme.TEXT_SECONDARY
-            row = ft.Container(
-                content=ft.Row(
-                    [_cell(str(task["id"]), 60, color=Theme.TEXT_TERTIARY, weight=ft.FontWeight.W_500),
-                     _cell(task["image_path"], 340),
-                     _cell(task["answer"], 180, weight=ft.FontWeight.W_500),
-                     _cell(str(level), 80, color=level_color),
-                     _cell(str(ref_level), 80, color=Theme.TEXT_MUTED)],
-                    spacing=0, vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                ),
-                height=ROW_HEIGHT, bgcolor=Theme.BG_PANEL,
-                border=ft.border.only(bottom=ft.BorderSide(1, Theme.DIVIDER)),
-                on_click=lambda _e, fp=task["image_path"]: _show_image_preview(page, fp),
-                ink=True,
-            )
-            row.on_hover = lambda e, c=row: _hover_row(e, c)
-            rows.append(row)
+    def _row_for(task: dict) -> ft.Control:
+        level = task["level"]
+        ref_level = task["reference_level"]
+        level_color = Theme.DANGER if level != ref_level else Theme.TEXT_SECONDARY
+        row = ft.Container(
+            content=ft.Row(
+                [_cell(str(task["id"]), 60, color=Theme.TEXT_TERTIARY, weight=ft.FontWeight.W_500),
+                 _cell(task["image_path"], 340),
+                 _cell(task["answer"], 180, weight=ft.FontWeight.W_500),
+                 _cell(str(level), 80, color=level_color),
+                 _cell(str(ref_level), 80, color=Theme.TEXT_MUTED)],
+                spacing=0, vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            height=ROW_HEIGHT, bgcolor=Theme.BG_PANEL,
+            border=ft.border.only(bottom=ft.BorderSide(1, Theme.DIVIDER)),
+            on_click=lambda _e, fp=task["image_path"]: _show_image_preview(page, fp),
+            ink=True,
+        )
+        row.on_hover = lambda e, c=row: _hover_row(e, c)
+        return row
 
-        list_view.controls = rows
+    def _render_tasks(tasks: list[dict], *, reload: bool) -> None:
+        nonlocal all_tasks
+        all_tasks = tasks
+        visible = _filtered()
+        list_view.controls = [_row_for(task) for task in visible[:_INITIAL_ROWS]]
         shown = len(visible)
         total = len(all_tasks)
-        counter.value = f"Всего заданий: {total}" if filter_num == "__all__" else f"Задание №{filter_num}: показано {shown} из {total}"
+        rendered = len(list_view.controls)
+        if filter_num == "__all__":
+            counter.value = f"Всего заданий: {total} · показано: {rendered}"
+        else:
+            counter.value = f"Задание №{filter_num}: показано {rendered} из {shown} (всего {total})"
         empty_state.visible = shown == 0
         list_view.visible = shown > 0
-        _safe_update(counter)
-        _safe_update(list_view)
-        _safe_update(empty_state)
+        if reload:
+            _safe_update(counter)
+            _safe_update(list_view)
+            _safe_update(empty_state)
+
+    def _refresh() -> None:
+        _invalidate_tasks_cache()
+        _render_tasks(_load_tasks_with_ids(state.filepath), reload=True)
 
     def _on_filter(e: ft.ControlEvent) -> None:
         nonlocal filter_num
         filter_num = e.control.value or "__all__"
-        _refresh()
+        _render_tasks(all_tasks, reload=True)
 
     filter_dd.on_change = _on_filter
     filter_dd.on_select = _on_filter
@@ -325,5 +346,5 @@ def build_task_list(page: ft.Page) -> ft.Control:
         spacing=0, expand=True,
     )
 
-    _refresh()
+    _render_tasks(all_tasks, reload=False)
     return ft.Container(content=body, expand=True, bgcolor=Theme.BG_BASE)

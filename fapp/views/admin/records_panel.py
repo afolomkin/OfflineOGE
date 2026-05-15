@@ -46,6 +46,7 @@ from fapp.services import admin as admin_svc
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
+from fapp.views.stats_view import invalidate_stats_panel_cache
 
 # ----------------------------------------------------------------- constants
 
@@ -71,6 +72,7 @@ _PAGE_SIZE = 50
 _NEXT_PAGE_SIZE = 100
 _SCROLL_LOAD_THRESHOLD = 0.85
 _SCROLL_THROTTLE_MS = 100
+_RECORDS_CACHE_KEY = "_admin_records_cache"
 
 # Колонки таблицы: (key, label, width, alignment).
 _COL_DATE = ("date", "Дата", 110, ft.Alignment.CENTER_LEFT)
@@ -463,7 +465,17 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     db_path = admin_svc.db_path_for(state.filepath)
 
     # ---- состояние панели (живёт в замыкании) -----------------------
-    records: list[list[str]] = admin_svc.read_records(db_path)
+    cached_records = state.extra.get(_RECORDS_CACHE_KEY)
+    if isinstance(cached_records, dict) and cached_records.get("db_path") == db_path:
+        cached_rows = cached_records.get("records")
+        records: list[list[str]] = (
+            list(cached_rows)
+            if isinstance(cached_rows, list)
+            else admin_svc.read_records(db_path)
+        )
+    else:
+        records = admin_svc.read_records(db_path)
+        state.extra[_RECORDS_CACHE_KEY] = {"db_path": db_path, "records": records}
     classes: list[str] = admin_svc.collect_classes(records)
     filtered_indices: list[int] = list(range(len(records)))
     # ``ordered_indices`` — индексы в порядке отображения (новые сверху).
@@ -983,6 +995,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             selected_idx = -1
         try:
             admin_svc.save_records(db_path, records)
+            _invalidate_stats_and_records_cache()
         except Exception as exc:
             show_snackbar(
                 page,
@@ -1341,6 +1354,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             else:
                 try:
                     admin_svc.save_records(db_path, records)
+                    _invalidate_stats_and_records_cache()
                     show_snackbar(page, "Запись сохранена", bgcolor=Theme.SUCCESS)
                 except Exception as exc:
                     show_snackbar(
@@ -1497,6 +1511,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                 )
             try:
                 admin_svc.save_records(db_path, records)
+                _invalidate_stats_and_records_cache()
             except Exception as exc:
                 show_snackbar(
                     page,
@@ -1586,6 +1601,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
 
     def _on_reload(_e: ft.ControlEvent) -> None:
         records[:] = admin_svc.read_records(db_path)
+        state.extra[_RECORDS_CACHE_KEY] = {"db_path": db_path, "records": records}
         _rebuild_classes()
         _refresh()
         show_snackbar(
@@ -1732,3 +1748,11 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     # Первичный рендер.
     _refresh()
     return panel
+
+
+def _invalidate_stats_and_records_cache() -> None:
+    from fapp.views.admin.admin_view import invalidate_admin_panel
+
+    state.extra.pop(_RECORDS_CACHE_KEY, None)
+    invalidate_stats_panel_cache()
+    invalidate_admin_panel("records")

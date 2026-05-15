@@ -16,9 +16,11 @@ import flet as ft
 
 from app.core import test_history_repo
 from fapp import icons
+from fapp.services import data_cache
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
+from fapp.views.stats_view import invalidate_stats_panel_cache
 
 
 _ALL_CLASSES_OPTION = "__all__"
@@ -285,6 +287,25 @@ def _recompute_avg_in_db(db_path: str) -> tuple[int, int]:
         conn.commit()
     finally:
         conn.close()
+
+
+def _invalidate_student_dependent_cache() -> None:
+    from fapp.views.admin.admin_view import invalidate_admin_panel
+
+    data_cache.invalidate()
+    invalidate_stats_panel_cache()
+    for key in (
+        "students",
+        "records",
+        "dynamics",
+        "analytics",
+        "skills",
+        "skills_report",
+        "problem_skills",
+        "level_recalc",
+        "level_reset",
+    ):
+        invalidate_admin_panel(key)
     return (updated, len(index))
 
 
@@ -766,6 +787,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             return
         try:
             updated, total = _recompute_avg_in_db(db_path)
+            _invalidate_student_dependent_cache()
         except Exception as exc:
             show_snackbar(
                 page,
@@ -850,6 +872,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
             )
             try:
                 payload.id = _upsert_student(db_path, payload)
+                _invalidate_student_dependent_cache()
             except Exception as exc:
                 error_text.value = f"Не удалось сохранить: {exc}"
                 _safe_update(error_text)
@@ -1002,6 +1025,7 @@ def build_users_panel(page: ft.Page) -> ft.Control:
     def _do_delete(student: StudentRow) -> None:
         try:
             _delete_student(db_path, int(student.id or 0))
+            _invalidate_student_dependent_cache()
         except Exception as exc:
             show_snackbar(page, f"Не удалось удалить: {exc}", bgcolor=Theme.DANGER)
             return

@@ -14,27 +14,21 @@
 """
 from __future__ import annotations
 
-import json
 import os
-import sqlite3
+import json
 
 import flet as ft
 
+from fapp.services import data_cache
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views.stats._form import secondary_button, styled_dropdown, styled_option
 
-try:
-    from app.core.data_manager import read_students_from_db  # type: ignore[import-untyped]
-except Exception:  # pragma: no cover — defensive
-    read_students_from_db = None  # type: ignore[assignment]
-
-
 def build_class_skills_panel(page: ft.Page) -> ft.Control:
     """Собирает Flet-вариант панели «Навыки класса»."""
 
-    if not state.filepath or read_students_from_db is None:
-        return _placeholder("Не задан рабочий каталог (set.txt) или модуль data_manager недоступен.")
+    if not state.filepath:
+        return _placeholder("Не задан рабочий каталог (set.txt).")
 
     db_path = os.path.join(state.filepath, "database.db")
     if not os.path.exists(db_path):
@@ -193,16 +187,16 @@ def _read_class_index(db_path: str) -> dict[str, list[dict]]:
     """Читает таблицу ``students`` и группирует учеников по классу."""
     classes: dict[str, list[dict]] = {}
     try:
-        for s in read_students_from_db(db_path):
-            class_name = (s.get("klass") or "").strip()
+        for s in data_cache.get_students(state.filepath):
+            class_name = (s.klass or "").strip()
             if not class_name:
                 continue
             classes.setdefault(class_name, []).append(
                 {
-                    "id": int(s["id"]),
-                    "last_name": s.get("lname", ""),
-                    "first_name": s.get("fname", ""),
-                    "middle_name": s.get("och", ""),
+                    "id": int(s.id),
+                    "last_name": s.lname,
+                    "first_name": s.fname,
+                    "middle_name": s.och,
                 }
             )
     except Exception as exc:  # pragma: no cover — best-effort
@@ -218,54 +212,42 @@ def _build_table_data(db_path: str, students: list[dict]) -> list[dict]:
     """
     out: list[dict] = []
     try:
-        conn = sqlite3.connect(db_path)
-        try:
-            cursor = conn.cursor()
-            for student in students:
-                fio = f"{student['last_name']} {student['first_name']}"
-                cursor.execute(
-                    "SELECT skills, level, avg FROM students WHERE id = ?",
-                    (student["id"],),
-                )
-                result = cursor.fetchone()
-                if result:
-                    skills_json, level, avg_grade = result
-                    level = level if level is not None else 0
-                    avg_grade = avg_grade if avg_grade is not None else 0.0
-                    try:
-                        skills_data = json.loads(skills_json) if skills_json else {}
-                    except (json.JSONDecodeError, TypeError):
-                        skills_data = {}
-                else:
-                    skills_data, level, avg_grade = {}, 0, 0.0
+        by_id = {s.id: s for s in data_cache.get_students(state.filepath)}
+        for student in students:
+            cached = by_id.get(student["id"])
+            if cached is None:
+                continue
+            fio = f"{student['last_name']} {student['first_name']}"
+            try:
+                skills_data = json.loads(cached.skills_raw) if cached.skills_raw else {}
+            except (json.JSONDecodeError, TypeError):
+                skills_data = {}
 
-                active_skills = {
-                    sid: progress
-                    for sid, progress in skills_data.items()
-                    if progress > 0
+            active_skills = {
+                sid: progress
+                for sid, progress in skills_data.items()
+                if progress > 0
+            }
+            if not active_skills:
+                continue
+
+            mastered = sum(1 for p in active_skills.values() if p >= 0.8)
+            in_progress = sum(1 for p in active_skills.values() if 0 < p < 0.8)
+            avg_percent = (
+                sum(active_skills.values()) / len(active_skills) * 100
+                if active_skills
+                else 0
+            )
+            out.append(
+                {
+                    "fio": fio,
+                    "level": cached.level,
+                    "grade": cached.avg,
+                    "mastered": mastered,
+                    "in_progress": in_progress,
+                    "avg_percent": avg_percent,
                 }
-                if not active_skills:
-                    continue
-
-                mastered = sum(1 for p in active_skills.values() if p >= 0.8)
-                in_progress = sum(1 for p in active_skills.values() if 0 < p < 0.8)
-                avg_percent = (
-                    sum(active_skills.values()) / len(active_skills) * 100
-                    if active_skills
-                    else 0
-                )
-                out.append(
-                    {
-                        "fio": fio,
-                        "level": level,
-                        "grade": avg_grade,
-                        "mastered": mastered,
-                        "in_progress": in_progress,
-                        "avg_percent": avg_percent,
-                    }
-                )
-        finally:
-            conn.close()
+            )
     except Exception as exc:  # pragma: no cover — best-effort
         print(f"[fapp] class_skills table error: {exc}")
         return []
