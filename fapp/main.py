@@ -58,7 +58,7 @@ def _bootstrap_state() -> None:
 
 
 def _early_preload() -> None:
-    """Предзагрузка: students + flet_charts + testing caches."""
+    """Предзагрузка: students + main/testing caches + flet_charts."""
     fp = state.filepath
     if not fp:
         return
@@ -72,6 +72,11 @@ def _early_preload() -> None:
             pass
     try:
         import flet_charts  # noqa: F401
+    except Exception:
+        pass
+    try:
+        from fapp.services.stats import get_main_dashboard_stats
+        get_main_dashboard_stats(fp)
     except Exception:
         pass
     # Прогрев импорта test_history_repo (используется в gather_solutions_statistics)

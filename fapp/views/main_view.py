@@ -47,16 +47,36 @@ from typing import Callable
 import flet as ft
 
 from fapp import icons
-from fapp.services.stats import compute_top_bar_stats, TopBarStats
+from fapp.services.stats import (
+    get_cached_main_dashboard_stats,
+    get_main_dashboard_stats,
+    compute_top_bar_stats,
+)
 from fapp.state import state
 from fapp.theme import Theme
-from fapp.views._dialogs import show_snackbar
 from fapp.views._loading import skeleton_lines
 from fapp.views.about_dialog import show_about
 
 # Счётчик перестроений главной вью — для отмены старых асинхронных задач
 # при навигации (пользователь ушёл со страницы, пока грузились графики).
 _view_build_id: int = 0
+
+
+def _run_page_task(page: ft.Page, handler, *args, **kwargs) -> None:
+    try:
+        page.run_task(handler, *args, **kwargs)
+    except Exception:
+        try:
+            asyncio.create_task(handler(*args, **kwargs))
+        except RuntimeError:
+            pass
+
+
+def _safe_page_update(page: ft.Page) -> None:
+    try:
+        page.update()
+    except Exception:
+        pass
 
 
 # ----------------------------------------------------------------------- sidebar
@@ -304,14 +324,6 @@ def _build_sidebar(page: ft.Page) -> ft.Control:
     разделитель / Выход.
     """
 
-    snack_msg = (
-        "Этот раздел переедет на Flet позже. "
-        "Пока используйте классический запуск `python start.py` для полного UI."
-    )
-
-    def stub_handler(_e: ft.ControlEvent) -> None:
-        show_snackbar(page, snack_msg, bgcolor=Theme.PRIMARY)
-
     def open_stats(_e: ft.ControlEvent) -> None:
         page.go("/stats")
 
@@ -416,9 +428,9 @@ def _build_top_bar(page: ft.Page) -> ft.Control:
         await asyncio.sleep(0.05)
         if build_id != _view_build_id:
             return
-        cached = state.extra.get("top_bar_stats")
-        if cached:
-            stats = cached
+        cached = get_cached_main_dashboard_stats(state.filepath)
+        if cached is not None:
+            stats = cached.top_bar
         else:
             stats = await asyncio.to_thread(compute_top_bar_stats, state.filepath)
             state.extra["top_bar_stats"] = stats
@@ -435,10 +447,7 @@ def _build_top_bar(page: ft.Page) -> ft.Control:
         except Exception:
             pass
 
-    try:
-        page.run_task(load_top_bar_stats)
-    except Exception:
-        pass
+    _run_page_task(page, load_top_bar_stats)
 
     drag_zone = ft.WindowDragArea(
         content=ft.Container(
@@ -578,6 +587,27 @@ def _loading_chart() -> ft.Control:
     )
 
 
+def _warming_chart() -> ft.Control:
+    return ft.Container(
+        content=ft.Column(
+            [
+                skeleton_lines(4),
+                ft.Text(
+                    "Готовим данные...",
+                    size=Theme.SIZE_SMALL,
+                    color=Theme.TEXT_MUTED,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+            ],
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            alignment=ft.MainAxisAlignment.CENTER,
+            spacing=10,
+        ),
+        alignment=ft.Alignment.CENTER,
+        expand=True,
+    )
+
+
 def _no_data_chart() -> ft.Control:
     return ft.Container(
         content=ft.Column(
@@ -606,7 +636,9 @@ def _build_charts_grid(page: ft.Page) -> ft.Control:
     Логика 1:1 с оригинальным «Старым MainPanel» (``ax1``..``ax6``),
     но отрисовка нативная через ``flet_charts``.
     """
-    chart_slots = [ft.Container(content=_loading_chart(), expand=True) for _ in range(6)]
+    cached_dashboard = get_cached_main_dashboard_stats(state.filepath)
+    initial_chart = _loading_chart if cached_dashboard is not None else _warming_chart
+    chart_slots = [ft.Container(content=initial_chart(), expand=True) for _ in range(6)]
 
     cells: list[ft.Control] = [
         _chart_card(
@@ -673,7 +705,12 @@ def _build_charts_grid(page: ft.Page) -> ft.Control:
     build_id = _view_build_id
 
     async def load_charts() -> None:
-        await asyncio.sleep(0.02)
+        if cached_dashboard is None and state.filepath:
+            try:
+                await asyncio.to_thread(get_main_dashboard_stats, state.filepath)
+            except Exception:
+                pass
+        await asyncio.sleep(0)
         if build_id != _view_build_id:
             return
         from fapp.views.main_charts import (
@@ -702,17 +739,11 @@ def _build_charts_grid(page: ft.Page) -> ft.Control:
             except Exception:
                 slot.content = _no_data_chart()
             if build_id == _view_build_id:
-                try:
-                    page.update()
-                except Exception:
-                    pass
+                _safe_page_update(page)
 
         await asyncio.gather(*[build_one(s, b) for s, b in zip(chart_slots, builders)])
 
-    try:
-        page.run_task(load_charts)
-    except Exception:
-        pass
+    _run_page_task(page, load_charts)
     return grid
 
 

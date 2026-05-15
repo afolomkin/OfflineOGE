@@ -135,7 +135,6 @@ def compute_top_bar_stats(filepath: str) -> TopBarStats:
 
     return TopBarStats(task_count, top_student_name, top_student_tests, total_tests)
 
-
 # ----------------------------------------------------- students for ax2/ax5
 
 @dataclass(frozen=True)
@@ -252,6 +251,75 @@ def gather_top_students_by_avg(
     snapshots = _build_student_snapshots(filepath, date_from, date_to)
     snapshots.sort(key=lambda s: s.avg, reverse=True)
     return snapshots[:top_n]
+
+
+# ------------------------------------------------------------- main dashboard
+
+@dataclass(frozen=True)
+class MainDashboardStats:
+    top_bar: TopBarStats
+    solutions: tuple[list[int], list[float], list[float], date, date, date, date]
+    top_rating: list[StudentSnapshot]
+    class_averages: list[tuple[str, float]]
+    class_test_counts: list[tuple[str, int]]
+    class_skills: list[tuple[str, float]]
+    top_avg: list[StudentSnapshot]
+    testing_dynamics: list[tuple[str, int]]
+    class_theory_usage: list[tuple[str, int]]
+
+
+def _graph_range() -> tuple[date | None, date | None]:
+    from fapp.state import state
+
+    return _parse_date(state.graph_start_date), _parse_date(state.graph_end_date)
+
+
+def compute_main_dashboard_stats(filepath: str) -> MainDashboardStats:
+    start_60, end_60, start_30, end_30 = gather_default_periods()
+    tasks_left, percent_left = gather_solutions_statistics(filepath, start_60, end_60)
+    _, percent_right = gather_solutions_statistics(filepath, start_30, end_30)
+    graph_start, graph_end = _graph_range()
+    return MainDashboardStats(
+        top_bar=compute_top_bar_stats(filepath),
+        solutions=(tasks_left, percent_left, percent_right, start_60, end_60, start_30, end_30),
+        top_rating=gather_top_students_by_rating(filepath, graph_start, graph_end),
+        class_averages=gather_class_averages(filepath),
+        class_test_counts=gather_class_test_counts(filepath, graph_start, graph_end),
+        class_skills=gather_class_skills(filepath),
+        top_avg=gather_top_students_by_avg(filepath, graph_start, graph_end),
+        testing_dynamics=gather_testing_dynamics(filepath, days=30, step=3),
+        class_theory_usage=gather_class_theory_usage(filepath, days=30),
+    )
+
+
+def get_cached_main_dashboard_stats(filepath: str) -> MainDashboardStats | None:
+    from fapp.state import state
+
+    if not filepath:
+        return None
+    key = (filepath, state.graph_start_date, state.graph_end_date)
+    if state.extra.get("main_dashboard_stats_key") == key:
+        cached = state.extra.get("main_dashboard_stats")
+        if isinstance(cached, MainDashboardStats):
+            return cached
+    return None
+
+
+def get_main_dashboard_stats(filepath: str) -> MainDashboardStats:
+    from fapp.state import state
+
+    cached = get_cached_main_dashboard_stats(filepath)
+    if cached is not None:
+        return cached
+    stats = compute_main_dashboard_stats(filepath)
+    state.extra["main_dashboard_stats"] = stats
+    state.extra["main_dashboard_stats_key"] = (
+        filepath,
+        state.graph_start_date,
+        state.graph_end_date,
+    )
+    state.extra["top_bar_stats"] = stats.top_bar
+    return stats
 
 
 # ax3 ----------------------------------------------------- class averages
