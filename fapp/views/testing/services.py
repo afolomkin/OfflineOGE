@@ -11,6 +11,7 @@ import os
 import random
 import socket
 import sqlite3
+import threading
 from dataclasses import dataclass
 from datetime import date
 
@@ -64,6 +65,9 @@ PRIORITY_COEFFICIENTS = {
     "средний": 1.0,
     "низкий": 0.5,
 }
+
+_DIR_CACHE: dict[str, tuple[float, list[str]]] = {}
+_DIR_CACHE_LOCK = threading.Lock()
 
 
 def db_path(base_path: str) -> str:
@@ -125,14 +129,44 @@ def get_sessions(base_path: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def get_cached_sessions(base_path: str) -> dict:
+    """Возвращает active_sessions.json через state.extra."""
+    from fapp.state import state
+
+    if not base_path:
+        return {}
+    if (
+        state.extra.get("testing_sessions_path") == base_path
+        and "testing_sessions" in state.extra
+    ):
+        return state.extra["testing_sessions"]
+    sessions = get_sessions(base_path)
+    state.extra["testing_sessions"] = sessions
+    state.extra["testing_sessions_path"] = base_path
+    return sessions
+
+
+def refresh_cached_sessions(base_path: str) -> dict:
+    """Перечитывает active_sessions.json и обновляет state.extra."""
+    from fapp.state import state
+
+    sessions = get_sessions(base_path) if base_path else {}
+    state.extra["testing_sessions"] = sessions
+    state.extra["testing_sessions_path"] = base_path
+    return sessions
+
+
 def save_sessions(base_path: str, sessions: dict) -> None:
     path = os.path.join(base_path, "active_sessions.json")
     with open(path, "w", encoding="utf-8") as fp:
         json.dump(sessions, fp, ensure_ascii=False, indent=4)
+    from fapp.state import state
+    state.extra["testing_sessions"] = sessions
+    state.extra["testing_sessions_path"] = base_path
 
 
 def delete_session(base_path: str, student_key: str) -> None:
-    sessions = get_sessions(base_path)
+    sessions = get_cached_sessions(base_path)
     if student_key in sessions:
         del sessions[student_key]
         save_sessions(base_path, sessions)
@@ -240,6 +274,35 @@ def invalidate_task_cache(base_path: str) -> None:
     """Вызывать после изменения заданий/навыков в админке."""
     from fapp.state import state
     state.extra.pop(f"_task_cache_{base_path}", None)
+    prefix = os.path.abspath(base_path) + os.sep
+    with _DIR_CACHE_LOCK:
+        for path in list(_DIR_CACHE):
+            if os.path.abspath(path).startswith(prefix):
+                _DIR_CACHE.pop(path, None)
+
+
+def _list_dir_cached(directory_path: str) -> list[str]:
+    try:
+        mtime = os.path.getmtime(directory_path)
+    except OSError:
+        return []
+
+    with _DIR_CACHE_LOCK:
+        cached = _DIR_CACHE.get(directory_path)
+        if cached and cached[0] == mtime:
+            return list(cached[1])
+
+    try:
+        files = [
+            f for f in os.listdir(directory_path)
+            if os.path.isfile(os.path.join(directory_path, f))
+        ]
+    except OSError:
+        files = []
+
+    with _DIR_CACHE_LOCK:
+        _DIR_CACHE[directory_path] = (mtime, files)
+    return list(files)
 
 
 def _generate_variant_images_batch(base_path: str, student: Student) -> list[str]:
@@ -271,19 +334,22 @@ def _generate_variant_images_batch(base_path: str, student: Student) -> list[str
     dir_contents: dict[int, list[str]] = {}
     def _list_dir(task_number: int) -> tuple[int, list[str]]:
         directory_path = os.path.join(base_path, str(task_number))
-        if os.path.exists(directory_path):
-            files = [
-                f for f in os.listdir(directory_path)
-                if os.path.isfile(os.path.join(directory_path, f))
-            ]
-            return task_number, files
-        return task_number, []
+        return task_number, _list_dir_cached(directory_path)
 
-    with ThreadPoolExecutor(max_workers=10) as pool:
-        futures = [pool.submit(_list_dir, tn) for tn in range(1, 11)]
-        for f in futures:
-            tn, files = f.result()
-            dir_contents[tn] = files
+    missing_tasks = [
+        tn
+        for tn in range(1, 11)
+        if os.path.join(base_path, str(tn)) not in _DIR_CACHE
+    ]
+    if missing_tasks:
+        with ThreadPoolExecutor(max_workers=min(10, len(missing_tasks))) as pool:
+            futures = [pool.submit(_list_dir, tn) for tn in missing_tasks]
+            for f in futures:
+                tn, files = f.result()
+                dir_contents[tn] = files
+    for tn in range(1, 11):
+        if tn not in dir_contents:
+            dir_contents[tn] = _list_dir_cached(os.path.join(base_path, str(tn)))
 
     # 4. Выбор заданий
     images: list[str] = []
@@ -329,11 +395,10 @@ def generate_variant_images(base_path: str, student: Student) -> list[str]:
 def build_session(
     base_path: str,
     student: Student,
-    *,
     restore: bool = False,
     test_date: date | None = None,
 ) -> TestingSession:
-    sessions = get_sessions(base_path)
+    sessions = get_cached_sessions(base_path)
     saved = sessions.get(student.key) if restore else None
     if saved:
         return TestingSession(
@@ -367,7 +432,7 @@ def save_for_later(
     elapsed_times: dict[int, float],
     session_duration: float,
 ) -> None:
-    sessions = get_sessions(base_path)
+    sessions = get_cached_sessions(base_path)
     sessions[session.student.key] = {
         "variant": session.variant,
         "date": session.test_date,

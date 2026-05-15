@@ -45,6 +45,14 @@ def invalidate() -> None:
         _LoadedAt = 0.0
 
 
+def get_cached_students_if_loaded() -> list[CachedStudent] | None:
+    """Возвращает уже прогретый кэш без синхронного чтения БД."""
+    now = time.monotonic()
+    if _Students is not None and (now - _LoadedAt) < _TTL:
+        return _Students
+    return None
+
+
 def get_students(filepath: str) -> list[CachedStudent]:
     """Возвращает список всех учеников (кэшируется)."""
     global _Students, _LoadedAt

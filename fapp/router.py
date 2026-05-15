@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 import traceback
 
 import flet as ft
@@ -113,6 +114,7 @@ def install(page: ft.Page) -> None:
     """Регистрирует обработчики маршрутов на ``page`` и сразу рендерит ``page.route``."""
 
     def render(route: str | None) -> None:
+        t0 = time.perf_counter()
         active = (route or page.route or "/") or "/"
         print(f"[fapp.router] render route={active!r}", file=sys.stderr)
         try:
@@ -146,6 +148,8 @@ def install(page: ft.Page) -> None:
             page.views.clear()
             page.views.append(_fallback_view(exc))
         page.update()
+        elapsed = (time.perf_counter() - t0) * 1000
+        print(f"[perf] render {active}: {elapsed:.0f}ms", file=sys.stderr)
 
     def on_route_change(_e: object) -> None:
         # В разных версиях Flet `_e` может быть либо строкой, либо

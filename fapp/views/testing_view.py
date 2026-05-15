@@ -20,7 +20,7 @@ from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
 from fapp.views._loading import loading_panel
-from fapp.views.stats._form import (
+from fapp.views._components import (
     empty_option,
     secondary_button,
     styled_dropdown,
@@ -69,9 +69,22 @@ class TestingController:
         self.page = page
         self.state = ViewState()
         self.content = ft.Container(expand=True)
+        self.students: list[Student] = []
+        self.grouped: dict[str, dict[str, dict[str, list[Student]]]] = {}
+        self.sessions: dict = {}
+        self._active_area: ActiveTestArea | None = None
+        self._data_loaded = False
+        self._data_loading = False
+        self._setup_panel: SetupPanel | None = None
+        self._prefetch_key: tuple[int, str, bool] | None = None
+        self._prefetch_task: asyncio.Task | None = None
 
-        # Кэшированные студенты из data_cache (читаются один раз при старте)
-        cached_students = data_cache.get_students(state.filepath) if state.filepath else []
+        self._apply_cached_data()
+
+    def _apply_cached_data(self) -> None:
+        cached_students = data_cache.get_cached_students_if_loaded() if state.filepath else []
+        if cached_students is None:
+            cached_students = []
         self.students = [
             Student(
                 id=s.id, klass=s.klass, lname=s.lname, fname=s.fname,
@@ -80,17 +93,19 @@ class TestingController:
             for s in cached_students
         ]
         self.grouped = services.group_students(self.students)
-
-        # Кэш сессий — читаем один раз, обновляем при save/delete
-        cached = state.extra.get("testing_sessions")
-        if cached is None:
-            cached = services.get_sessions(state.filepath) if state.filepath else {}
-            state.extra["testing_sessions"] = cached
-        self.sessions = cached
-        self._active_area: ActiveTestArea | None = None
+        if state.filepath and (
+            state.extra.get("testing_sessions_path") == state.filepath
+            and "testing_sessions" in state.extra
+        ):
+            self.sessions = state.extra["testing_sessions"]
+        else:
+            self.sessions = {}
+        self._data_loaded = bool(self.students or not state.filepath)
 
     def build_view(self) -> ft.View:
         self.render_selector()
+        if not self._data_loaded:
+            self._schedule_load_data()
         return ft.View(
             route="/testing",
             controls=[self.content],
@@ -107,7 +122,49 @@ class TestingController:
             self.page.window.full_screen = False
         except Exception:
             pass
-        SetupPanel(self).render()
+        self._setup_panel = SetupPanel(self)
+        self._setup_panel.render()
+
+    def _schedule_load_data(self) -> None:
+        if self._data_loading:
+            return
+        self._data_loading = True
+        try:
+            self.page.run_task(self._load_data)
+        except Exception:
+            try:
+                asyncio.create_task(self._load_data())
+            except RuntimeError:
+                self._data_loading = False
+
+    async def _load_data(self) -> None:
+        try:
+            cached_students = await asyncio.to_thread(
+                data_cache.get_students, state.filepath
+            ) if state.filepath else []
+            students = [
+                Student(
+                    id=s.id, klass=s.klass, lname=s.lname, fname=s.fname,
+                    och=s.och, avg=s.avg, level=s.level,
+                )
+                for s in cached_students
+            ]
+            sessions = await asyncio.to_thread(
+                services.get_cached_sessions, state.filepath
+            ) if state.filepath else {}
+        except Exception as exc:
+            show_snackbar(
+                self.page, f"Ошибка загрузки данных: {exc}", bgcolor=Theme.DANGER
+            )
+            return
+        finally:
+            self._data_loading = False
+        self.students = students
+        self.grouped = services.group_students(self.students)
+        self.sessions = sessions
+        self._data_loaded = True
+        if self._setup_panel is not None:
+            self._setup_panel.refresh_data()
 
     async def start_test(self, *, restore: bool, test_date: date) -> None:
         student = self.state.selected_student
@@ -128,10 +185,8 @@ class TestingController:
         )
         self.page.update()
         try:
-            session = await asyncio.to_thread(
-                lambda: services.build_session(
-                    state.filepath, student, restore=restore, test_date=test_date
-                )
+            session = await self._get_or_build_session(
+                student, restore=restore, test_date=test_date
             )
         except Exception as exc:
             self.render_selector()
@@ -148,6 +203,39 @@ class TestingController:
         self.state.current_session = session
         self._active_area = ActiveTestArea(self, session)
         self._active_area.render()
+
+    def prefetch_session(
+        self, student: Student, *, restore: bool, test_date: date
+    ) -> None:
+        key = (student.id, test_date.isoformat(), restore)
+        if self._prefetch_key == key and self._prefetch_task is not None:
+            return
+        if self._prefetch_task is not None and not self._prefetch_task.done():
+            self._prefetch_task.cancel()
+        self._prefetch_key = key
+        self._prefetch_task = asyncio.create_task(
+            asyncio.to_thread(
+                services.build_session,
+                state.filepath,
+                student,
+                restore,
+                test_date,
+            )
+        )
+
+    async def _get_or_build_session(
+        self, student: Student, *, restore: bool, test_date: date
+    ) -> TestingSession:
+        key = (student.id, test_date.isoformat(), restore)
+        if self._prefetch_key == key and self._prefetch_task is not None:
+            return await asyncio.shield(self._prefetch_task)
+        return await asyncio.to_thread(
+            services.build_session,
+            state.filepath,
+            student,
+            restore,
+            test_date,
+        )
 
     def back_to_main(self) -> None:
         self._teardown_active_area()
@@ -214,7 +302,8 @@ class SetupPanel:
             size=Theme.SIZE_NORMAL,
         )
         self.start_draft_btn = secondary_button(
-            "Продолжить черновик", lambda _e: asyncio.create_task(self._start(restore=True))
+            "Продолжить черновик",
+            lambda _e: self._start_clicked(restore=True),
         )
         self.start_draft_btn.disabled = True
 
@@ -262,7 +351,7 @@ class SetupPanel:
                             [
                                 success_button(
                                     "Начать новый тест",
-                                    lambda _e: asyncio.create_task(self._start(restore=False)),
+                                    lambda _e: self._start_clicked(restore=False),
                                 ),
                                 self.start_draft_btn,
                             ],
@@ -281,6 +370,29 @@ class SetupPanel:
             on_back=lambda _e: self.controller.back_to_main(),
         )
         self.page.update()
+
+    def refresh_data(self) -> None:
+        classes = sorted(self.controller.grouped.keys())
+        self.class_dd.options = styled_options(classes) if classes else [empty_option()]
+        self.class_dd.value = classes[0] if len(classes) == 1 else None
+        self.surname_dd.options = [empty_option()]
+        self.surname_dd.value = None
+        self.name_dd.options = [empty_option()]
+        self.name_dd.value = None
+        self.patronymic_dd.options = [empty_option()]
+        self.patronymic_dd.value = None
+        self.state.selected_student = None
+        self.draft_banner.visible = False
+        self.start_draft_btn.disabled = True
+        self.selected_caption.value = (
+            "Выберите ученика для запуска варианта"
+            if classes else "Ученики не найдены"
+        )
+        self.selected_caption.color = Theme.TEXT_SECONDARY
+        if self.class_dd.value:
+            self._update_surnames(None)
+        else:
+            self.page.update()
 
     def _candidates(self) -> list[Student]:
         return (
@@ -364,12 +476,29 @@ class SetupPanel:
                 f"Готов к тесту: {student.klass} · {student.fio}"
             )
             self.selected_caption.color = Theme.SUCCESS
+            try:
+                test_date = date.fromisoformat((self.date_tf.value or "").strip())
+            except ValueError:
+                test_date = date.today()
+            self.controller.prefetch_session(
+                student, restore=False, test_date=test_date
+            )
+            if student.key in self.controller.sessions:
+                self.controller.prefetch_session(
+                    student, restore=True, test_date=test_date
+                )
         else:
             self.selected_caption.value = "Выберите ученика для запуска варианта"
             self.selected_caption.color = Theme.TEXT_SECONDARY
 
         if update_ui:
             self.page.update()
+
+    def _start_clicked(self, *, restore: bool) -> None:
+        try:
+            self.page.run_task(self._start, restore=restore)
+        except Exception:
+            asyncio.create_task(self._start(restore=restore))
 
     async def _start(self, *, restore: bool) -> None:
         try:
@@ -1177,8 +1306,9 @@ class ActiveTestArea:
             self.state.elapsed_times,
             time.perf_counter() - self.state.start_time,
         )
-        # Инвалидируем кэш сессий
-        state.extra["testing_sessions"] = services.get_sessions(state.filepath) if state.filepath else {}
+        self.controller.sessions = (
+            services.refresh_cached_sessions(state.filepath) if state.filepath else {}
+        )
         show_snackbar(self.page, "Черновик сохранён.", bgcolor=Theme.SUCCESS)
         self.state.finished = True
         self.controller.back_to_main()
@@ -1195,8 +1325,9 @@ class ActiveTestArea:
                 self._total_seconds(),
                 self.state.theory_used_tasks,
             )
-            # Инвалидируем кэш сессий (черновик удалён после завершения)
-            state.extra["testing_sessions"] = services.get_sessions(state.filepath) if state.filepath else {}
+            self.controller.sessions = (
+                services.refresh_cached_sessions(state.filepath) if state.filepath else {}
+            )
             self._show_result(res)
         except Exception as exc:
             self.state.finished = False
@@ -1269,11 +1400,10 @@ class _DraftDialog:
 
     def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
         import flet.canvas as cv
-        from PIL import Image, ImageDraw
 
         self._cv = cv
-        self._image = Image
-        self._image_draw = ImageDraw
+        self._image = None
+        self._image_draw = None
         self.page = page
         self.image_src = image_src
         self.strokes: list[_DraftStroke] = []
@@ -1295,12 +1425,16 @@ class _DraftDialog:
         )
         self._last_draw_update_at = 0.0
         self._last_erase_point: tuple[float, float] | None = None
-        self._empty_src = self._encode_image(
-            self._image.new("RGBA", (1, 1), (0, 0, 0, 0))
-        )
-        self._tiles = self._make_tiles()
+        self._empty_src = ""
+        self._tiles: list[_DraftTile] = []
         self._canvas_stack: ft.Stack | None = None
         self._background_controls: list[ft.Control] = []
+
+    def _ensure_pil(self) -> None:
+        if self._image is None or self._image_draw is None:
+            from PIL import Image, ImageDraw
+            self._image = Image
+            self._image_draw = ImageDraw
 
     def _event_point(self, e: ft.ControlEvent) -> tuple[float, float] | None:
         pos = getattr(e, "local_position", None)
@@ -1326,6 +1460,7 @@ class _DraftDialog:
         )
 
     def _new_tile_image(self, width: int, height: int) -> object:
+        self._ensure_pil()
         return self._image.new("RGBA", (width, height), (0, 0, 0, 0))
 
     def _make_tiles(self) -> list[_DraftTile]:
@@ -1383,6 +1518,7 @@ class _DraftDialog:
     def _draw_antialiased_stroke(
         self, image: object, stroke: list[tuple[float, float]]
     ) -> None:
+        self._ensure_pil()
         scale = self._RENDER_SCALE
         scaled = self._image.new(
             "RGBA", (image.width * scale, image.height * scale), (0, 0, 0, 0)
@@ -1413,6 +1549,7 @@ class _DraftDialog:
     def _erase_on_tile(
         self, tile: _DraftTile, points: list[tuple[float, float]]
     ) -> None:
+        self._ensure_pil()
         shifted = [(x - tile.left, y - tile.top) for x, y in points]
         mask = self._image.new("L", (tile.width, tile.height), 0)
         self._draw_stroke(
@@ -1582,6 +1719,13 @@ class _DraftDialog:
             self.current_canvas.update()
 
     def build(self) -> ft.AlertDialog:
+        self._ensure_pil()
+        if not self._empty_src:
+            self._empty_src = self._encode_image(
+                self._image.new("RGBA", (1, 1), (0, 0, 0, 0))
+            )
+        if not self._tiles:
+            self._tiles = self._make_tiles()
         self._background_controls = [
             ft.Container(
                 width=self._DIALOG_WIDTH,
