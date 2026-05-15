@@ -23,6 +23,7 @@ from __future__ import annotations
 import sys
 import traceback
 
+import flet as ft
 import flet.messaging.protocol as _protocol
 
 
@@ -73,3 +74,24 @@ _ORIGINAL_FACTORY = getattr(
 if _ORIGINAL_FACTORY is not None and not getattr(_protocol, _PATCH_FLAG, False):
     _protocol.configure_encode_object_for_msgpack = _patched_factory
     setattr(_protocol, _PATCH_FLAG, True)
+
+
+def _patch_value_modules() -> None:
+    """Restore short factory helpers removed from top-level Flet modules."""
+    helpers = (
+        (ft.padding, ft.Padding, ("all", "symmetric", "only", "zero")),
+        (ft.margin, ft.Margin, ("all", "symmetric", "only")),
+        (
+            ft.border_radius,
+            ft.BorderRadius,
+            ("all", "horizontal", "vertical", "only", "zero"),
+        ),
+        (ft.border, ft.Border, ("all", "symmetric", "only")),
+    )
+    for module, value_cls, names in helpers:
+        for name in names:
+            if not hasattr(module, name) and hasattr(value_cls, name):
+                setattr(module, name, getattr(value_cls, name))
+
+
+_patch_value_modules()

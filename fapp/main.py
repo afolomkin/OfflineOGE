@@ -58,7 +58,7 @@ def _bootstrap_state() -> None:
 
 
 def _early_preload() -> None:
-    """Предзагрузка: students + flet_charts + test_history_repo."""
+    """Предзагрузка: students + flet_charts + testing caches."""
     fp = state.filepath
     if not fp:
         return
@@ -78,6 +78,22 @@ def _early_preload() -> None:
     try:
         from app.core import test_history_repo  # noqa: F401
         test_history_repo.iter_records  # ensure loaded
+    except Exception:
+        pass
+    try:
+        from fapp.views.testing.services import _get_task_cache
+        _get_task_cache(fp)
+    except Exception:
+        pass
+    try:
+        from fapp.views.testing.services import get_sessions
+        state.extra["testing_sessions"] = get_sessions(fp)
+        state.extra["testing_sessions_path"] = fp
+    except Exception:
+        pass
+    try:
+        from app.core.tasks_repository import get_answer_map
+        get_answer_map(fp)
     except Exception:
         pass
 
