@@ -30,6 +30,7 @@ from dataclasses import dataclass
 import flet as ft
 
 from fapp import icons
+from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._loading import loading_panel
 
@@ -52,6 +53,26 @@ class _MenuItem:
         module = import_module(self.module)
         builder = getattr(module, self.builder_name)
         return builder(page)
+
+
+_PANEL_CACHE_KEY = "_stats_panel_cache"
+_PREFETCHED_KEY = "_stats_prefetched_keys"
+_BUILDING_KEY = "_stats_building_keys"
+
+
+def _panel_cache() -> dict[str, ft.Control]:
+    cache = state.extra.get(_PANEL_CACHE_KEY)
+    if isinstance(cache, dict):
+        return cache
+    cache = {}
+    state.extra[_PANEL_CACHE_KEY] = cache
+    return cache
+
+
+def invalidate_stats_panel_cache() -> None:
+    state.extra.pop(_PANEL_CACHE_KEY, None)
+    state.extra.pop(_PREFETCHED_KEY, None)
+    state.extra.pop(_BUILDING_KEY, None)
 
 
 def _menu_items() -> list[_MenuItem]:
@@ -152,14 +173,18 @@ def build_stats_view(page: ft.Page) -> ft.View:
             _safe_update(btn)
         active_title.value = item.label
         active_hint.value = item.hint
-        content_holder.content = loading_panel(
+        cached = _panel_cache().get(item.key)
+        content_holder.content = cached or loading_panel(
             "Загрузка раздела...",
             f"Готовим «{item.label}».",
         )
         _safe_update(content_holder)
         _safe_update(active_header)
+        if cached is not None:
+            _start_prefetch(page, items, skip_key=item.key)
+            return
         try:
-            page.run_task(_load_stats_panel, item, content_holder, page)
+            page.run_task(_load_stats_panel, item, content_holder, page, items)
         except Exception:
             content_holder.content = item.build(page)
             _safe_update(content_holder)
@@ -304,7 +329,7 @@ def build_stats_view(page: ft.Page) -> ft.View:
         bgcolor=Theme.BG_BASE,
     )
     try:
-        page.run_task(_load_initial_stats_panel, items[0], content_holder, page)
+        page.run_task(_load_initial_stats_panel, items[0], content_holder, page, items)
     except Exception:
         content_holder.content = items[0].build(page)
 
@@ -425,17 +450,65 @@ async def _load_initial_stats_panel(
     item: _MenuItem,
     content_holder: ft.Container,
     page: ft.Page,
+    items: list[_MenuItem],
 ) -> None:
-    await asyncio.sleep(0.05)
-    content_holder.content = item.build(page)
+    content_holder.content = await _build_or_get_panel(item, page)
     _safe_update(content_holder)
+    _start_prefetch(page, items, skip_key=item.key)
 
 
 async def _load_stats_panel(
     item: _MenuItem,
     content_holder: ft.Container,
     page: ft.Page,
+    items: list[_MenuItem],
 ) -> None:
-    await asyncio.sleep(0.05)
-    content_holder.content = item.build(page)
+    content_holder.content = await _build_or_get_panel(item, page)
     _safe_update(content_holder)
+    _start_prefetch(page, items, skip_key=item.key)
+
+
+async def _build_or_get_panel(item: _MenuItem, page: ft.Page) -> ft.Control:
+    cache = _panel_cache()
+    cached = cache.get(item.key)
+    if cached is not None:
+        return cached
+    panel = await asyncio.to_thread(item.build, page)
+    cache[item.key] = panel
+    return panel
+
+
+async def _prefetch_panel(item: _MenuItem, page: ft.Page) -> None:
+    building = state.extra.setdefault(_BUILDING_KEY, set())
+    prefetched = state.extra.setdefault(_PREFETCHED_KEY, set())
+    if not isinstance(building, set) or not isinstance(prefetched, set):
+        return
+    if item.key in building or item.key in prefetched or item.key in _panel_cache():
+        return
+    building.add(item.key)
+    try:
+        _panel_cache()[item.key] = await asyncio.to_thread(item.build, page)
+        prefetched.add(item.key)
+    except Exception as exc:
+        print(f"[fapp] stats prefetch skipped for {item.key}: {exc}")
+    finally:
+        building.discard(item.key)
+
+
+async def _prefetch_stats_panels(
+    page: ft.Page,
+    items: list[_MenuItem],
+    skip_key: str,
+) -> None:
+    for item in items:
+        if item.key == skip_key:
+            continue
+        await _prefetch_panel(item, page)
+        await asyncio.sleep(0)
+
+
+def _start_prefetch(page: ft.Page, items: list[_MenuItem], *, skip_key: str) -> None:
+    try:
+        page.run_task(_prefetch_stats_panels, page, items, skip_key)
+    except Exception as exc:
+        print(f"[fapp] stats prefetch start skipped: {exc}")

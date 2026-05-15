@@ -130,18 +130,12 @@ def install(page: ft.Page) -> None:
                 page.views.pop()
                 page.views.append(build_testing_view(page))
             elif active == "/stats":
-                page.views.append(_route_loading_view("/stats", "Открываем статистику..."))
-                page.update()
                 from fapp.views.stats_view import build_stats_view
 
-                page.views.pop()
                 page.views.append(build_stats_view(page))
             elif active == "/admin":
-                page.views.append(_route_loading_view("/admin", "Открываем админ-панель..."))
-                page.update()
                 from fapp.views.admin import build_admin_view
 
-                page.views.pop()
                 page.views.append(build_admin_view(page))
         except Exception as exc:  # pragma: no cover — диагностика на проде
             traceback.print_exc()

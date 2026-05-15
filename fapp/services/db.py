@@ -11,6 +11,8 @@ import os
 import sqlite3
 from typing import Iterable
 
+from fapp.services import data_cache
+
 
 def db_path(filepath: str) -> str:
     """Возвращает путь к ``database.db`` внутри рабочего каталога."""
@@ -23,6 +25,12 @@ def load_class_list(filepath: str) -> list[str]:
     Возвращает пустой список, если БД не найдена или произошла ошибка —
     UI должен сам решить, что показать пользователю.
     """
+    try:
+        classes = sorted({s.klass for s in data_cache.get_students(filepath) if s.klass})
+        if classes:
+            return classes
+    except Exception as exc:  # pragma: no cover — best-effort
+        print(f"[fapp] load_class_list cache error: {exc}")
     path = db_path(filepath)
     if not path or not os.path.exists(path):
         return []

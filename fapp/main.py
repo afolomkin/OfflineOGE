@@ -53,12 +53,12 @@ def _bootstrap_state() -> None:
         ).strip()
         # Фоновая предзагрузка ДО ft.app() — даёт фору 200-800 мс,
         # пока Flutter-движок стартует. Прогреваем data_cache,
-        # task_count и flet_charts (import-time ~200 мс).
+        # task_count, flet_charts и тяжёлые модули stats/admin.
         threading.Thread(target=_early_preload, daemon=True).start()
 
 
 def _early_preload() -> None:
-    """Предзагрузка: students + main/testing caches + flet_charts."""
+    """Предзагрузка: students + main/testing/stats/admin caches."""
     fp = state.filepath
     if not fp:
         return
@@ -101,6 +101,37 @@ def _early_preload() -> None:
         get_answer_map(fp)
     except Exception:
         pass
+    for module_name in (
+        "fapp.views.stats.class_summary",
+        "fapp.views.stats.task_summary",
+        "fapp.views.stats.class_dynamics",
+        "fapp.views.stats.student_summary",
+        "fapp.views.stats.theory_analysis",
+        "fapp.views.stats.theory_graph",
+        "fapp.views.stats.student_skills",
+        "fapp.views.stats.class_skills",
+        "fapp.views.stats.time_check",
+        "fapp.views.admin.records_panel",
+        "fapp.views.admin.users_panel",
+        "fapp.views.admin.dynamics",
+        "fapp.views.admin.analytics",
+        "fapp.views.admin.theory_report",
+        "fapp.views.admin.task_list",
+        "fapp.views.admin.task_add",
+        "fapp.views.admin.task_errors",
+        "fapp.views.admin.skills_panel",
+        "fapp.views.admin.usage_report",
+        "fapp.views.admin.low_coverage",
+        "fapp.views.admin.messages_panel",
+        "fapp.views.admin.skill_labeler",
+        "fapp.views.admin.level_recalc",
+        "fapp.views.admin.level_reset",
+        "fapp.views.admin.settings_panel",
+    ):
+        try:
+            __import__(module_name)
+        except Exception:
+            pass
 
 
 def _flet_target(page: ft.Page) -> None:
