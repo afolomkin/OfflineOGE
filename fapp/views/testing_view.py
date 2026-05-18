@@ -1365,24 +1365,26 @@ class ActiveTestArea:
 
 
 # ---------------------------------------------------------------------------
-# Черновик (Canvas + Circle shapes — быстрый рендер без PIL)
+# Черновик (Canvas + Path shapes — один Path на штрих)
 # ---------------------------------------------------------------------------
 
 
 class _DraftDialog:
-    """Черновик на основе flet.canvas.Circle — по образцу 1.py.
+    """Черновик на основе flet.canvas.Path — один объект на штрих.
 
-    ЛКМ рисует кружки, ПКМ стирает кружки в радиусе.
-    Между последовательными точками ставятся промежуточные кружки,
-    чтобы при быстром движении мыши штрих был непрерывным.
-    Обновления буферизуются и сбрасываются на canvas с частотой ~30 fps.
+    Каждый штрих (ЛКМ) — это один cv.Path с MoveTo/LineTo элементами.
+    canvas.update() сериализует лишь N Path-объектов (по числу штрихов),
+    а не сотни/тысячи Circle, поэтому update быстрый даже после долгого
+    рисования.
+
+    ПКМ стирает целые штрихи: если любая точка штриха попадает в радиус
+    ластика, штрих удаляется целиком.
     """
 
     _DIALOG_WIDTH, _DIALOG_HEIGHT = 1000, 700
-    _DRAW_R = 3
+    _PENCIL_WIDTH = 3
     _ERASE_R = 15
     _UPDATE_INTERVAL = 1 / 30
-    _STEP = 2.0
 
     def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
         import flet.canvas as cv
@@ -1396,39 +1398,26 @@ class _DraftDialog:
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
         )
-        self._paint = ft.Paint(color="#DC3232", style=ft.PaintingStyle.FILL)
+        self._paint = ft.Paint(
+            color="#DC3232",
+            stroke_width=self._PENCIL_WIDTH,
+            style=ft.PaintingStyle.STROKE,
+            stroke_cap=ft.StrokeCap.ROUND,
+            stroke_join=ft.StrokeJoin.ROUND,
+        )
 
-        self._draw_buffer: list[tuple[float, float]] = []
+        self._stroke_pts: list[list[tuple[float, float]]] = []
+        self._cur_path: object | None = None
+        self._cur_pts: list[tuple[float, float]] = []
         self._needs_update = False
         self._last_update = 0.0
-        self._last_draw_pt: tuple[float, float] | None = None
 
     def _flush(self, *, force: bool = False) -> None:
-        if self._draw_buffer:
-            for x, y in self._draw_buffer:
-                self._canvas.shapes.append(
-                    self._cv.Circle(x=x, y=y, radius=self._DRAW_R, paint=self._paint)
-                )
-            self._draw_buffer.clear()
-            self._needs_update = True
-
         now = time.perf_counter()
         if self._needs_update and (force or now - self._last_update >= self._UPDATE_INTERVAL):
             self._canvas.update()
             self._last_update = now
             self._needs_update = False
-
-    def _interpolate(self, x0: float, y0: float, x1: float, y1: float) -> None:
-        dx = x1 - x0
-        dy = y1 - y0
-        dist = (dx * dx + dy * dy) ** 0.5
-        if dist < self._STEP:
-            self._draw_buffer.append((x1, y1))
-            return
-        steps = int(dist / self._STEP)
-        for i in range(1, steps + 1):
-            t = i / steps
-            self._draw_buffer.append((x0 + dx * t, y0 + dy * t))
 
     # ----- ЛКМ: рисование -----
 
@@ -1437,27 +1426,42 @@ class _DraftDialog:
         if not pos:
             return
         x, y = float(pos.x), float(pos.y)
-        self._last_draw_pt = (x, y)
-        self._draw_buffer.append((x, y))
+        path = self._cv.Path(
+            elements=[self._cv.Path.MoveTo(x, y)],
+            paint=self._paint,
+        )
+        self._canvas.shapes.append(path)
+        self._cur_path = path
+        self._cur_pts = [(x, y)]
+        self._needs_update = True
         self._flush()
 
     def _on_pan_update(self, e: ft.ControlEvent) -> None:
+        if self._cur_path is None:
+            return
         pos = getattr(e, "local_position", None)
         if not pos:
             return
         x, y = float(pos.x), float(pos.y)
-        if self._last_draw_pt is not None:
-            self._interpolate(self._last_draw_pt[0], self._last_draw_pt[1], x, y)
-        else:
-            self._draw_buffer.append((x, y))
-        self._last_draw_pt = (x, y)
+        self._cur_path.elements.append(self._cv.Path.LineTo(x, y))
+        self._cur_pts.append((x, y))
+        self._needs_update = True
         self._flush()
 
     def _on_pan_end(self, _e: ft.ControlEvent) -> None:
-        self._last_draw_pt = None
+        if self._cur_path is not None:
+            if len(self._cur_pts) == 1:
+                x, y = self._cur_pts[0]
+                self._cur_path.elements.append(
+                    self._cv.Path.LineTo(x + 0.1, y)
+                )
+            self._stroke_pts.append(self._cur_pts)
+        self._cur_path = None
+        self._cur_pts = []
+        self._needs_update = True
         self._flush(force=True)
 
-    # ----- ПКМ: ластик -----
+    # ----- ПКМ: ластик (удаляет целые штрихи) -----
 
     def _on_erase(self, e: ft.ControlEvent) -> None:
         pos = getattr(e, "local_position", None)
@@ -1466,15 +1470,17 @@ class _DraftDialog:
         x, y = float(pos.x), float(pos.y)
         r2 = self._ERASE_R * self._ERASE_R
         to_remove: list[int] = []
-        for i, shape in enumerate(self._canvas.shapes):
-            if isinstance(shape, self._cv.Circle):
-                dx = shape.x - x
-                dy = shape.y - y
+        for i, pts in enumerate(self._stroke_pts):
+            for px, py in pts:
+                dx = px - x
+                dy = py - y
                 if dx * dx + dy * dy <= r2:
                     to_remove.append(i)
+                    break
         if to_remove:
             for i in reversed(to_remove):
                 self._canvas.shapes.pop(i)
+                self._stroke_pts.pop(i)
             self._needs_update = True
         self._flush()
 
@@ -1482,10 +1488,11 @@ class _DraftDialog:
 
     def _clear(self, _e: ft.ControlEvent) -> None:
         self._canvas.shapes.clear()
-        self._draw_buffer.clear()
+        self._stroke_pts.clear()
+        self._cur_path = None
+        self._cur_pts = []
         self._needs_update = False
         self._last_update = 0.0
-        self._last_draw_pt = None
         self._canvas.update()
 
     # ----- Сборка диалога -----
@@ -1543,7 +1550,7 @@ class _DraftDialog:
                 ),
                 ft.Container(expand=True),
                 ft.Text(
-                    "ЛКМ — рисовать · ПКМ — стереть",
+                    "ЛКМ — рисовать · ПКМ — стереть штрих",
                     color=Theme.TEXT_SECONDARY,
                     size=Theme.SIZE_SMALL,
                 ),
