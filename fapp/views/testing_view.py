@@ -1365,66 +1365,100 @@ class ActiveTestArea:
 
 
 # ---------------------------------------------------------------------------
-# Черновик (двойной Canvas — fg для текущего штриха, bg для готовых)
+# Черновик (PIL bitmap + ft.Image — без Canvas-сериализации)
 # ---------------------------------------------------------------------------
 
 
 class _DraftDialog:
-    """Черновик с двойным canvas для мгновенного отклика.
+    """Черновик на основе PIL-рендера в bitmap.
 
-    bg_canvas — завершённые штрихи (обновляется только при окончании
-    штриха или стирании).
-    fg_canvas — текущий рисуемый штрих (всегда 0-1 фигура, update
-    мгновенный независимо от количества готовых штрихов).
+    Рисование происходит напрямую в PIL.Image (in-memory bitmap).
+    Результат отображается через ft.Image с src_base64.
+    Никаких Canvas shapes — нет сериализации объектов, нет накопления
+    фигур, update всегда пересылает один PNG фиксированного размера.
 
-    Во время рисования вызывается только fg_canvas.update(), который
-    сериализует максимум один Path — поэтому задержек нет.
+    ЛКМ — рисование (линии с круглыми стыками).
+    ПКМ — ластик (удаляет целые штрихи, перерисовка из буфера точек).
     """
 
     _DIALOG_WIDTH, _DIALOG_HEIGHT = 1000, 700
     _PENCIL_WIDTH = 3
     _ERASE_R = 15
     _UPDATE_INTERVAL = 1 / 30
-    _MIN_DIST_SQ = 4.0  # 2px² — пропускаем слишком близкие точки
+    _MIN_DIST_SQ = 4.0
+    _COLOR = (220, 50, 50, 255)  # #DC3232
 
     def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
-        import flet.canvas as cv
+        from PIL import Image as PILImage, ImageDraw as PILImageDraw
+        import io as _io
+        import base64 as _b64
 
-        self._cv = cv
+        self._PILImage = PILImage
+        self._PILDraw = PILImageDraw
+        self._io = _io
+        self._b64 = _b64
+
         self.page = page
         self.image_src = image_src
 
-        self._bg_canvas = cv.Canvas(
-            shapes=[],
+        self._img = PILImage.new(
+            "RGBA",
+            (self._DIALOG_WIDTH, self._DIALOG_HEIGHT),
+            (0, 0, 0, 0),
+        )
+        self._draw = PILImageDraw.Draw(self._img)
+
+        self._display = ft.Image(
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
-        )
-        self._fg_canvas = cv.Canvas(
-            shapes=[],
-            width=self._DIALOG_WIDTH,
-            height=self._DIALOG_HEIGHT,
-        )
-        self._paint = ft.Paint(
-            color="#DC3232",
-            stroke_width=self._PENCIL_WIDTH,
-            style=ft.PaintingStyle.STROKE,
-            stroke_cap=ft.StrokeCap.ROUND,
-            stroke_join=ft.StrokeJoin.ROUND,
         )
 
-        self._stroke_pts: list[list[tuple[float, float]]] = []
-        self._cur_path: object | None = None
+        self._strokes: list[list[tuple[float, float]]] = []
         self._cur_pts: list[tuple[float, float]] = []
         self._last_pt: tuple[float, float] | None = None
-        self._fg_dirty = False
+        self._dirty = False
         self._last_update = 0.0
 
-    def _flush_fg(self, *, force: bool = False) -> None:
+    # ----- Отправка bitmap в UI -----
+
+    def _push_image(self, *, force: bool = False) -> None:
         now = time.perf_counter()
-        if self._fg_dirty and (force or now - self._last_update >= self._UPDATE_INTERVAL):
-            self._fg_canvas.update()
-            self._last_update = now
-            self._fg_dirty = False
+        if not self._dirty:
+            return
+        if not force and now - self._last_update < self._UPDATE_INTERVAL:
+            return
+        buf = self._io.BytesIO()
+        self._img.save(buf, format="PNG", compress_level=1)
+        self._display.src_base64 = self._b64.b64encode(buf.getvalue()).decode()
+        self._display.update()
+        self._last_update = now
+        self._dirty = False
+
+    def _draw_stroke(self, pts: list[tuple[float, float]]) -> None:
+        if len(pts) < 2:
+            if pts:
+                x, y = pts[0]
+                r = self._PENCIL_WIDTH / 2
+                self._draw.ellipse(
+                    [x - r, y - r, x + r, y + r], fill=self._COLOR
+                )
+            return
+        self._draw.line(pts, fill=self._COLOR, width=self._PENCIL_WIDTH, joint="curve")
+        r = self._PENCIL_WIDTH / 2
+        x0, y0 = pts[0]
+        self._draw.ellipse([x0 - r, y0 - r, x0 + r, y0 + r], fill=self._COLOR)
+        xn, yn = pts[-1]
+        self._draw.ellipse([xn - r, yn - r, xn + r, yn + r], fill=self._COLOR)
+
+    def _rebuild_image(self) -> None:
+        self._img = self._PILImage.new(
+            "RGBA",
+            (self._DIALOG_WIDTH, self._DIALOG_HEIGHT),
+            (0, 0, 0, 0),
+        )
+        self._draw = self._PILDraw.Draw(self._img)
+        for pts in self._strokes:
+            self._draw_stroke(pts)
 
     # ----- ЛКМ: рисование -----
 
@@ -1433,20 +1467,14 @@ class _DraftDialog:
         if not pos:
             return
         x, y = float(pos.x), float(pos.y)
-        path = self._cv.Path(
-            elements=[self._cv.Path.MoveTo(x, y)],
-            paint=self._paint,
-        )
-        self._fg_canvas.shapes = [path]
-        self._cur_path = path
         self._cur_pts = [(x, y)]
         self._last_pt = (x, y)
-        self._fg_dirty = True
-        self._flush_fg()
+        r = self._PENCIL_WIDTH / 2
+        self._draw.ellipse([x - r, y - r, x + r, y + r], fill=self._COLOR)
+        self._dirty = True
+        self._push_image()
 
     def _on_pan_update(self, e: ft.ControlEvent) -> None:
-        if self._cur_path is None:
-            return
         pos = getattr(e, "local_position", None)
         if not pos:
             return
@@ -1456,30 +1484,27 @@ class _DraftDialog:
             dy = y - self._last_pt[1]
             if dx * dx + dy * dy < self._MIN_DIST_SQ:
                 return
-        self._cur_path.elements.append(self._cv.Path.LineTo(x, y))
+            self._draw.line(
+                [self._last_pt, (x, y)],
+                fill=self._COLOR,
+                width=self._PENCIL_WIDTH,
+            )
+            r = self._PENCIL_WIDTH / 2
+            self._draw.ellipse([x - r, y - r, x + r, y + r], fill=self._COLOR)
         self._cur_pts.append((x, y))
         self._last_pt = (x, y)
-        self._fg_dirty = True
-        self._flush_fg()
+        self._dirty = True
+        self._push_image()
 
     def _on_pan_end(self, _e: ft.ControlEvent) -> None:
-        if self._cur_path is not None:
-            if len(self._cur_pts) == 1:
-                x, y = self._cur_pts[0]
-                self._cur_path.elements.append(
-                    self._cv.Path.LineTo(x + 0.1, y)
-                )
-            self._bg_canvas.shapes.append(self._cur_path)
-            self._stroke_pts.append(self._cur_pts)
-            self._fg_canvas.shapes = []
-            self._bg_canvas.update()
-            self._fg_canvas.update()
-        self._cur_path = None
+        if self._cur_pts:
+            self._strokes.append(self._cur_pts)
         self._cur_pts = []
         self._last_pt = None
-        self._fg_dirty = False
+        self._dirty = True
+        self._push_image(force=True)
 
-    # ----- ПКМ: ластик (удаляет целые штрихи) -----
+    # ----- ПКМ: ластик (удаляет целые штрихи, перерисовка) -----
 
     def _on_erase(self, e: ft.ControlEvent) -> None:
         pos = getattr(e, "local_position", None)
@@ -1488,7 +1513,7 @@ class _DraftDialog:
         x, y = float(pos.x), float(pos.y)
         r2 = self._ERASE_R * self._ERASE_R
         to_remove: list[int] = []
-        for i, pts in enumerate(self._stroke_pts):
+        for i, pts in enumerate(self._strokes):
             for px, py in pts:
                 dx = px - x
                 dy = py - y
@@ -1497,23 +1522,20 @@ class _DraftDialog:
                     break
         if to_remove:
             for i in reversed(to_remove):
-                self._bg_canvas.shapes.pop(i)
-                self._stroke_pts.pop(i)
-            self._bg_canvas.update()
+                self._strokes.pop(i)
+            self._rebuild_image()
+            self._dirty = True
+            self._push_image(force=True)
 
     # ----- Очистка -----
 
     def _clear(self, _e: ft.ControlEvent) -> None:
-        self._bg_canvas.shapes.clear()
-        self._fg_canvas.shapes.clear()
-        self._stroke_pts.clear()
-        self._cur_path = None
+        self._strokes.clear()
         self._cur_pts = []
         self._last_pt = None
-        self._fg_dirty = False
-        self._last_update = 0.0
-        self._bg_canvas.update()
-        self._fg_canvas.update()
+        self._rebuild_image()
+        self._dirty = True
+        self._push_image(force=True)
 
     # ----- Сборка диалога -----
 
@@ -1536,11 +1558,7 @@ class _DraftDialog:
             )
 
         stack = ft.Stack(
-            controls=[
-                *background_controls,
-                self._bg_canvas,
-                self._fg_canvas,
-            ],
+            controls=[*background_controls, self._display],
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
         )
