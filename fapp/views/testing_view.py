@@ -1373,7 +1373,7 @@ class _DraftDialog:
     """Черновик на основе PIL-рендера в bitmap.
 
     Рисование происходит напрямую в PIL.Image (in-memory bitmap).
-    Результат отображается через ft.Image с src_base64.
+    Результат отображается через ft.Image с src (bytes).
     Никаких Canvas shapes — нет сериализации объектов, нет накопления
     фигур, update всегда пересылает один PNG фиксированного размера.
 
@@ -1391,12 +1391,10 @@ class _DraftDialog:
     def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
         from PIL import Image as PILImage, ImageDraw as PILImageDraw
         import io as _io
-        import base64 as _b64
 
         self._PILImage = PILImage
         self._PILDraw = PILImageDraw
         self._io = _io
-        self._b64 = _b64
 
         self.page = page
         self.image_src = image_src
@@ -1410,10 +1408,9 @@ class _DraftDialog:
 
         buf = _io.BytesIO()
         self._img.save(buf, format="PNG", compress_level=1)
-        _initial_b64 = _b64.b64encode(buf.getvalue()).decode()
 
         self._display = ft.Image(
-            src_base64=_initial_b64,
+            src=buf.getvalue(),
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
         )
@@ -1434,7 +1431,7 @@ class _DraftDialog:
             return
         buf = self._io.BytesIO()
         self._img.save(buf, format="PNG", compress_level=1)
-        self._display.src_base64 = self._b64.b64encode(buf.getvalue()).decode()
+        self._display.src = buf.getvalue()
         self._display.update()
         self._last_update = now
         self._dirty = False
