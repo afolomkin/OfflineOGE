@@ -1365,26 +1365,27 @@ class ActiveTestArea:
 
 
 # ---------------------------------------------------------------------------
-# Черновик (Canvas + Path shapes — один Path на штрих)
+# Черновик (двойной Canvas — fg для текущего штриха, bg для готовых)
 # ---------------------------------------------------------------------------
 
 
 class _DraftDialog:
-    """Черновик на основе flet.canvas.Path — один объект на штрих.
+    """Черновик с двойным canvas для мгновенного отклика.
 
-    Каждый штрих (ЛКМ) — это один cv.Path с MoveTo/LineTo элементами.
-    canvas.update() сериализует лишь N Path-объектов (по числу штрихов),
-    а не сотни/тысячи Circle, поэтому update быстрый даже после долгого
-    рисования.
+    bg_canvas — завершённые штрихи (обновляется только при окончании
+    штриха или стирании).
+    fg_canvas — текущий рисуемый штрих (всегда 0-1 фигура, update
+    мгновенный независимо от количества готовых штрихов).
 
-    ПКМ стирает целые штрихи: если любая точка штриха попадает в радиус
-    ластика, штрих удаляется целиком.
+    Во время рисования вызывается только fg_canvas.update(), который
+    сериализует максимум один Path — поэтому задержек нет.
     """
 
     _DIALOG_WIDTH, _DIALOG_HEIGHT = 1000, 700
     _PENCIL_WIDTH = 3
     _ERASE_R = 15
     _UPDATE_INTERVAL = 1 / 30
+    _MIN_DIST_SQ = 4.0  # 2px² — пропускаем слишком близкие точки
 
     def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
         import flet.canvas as cv
@@ -1393,7 +1394,12 @@ class _DraftDialog:
         self.page = page
         self.image_src = image_src
 
-        self._canvas = cv.Canvas(
+        self._bg_canvas = cv.Canvas(
+            shapes=[],
+            width=self._DIALOG_WIDTH,
+            height=self._DIALOG_HEIGHT,
+        )
+        self._fg_canvas = cv.Canvas(
             shapes=[],
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
@@ -1409,15 +1415,16 @@ class _DraftDialog:
         self._stroke_pts: list[list[tuple[float, float]]] = []
         self._cur_path: object | None = None
         self._cur_pts: list[tuple[float, float]] = []
-        self._needs_update = False
+        self._last_pt: tuple[float, float] | None = None
+        self._fg_dirty = False
         self._last_update = 0.0
 
-    def _flush(self, *, force: bool = False) -> None:
+    def _flush_fg(self, *, force: bool = False) -> None:
         now = time.perf_counter()
-        if self._needs_update and (force or now - self._last_update >= self._UPDATE_INTERVAL):
-            self._canvas.update()
+        if self._fg_dirty and (force or now - self._last_update >= self._UPDATE_INTERVAL):
+            self._fg_canvas.update()
             self._last_update = now
-            self._needs_update = False
+            self._fg_dirty = False
 
     # ----- ЛКМ: рисование -----
 
@@ -1430,11 +1437,12 @@ class _DraftDialog:
             elements=[self._cv.Path.MoveTo(x, y)],
             paint=self._paint,
         )
-        self._canvas.shapes.append(path)
+        self._fg_canvas.shapes = [path]
         self._cur_path = path
         self._cur_pts = [(x, y)]
-        self._needs_update = True
-        self._flush()
+        self._last_pt = (x, y)
+        self._fg_dirty = True
+        self._flush_fg()
 
     def _on_pan_update(self, e: ft.ControlEvent) -> None:
         if self._cur_path is None:
@@ -1443,10 +1451,16 @@ class _DraftDialog:
         if not pos:
             return
         x, y = float(pos.x), float(pos.y)
+        if self._last_pt is not None:
+            dx = x - self._last_pt[0]
+            dy = y - self._last_pt[1]
+            if dx * dx + dy * dy < self._MIN_DIST_SQ:
+                return
         self._cur_path.elements.append(self._cv.Path.LineTo(x, y))
         self._cur_pts.append((x, y))
-        self._needs_update = True
-        self._flush()
+        self._last_pt = (x, y)
+        self._fg_dirty = True
+        self._flush_fg()
 
     def _on_pan_end(self, _e: ft.ControlEvent) -> None:
         if self._cur_path is not None:
@@ -1455,11 +1469,15 @@ class _DraftDialog:
                 self._cur_path.elements.append(
                     self._cv.Path.LineTo(x + 0.1, y)
                 )
+            self._bg_canvas.shapes.append(self._cur_path)
             self._stroke_pts.append(self._cur_pts)
+            self._fg_canvas.shapes = []
+            self._bg_canvas.update()
+            self._fg_canvas.update()
         self._cur_path = None
         self._cur_pts = []
-        self._needs_update = True
-        self._flush(force=True)
+        self._last_pt = None
+        self._fg_dirty = False
 
     # ----- ПКМ: ластик (удаляет целые штрихи) -----
 
@@ -1479,21 +1497,23 @@ class _DraftDialog:
                     break
         if to_remove:
             for i in reversed(to_remove):
-                self._canvas.shapes.pop(i)
+                self._bg_canvas.shapes.pop(i)
                 self._stroke_pts.pop(i)
-            self._needs_update = True
-        self._flush()
+            self._bg_canvas.update()
 
     # ----- Очистка -----
 
     def _clear(self, _e: ft.ControlEvent) -> None:
-        self._canvas.shapes.clear()
+        self._bg_canvas.shapes.clear()
+        self._fg_canvas.shapes.clear()
         self._stroke_pts.clear()
         self._cur_path = None
         self._cur_pts = []
-        self._needs_update = False
+        self._last_pt = None
+        self._fg_dirty = False
         self._last_update = 0.0
-        self._canvas.update()
+        self._bg_canvas.update()
+        self._fg_canvas.update()
 
     # ----- Сборка диалога -----
 
@@ -1516,7 +1536,11 @@ class _DraftDialog:
             )
 
         stack = ft.Stack(
-            controls=[*background_controls, self._canvas],
+            controls=[
+                *background_controls,
+                self._bg_canvas,
+                self._fg_canvas,
+            ],
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
         )
