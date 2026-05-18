@@ -1046,7 +1046,7 @@ class ActiveTestArea:
 
     def _open_draft(self, _e: ft.ControlEvent) -> None:
         image_src = self.session.images[self.state.active_task]
-        open_dialog(self.page, _DraftDialog(self.page, image_src=image_src).build())
+        _open_draft_tkinter(image_src)
 
     # ---- Mail (student chat) -------------------------------------------------
 
@@ -1365,263 +1365,99 @@ class ActiveTestArea:
 
 
 # ---------------------------------------------------------------------------
-# Черновик (PIL bitmap + ft.Image — без Canvas-сериализации)
+# Черновик (tkinter — полностью локальное рисование, без websocket)
 # ---------------------------------------------------------------------------
 
 
-class _DraftDialog:
-    """Черновик на основе PIL-рендера в bitmap.
+def _open_draft_tkinter(image_src: str | None = None) -> None:
+    """Открыть черновик в отдельном окне tkinter.
 
-    Рисование происходит напрямую в PIL.Image (in-memory bitmap).
-    Результат отображается через ft.Image с src (bytes).
-    Никаких Canvas shapes — нет сериализации объектов, нет накопления
-    фигур, update всегда пересылает один PNG фиксированного размера.
+    tkinter Canvas работает локально — рисование моментальное, без
+    сериализации и передачи данных через websocket (в отличие от Flet).
 
-    ЛКМ — рисование (линии с круглыми стыками).
-    ПКМ — ластик (удаляет целые штрихи, перерисовка из буфера точек).
+    ЛКМ — рисование (линии).
+    ПКМ — ластик (удаляет элементы рядом с курсором).
     """
+    import threading
 
-    _DIALOG_WIDTH, _DIALOG_HEIGHT = 1000, 700
-    _PENCIL_WIDTH = 3
-    _ERASE_R = 15
-    _UPDATE_INTERVAL = 1 / 30
-    _MIN_DIST_SQ = 4.0
-    _COLOR = (220, 50, 50, 255)  # #DC3232
+    def _run() -> None:
+        import tkinter as tk
+        from PIL import Image as PILImage, ImageTk
 
-    def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
-        from PIL import Image as PILImage, ImageDraw as PILImageDraw
-        import io as _io
+        _W, _H = 1000, 700
+        _PENCIL_W = 3
+        _ERASE_R = 15
+        _COLOR = "#DC3232"
 
-        self._PILImage = PILImage
-        self._PILDraw = PILImageDraw
-        self._io = _io
+        root = tk.Tk()
+        root.title("Черновик — ЛКМ рисовать · ПКМ стереть")
+        root.resizable(False, False)
 
-        self.page = page
-        self.image_src = image_src
+        canvas = tk.Canvas(root, width=_W, height=_H, bg="white",
+                           highlightthickness=0, cursor="crosshair")
+        canvas.pack()
 
-        self._img = PILImage.new(
-            "RGBA",
-            (self._DIALOG_WIDTH, self._DIALOG_HEIGHT),
-            (0, 0, 0, 0),
-        )
-        self._draw = PILImageDraw.Draw(self._img)
+        # Фоновое изображение
+        _bg_ref: list[ImageTk.PhotoImage] = []
+        if image_src:
+            try:
+                pil_img = PILImage.open(image_src)
+                pil_img.thumbnail((_W, _H), PILImage.LANCZOS)
+                tk_img = ImageTk.PhotoImage(pil_img)
+                _bg_ref.append(tk_img)
+                canvas.create_image(_W // 2, _H // 2, image=tk_img)
+            except Exception:
+                pass
 
-        buf = _io.BytesIO()
-        self._img.save(buf, format="PNG", compress_level=1)
+        last_xy: list[float | None] = [None, None]
 
-        self._display = ft.Image(
-            src=buf.getvalue(),
-            width=self._DIALOG_WIDTH,
-            height=self._DIALOG_HEIGHT,
-        )
+        def _draw_start(event: tk.Event) -> None:
+            last_xy[0] = event.x
+            last_xy[1] = event.y
 
-        self._strokes: list[list[tuple[float, float]]] = []
-        self._cur_pts: list[tuple[float, float]] = []
-        self._last_pt: tuple[float, float] | None = None
-        self._dirty = False
-        self._last_update = 0.0
-
-    # ----- Отправка bitmap в UI -----
-
-    def _push_image(self, *, force: bool = False) -> None:
-        now = time.perf_counter()
-        if not self._dirty:
-            return
-        if not force and now - self._last_update < self._UPDATE_INTERVAL:
-            return
-        buf = self._io.BytesIO()
-        self._img.save(buf, format="PNG", compress_level=1)
-        self._display.src = buf.getvalue()
-        self._display.update()
-        self._last_update = now
-        self._dirty = False
-
-    def _draw_stroke(self, pts: list[tuple[float, float]]) -> None:
-        if len(pts) < 2:
-            if pts:
-                x, y = pts[0]
-                r = self._PENCIL_WIDTH / 2
-                self._draw.ellipse(
-                    [x - r, y - r, x + r, y + r], fill=self._COLOR
-                )
-            return
-        self._draw.line(pts, fill=self._COLOR, width=self._PENCIL_WIDTH, joint="curve")
-        r = self._PENCIL_WIDTH / 2
-        x0, y0 = pts[0]
-        self._draw.ellipse([x0 - r, y0 - r, x0 + r, y0 + r], fill=self._COLOR)
-        xn, yn = pts[-1]
-        self._draw.ellipse([xn - r, yn - r, xn + r, yn + r], fill=self._COLOR)
-
-    def _rebuild_image(self) -> None:
-        self._img = self._PILImage.new(
-            "RGBA",
-            (self._DIALOG_WIDTH, self._DIALOG_HEIGHT),
-            (0, 0, 0, 0),
-        )
-        self._draw = self._PILDraw.Draw(self._img)
-        for pts in self._strokes:
-            self._draw_stroke(pts)
-
-    # ----- ЛКМ: рисование -----
-
-    def _on_pan_start(self, e: ft.ControlEvent) -> None:
-        pos = getattr(e, "local_position", None)
-        if not pos:
-            return
-        x, y = float(pos.x), float(pos.y)
-        self._cur_pts = [(x, y)]
-        self._last_pt = (x, y)
-        r = self._PENCIL_WIDTH / 2
-        self._draw.ellipse([x - r, y - r, x + r, y + r], fill=self._COLOR)
-        self._dirty = True
-        self._push_image()
-
-    def _on_pan_update(self, e: ft.ControlEvent) -> None:
-        pos = getattr(e, "local_position", None)
-        if not pos:
-            return
-        x, y = float(pos.x), float(pos.y)
-        if self._last_pt is not None:
-            dx = x - self._last_pt[0]
-            dy = y - self._last_pt[1]
-            if dx * dx + dy * dy < self._MIN_DIST_SQ:
+        def _draw_move(event: tk.Event) -> None:
+            if last_xy[0] is None:
                 return
-            self._draw.line(
-                [self._last_pt, (x, y)],
-                fill=self._COLOR,
-                width=self._PENCIL_WIDTH,
+            canvas.create_line(
+                last_xy[0], last_xy[1], event.x, event.y,
+                fill=_COLOR, width=_PENCIL_W, capstyle=tk.ROUND,
+                tags="stroke",
             )
-            r = self._PENCIL_WIDTH / 2
-            self._draw.ellipse([x - r, y - r, x + r, y + r], fill=self._COLOR)
-        self._cur_pts.append((x, y))
-        self._last_pt = (x, y)
-        self._dirty = True
-        self._push_image()
+            last_xy[0] = event.x
+            last_xy[1] = event.y
 
-    def _on_pan_end(self, _e: ft.ControlEvent) -> None:
-        if self._cur_pts:
-            self._strokes.append(self._cur_pts)
-        self._cur_pts = []
-        self._last_pt = None
-        self._dirty = True
-        self._push_image(force=True)
+        def _draw_end(_event: tk.Event) -> None:
+            last_xy[0] = None
+            last_xy[1] = None
 
-    # ----- ПКМ: ластик (удаляет целые штрихи, перерисовка) -----
-
-    def _on_erase(self, e: ft.ControlEvent) -> None:
-        pos = getattr(e, "local_position", None)
-        if not pos:
-            return
-        x, y = float(pos.x), float(pos.y)
-        r2 = self._ERASE_R * self._ERASE_R
-        to_remove: list[int] = []
-        for i, pts in enumerate(self._strokes):
-            for px, py in pts:
-                dx = px - x
-                dy = py - y
-                if dx * dx + dy * dy <= r2:
-                    to_remove.append(i)
-                    break
-        if to_remove:
-            for i in reversed(to_remove):
-                self._strokes.pop(i)
-            self._rebuild_image()
-            self._dirty = True
-            self._push_image(force=True)
-
-    # ----- Очистка -----
-
-    def _clear(self, _e: ft.ControlEvent) -> None:
-        self._strokes.clear()
-        self._cur_pts = []
-        self._last_pt = None
-        self._rebuild_image()
-        self._dirty = True
-        self._push_image(force=True)
-
-    # ----- Сборка диалога -----
-
-    def build(self) -> ft.AlertDialog:
-        background_controls: list[ft.Control] = [
-            ft.Container(
-                width=self._DIALOG_WIDTH,
-                height=self._DIALOG_HEIGHT,
-                bgcolor=ft.Colors.WHITE,
+        def _erase(event: tk.Event) -> None:
+            x, y = event.x, event.y
+            items = canvas.find_overlapping(
+                x - _ERASE_R, y - _ERASE_R, x + _ERASE_R, y + _ERASE_R,
             )
-        ]
-        if self.image_src:
-            background_controls.append(
-                ft.Image(
-                    src=self.image_src,
-                    fit=ft.BoxFit.CONTAIN,
-                    width=self._DIALOG_WIDTH,
-                    height=self._DIALOG_HEIGHT,
-                )
-            )
+            for item_id in items:
+                if "stroke" in canvas.gettags(item_id):
+                    canvas.delete(item_id)
 
-        stack = ft.Stack(
-            controls=[*background_controls, self._display],
-            width=self._DIALOG_WIDTH,
-            height=self._DIALOG_HEIGHT,
+        def _clear() -> None:
+            canvas.delete("stroke")
+
+        canvas.bind("<ButtonPress-1>", _draw_start)
+        canvas.bind("<B1-Motion>", _draw_move)
+        canvas.bind("<ButtonRelease-1>", _draw_end)
+        canvas.bind("<ButtonPress-3>", _erase)
+        canvas.bind("<B3-Motion>", _erase)
+
+        btn_frame = tk.Frame(root)
+        btn_frame.pack(fill=tk.X, padx=5, pady=5)
+        tk.Button(btn_frame, text="Очистить", command=_clear).pack(side=tk.LEFT)
+        tk.Button(btn_frame, text="Закрыть", command=root.destroy).pack(
+            side=tk.RIGHT,
         )
 
-        gesture = ft.GestureDetector(
-            content=stack,
-            on_pan_start=self._on_pan_start,
-            on_pan_update=self._on_pan_update,
-            on_pan_end=self._on_pan_end,
-            on_right_pan_start=self._on_erase,
-            on_right_pan_update=self._on_erase,
-        )
+        root.mainloop()
 
-        body = ft.Container(
-            width=self._DIALOG_WIDTH,
-            height=self._DIALOG_HEIGHT,
-            bgcolor=Theme.BG_PANEL,
-            border_radius=12,
-            border=ft.border.all(1, Theme.BORDER),
-            clip_behavior=ft.ClipBehavior.HARD_EDGE,
-            content=gesture,
-        )
-
-        title_row = ft.Row(
-            [
-                ft.Text(
-                    "Черновик",
-                    color=Theme.TEXT_PRIMARY,
-                    weight=ft.FontWeight.BOLD,
-                    size=Theme.SIZE_LARGE,
-                ),
-                ft.Container(expand=True),
-                ft.Text(
-                    "ЛКМ — рисовать · ПКМ — стереть штрих",
-                    color=Theme.TEXT_SECONDARY,
-                    size=Theme.SIZE_SMALL,
-                ),
-            ],
-            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        )
-
-        dlg = ft.AlertDialog(
-            modal=True,
-            bgcolor=Theme.BG_PANEL,
-            shape=ft.RoundedRectangleBorder(radius=12),
-            title=title_row,
-            content=body,
-            actions=[
-                ft.TextButton(
-                    "Очистить",
-                    on_click=self._clear,
-                    style=ft.ButtonStyle(color=Theme.TEXT_PRIMARY),
-                ),
-                ft.FilledButton(
-                    "Закрыть", on_click=lambda _e: close_dialog(self.page, dlg)
-                ),
-            ],
-        )
-        dlg.on_dismiss = lambda _e: close_dialog(self.page, dlg)
-        return dlg
+    threading.Thread(target=_run, daemon=True).start()
 
 
 # ---------------------------------------------------------------------------
