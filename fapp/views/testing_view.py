@@ -1373,14 +1373,16 @@ class _DraftDialog:
     """Черновик на основе flet.canvas.Circle — по образцу 1.py.
 
     ЛКМ рисует кружки, ПКМ стирает кружки в радиусе.
+    Между последовательными точками ставятся промежуточные кружки,
+    чтобы при быстром движении мыши штрих был непрерывным.
     Обновления буферизуются и сбрасываются на canvas с частотой ~30 fps.
-    PIL, тайлы и base64 больше не используются.
     """
 
     _DIALOG_WIDTH, _DIALOG_HEIGHT = 1000, 700
     _DRAW_R = 3
     _ERASE_R = 15
     _UPDATE_INTERVAL = 1 / 30
+    _STEP = 2.0
 
     def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
         import flet.canvas as cv
@@ -1390,22 +1392,18 @@ class _DraftDialog:
         self.image_src = image_src
 
         self._canvas = cv.Canvas(
+            shapes=[],
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
-            expand=True,
         )
         self._paint = ft.Paint(color="#DC3232", style=ft.PaintingStyle.FILL)
 
         self._draw_buffer: list[tuple[float, float]] = []
         self._needs_update = False
         self._last_update = 0.0
+        self._last_draw_pt: tuple[float, float] | None = None
 
-    @staticmethod
-    def _event_point(e: ft.ControlEvent) -> tuple[float, float] | None:
-        pos = getattr(e, "local_position", None)
-        return (float(pos.x), float(pos.y)) if pos else None
-
-    def _flush(self) -> None:
+    def _flush(self, *, force: bool = False) -> None:
         if self._draw_buffer:
             for x, y in self._draw_buffer:
                 self._canvas.shapes.append(
@@ -1415,26 +1413,57 @@ class _DraftDialog:
             self._needs_update = True
 
         now = time.perf_counter()
-        if self._needs_update and now - self._last_update >= self._UPDATE_INTERVAL:
+        if self._needs_update and (force or now - self._last_update >= self._UPDATE_INTERVAL):
             self._canvas.update()
             self._last_update = now
             self._needs_update = False
 
+    def _interpolate(self, x0: float, y0: float, x1: float, y1: float) -> None:
+        dx = x1 - x0
+        dy = y1 - y0
+        dist = (dx * dx + dy * dy) ** 0.5
+        if dist < self._STEP:
+            self._draw_buffer.append((x1, y1))
+            return
+        steps = int(dist / self._STEP)
+        for i in range(1, steps + 1):
+            t = i / steps
+            self._draw_buffer.append((x0 + dx * t, y0 + dy * t))
+
     # ----- ЛКМ: рисование -----
 
-    def _on_draw(self, e: ft.ControlEvent) -> None:
-        pt = self._event_point(e)
-        if pt:
-            self._draw_buffer.append(pt)
-            self._flush()
+    def _on_pan_start(self, e: ft.ControlEvent) -> None:
+        pos = getattr(e, "local_position", None)
+        if not pos:
+            return
+        x, y = float(pos.x), float(pos.y)
+        self._last_draw_pt = (x, y)
+        self._draw_buffer.append((x, y))
+        self._flush()
+
+    def _on_pan_update(self, e: ft.ControlEvent) -> None:
+        pos = getattr(e, "local_position", None)
+        if not pos:
+            return
+        x, y = float(pos.x), float(pos.y)
+        if self._last_draw_pt is not None:
+            self._interpolate(self._last_draw_pt[0], self._last_draw_pt[1], x, y)
+        else:
+            self._draw_buffer.append((x, y))
+        self._last_draw_pt = (x, y)
+        self._flush()
+
+    def _on_pan_end(self, _e: ft.ControlEvent) -> None:
+        self._last_draw_pt = None
+        self._flush(force=True)
 
     # ----- ПКМ: ластик -----
 
     def _on_erase(self, e: ft.ControlEvent) -> None:
-        pt = self._event_point(e)
-        if not pt:
+        pos = getattr(e, "local_position", None)
+        if not pos:
             return
-        x, y = pt
+        x, y = float(pos.x), float(pos.y)
         r2 = self._ERASE_R * self._ERASE_R
         to_remove: list[int] = []
         for i, shape in enumerate(self._canvas.shapes):
@@ -1456,6 +1485,7 @@ class _DraftDialog:
         self._draw_buffer.clear()
         self._needs_update = False
         self._last_update = 0.0
+        self._last_draw_pt = None
         self._canvas.update()
 
     # ----- Сборка диалога -----
@@ -1485,13 +1515,12 @@ class _DraftDialog:
         )
 
         gesture = ft.GestureDetector(
-            width=self._DIALOG_WIDTH,
-            height=self._DIALOG_HEIGHT,
-            on_pan_start=self._on_draw,
-            on_pan_update=self._on_draw,
+            content=stack,
+            on_pan_start=self._on_pan_start,
+            on_pan_update=self._on_pan_update,
+            on_pan_end=self._on_pan_end,
             on_right_pan_start=self._on_erase,
             on_right_pan_update=self._on_erase,
-            content=stack,
         )
 
         body = ft.Container(
