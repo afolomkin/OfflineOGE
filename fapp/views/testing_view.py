@@ -1408,7 +1408,12 @@ class _DraftDialog:
         )
         self._draw = PILImageDraw.Draw(self._img)
 
+        buf = _io.BytesIO()
+        self._img.save(buf, format="PNG", compress_level=1)
+        _initial_b64 = _b64.b64encode(buf.getvalue()).decode()
+
         self._display = ft.Image(
+            src_base64=_initial_b64,
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
         )
