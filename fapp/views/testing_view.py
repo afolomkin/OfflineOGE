@@ -1384,7 +1384,7 @@ def _open_draft_tkinter(image_src: str | None = None) -> None:
         import tkinter as tk
         from PIL import Image as PILImage, ImageTk
 
-        _W, _H = 1000, 700
+        _W, _H = 1200, 800
         _PENCIL_W = 3
         _ERASE_R = 15
         _COLOR = "#DC3232"
@@ -1398,15 +1398,38 @@ def _open_draft_tkinter(image_src: str | None = None) -> None:
                            highlightthickness=0, cursor="crosshair")
         canvas.pack()
 
-        # Фоновое изображение
+        # Фоновое изображение — масштабируем в верхнюю часть (~55%),
+        # ниже — свободное место для рисования (как в tk-версии app/).
         _bg_ref: list[ImageTk.PhotoImage] = []
         if image_src:
             try:
                 pil_img = PILImage.open(image_src)
-                pil_img.thumbnail((_W, _H), PILImage.LANCZOS)
-                tk_img = ImageTk.PhotoImage(pil_img)
+                img_w, img_h = pil_img.size
+                img_ratio = img_w / img_h
+                max_img_height = int(_H * 0.55)
+                max_img_width = _W - 100
+                if max_img_width / img_ratio <= max_img_height:
+                    new_w = max_img_width
+                    new_h = int(new_w / img_ratio)
+                else:
+                    new_h = max_img_height
+                    new_w = int(new_h * img_ratio)
+                resized = pil_img.resize((new_w, new_h), PILImage.LANCZOS)
+                tk_img = ImageTk.PhotoImage(resized)
                 _bg_ref.append(tk_img)
-                canvas.create_image(_W // 2, _H // 2, image=tk_img)
+                x_pos = (_W - new_w) // 2
+                y_pos = 30
+                canvas.create_image(x_pos, y_pos, anchor="nw", image=tk_img)
+                line_y = y_pos + new_h + 20
+                canvas.create_line(
+                    50, line_y, _W - 50, line_y,
+                    fill="#CCCCCC", width=2, dash=(5, 5),
+                )
+                canvas.create_text(
+                    _W // 2, line_y + 15,
+                    text="↓ Место для записей ↓",
+                    fill="#999999", font=("Arial", 12),
+                )
             except Exception:
                 pass
 
