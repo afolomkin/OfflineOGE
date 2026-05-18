@@ -40,6 +40,25 @@ from fapp.theme import Theme
 from fapp.views._loading import loading_panel
 from fapp.views.admin._stub import build_stub_panel
 
+# Explicit imports for PyInstaller: import_module() calls are invisible
+# to the static analyser, so these modules would be missing from the exe.
+import fapp.views.admin.records_panel as _hi_records_panel  # noqa: F401
+import fapp.views.admin.users_panel as _hi_users_panel  # noqa: F401
+import fapp.views.admin.dynamics as _hi_dynamics  # noqa: F401
+import fapp.views.admin.analytics as _hi_analytics  # noqa: F401
+import fapp.views.admin.theory_report as _hi_theory_report  # noqa: F401
+import fapp.views.admin.task_list as _hi_task_list  # noqa: F401
+import fapp.views.admin.task_add as _hi_task_add  # noqa: F401
+import fapp.views.admin.task_errors as _hi_task_errors  # noqa: F401
+import fapp.views.admin.skills_panel as _hi_skills_panel  # noqa: F401
+import fapp.views.admin.usage_report as _hi_usage_report  # noqa: F401
+import fapp.views.admin.low_coverage as _hi_low_coverage  # noqa: F401
+import fapp.views.admin.messages_panel as _hi_messages_panel  # noqa: F401
+import fapp.views.admin.skill_labeler as _hi_skill_labeler  # noqa: F401
+import fapp.views.admin.level_recalc as _hi_level_recalc  # noqa: F401
+import fapp.views.admin.level_reset as _hi_level_reset  # noqa: F401
+import fapp.views.admin.settings_panel as _hi_settings_panel  # noqa: F401
+
 
 # UI-gate из ``app/admin/panel.py``. Пароль хранится в base64 не как
 # секрет, а чтобы не триггерить scanner на коммите — это исторический

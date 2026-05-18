@@ -34,6 +34,18 @@ from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._loading import loading_panel
 
+# Explicit imports for PyInstaller: import_module() calls are invisible
+# to the static analyser, so these modules would be missing from the exe.
+import fapp.views.stats.class_summary as _hi_class_summary  # noqa: F401
+import fapp.views.stats.task_summary as _hi_task_summary  # noqa: F401
+import fapp.views.stats.class_dynamics as _hi_class_dynamics  # noqa: F401
+import fapp.views.stats.student_summary as _hi_student_summary  # noqa: F401
+import fapp.views.stats.theory_analysis as _hi_theory_analysis  # noqa: F401
+import fapp.views.stats.theory_graph as _hi_theory_graph  # noqa: F401
+import fapp.views.stats.student_skills as _hi_student_skills  # noqa: F401
+import fapp.views.stats.class_skills as _hi_class_skills  # noqa: F401
+import fapp.views.stats.time_check as _hi_time_check  # noqa: F401
+
 
 STATS_MENU_HOVER_BG = Theme.BORDER
 
