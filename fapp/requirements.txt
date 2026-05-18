@@ -10,3 +10,6 @@ flet-charts>=0.84,<1.0
 matplotlib>=3.7
 numpy>=1.24
 Pillow>=10.0
+# certifi — Mozilla CA bundle, needed so PyInstaller exe can verify
+# SSL certificates on machines where the system store is inaccessible.
+certifi
