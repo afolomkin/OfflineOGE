@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import os
 import time
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from datetime import date
-from io import BytesIO
 from typing import Callable
 
 import flet as ft
@@ -1367,366 +1365,103 @@ class ActiveTestArea:
 
 
 # ---------------------------------------------------------------------------
-# Оптимизированный Черновик (Pillow PNG + Stroke Eraser)
+# Черновик (Canvas + Circle shapes — быстрый рендер без PIL)
 # ---------------------------------------------------------------------------
 
 
-@dataclass
-class _DraftStroke:
-    points: list[tuple[float, float]]
-    bounds: tuple[float, float, float, float]
-
-
-@dataclass
-class _DraftTile:
-    left: int
-    top: int
-    width: int
-    height: int
-    image: object
-    image_control: ft.Image
-    control: ft.Control
-
-
 class _DraftDialog:
+    """Черновик на основе flet.canvas.Circle — по образцу 1.py.
+
+    ЛКМ рисует кружки, ПКМ стирает кружки в радиусе.
+    Обновления буферизуются и сбрасываются на canvas с частотой ~30 fps.
+    PIL, тайлы и base64 больше не используются.
+    """
+
     _DIALOG_WIDTH, _DIALOG_HEIGHT = 1000, 700
-    _PENCIL_WIDTH = 3
-    _ERASER_RADIUS = 25
-    _LIVE_UPDATE_INTERVAL = 0.03
-    _MIN_POINT_DISTANCE_SQ = 1.0
-    _TILE_SIZE = 100
-    _RENDER_SCALE = 3
-    _PENCIL_COLOR = (220, 50, 50, 255)
+    _DRAW_R = 3
+    _ERASE_R = 15
+    _UPDATE_INTERVAL = 1 / 30
 
     def __init__(self, page: ft.Page, *, image_src: str | None = None) -> None:
         import flet.canvas as cv
 
         self._cv = cv
-        self._image = None
-        self._image_draw = None
         self.page = page
         self.image_src = image_src
-        self.strokes: list[_DraftStroke] = []
-        self.current_stroke: list[tuple[float, float]] = []
-        self.current_path = self._cv.Path(
-            paint=ft.Paint(
-                color=ft.Colors.with_opacity(1, Theme.DANGER),
-                stroke_width=self._PENCIL_WIDTH,
-                style=ft.PaintingStyle.STROKE,
-                stroke_cap=ft.StrokeCap.ROUND,
-                stroke_join=ft.StrokeJoin.ROUND,
-            )
-        )
-        self.current_path.elements = []
-        self.current_canvas = self._cv.Canvas(
-            shapes=[self.current_path],
+
+        self._canvas = cv.Canvas(
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
+            expand=True,
         )
-        self._last_draw_update_at = 0.0
-        self._last_erase_point: tuple[float, float] | None = None
-        self._empty_src = ""
-        self._tiles: list[_DraftTile] = []
-        self._canvas_stack: ft.Stack | None = None
-        self._background_controls: list[ft.Control] = []
+        self._paint = ft.Paint(color="#DC3232", style=ft.PaintingStyle.FILL)
 
-    def _ensure_pil(self) -> None:
-        if self._image is None or self._image_draw is None:
-            from PIL import Image, ImageDraw
-            self._image = Image
-            self._image_draw = ImageDraw
+        self._draw_buffer: list[tuple[float, float]] = []
+        self._needs_update = False
+        self._last_update = 0.0
 
-    def _event_point(self, e: ft.ControlEvent) -> tuple[float, float] | None:
+    @staticmethod
+    def _event_point(e: ft.ControlEvent) -> tuple[float, float] | None:
         pos = getattr(e, "local_position", None)
         return (float(pos.x), float(pos.y)) if pos else None
 
-    @staticmethod
-    def _bounds(points: list[tuple[float, float]]) -> tuple[float, float, float, float]:
-        xs = [pt[0] for pt in points]
-        ys = [pt[1] for pt in points]
-        return min(xs), min(ys), max(xs), max(ys)
-
-    @staticmethod
-    def _intersects(
-        a: tuple[float, float, float, float],
-        b: tuple[float, float, float, float],
-        padding: float = 0.0,
-    ) -> bool:
-        return not (
-            a[2] + padding < b[0]
-            or a[0] - padding > b[2]
-            or a[3] + padding < b[1]
-            or a[1] - padding > b[3]
-        )
-
-    def _new_tile_image(self, width: int, height: int) -> object:
-        self._ensure_pil()
-        return self._image.new("RGBA", (width, height), (0, 0, 0, 0))
-
-    def _make_tiles(self) -> list[_DraftTile]:
-        tiles: list[_DraftTile] = []
-        for top in range(0, self._DIALOG_HEIGHT, self._TILE_SIZE):
-            height = min(self._TILE_SIZE, self._DIALOG_HEIGHT - top)
-            for left in range(0, self._DIALOG_WIDTH, self._TILE_SIZE):
-                width = min(self._TILE_SIZE, self._DIALOG_WIDTH - left)
-                image = self._new_tile_image(width, height)
-                image_control = ft.Image(
-                    src=self._empty_src,
-                    width=width,
-                    height=height,
-                    fit=ft.BoxFit.FILL,
+    def _flush(self) -> None:
+        if self._draw_buffer:
+            for x, y in self._draw_buffer:
+                self._canvas.shapes.append(
+                    self._cv.Circle(x=x, y=y, radius=self._DRAW_R, paint=self._paint)
                 )
-                control = ft.Container(
-                    left=left,
-                    top=top,
-                    width=width,
-                    height=height,
-                    content=image_control,
-                )
-                tiles.append(
-                    _DraftTile(
-                        left=left,
-                        top=top,
-                        width=width,
-                        height=height,
-                        image=image,
-                        image_control=image_control,
-                        control=control,
-                    )
-                )
-        return tiles
+            self._draw_buffer.clear()
+            self._needs_update = True
 
-    @staticmethod
-    def _draw_stroke(
-        draw: object,
-        stroke: list[tuple[float, float]],
-        *,
-        color: tuple[int, int, int, int],
-        width: int,
-    ) -> None:
-        if len(stroke) == 1:
-            x, y = stroke[0]
-            radius = width / 2
-            draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
-            return
-        if len(stroke) > 1:
-            draw.line(stroke, fill=color, width=width, joint="curve")
-            radius = width / 2
-            for x, y in (stroke[0], stroke[-1]):
-                draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=color)
-
-    def _draw_antialiased_stroke(
-        self, image: object, stroke: list[tuple[float, float]]
-    ) -> None:
-        self._ensure_pil()
-        scale = self._RENDER_SCALE
-        scaled = self._image.new(
-            "RGBA", (image.width * scale, image.height * scale), (0, 0, 0, 0)
-        )
-        points = [(x * scale, y * scale) for x, y in stroke]
-        self._draw_stroke(
-            self._image_draw.Draw(scaled),
-            points,
-            color=self._PENCIL_COLOR,
-            width=self._PENCIL_WIDTH * scale,
-        )
-        resample = getattr(self._image.Resampling, "LANCZOS", self._image.LANCZOS)
-        image.alpha_composite(scaled.resize(image.size, resample))
-
-    @staticmethod
-    def _encode_image(image: object) -> str:
-        buffer = BytesIO()
-        image.save(buffer, format="PNG")
-        encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-        return "data:image/png;base64," + encoded
-
-    def _draw_on_tile(
-        self, tile: _DraftTile, points: list[tuple[float, float]]
-    ) -> None:
-        shifted = [(x - tile.left, y - tile.top) for x, y in points]
-        self._draw_antialiased_stroke(tile.image, shifted)
-
-    def _erase_on_tile(
-        self, tile: _DraftTile, points: list[tuple[float, float]]
-    ) -> None:
-        self._ensure_pil()
-        shifted = [(x - tile.left, y - tile.top) for x, y in points]
-        mask = self._image.new("L", (tile.width, tile.height), 0)
-        self._draw_stroke(
-            self._image_draw.Draw(mask),
-            shifted,
-            color=255,
-            width=self._ERASER_RADIUS * 2,
-        )
-        transparent = self._new_tile_image(tile.width, tile.height)
-        tile.image = self._image.composite(transparent, tile.image, mask)
-
-    def _tile_bounds(self, tile: _DraftTile) -> tuple[float, float, float, float]:
-        return (
-            tile.left,
-            tile.top,
-            tile.left + tile.width,
-            tile.top + tile.height,
-        )
-
-    def _tile_indices_for_bounds(
-        self, bounds: tuple[float, float, float, float], *, padding: float | None = None
-    ) -> list[int]:
-        padding = self._PENCIL_WIDTH + 3 if padding is None else padding
-        return [
-            idx
-            for idx, tile in enumerate(self._tiles)
-            if self._intersects(bounds, self._tile_bounds(tile), padding)
-        ]
-
-    def _update_tile(self, tile: _DraftTile) -> None:
-        tile.image_control.src = self._encode_image(tile.image)
-        tile.image_control.update()
-
-    def _reset_tile(self, tile: _DraftTile) -> None:
-        tile.image = self._new_tile_image(tile.width, tile.height)
-        tile.image_control.src = self._empty_src
-
-    def _commit_stroke_to_tiles(
-        self, points: list[tuple[float, float]], bounds: tuple[float, float, float, float]
-    ) -> None:
-        for idx in self._tile_indices_for_bounds(bounds, padding=self._ERASER_RADIUS + 3):
-            tile = self._tiles[idx]
-            self._draw_on_tile(tile, points)
-            self._update_tile(tile)
-
-    def _reset_current_path(self) -> None:
-        self.current_path.elements = []
-
-    # ----- ЛКМ: Быстрое рисование (1 штрих = список точек) -----
-    def _pan_start(self, e: ft.DragStartEvent) -> None:
-        pt = self._event_point(e)
-        if not pt:
-            return
-
-        self.current_stroke = [pt]
-        self.current_path.elements = [self._cv.Path.MoveTo(*pt)]
-        self._last_draw_update_at = time.perf_counter()
-        self.current_canvas.update()
-
-    def _pan_update(self, e: ft.DragUpdateEvent) -> None:
-        if not self.current_stroke:
-            return
-        pt = self._event_point(e)
-        if not pt:
-            return
-
-        last_x, last_y = self.current_stroke[-1]
-        if (pt[0] - last_x) ** 2 + (pt[1] - last_y) ** 2 < self._MIN_POINT_DISTANCE_SQ:
-            return
-
-        self.current_stroke.append(pt)
-        self.current_path.elements.append(self._cv.Path.LineTo(*pt))
         now = time.perf_counter()
-        if now - self._last_draw_update_at >= self._LIVE_UPDATE_INTERVAL:
-            self._last_draw_update_at = now
-            self.current_canvas.update()
+        if self._needs_update and now - self._last_update >= self._UPDATE_INTERVAL:
+            self._canvas.update()
+            self._last_update = now
+            self._needs_update = False
 
-    @staticmethod
-    def _rdp_simplify(
-        points: list[tuple[float, float]], epsilon: float = 1.0,
-    ) -> list[tuple[float, float]]:
-        if len(points) <= 2:
-            return points
-        sx, sy = points[0]
-        ex, ey = points[-1]
-        dx, dy = ex - sx, ey - sy
-        line_len_sq = dx * dx + dy * dy
-        max_dist = 0.0
-        max_idx = 0
-        for i in range(1, len(points) - 1):
-            px, py = points[i]
-            if line_len_sq < 1e-12:
-                dist = ((px - sx) ** 2 + (py - sy) ** 2) ** 0.5
-            else:
-                t = max(0.0, min(1.0, ((px - sx) * dx + (py - sy) * dy) / line_len_sq))
-                proj_x, proj_y = sx + t * dx, sy + t * dy
-                dist = ((px - proj_x) ** 2 + (py - proj_y) ** 2) ** 0.5
-            if dist > max_dist:
-                max_dist = dist
-                max_idx = i
-        if max_dist > epsilon:
-            left = _DraftDialog._rdp_simplify(points[: max_idx + 1], epsilon)
-            right = _DraftDialog._rdp_simplify(points[max_idx:], epsilon)
-            return left[:-1] + right
-        return [points[0], points[-1]]
+    # ----- ЛКМ: рисование -----
 
-    def _pan_end(self, _e: ft.DragEndEvent) -> None:
-        if not self.current_stroke or self._canvas_stack is None:
+    def _on_draw(self, e: ft.ControlEvent) -> None:
+        pt = self._event_point(e)
+        if pt:
+            self._draw_buffer.append(pt)
+            self._flush()
+
+    # ----- ПКМ: ластик -----
+
+    def _on_erase(self, e: ft.ControlEvent) -> None:
+        pt = self._event_point(e)
+        if not pt:
             return
+        x, y = pt
+        r2 = self._ERASE_R * self._ERASE_R
+        to_remove: list[int] = []
+        for i, shape in enumerate(self._canvas.shapes):
+            if isinstance(shape, self._cv.Circle):
+                dx = shape.x - x
+                dy = shape.y - y
+                if dx * dx + dy * dy <= r2:
+                    to_remove.append(i)
+        if to_remove:
+            for i in reversed(to_remove):
+                self._canvas.shapes.pop(i)
+            self._needs_update = True
+        self._flush()
 
-        points = self._rdp_simplify(self.current_stroke, epsilon=1.5)
-        bounds = self._bounds(points)
-        self.strokes.append(_DraftStroke(points=points.copy(), bounds=bounds))
-        self.current_stroke = []
-        self._reset_current_path()
-        self._commit_stroke_to_tiles(points, bounds)
-        self.current_canvas.update()
-
-    # ----- ПКМ: Быстрый ластик для штрихов (Stroke Eraser) -----
-    def _erase_at(self, x: float, y: float) -> None:
-        points = [(x, y)]
-        if self._last_erase_point is not None:
-            points.insert(0, self._last_erase_point)
-        self._last_erase_point = (x, y)
-
-        bounds = self._bounds(points)
-        for idx in self._tile_indices_for_bounds(bounds):
-            tile = self._tiles[idx]
-            self._erase_on_tile(tile, points)
-            self._update_tile(tile)
-
-    def _on_secondary_tap_down(self, e: ft.TapEvent) -> None:
-        pt = self._event_point(e)
-        if pt:
-            self._last_erase_point = None
-            self._erase_at(*pt)
-
-    def _on_right_pan_start(self, e: ft.PointerEvent) -> None:
-        self._last_erase_point = None
-        pt = self._event_point(e)
-        if pt:
-            self._erase_at(*pt)
-
-    def _on_right_pan_update(self, e: ft.PointerEvent) -> None:
-        pt = self._event_point(e)
-        if pt:
-            self._erase_at(*pt)
-
-    def _on_right_pan_end(self, e: ft.PointerEvent) -> None:
-        pt = self._event_point(e)
-        if pt:
-            self._erase_at(*pt)
-        self._last_erase_point = None
+    # ----- Очистка -----
 
     def _clear(self, _e: ft.ControlEvent) -> None:
-        self.strokes.clear()
-        self.current_stroke = []
-        self._last_draw_update_at = 0.0
-        self._last_erase_point = None
-        self._reset_current_path()
-        for tile in self._tiles:
-            self._reset_tile(tile)
-        if self._canvas_stack is not None:
-            self._canvas_stack.update()
-            for tile in self._tiles:
-                tile.image_control.update()
-            self.current_canvas.update()
+        self._canvas.shapes.clear()
+        self._draw_buffer.clear()
+        self._needs_update = False
+        self._last_update = 0.0
+        self._canvas.update()
+
+    # ----- Сборка диалога -----
 
     def build(self) -> ft.AlertDialog:
-        self._ensure_pil()
-        if not self._empty_src:
-            self._empty_src = self._encode_image(
-                self._image.new("RGBA", (1, 1), (0, 0, 0, 0))
-            )
-        if not self._tiles:
-            self._tiles = self._make_tiles()
-        self._background_controls = [
+        background_controls: list[ft.Control] = [
             ft.Container(
                 width=self._DIALOG_WIDTH,
                 height=self._DIALOG_HEIGHT,
@@ -1734,7 +1469,7 @@ class _DraftDialog:
             )
         ]
         if self.image_src:
-            self._background_controls.append(
+            background_controls.append(
                 ft.Image(
                     src=self.image_src,
                     fit=ft.BoxFit.CONTAIN,
@@ -1742,26 +1477,21 @@ class _DraftDialog:
                     height=self._DIALOG_HEIGHT,
                 )
             )
-        self._canvas_stack = ft.Stack(
-            controls=[
-                *self._background_controls,
-                *[tile.control for tile in self._tiles],
-                self.current_canvas,
-            ],
+
+        stack = ft.Stack(
+            controls=[*background_controls, self._canvas],
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
         )
+
         gesture = ft.GestureDetector(
             width=self._DIALOG_WIDTH,
             height=self._DIALOG_HEIGHT,
-            on_pan_start=self._pan_start,
-            on_pan_update=self._pan_update,
-            on_pan_end=self._pan_end,
-            on_secondary_tap_down=self._on_secondary_tap_down,
-            on_right_pan_start=self._on_right_pan_start,
-            on_right_pan_update=self._on_right_pan_update,
-            on_right_pan_end=self._on_right_pan_end,
-            content=self._canvas_stack,
+            on_pan_start=self._on_draw,
+            on_pan_update=self._on_draw,
+            on_right_pan_start=self._on_erase,
+            on_right_pan_update=self._on_erase,
+            content=stack,
         )
 
         body = ft.Container(
@@ -1784,7 +1514,7 @@ class _DraftDialog:
                 ),
                 ft.Container(expand=True),
                 ft.Text(
-                    "ЛКМ — рисовать · ПКМ — стереть штрих",
+                    "ЛКМ — рисовать · ПКМ — стереть",
                     color=Theme.TEXT_SECONDARY,
                     size=Theme.SIZE_SMALL,
                 ),
