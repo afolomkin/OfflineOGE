@@ -1392,6 +1392,7 @@ def _open_draft_tkinter(image_src: str | None = None) -> None:
         root = tk.Tk()
         root.title("Черновик — ЛКМ рисовать · ПКМ стереть")
         root.resizable(False, False)
+        root.attributes("-topmost", True)
 
         canvas = tk.Canvas(root, width=_W, height=_H, bg="white",
                            highlightthickness=0, cursor="crosshair")
