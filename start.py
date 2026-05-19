@@ -21,7 +21,7 @@ def _fix_ssl_for_pyinstaller() -> None:
     certificate`` on machines where the system cert store is not
     reachable from the frozen process.
 
-    We try ``certifi`` first (ships a well-maintained Mozilla CA
+    We try ``certifi`` first (ships a well-maintained Mozilla CA 
     bundle); as a last resort we fall back to an unverified default
     SSL context so the app at least starts.
     """

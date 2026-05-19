@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import random
 import time
 from concurrent.futures import Future
 from dataclasses import dataclass, field
@@ -1322,54 +1321,20 @@ class ActiveTestArea:
                                         color=Theme.TEXT_PRIMARY,
                                         weight=ft.FontWeight.W_600)
 
-        RAIN_COLS = 15
-        RAIN_ROWS = 20
-        self._rain_refs: list[list[ft.Text]] = []
-        cols = []
-        for col in range(RAIN_COLS):
-            row_texts = []
-            for row in range(RAIN_ROWS):
-                t = ft.Text(
-                    random.choice(["0", "1"]),
-                    size=20,
-                    color="#1E40AF",
-                    font_family="Consolas",
-                    weight=ft.FontWeight.W_700,
-                )
-                row_texts.append(t)
-            self._rain_refs.append(row_texts)
-            cols.append(ft.Column(row_texts, spacing=1,
-                        horizontal_alignment=ft.CrossAxisAlignment.CENTER))
-
-        self._rain_col_states = [
-            {"head": random.randint(-6, 0), "speed": random.uniform(0.12, 0.35)}
-            for _ in range(RAIN_COLS)
-        ]
-        self._rain_frame = 0
-
-        self.controller.content.content = ft.Stack([
-            ft.Container(
-                expand=True,
-                content=ft.Row(cols, spacing=4,
-                               alignment=ft.MainAxisAlignment.SPACE_EVENLY),
-            ),
-            ft.Container(
-                expand=True,
-                content=ft.Column([
-                    ft.Container(expand=True),
-                    ft.Column([
-                        ft.ProgressRing(width=64, height=64,
-                                        stroke_width=6, color=Theme.PRIMARY),
-                        ft.Container(height=28),
-                        self._loading_status,
-                        ft.Text("Пожалуйста, подождите",
-                                size=Theme.SIZE_LARGE, color=Theme.TEXT_TERTIARY),
-                    ], horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                       spacing=0),
-                    ft.Container(expand=True),
-                ], spacing=0),
-            ),
-        ], expand=True)
+        self.controller.content.content = ft.Container(
+            expand=True,
+            bgcolor=Theme.BG_BASE,
+            content=ft.Column([
+                ft.ProgressRing(width=64, height=64,
+                                stroke_width=6, color=Theme.PRIMARY),
+                ft.Container(height=28),
+                self._loading_status,
+                ft.Text("Пожалуйста, подождите",
+                        size=Theme.SIZE_LARGE, color=Theme.TEXT_TERTIARY),
+            ], horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+               alignment=ft.MainAxisAlignment.CENTER,
+               spacing=0),
+        )
         self.page.update()
 
         self._animating = True
@@ -1377,35 +1342,15 @@ class ActiveTestArea:
         self.page.run_task(self._finish_async)
 
     async def _animate_loading(self) -> None:
-        refs = self._rain_refs
-        states = self._rain_col_states
-        rows = len(refs[0])
-        cols = len(refs)
-        frame = 0
+        dots = 0
         while self._animating and self._loading_status.page is not None:
-            frame += 1
-            any_moved = False
-            for c in range(cols):
-                st = states[c]
-                if frame % max(1, int(1 / st["speed"])) != 0:
-                    continue
-                st["head"] += 1
-                if st["head"] > rows + 4:
-                    st["head"] = -4 - random.randint(0, 3)
-                    st["speed"] = random.uniform(0.12, 0.35)
-                any_moved = True
-                for r in range(rows):
-                    dist = st["head"] - r
-                    if 0 <= dist <= 3:
-                        refs[c][r].color = ["#60A5FA", "#93C5FD", "#BFDBFE", "#DBEAFE"][dist]
-                    else:
-                        refs[c][r].color = "#1E40AF"
-            if any_moved:
-                try:
-                    await self.page.update_async()
-                except Exception:
-                    break
-            await asyncio.sleep(0.050)
+            dots = (dots + 1) % 4
+            self._loading_status.value = "Проверка работы" + "." * dots
+            try:
+                await self._loading_status.update_async()
+            except Exception:
+                break
+            await asyncio.sleep(0.4)
 
     async def _finish_async(self) -> None:
         try:
