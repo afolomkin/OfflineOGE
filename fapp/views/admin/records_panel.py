@@ -1729,7 +1729,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         content=ft.Column(
             [
                 ft.Container(expand=True),
-                ft.Icon(icons.INFO, size=36, color=Theme.TEXT_MUTED),
+                ft.Icon(icons.INFO_OUTLINE, size=36, color=Theme.TEXT_MUTED),
                 ft.Text(
                     "Выберите запись из таблицы",
                     size=Theme.SIZE_NORMAL,
