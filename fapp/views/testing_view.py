@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import os
 import time
 from concurrent.futures import Future
@@ -613,7 +612,6 @@ class ActiveTestArea:
         self.state.reset_for_test(session)
 
         self._animating = False
-        self._loading_ball = None
         self._theory_enabled = services.can_show_theory(state.filepath, session.student)
 
         self.timer_text = ft.Text(
@@ -1318,32 +1316,19 @@ class ActiveTestArea:
         self._commit_active_time()
         self.state.finished = True
 
-        self._loading_ball = ft.Container(
-            width=26, height=26,
-            bgcolor=Theme.PRIMARY,
-            border_radius=13,
-            shadow=ft.BoxShadow(blur_radius=12, color=Theme.PRIMARY + "66",
-                                spread_radius=2),
-            top=20.0, left=80.0,
-        )
+        self._loading_status = ft.Text("Проверка работы",
+                                        size=Theme.SIZE_XXLARGE,
+                                        color=Theme.TEXT_PRIMARY,
+                                        weight=ft.FontWeight.W_600)
 
         self.controller.content.content = ft.Container(
             expand=True,
             bgcolor=Theme.BG_BASE,
             content=ft.Column([
-                ft.Container(
-                    expand=True,
-                    padding=40,
-                    content=ft.Stack([
-                        ft.Container(expand=True),
-                        self._loading_ball,
-                    ]),
-                ),
-                ft.ProgressRing(width=56, height=56,
-                                stroke_width=5, color=Theme.PRIMARY),
-                ft.Container(height=24),
-                ft.Text("Проверка работы…", size=Theme.SIZE_XXLARGE,
-                        color=Theme.TEXT_PRIMARY, weight=ft.FontWeight.W_600),
+                ft.ProgressRing(width=64, height=64,
+                                stroke_width=6, color=Theme.PRIMARY),
+                ft.Container(height=28),
+                self._loading_status,
                 ft.Text("Пожалуйста, подождите",
                         size=Theme.SIZE_LARGE, color=Theme.TEXT_TERTIARY),
                 ft.Container(height=60),
@@ -1358,26 +1343,15 @@ class ActiveTestArea:
         self.page.run_task(self._finish_async)
 
     async def _animate_loading(self) -> None:
-        ball = self._loading_ball
-        x, y = 80.0, 20.0
-        dx, dy = 4.0, 3.0
-        w, h = 340, 160
-        while self._animating and ball.page is not None:
-            x += dx
-            y += dy
-            if x <= 0 or x >= w:
-                dx = -dx
-                x = max(0.0, min(x, w))
-            if y <= 0 or y >= h:
-                dy = -dy
-                y = max(0.0, min(y, h))
-            ball.left = x
-            ball.top = y
+        dots = 0
+        while self._animating and self._loading_status.page is not None:
+            dots = (dots + 1) % 4
+            self._loading_status.value = "Проверка работы" + "." * dots
             try:
-                await ball.update_async()
+                await self._loading_status.update_async()
             except Exception:
                 break
-            await asyncio.sleep(0.016)
+            await asyncio.sleep(0.4)
 
     async def _finish_async(self) -> None:
         try:
