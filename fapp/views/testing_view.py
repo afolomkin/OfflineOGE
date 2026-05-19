@@ -1319,10 +1319,12 @@ class ActiveTestArea:
         self.state.finished = True
 
         self._loading_ball = ft.Container(
-            width=22, height=22,
+            width=26, height=26,
             bgcolor=Theme.PRIMARY,
-            border_radius=11,
-            top=0.0, left=0.0,
+            border_radius=13,
+            shadow=ft.BoxShadow(blur_radius=12, color=Theme.PRIMARY + "66",
+                                spread_radius=2),
+            top=20.0, left=80.0,
         )
 
         self.controller.content.content = ft.Container(
@@ -1331,6 +1333,7 @@ class ActiveTestArea:
             content=ft.Column([
                 ft.Container(
                     expand=True,
+                    padding=40,
                     content=ft.Stack([
                         ft.Container(expand=True),
                         self._loading_ball,
@@ -1356,11 +1359,20 @@ class ActiveTestArea:
 
     async def _animate_loading(self) -> None:
         ball = self._loading_ball
-        t = 0.0
+        x, y = 80.0, 20.0
+        dx, dy = 4.0, 3.0
+        w, h = 340, 160
         while self._animating and ball.page is not None:
-            t += 0.05
-            ball.top = abs(math.sin(t * 2.0)) * 120
-            ball.left = (math.sin(t * 0.7) * 0.5 + 0.5) * 280
+            x += dx
+            y += dy
+            if x <= 0 or x >= w:
+                dx = -dx
+                x = max(0.0, min(x, w))
+            if y <= 0 or y >= h:
+                dy = -dy
+                y = max(0.0, min(y, h))
+            ball.left = x
+            ball.top = y
             try:
                 await ball.update_async()
             except Exception:
