@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import random
 import time
 from concurrent.futures import Future
 from dataclasses import dataclass, field
@@ -1321,21 +1322,47 @@ class ActiveTestArea:
                                         color=Theme.TEXT_PRIMARY,
                                         weight=ft.FontWeight.W_600)
 
-        self.controller.content.content = ft.Container(
-            expand=True,
-            bgcolor=Theme.BG_BASE,
-            content=ft.Column([
-                ft.ProgressRing(width=64, height=64,
-                                stroke_width=6, color=Theme.PRIMARY),
-                ft.Container(height=28),
-                self._loading_status,
-                ft.Text("Пожалуйста, подождите",
-                        size=Theme.SIZE_LARGE, color=Theme.TEXT_TERTIARY),
-                ft.Container(height=60),
-            ], horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-               alignment=ft.MainAxisAlignment.CENTER,
-               spacing=0),
-        )
+        RAIN_COUNT = 50
+        self._rain_drops = []
+        rain_pool = []
+        for _ in range(RAIN_COUNT):
+            d = ft.Text(
+                random.choice(["0", "1"]),
+                size=14,
+                color=Theme.PRIMARY + "99",
+                font_family="Consolas",
+                weight=ft.FontWeight.W_600,
+                text_align=ft.TextAlign.CENTER,
+            )
+            d.data = {
+                "x": random.uniform(0.0, 500.0),
+                "y": random.uniform(-600.0, 0.0),
+                "speed": random.uniform(2.0, 7.0),
+            }
+            d.left = d.data["x"]
+            d.top = d.data["y"]
+            self._rain_drops.append(d)
+            rain_pool.append(d)
+
+        self.controller.content.content = ft.Stack([
+            ft.Stack(rain_pool, expand=True),
+            ft.Container(
+                expand=True,
+                content=ft.Column([
+                    ft.Container(expand=True),
+                    ft.Column([
+                        ft.ProgressRing(width=64, height=64,
+                                        stroke_width=6, color=Theme.PRIMARY),
+                        ft.Container(height=28),
+                        self._loading_status,
+                        ft.Text("Пожалуйста, подождите",
+                                size=Theme.SIZE_LARGE, color=Theme.TEXT_TERTIARY),
+                    ], horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                       spacing=0),
+                    ft.Container(expand=True),
+                ], spacing=0),
+            ),
+        ], expand=True)
         self.page.update()
 
         self._animating = True
@@ -1343,15 +1370,21 @@ class ActiveTestArea:
         self.page.run_task(self._finish_async)
 
     async def _animate_loading(self) -> None:
-        dots = 0
+        RAIN_H = 700
         while self._animating and self._loading_status.page is not None:
-            dots = (dots + 1) % 4
-            self._loading_status.value = "Проверка работы" + "." * dots
+            for d in self._rain_drops:
+                d.data["y"] += d.data["speed"]
+                if d.data["y"] > RAIN_H:
+                    d.data["y"] = -20 - random.random() * 100
+                    d.data["x"] = random.uniform(0.0, 500.0)
+                    d.value = random.choice(["0", "1"])
+                d.top = d.data["y"]
+                d.left = d.data["x"]
             try:
-                await self._loading_status.update_async()
+                await self.page.update_async()
             except Exception:
                 break
-            await asyncio.sleep(0.4)
+            await asyncio.sleep(0.030)
 
     async def _finish_async(self) -> None:
         try:
