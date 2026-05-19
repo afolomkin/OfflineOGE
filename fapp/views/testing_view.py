@@ -1358,47 +1358,34 @@ class ActiveTestArea:
         result_view = ft.Container(
             expand=True,
             bgcolor=Theme.BG_BASE,
-            content=ft.Column([
-                ft.Container(
-                    content=ft.Column([
-                        ft.Text("Результат теста", size=Theme.SIZE_LARGE,
-                                color=Theme.TEXT_TERTIARY),
-                        ft.Text(f"Оценка: {result.grade}",
-                                size=Theme.SIZE_XXLARGE, color=grade_color,
-                                weight=ft.FontWeight.BOLD),
-                        ft.Text(
-                            f"Правильно: {result.total_score} из 10  •  {result.duration}",
-                            size=Theme.SIZE_NORMAL, color=Theme.TEXT_PRIMARY),
-                    ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=4),
-                    padding=ft.padding.symmetric(vertical=20),
-                ),
-                ft.Container(content=chart, padding=ft.padding.only(bottom=12)),
-                ft.Container(
-                    expand=True,
-                    content=ft.Column(
-                        [
-                            ft.Container(
-                                content=ft.Text(
-                                    "Нажмите на красный столбец, чтобы посмотреть ошибку",
-                                    size=Theme.SIZE_SMALL, color=Theme.TEXT_TERTIARY,
-                                    text_align=ft.TextAlign.CENTER),
-                                padding=ft.padding.only(bottom=8),
-                            ),
-                        ],
-                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                        expand=True,
-                    ),
-                ),
-                ft.Container(
-                    content=ft.FilledButton(
+            content=ft.Row([
+                ft.Container(expand=True),
+                ft.Column([
+                    ft.Text("Результат теста", size=Theme.SIZE_LARGE,
+                            color=Theme.TEXT_TERTIARY),
+                    ft.Text(f"Оценка: {result.grade}",
+                            size=Theme.SIZE_XXLARGE, color=grade_color,
+                            weight=ft.FontWeight.BOLD),
+                    ft.Text(
+                        f"Правильно: {result.total_score} из 10  •  {result.duration}",
+                        size=Theme.SIZE_NORMAL, color=Theme.TEXT_PRIMARY),
+                    ft.Container(height=8),
+                    chart,
+                    ft.Container(height=4),
+                    ft.Text("Нажмите на красный столбец, чтобы посмотреть ошибку",
+                            size=Theme.SIZE_SMALL, color=Theme.TEXT_TERTIARY,
+                            text_align=ft.TextAlign.CENTER),
+                    ft.Container(height=16),
+                    ft.FilledButton(
                         "В меню",
                         on_click=lambda _e: self.controller.back_to_main(),
                         width=260, height=44,
                     ),
-                    padding=ft.padding.all(20),
-                    border=ft.border.only(top=ft.border.BorderSide(1, Theme.DIVIDER)),
-                ),
-            ], spacing=0),
+                ], horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                   alignment=ft.MainAxisAlignment.CENTER,
+                   spacing=0),
+                ft.Container(expand=True),
+            ], alignment=ft.MainAxisAlignment.CENTER),
         )
 
         self.controller.content.content = result_view
@@ -1447,27 +1434,6 @@ class ActiveTestArea:
     def _open_retry_dialog(self, td) -> None:
         image_path = td["image"]
 
-        retry_field = ft.TextField(
-            hint_text="Введите ответ заново…",
-            width=200,
-            height=42,
-            text_size=Theme.SIZE_NORMAL,
-            border_color=Theme.BORDER,
-            focused_border_color=Theme.PRIMARY,
-        )
-        feedback_text = ft.Text("", size=Theme.SIZE_SMALL, selectable=True)
-
-        def _check_answer(_e):
-            user = retry_field.value.strip().lower() if retry_field.value else ""
-            correct = td["correct_answer"].strip().lower()
-            if user == correct:
-                feedback_text.value = "✓ Верно!"
-                feedback_text.color = Theme.SUCCESS
-            else:
-                feedback_text.value = "✗ Неверно"
-                feedback_text.color = Theme.DANGER
-            self.page.update()
-
         def _open_draft(_e):
             _open_draft_tkinter(image_path)
 
@@ -1507,13 +1473,6 @@ class ActiveTestArea:
                                     weight=ft.FontWeight.W_500),
                         ], spacing=2),
                     ], spacing=24, alignment=ft.MainAxisAlignment.START),
-                    ft.Divider(height=1, color=Theme.DIVIDER),
-                    ft.Row([
-                        retry_field,
-                        ft.FilledButton("Проверить", on_click=_check_answer,
-                                        height=42),
-                    ], spacing=8),
-                    feedback_text,
                 ], spacing=8, horizontal_alignment=ft.CrossAxisAlignment.START,
                    scroll=ft.ScrollMode.AUTO),
             ),
