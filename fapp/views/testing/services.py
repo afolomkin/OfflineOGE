@@ -10,13 +10,13 @@ import json
 import os
 import random
 import socket
-import sqlite3
 import threading
 from dataclasses import dataclass
 from datetime import date
 
 from app.core import log_repo, settings_repo, test_history_repo
 from app.core.tasks_repository import get_answer_map
+from fapp.services.db_pool import close_connection, get_connection
 
 
 @dataclass(frozen=True)
@@ -79,16 +79,14 @@ def list_students(base_path: str) -> list[Student]:
     if not os.path.exists(database_path):
         return []
     try:
-        conn = sqlite3.connect(database_path)
-        try:
-            rows = conn.execute(
-                "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
-                "COALESCE(avg, 0.0), COALESCE(level, 0), id "
-                "FROM students ORDER BY klass, lname, fname"
-            ).fetchall()
-        finally:
-            conn.close()
+        conn = get_connection(database_path)
+        rows = conn.execute(
+            "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
+            "COALESCE(avg, 0.0), COALESCE(level, 0), id "
+            "FROM students ORDER BY klass, lname, fname"
+        ).fetchall()
     except Exception as exc:
+        close_connection(database_path)
         print(f"Ошибка при чтении students из database.db: {exc}")
         return []
 
@@ -231,38 +229,37 @@ def _get_task_cache(base_path: str) -> dict:
     tasks_by_level: dict[int, dict[int, list[str]]] = {}
     all_task_skills: dict[str, list[tuple[str, float, str]]] = {}
 
+    database_path = db_path(base_path)
     try:
-        conn = sqlite3.connect(db_path(base_path))
-        try:
-            # Все задания одним запросом
-            rows = conn.execute("SELECT image_path, level FROM tasks").fetchall()
-            for image_path, level in rows:
-                normalized = str(image_path).strip().replace("\\", "/").lstrip("/")
-                parts = normalized.split("/")
-                if len(parts) >= 2:
-                    try:
-                        task_num = int(parts[0])
-                        if 1 <= task_num <= 10:
-                            fname = parts[1]
-                            tasks_by_level.setdefault(int(level), {}).setdefault(task_num, []).append(fname)
-                    except ValueError:
-                        pass
+        conn = get_connection(database_path)
+        # Все задания одним запросом
+        rows = conn.execute("SELECT image_path, level FROM tasks").fetchall()
+        for image_path, level in rows:
+            normalized = str(image_path).strip().replace("\\", "/").lstrip("/")
+            parts = normalized.split("/")
+            if len(parts) >= 2:
+                try:
+                    task_num = int(parts[0])
+                    if 1 <= task_num <= 10:
+                        fname = parts[1]
+                        tasks_by_level.setdefault(int(level), {}).setdefault(task_num, []).append(fname)
+                except ValueError:
+                    pass
 
-            # Все task_skills одним запросом
-            rows = conn.execute(
-                """
-                SELECT ts.task_id, ts.skill_id, ts.weight, s.priority
-                FROM task_skills ts
-                JOIN skills s ON ts.skill_id = s.skill_id
-                """
-            ).fetchall()
-            for task_id, skill_id, weight, priority in rows:
-                all_task_skills.setdefault(str(task_id), []).append(
-                    (str(skill_id), float(weight or 0.0), str(priority or "средний"))
-                )
-        finally:
-            conn.close()
+        # Все task_skills одним запросом
+        rows = conn.execute(
+            """
+            SELECT ts.task_id, ts.skill_id, ts.weight, s.priority
+            FROM task_skills ts
+            JOIN skills s ON ts.skill_id = s.skill_id
+            """
+        ).fetchall()
+        for task_id, skill_id, weight, priority in rows:
+            all_task_skills.setdefault(str(task_id), []).append(
+                (str(skill_id), float(weight or 0.0), str(priority or "средний"))
+            )
     except Exception:
+        close_connection(database_path)
         pass
 
     cache = {"tasks_by_level": tasks_by_level, "all_task_skills": all_task_skills}
@@ -316,18 +313,19 @@ def _generate_variant_images_batch(base_path: str, student: Student) -> list[str
 
     # 2. Навыки студента (1 коннект)
     student_skills: dict[str, float] = {}
+    database_path = db_path(base_path)
     try:
-        conn = sqlite3.connect(db_path(base_path))
+        conn = get_connection(database_path)
         row = conn.execute(
             "SELECT skills FROM students WHERE id = ?",
             (student.id,),
         ).fetchone()
-        conn.close()
         if row and row[0]:
             parsed = json.loads(row[0])
             if isinstance(parsed, dict):
                 student_skills = {str(k): float(v) for k, v in parsed.items()}
     except Exception:
+        close_connection(database_path)
         pass
 
     # 3. Параллельный os.listdir для всех 10 папок
@@ -581,22 +579,20 @@ def _update_student_average_marks(base_path: str) -> None:
             sums[student_key]["count"] += 1
 
     try:
-        conn = sqlite3.connect(database_path)
-        try:
-            for key, totals in sums.items():
-                avg_mark = (
-                    round(totals["sum"] / totals["count"], 2)
-                    if totals["count"] > 0
-                    else 3.0
-                )
-                conn.execute(
-                    "UPDATE students SET avg = ? WHERE id = ?",
-                    (avg_mark, student_index[key].id),
-                )
-            conn.commit()
-        finally:
-            conn.close()
+        conn = get_connection(database_path)
+        for key, totals in sums.items():
+            avg_mark = (
+                round(totals["sum"] / totals["count"], 2)
+                if totals["count"] > 0
+                else 3.0
+            )
+            conn.execute(
+                "UPDATE students SET avg = ? WHERE id = ?",
+                (avg_mark, student_index[key].id),
+            )
+        conn.commit()
     except Exception as exc:
+        close_connection(database_path)
         print(f"Ошибка при обновлении среднего балла в database.db: {exc}")
 
 
@@ -605,18 +601,16 @@ def _update_student_levels(base_path: str) -> None:
     if not os.path.exists(database_path):
         return
     try:
-        conn = sqlite3.connect(database_path)
-        try:
-            conn.execute(
-                "UPDATE students SET level = CASE "
-                "WHEN COALESCE(avg, 0) <= 4 THEN 0 "
-                "WHEN COALESCE(avg, 0) <= 4.5 THEN 1 "
-                "ELSE 2 END"
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        conn = get_connection(database_path)
+        conn.execute(
+            "UPDATE students SET level = CASE "
+            "WHEN COALESCE(avg, 0) <= 4 THEN 0 "
+            "WHEN COALESCE(avg, 0) <= 4.5 THEN 1 "
+            "ELSE 2 END"
+        )
+        conn.commit()
     except Exception as exc:
+        close_connection(database_path)
         print(f"Ошибка при обновлении уровня учеников: {exc}")
 
 
@@ -634,50 +628,48 @@ def _update_student_skills_after_test(
         return
 
     try:
-        conn = sqlite3.connect(database_path)
+        conn = get_connection(database_path)
+        row = conn.execute(
+            "SELECT id, skills FROM students "
+            "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
+            "AND COALESCE(och, '') = ? LIMIT 1",
+            (parts[0], parts[1], parts[2], parts[3]),
+        ).fetchone()
+        if not row:
+            return
+        student_id = int(row[0])
         try:
-            row = conn.execute(
-                "SELECT id, skills FROM students "
-                "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
-                "AND COALESCE(och, '') = ? LIMIT 1",
-                (parts[0], parts[1], parts[2], parts[3]),
-            ).fetchone()
-            if not row:
-                return
-            student_id = int(row[0])
-            try:
-                student_skills = json.loads(row[1]) if row[1] else {}
-            except json.JSONDecodeError:
-                student_skills = {}
-            if not isinstance(student_skills, dict):
-                student_skills = {}
+            student_skills = json.loads(row[1]) if row[1] else {}
+        except json.JSONDecodeError:
+            student_skills = {}
+        if not isinstance(student_skills, dict):
+            student_skills = {}
 
-            for task_num, filename, is_solved in task_results:
-                task_id = f"{task_num}/{filename}"
-                skill_rows = conn.execute(
-                    "SELECT skill_id FROM task_skills WHERE task_id = ?",
-                    (task_id,),
-                ).fetchall()
-                used_in_task: set[str] = set()
-                for (skill_id,) in skill_rows:
-                    skill_key = str(skill_id)
-                    if skill_key in used_in_task:
-                        continue
-                    used_in_task.add(skill_key)
-                    current_value = float(student_skills.get(skill_key, 0.0) or 0.0)
-                    if is_solved:
-                        delta = 0.15 if task_num in theory_used_tasks else 0.2
-                        new_value = min(1.0, current_value + delta)
-                    else:
-                        new_value = current_value
-                    student_skills[skill_key] = round(new_value, 2)
+        for task_num, filename, is_solved in task_results:
+            task_id = f"{task_num}/{filename}"
+            skill_rows = conn.execute(
+                "SELECT skill_id FROM task_skills WHERE task_id = ?",
+                (task_id,),
+            ).fetchall()
+            used_in_task: set[str] = set()
+            for (skill_id,) in skill_rows:
+                skill_key = str(skill_id)
+                if skill_key in used_in_task:
+                    continue
+                used_in_task.add(skill_key)
+                current_value = float(student_skills.get(skill_key, 0.0) or 0.0)
+                if is_solved:
+                    delta = 0.15 if task_num in theory_used_tasks else 0.2
+                    new_value = min(1.0, current_value + delta)
+                else:
+                    new_value = current_value
+                student_skills[skill_key] = round(new_value, 2)
 
-            conn.execute(
-                "UPDATE students SET skills = ? WHERE id = ?",
-                (json.dumps(student_skills, ensure_ascii=False), student_id),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        conn.execute(
+            "UPDATE students SET skills = ? WHERE id = ?",
+            (json.dumps(student_skills, ensure_ascii=False), student_id),
+        )
+        conn.commit()
     except Exception as exc:
+        close_connection(database_path)
         print(f"Ошибка обновления навыков ученика: {exc}")
