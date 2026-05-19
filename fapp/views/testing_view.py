@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import time
 from concurrent.futures import Future
@@ -611,6 +612,8 @@ class ActiveTestArea:
         self.session = session
         self.state.reset_for_test(session)
 
+        self._animating = False
+        self._loading_ball = None
         self._theory_enabled = services.can_show_theory(state.filepath, session.student)
 
         self.timer_text = ft.Text(
@@ -1315,25 +1318,54 @@ class ActiveTestArea:
         self._commit_active_time()
         self.state.finished = True
 
-        # Промежуточный экран «Проверка…» — блокирует повторные клики
+        self._loading_ball = ft.Container(
+            width=22, height=22,
+            bgcolor=Theme.PRIMARY,
+            border_radius=11,
+            top=0.0, left=0.0,
+        )
+
         self.controller.content.content = ft.Container(
             expand=True,
             bgcolor=Theme.BG_BASE,
             content=ft.Column([
-                ft.ProgressRing(width=48, height=48,
-                                stroke_width=4, color=Theme.PRIMARY),
-                ft.Container(height=20),
-                ft.Text("Проверка работы…", size=Theme.SIZE_XLARGE,
-                        color=Theme.TEXT_PRIMARY, weight=ft.FontWeight.W_500),
+                ft.Container(
+                    expand=True,
+                    content=ft.Stack([
+                        ft.Container(expand=True),
+                        self._loading_ball,
+                    ]),
+                ),
+                ft.ProgressRing(width=56, height=56,
+                                stroke_width=5, color=Theme.PRIMARY),
+                ft.Container(height=24),
+                ft.Text("Проверка работы…", size=Theme.SIZE_XXLARGE,
+                        color=Theme.TEXT_PRIMARY, weight=ft.FontWeight.W_600),
                 ft.Text("Пожалуйста, подождите",
-                        size=Theme.SIZE_NORMAL, color=Theme.TEXT_TERTIARY),
+                        size=Theme.SIZE_LARGE, color=Theme.TEXT_TERTIARY),
+                ft.Container(height=60),
             ], horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                alignment=ft.MainAxisAlignment.CENTER,
                spacing=0),
         )
         self.page.update()
 
+        self._animating = True
+        self.page.run_task(self._animate_loading)
         self.page.run_task(self._finish_async)
+
+    async def _animate_loading(self) -> None:
+        ball = self._loading_ball
+        t = 0.0
+        while self._animating and ball.page is not None:
+            t += 0.05
+            ball.top = abs(math.sin(t * 2.0)) * 120
+            ball.left = (math.sin(t * 0.7) * 0.5 + 0.5) * 280
+            try:
+                await ball.update_async()
+            except Exception:
+                break
+            await asyncio.sleep(0.016)
 
     async def _finish_async(self) -> None:
         try:
@@ -1376,8 +1408,9 @@ class ActiveTestArea:
                 "is_correct": bool(result.task_marks[idx]),
             })
 
+        self._animating = False
         grade_color = Theme.SUCCESS if result.grade >= 4 else Theme.DANGER
-        chart = self._build_result_chart(task_data)
+        chart = self._build_result_chart(task_data, scale=1.0)
 
         result_view = ft.Container(
             expand=True,
@@ -1385,25 +1418,26 @@ class ActiveTestArea:
             content=ft.Row([
                 ft.Container(expand=True),
                 ft.Column([
-                    ft.Text("Результат теста", size=Theme.SIZE_LARGE,
+                    ft.Text("Результат теста", size=Theme.SIZE_XXLARGE,
                             color=Theme.TEXT_TERTIARY),
                     ft.Text(f"Оценка: {result.grade}",
-                            size=Theme.SIZE_XXLARGE, color=grade_color,
+                            size=36, color=grade_color,
                             weight=ft.FontWeight.BOLD),
                     ft.Text(
                         f"Правильно: {result.total_score} из 10  •  {result.duration}",
-                        size=Theme.SIZE_NORMAL, color=Theme.TEXT_PRIMARY),
-                    ft.Container(height=8),
+                        size=Theme.SIZE_LARGE, color=Theme.TEXT_PRIMARY),
+                    ft.Container(height=12),
                     chart,
-                    ft.Container(height=4),
+                    ft.Container(height=8),
                     ft.Text("Нажмите на красный столбец, чтобы посмотреть ошибку",
-                            size=Theme.SIZE_SMALL, color=Theme.TEXT_TERTIARY,
+                            size=Theme.SIZE_NORMAL, color=Theme.TEXT_TERTIARY,
                             text_align=ft.TextAlign.CENTER),
-                    ft.Container(height=16),
+                    ft.Container(height=20),
                     ft.FilledButton(
                         "В меню",
                         on_click=lambda _e: self.controller.back_to_main(),
-                        width=260, height=44,
+                        width=300, height=50,
+                        style=ft.ButtonStyle(text_style=ft.TextStyle(size=16)),
                     ),
                 ], horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                    alignment=ft.MainAxisAlignment.CENTER,
@@ -1415,10 +1449,12 @@ class ActiveTestArea:
         self.controller.content.content = result_view
         self.page.update()
 
-    def _build_result_chart(self, task_data) -> ft.Control:
-        BAR_W = 28
-        BAR_MAX_H = 160
-        BAR_GAP = 6
+    def _build_result_chart(self, task_data, scale: float = 1.0) -> ft.Control:
+        BAR_W = int(44 * scale)
+        BAR_MAX_H = int(300 * scale)
+        BAR_GAP = 8
+        FONT_SZ = 13
+        SPACING = 5
 
         def _on_bar_click(td):
             if not td["is_correct"]:
@@ -1431,28 +1467,28 @@ class ActiveTestArea:
                 width=BAR_W,
                 height=BAR_MAX_H,
                 bgcolor=color,
-                border_radius=ft.border_radius.only(top_left=5, top_right=5),
+                border_radius=ft.border_radius.only(top_left=6, top_right=6),
                 on_click=lambda _e, td=td: _on_bar_click(td),
                 ink=True,
             )
             col = ft.Column([
                 ft.Text("✓" if td["is_correct"] else "✗",
-                        size=10,
+                        size=FONT_SZ,
                         color=color,
                         weight=ft.FontWeight.W_600,
                         text_align=ft.TextAlign.CENTER),
                 bar,
-                ft.Text(str(td["num"]), size=10, color=Theme.TEXT_SECONDARY,
+                ft.Text(str(td["num"]), size=FONT_SZ, color=Theme.TEXT_SECONDARY,
                         text_align=ft.TextAlign.CENTER),
-            ], spacing=3, horizontal_alignment=ft.CrossAxisAlignment.CENTER)
+            ], spacing=SPACING, horizontal_alignment=ft.CrossAxisAlignment.CENTER)
             bars.append(col)
 
         return ft.Container(
             content=ft.Row(bars, alignment=ft.MainAxisAlignment.SPACE_EVENLY,
                            spacing=BAR_GAP),
-            padding=ft.padding.symmetric(vertical=8),
+            padding=ft.padding.symmetric(vertical=12),
             bgcolor=Theme.BG_CARD,
-            border_radius=10,
+            border_radius=12,
         )
 
     def _open_retry_dialog(self, td) -> None:
