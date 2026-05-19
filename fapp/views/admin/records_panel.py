@@ -95,6 +95,11 @@ _COLUMNS = [
 
 _TABLE_ROW_HOVER = Theme.BG_HOVER
 _TABLE_ROW_SELECTED = Theme.PRIMARY_LIGHT
+_COMPUTER_PALETTE = [
+    "#E8F0FE", "#E6F7ED", "#FFF3E0", "#F3E8FF", "#FCE4EC",
+    "#E0F7FA", "#FFF8E1", "#E8EAF6", "#F1F8E9", "#FBE9E7",
+    "#E8E8E8", "#E3F2FD", "#F9FBE7", "#EDE7F6", "#F1F0E8",
+]
 _PANEL_SHADOW = ft.BoxShadow(
     spread_radius=-10,
     blur_radius=28,
@@ -493,6 +498,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
     # row containers, ключ = orig_idx; нужны для обновления подсветки
     # выбранной строки без полного пересоздания ListView.
     row_refs: dict[int, ft.Container] = {}
+    computer_colors: dict[str, str] = {}
 
     # ---- header controls --------------------------------------------
     title = ft.Text(
@@ -611,9 +617,12 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         elif hovering:
             row.bgcolor = _TABLE_ROW_HOVER
         else:
-            row.bgcolor = Theme.BG_PANEL
+            row_data = row.data if isinstance(row.data, dict) else {}
+            row.bgcolor = row_data.get("comp_color") or Theme.BG_PANEL
 
     def _build_row(summary: admin_svc.RecordSummary) -> ft.Container:
+        comp_color = computer_colors.get(summary.computer_name or "")
+        base_bg = comp_color if comp_color else Theme.BG_PANEL
         # Дата
         date_text = ft.Text(
             summary.date or "—",
@@ -728,13 +737,13 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
             height=_ROW_HEIGHT,
-            bgcolor=Theme.BG_PANEL,
+            bgcolor=base_bg,
             border=ft.border.only(bottom=ft.BorderSide(1, Theme.DIVIDER)),
             on_click=lambda _e, idx=summary.orig_idx: _on_select(idx),
             animate=ft.Animation(
                 duration=120, curve=ft.AnimationCurve.EASE_OUT
             ),
-            data={"orig_idx": summary.orig_idx, "selected": False},
+            data={"orig_idx": summary.orig_idx, "selected": False, "comp_color": comp_color},
         )
 
         def _on_hover(e: ft.ControlEvent) -> None:
@@ -869,6 +878,16 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         filtered_indices = admin_svc.filter_records(records, criteria)
         # Новые сверху — как в tk-версии.
         ordered_indices = list(reversed(filtered_indices))
+
+        computer_colors.clear()
+        seen: set[str] = set()
+        palette_idx = 0
+        for idx in ordered_indices:
+            comp = admin_svc.get_field(records[idx], admin_svc.IDX_COMPUTER, "").strip()
+            if comp and comp not in seen:
+                seen.add(comp)
+                computer_colors[comp] = _COMPUTER_PALETTE[palette_idx % len(_COMPUTER_PALETTE)]
+                palette_idx += 1
 
         list_view.controls = []
         row_refs.clear()
