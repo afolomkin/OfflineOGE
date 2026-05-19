@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from fapp.services import data_cache
+from fapp.services.db_pool import close_connection, get_connection
 
 
 # --------------------------------------------------------------------- helpers
@@ -108,30 +108,28 @@ def compute_top_bar_stats(filepath: str) -> TopBarStats:
         return TopBarStats(0, "Нет данных", 0, 0)
 
     try:
-        conn = sqlite3.connect(db)
-        try:
-            task_count = max(0, int(
-                conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
-            ))
-            total_tests = int(
-                conn.execute("SELECT COUNT(*) FROM test_history").fetchone()[0]
-            )
-            row = conn.execute("""
-                SELECT TRIM(COALESCE(s.lname,'') || ' ' || COALESCE(s.fname,'')),
-                       COUNT(*) as cnt
-                FROM test_history th
-                LEFT JOIN students s ON s.id = th.student_id
-                WHERE s.lname IS NOT NULL AND s.lname != ''
-                GROUP BY th.student_id
-                ORDER BY cnt DESC
-                LIMIT 1
-            """).fetchone()
-            if row and row[0]:
-                top_student_name = row[0]
-                top_student_tests = int(row[1])
-        finally:
-            conn.close()
+        conn = get_connection(db)
+        task_count = max(0, int(
+            conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+        ))
+        total_tests = int(
+            conn.execute("SELECT COUNT(*) FROM test_history").fetchone()[0]
+        )
+        row = conn.execute("""
+            SELECT TRIM(COALESCE(s.lname,'') || ' ' || COALESCE(s.fname,'')),
+                   COUNT(*) as cnt
+            FROM test_history th
+            LEFT JOIN students s ON s.id = th.student_id
+            WHERE s.lname IS NOT NULL AND s.lname != ''
+            GROUP BY th.student_id
+            ORDER BY cnt DESC
+            LIMIT 1
+        """).fetchone()
+        if row and row[0]:
+            top_student_name = row[0]
+            top_student_tests = int(row[1])
     except Exception:
+        close_connection(db)
         pass
 
     return TopBarStats(task_count, top_student_name, top_student_tests, total_tests)
@@ -168,12 +166,10 @@ def _test_counts_for_period(filepath: str, date_from: date | None, date_to: date
         GROUP BY th.student_id
     """
     try:
-        conn = sqlite3.connect(db)
-        try:
-            rows = conn.execute(sql, params).fetchall()
-        finally:
-            conn.close()
+        conn = get_connection(db)
+        rows = conn.execute(sql, params).fetchall()
     except Exception:
+        close_connection(db)
         return {}
     return {int(r[0]): int(r[1]) for r in rows}
 
@@ -367,12 +363,10 @@ def gather_class_test_counts(
         ORDER BY s.klass
     """
     try:
-        conn = sqlite3.connect(db)
-        try:
-            return [(str(r[0]), int(r[1])) for r in conn.execute(sql, params).fetchall()]
-        finally:
-            conn.close()
+        conn = get_connection(db)
+        return [(str(r[0]), int(r[1])) for r in conn.execute(sql, params).fetchall()]
     except Exception:
+        close_connection(db)
         return []
 
 
@@ -419,19 +413,17 @@ def gather_testing_dynamics(
     daily: dict[str, int] = {}
     if db and os.path.exists(db):
         try:
-            conn = sqlite3.connect(db)
-            try:
-                rows = conn.execute(
-                    "SELECT test_date, COUNT(*) FROM test_history "
-                    "WHERE test_date >= ? AND test_date <= ? "
-                    "GROUP BY test_date ORDER BY test_date",
-                    (_fmt_date(month_ago), _fmt_date(today)),
-                ).fetchall()
-                for date_str, cnt in rows:
-                    daily[date_str] = int(cnt)
-            finally:
-                conn.close()
+            conn = get_connection(db)
+            rows = conn.execute(
+                "SELECT test_date, COUNT(*) FROM test_history "
+                "WHERE test_date >= ? AND test_date <= ? "
+                "GROUP BY test_date ORDER BY test_date",
+                (_fmt_date(month_ago), _fmt_date(today)),
+            ).fetchall()
+            for date_str, cnt in rows:
+                daily[date_str] = int(cnt)
         except Exception:
+            close_connection(db)
             pass
 
     out = []
@@ -456,19 +448,17 @@ def gather_class_theory_usage(
     if not db or not os.path.exists(db):
         return []
     try:
-        conn = sqlite3.connect(db)
-        try:
-            rows = conn.execute("""
-                SELECT s.klass, SUM(th.theory_total)
-                FROM test_history th
-                INNER JOIN students s ON s.id = th.student_id
-                WHERE th.test_date >= ? AND th.test_date <= ?
-                  AND s.klass IS NOT NULL AND s.klass != ''
-                GROUP BY s.klass
-                ORDER BY s.klass
-            """, (_fmt_date(month_ago), _fmt_date(today))).fetchall()
-            return [(str(r[0]), int(r[1])) for r in rows]
-        finally:
-            conn.close()
+        conn = get_connection(db)
+        rows = conn.execute("""
+            SELECT s.klass, SUM(th.theory_total)
+            FROM test_history th
+            INNER JOIN students s ON s.id = th.student_id
+            WHERE th.test_date >= ? AND th.test_date <= ?
+              AND s.klass IS NOT NULL AND s.klass != ''
+            GROUP BY s.klass
+            ORDER BY s.klass
+        """, (_fmt_date(month_ago), _fmt_date(today))).fetchall()
+        return [(str(r[0]), int(r[1])) for r in rows]
     except Exception:
+        close_connection(db)
         return []
