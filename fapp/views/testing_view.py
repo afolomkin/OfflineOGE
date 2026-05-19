@@ -1333,13 +1333,18 @@ class ActiveTestArea:
         )
         self.page.update()
 
+        self.page.run_task(self._finish_async)
+
+    async def _finish_async(self) -> None:
         try:
-            res = services.finish_session(
+            duration = self._total_seconds()
+            res = await asyncio.to_thread(
+                services.finish_session,
                 state.filepath,
                 self.session,
                 self.state.answers,
                 self.state.elapsed_times,
-                self._total_seconds(),
+                duration,
                 self.state.theory_used_tasks,
             )
             self.controller.sessions = (
