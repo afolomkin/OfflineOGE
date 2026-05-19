@@ -501,7 +501,25 @@ def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
     return inserted
 
 
+def delete_record(db_path: str, variant_id: int) -> bool:
+    """Удаляет одну запись из ``test_history`` по ``id`` (= variant).
+
+    Возвращает ``True``, если запись была удалена.
+    """
+    conn = _connect(db_path)
+    try:
+        if not _table_exists(conn):
+            return False
+        c = conn.cursor()
+        c.execute("DELETE FROM test_history WHERE id = ?", (variant_id,))
+        conn.commit()
+        return c.rowcount > 0
+    finally:
+        conn.close()
+
+
 __all__ = [
+    "delete_record",
     "insert_test_record",
     "iter_records",
     "iter_legacy_lines",

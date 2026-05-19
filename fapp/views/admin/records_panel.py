@@ -999,19 +999,23 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         nonlocal selected_idx
         if orig_idx < 0 or orig_idx >= len(records):
             return
+        from app.core.test_history_repo import delete_record
+
+        record = records[orig_idx]
+        variant_raw = admin_svc.get_field(record, admin_svc.IDX_VARIANT, "0")
+        variant_id = int(variant_raw.lstrip("#"))
         del records[orig_idx]
         if selected_idx == orig_idx:
             selected_idx = -1
         try:
-            admin_svc.save_records(db_path, records)
+            delete_record(db_path, variant_id)
             _invalidate_stats_and_records_cache()
         except Exception as exc:
             show_snackbar(
                 page,
-                f"Не удалось сохранить: {exc}",
+                f"Не удалось удалить: {exc}",
                 bgcolor=Theme.DANGER,
             )
-            # перечитаем с диска, чтобы не оставаться в неконсистентном виде
             records[:] = admin_svc.read_records(db_path)
             _refresh()
             return
