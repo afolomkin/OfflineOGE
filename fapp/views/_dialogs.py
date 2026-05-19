@@ -30,12 +30,23 @@ def open_dialog(page: ft.Page, dialog: ft.AlertDialog) -> None:
 
 def close_dialog(page: ft.Page, dialog: ft.AlertDialog) -> None:
     """Закрывает диалог, не вызывая удалённых API."""
-    dialog.open = False
-    if _safe_page_update(page, "close_dialog"):
-        try:
+    try:
+        # flet 0.25+: page.close(dialog)
+        if hasattr(page, "close") and callable(page.close):
+            page.close(dialog)
+            return
+    except Exception:
+        pass
+    try:
+        dialog.open = False
+        _safe_page_update(page, "close_dialog")
+    except Exception:
+        pass
+    try:
+        if dialog in page.overlay:
             page.overlay.remove(dialog)
-        except ValueError:
-            pass
+    except Exception:
+        pass
 
 
 def show_snackbar(

@@ -1352,46 +1352,57 @@ class ActiveTestArea:
                 "is_correct": bool(result.task_marks[idx]),
             })
 
+        grade_color = Theme.SUCCESS if result.grade >= 4 else Theme.DANGER
         chart = self._build_result_chart(task_data)
 
-        def _on_menu(_e):
-            close_dialog(self.page, dlg)
-            self.controller.back_to_main()
-
-        dlg = ft.AlertDialog(
-            modal=True,
-            bgcolor=Theme.BG_PANEL,
-            shape=ft.RoundedRectangleBorder(radius=12),
-            title_padding=10,
-            content_padding=ft.padding.all(0),
-            actions_padding=10,
-            title=ft.Text(
-                f"Оценка: {result.grade}",
-                size=Theme.SIZE_XXLARGE,
-                color=Theme.SUCCESS if result.grade >= 4 else Theme.DANGER,
-                weight=ft.FontWeight.BOLD,
-                text_align=ft.TextAlign.CENTER,
-            ),
-            content=ft.Container(
-                width=560,
-                content=ft.Column([
-                    ft.Text(
-                        f"Правильно: {result.total_score} из 10  •  {result.duration}",
-                        size=Theme.SIZE_NORMAL,
-                        color=Theme.TEXT_PRIMARY,
-                        text_align=ft.TextAlign.CENTER,
+        result_view = ft.Container(
+            expand=True,
+            bgcolor=Theme.BG_BASE,
+            content=ft.Column([
+                ft.Container(
+                    content=ft.Column([
+                        ft.Text("Результат теста", size=Theme.SIZE_LARGE,
+                                color=Theme.TEXT_TERTIARY),
+                        ft.Text(f"Оценка: {result.grade}",
+                                size=Theme.SIZE_XXLARGE, color=grade_color,
+                                weight=ft.FontWeight.BOLD),
+                        ft.Text(
+                            f"Правильно: {result.total_score} из 10  •  {result.duration}",
+                            size=Theme.SIZE_NORMAL, color=Theme.TEXT_PRIMARY),
+                    ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=4),
+                    padding=ft.padding.symmetric(vertical=20),
+                ),
+                ft.Container(content=chart, padding=ft.padding.only(bottom=12)),
+                ft.Container(
+                    expand=True,
+                    content=ft.Column(
+                        [
+                            ft.Container(
+                                content=ft.Text(
+                                    "Нажмите на красный столбец, чтобы посмотреть ошибку",
+                                    size=Theme.SIZE_SMALL, color=Theme.TEXT_TERTIARY,
+                                    text_align=ft.TextAlign.CENTER),
+                                padding=ft.padding.only(bottom=8),
+                            ),
+                        ],
+                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        expand=True,
                     ),
-                    ft.Container(height=4),
-                    chart,
-                ], spacing=6, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
-                padding=ft.padding.only(left=16, right=16, bottom=4),
-            ),
-            actions=[
-                ft.FilledButton("В меню", on_click=_on_menu),
-            ],
+                ),
+                ft.Container(
+                    content=ft.FilledButton(
+                        "В меню",
+                        on_click=lambda _e: self.controller.back_to_main(),
+                        width=260, height=44,
+                    ),
+                    padding=ft.padding.all(20),
+                    border=ft.border.only(top=ft.border.BorderSide(1, Theme.DIVIDER)),
+                ),
+            ], spacing=0),
         )
-        dlg.on_dismiss = _on_menu
-        open_dialog(self.page, dlg)
+
+        self.controller.content.content = result_view
+        self.page.update()
 
     def _build_result_chart(self, task_data) -> ft.Control:
         BAR_W = 28
