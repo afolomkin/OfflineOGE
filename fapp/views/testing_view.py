@@ -1331,35 +1331,187 @@ class ActiveTestArea:
             self.state.finished = False
             show_snackbar(self.page, f"Ошибка сохранения: {exc}", bgcolor=Theme.DANGER)
 
+    # ------------------------------------------------------------------
+    # Гистограмма + retry в окне результата
+    # ------------------------------------------------------------------
+
     def _show_result(self, result: FinishResult) -> None:
+        answer_map = services.get_answer_map(state.filepath)
+
+        task_data = []
+        for idx in range(10):
+            image_path = self.session.images[idx] if idx < len(self.session.images) else ""
+            image_name = os.path.basename(image_path)
+            student_ans = self.state.answers[idx].strip() if idx < len(self.state.answers) else ""
+            correct_ans = answer_map.get(image_name, answer_map.get(image_path, "—"))
+            task_data.append({
+                "num": idx + 1,
+                "image": image_path,
+                "student_answer": student_ans or "—",
+                "correct_answer": str(correct_ans),
+                "is_correct": bool(result.task_marks[idx]),
+            })
+
+        chart = self._build_result_chart(task_data)
+
+        def _on_menu(_e):
+            close_dialog(self.page, dlg)
+            self.controller.back_to_main()
+
         dlg = ft.AlertDialog(
             modal=True,
             bgcolor=Theme.BG_PANEL,
             shape=ft.RoundedRectangleBorder(radius=12),
+            title_padding=10,
+            content_padding=ft.padding.all(0),
+            actions_padding=10,
             title=ft.Text(
                 f"Оценка: {result.grade}",
                 size=Theme.SIZE_XXLARGE,
                 color=Theme.SUCCESS if result.grade >= 4 else Theme.DANGER,
                 weight=ft.FontWeight.BOLD,
+                text_align=ft.TextAlign.CENTER,
             ),
-            content=ft.Text(
-                f"Правильно: {result.total_score} из 10\nВремя: {result.duration}",
-                size=Theme.SIZE_LARGE,
-                color=Theme.TEXT_PRIMARY,
+            content=ft.Container(
+                width=560,
+                content=ft.Column([
+                    ft.Text(
+                        f"Правильно: {result.total_score} из 10  •  {result.duration}",
+                        size=Theme.SIZE_NORMAL,
+                        color=Theme.TEXT_PRIMARY,
+                        text_align=ft.TextAlign.CENTER,
+                    ),
+                    ft.Container(height=4),
+                    chart,
+                ], spacing=6, horizontal_alignment=ft.CrossAxisAlignment.CENTER),
+                padding=ft.padding.only(left=16, right=16, bottom=4),
             ),
             actions=[
-                ft.FilledButton(
-                    "В меню",
-                    on_click=lambda _evt: (
-                        close_dialog(self.page, dlg),
-                        self.controller.back_to_main(),
-                    ),
-                )
+                ft.FilledButton("В меню", on_click=_on_menu),
             ],
         )
-        dlg.on_dismiss = lambda _evt: (
-            close_dialog(self.page, dlg),
-            self.controller.back_to_main(),
+        dlg.on_dismiss = _on_menu
+        open_dialog(self.page, dlg)
+
+    def _build_result_chart(self, task_data) -> ft.Control:
+        BAR_W = 28
+        BAR_MAX_H = 160
+        BAR_GAP = 6
+
+        def _on_bar_click(td):
+            if not td["is_correct"]:
+                self._open_retry_dialog(td)
+
+        bars = []
+        for td in task_data:
+            color = Theme.SUCCESS if td["is_correct"] else Theme.DANGER
+            bar = ft.Container(
+                width=BAR_W,
+                height=BAR_MAX_H,
+                bgcolor=color,
+                border_radius=ft.border_radius.only(top_left=5, top_right=5),
+                alignment=ft.alignment.bottom_center,
+                on_click=lambda _e, td=td: _on_bar_click(td),
+                ink=True,
+            )
+            col = ft.Column([
+                ft.Text("✓" if td["is_correct"] else "✗",
+                        size=10,
+                        color=color,
+                        weight=ft.FontWeight.W_600,
+                        text_align=ft.TextAlign.CENTER),
+                bar,
+                ft.Text(str(td["num"]), size=10, color=Theme.TEXT_SECONDARY,
+                        text_align=ft.TextAlign.CENTER),
+            ], spacing=3, horizontal_alignment=ft.CrossAxisAlignment.CENTER)
+            bars.append(col)
+
+        return ft.Container(
+            content=ft.Row(bars, alignment=ft.MainAxisAlignment.SPACE_EVENLY,
+                           spacing=BAR_GAP),
+            padding=ft.padding.symmetric(vertical=8),
+            bgcolor=Theme.BG_CARD,
+            border_radius=10,
+        )
+
+    def _open_retry_dialog(self, td) -> None:
+        image_path = td["image"]
+
+        retry_field = ft.TextField(
+            hint_text="Введите ответ заново…",
+            width=200,
+            height=42,
+            text_size=Theme.SIZE_NORMAL,
+            border_color=Theme.BORDER,
+            focused_border_color=Theme.PRIMARY,
+        )
+        feedback_text = ft.Text("", size=Theme.SIZE_SMALL, selectable=True)
+
+        def _check_answer(_e):
+            user = retry_field.value.strip().lower() if retry_field.value else ""
+            correct = td["correct_answer"].strip().lower()
+            if user == correct:
+                feedback_text.value = "✓ Верно!"
+                feedback_text.color = Theme.SUCCESS
+            else:
+                feedback_text.value = "✗ Неверно"
+                feedback_text.color = Theme.DANGER
+            self.page.update()
+
+        def _open_draft(_e):
+            _open_draft_tkinter(image_path)
+
+        def _close(_e):
+            close_dialog(self.page, dlg)
+
+        dlg = ft.AlertDialog(
+            modal=True,
+            bgcolor=Theme.BG_PANEL,
+            shape=ft.RoundedRectangleBorder(radius=12),
+            title_padding=10,
+            content_padding=ft.padding.all(16),
+            title=ft.Text(
+                f"Задание №{td['num']}",
+                size=Theme.SIZE_XLARGE,
+                weight=ft.FontWeight.BOLD,
+                color=Theme.TEXT_PRIMARY,
+                text_align=ft.TextAlign.CENTER,
+            ),
+            content=ft.Container(
+                width=500,
+                content=ft.Column([
+                    ft.Image(src=image_path, fit=ft.BoxFit.CONTAIN, height=240,
+                             border_radius=8),
+                    ft.Divider(height=1, color=Theme.DIVIDER),
+                    ft.Row([
+                        ft.Column([
+                            ft.Text("Ваш ответ:", size=11, color=Theme.TEXT_SECONDARY),
+                            ft.Text(td["student_answer"], size=Theme.SIZE_NORMAL,
+                                    color=Theme.DANGER, selectable=True,
+                                    weight=ft.FontWeight.W_500),
+                        ], spacing=2),
+                        ft.Column([
+                            ft.Text("Правильный ответ:", size=11, color=Theme.TEXT_SECONDARY),
+                            ft.Text(td["correct_answer"], size=Theme.SIZE_NORMAL,
+                                    color=Theme.SUCCESS, selectable=True,
+                                    weight=ft.FontWeight.W_500),
+                        ], spacing=2),
+                    ], spacing=24, alignment=ft.MainAxisAlignment.START),
+                    ft.Divider(height=1, color=Theme.DIVIDER),
+                    ft.Row([
+                        retry_field,
+                        ft.FilledButton("Проверить", on_click=_check_answer,
+                                        height=42),
+                    ], spacing=8),
+                    feedback_text,
+                ], spacing=8, horizontal_alignment=ft.CrossAxisAlignment.START,
+                   scroll=ft.ScrollMode.AUTO),
+            ),
+            actions=[
+                ft.OutlinedButton("Черновик", on_click=_open_draft,
+                                  icon=icons.EDIT),
+                ft.FilledButton("Закрыть", on_click=_close),
+            ],
         )
         open_dialog(self.page, dlg)
 
