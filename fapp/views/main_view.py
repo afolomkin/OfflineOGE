@@ -636,6 +636,8 @@ def _build_charts_grid(page: ft.Page) -> ft.Control:
     Логика 1:1 с оригинальным «Старым MainPanel» (``ax1``..``ax6``),
     но отрисовка нативная через ``flet_charts``.
     """
+    state.extra.pop("main_dashboard_stats", None)
+    state.extra.pop("main_dashboard_stats_key", None)
     cached_dashboard = get_cached_main_dashboard_stats(state.filepath)
     initial_chart = _loading_chart if cached_dashboard is not None else _warming_chart
     chart_slots = [ft.Container(content=initial_chart(), expand=True) for _ in range(6)]

@@ -159,8 +159,7 @@ def _flet_target(page: ft.Page) -> None:
     page.bgcolor = Theme.BG_BASE
     page.padding = 0
     try:
-        page.window.width = 1440
-        page.window.height = 900
+        page.window.maximized = True
         page.window.min_width = 1100
         page.window.min_height = 700
         page.window.title_bar_hidden = True

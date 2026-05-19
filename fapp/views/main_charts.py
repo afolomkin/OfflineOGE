@@ -88,6 +88,34 @@ def _grid_lines() -> fc.ChartGridLines:
     return fc.ChartGridLines(color=Theme.DIVIDER, width=1, dash_pattern=[3, 3])
 
 
+def _left_labels(*, min_y: float = 0, max_y: float = 100, step: int = 20) -> list[fc.ChartAxisLabel]:
+    return [
+        fc.ChartAxisLabel(value=float(v), label=_axis_text(str(v)))
+        for v in range(int(min_y), int(max_y) + 1, step)
+    ]
+
+
+def _auto_left_labels(min_y: float = 0, max_y: float = 100) -> list[fc.ChartAxisLabel]:
+    diff = max_y - min_y
+    if diff <= 10:
+        step = 1
+    elif diff <= 50:
+        step = 5
+    else:
+        step = 10
+    return _left_labels(min_y=min_y, max_y=max_y, step=step)
+
+
+def _darken_hex(color: str, amount: float = 0.7) -> str:
+    """Возвращает более тёмный оттенок того же цвета."""
+    color = color.lstrip("#")
+    r, g, b = int(color[0:2], 16), int(color[2:4], 16), int(color[4:6], 16)
+    r = max(0, min(255, int(r * amount)))
+    g = max(0, min(255, int(g * amount)))
+    b = max(0, min(255, int(b * amount)))
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
 # ----------------------------------------------------------- ax1: solutions
 
 def _format_period(start, end) -> str:
@@ -117,11 +145,9 @@ def build_solutions_chart() -> ft.Control:
             rods=[
                 fc.BarChartRod(from_y=0, to_y=percent_left[i], width=8,
                                color=Theme.CHART_PERIOD_LEFT,
-                               tooltip=f"{label_left}: {percent_left[i]}%",
                                border_radius=2),
                 fc.BarChartRod(from_y=0, to_y=percent_right[i], width=8,
                                color=Theme.CHART_PERIOD_RIGHT,
-                               tooltip=f"{label_right}: {percent_right[i]}%",
                                border_radius=2),
             ],
         )
@@ -132,6 +158,7 @@ def build_solutions_chart() -> ft.Control:
         groups=groups,
         border=ft.border.all(1, Theme.BORDER),
         left_axis=fc.ChartAxis(
+            labels=_left_labels(),
             label_size=32,
             title=ft.Text("Решаемость, %", size=Theme.SIZE_SMALL, color=Theme.TEXT_SECONDARY),
             title_size=18,
@@ -143,7 +170,7 @@ def build_solutions_chart() -> ft.Control:
         ),
         horizontal_grid_lines=_grid_lines(),
         max_y=100, min_y=0,
-        interactive=True, expand=True,
+        interactive=False, expand=True,
     )
 
     return ft.Column([
@@ -170,7 +197,7 @@ _RANKING_BAR_MIN_H = 28
 def _ranking_panel(
     snapshots: list[StudentSnapshot], *,
     value_key: str, max_y: float, bar_colors: list[str],
-    top_label_fn, tooltip_fn=None,
+    top_label_fn,
 ) -> ft.Control:
     columns: list[ft.Control] = []
     for i, s in enumerate(snapshots):
@@ -211,11 +238,15 @@ def _ranking_panel(
         )
 
         bar_box = ft.Container(
-            width=_RANKING_BAR_WIDTH, height=bar_h, bgcolor=color,
+            width=_RANKING_BAR_WIDTH, height=bar_h,
+            gradient=ft.LinearGradient(
+                begin=ft.Alignment(0, 1),
+                end=ft.Alignment(0, -1),
+                colors=[_darken_hex(color, 0.85), color],
+            ),
             border_radius=ft.BorderRadius(top_left=4, top_right=4, bottom_left=0, bottom_right=0),
             content=ft.Stack(controls=[rotated_inner], width=_RANKING_BAR_WIDTH, height=bar_h),
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
-            tooltip=tooltip_fn(s) if tooltip_fn else None,
         )
 
         bar_with_label = ft.Column([
@@ -260,12 +291,9 @@ def build_top_rating_chart() -> ft.Control:
 
     def _top(s: StudentSnapshot) -> str:
         return f"Ур.{s.level} · {s.count} шт"
-    def _tip(s: StudentSnapshot) -> str:
-        klass = f" ({s.klass})" if s.klass else ""
-        return f"{s.name}{klass}\nУр.{s.level} · {s.count} тестов · ср.балл {s.avg}\nРейтинг {s.score:.2f}"
 
     return _ranking_panel(snapshots, value_key="score", max_y=1.1,
-                          bar_colors=_RATING_BAR_COLORS, top_label_fn=_top, tooltip_fn=_tip)
+                          bar_colors=_RATING_BAR_COLORS, top_label_fn=_top)
 
 
 # ax5 -----------------------------------------------------------------------
@@ -285,12 +313,9 @@ def build_top_avg_chart() -> ft.Control:
 
     def _top(s: StudentSnapshot) -> str:
         return f"{s.avg} · {s.count} шт"
-    def _tip(s: StudentSnapshot) -> str:
-        klass = f" ({s.klass})" if s.klass else ""
-        return f"{s.name}{klass}\nСредний балл {s.avg} · {s.count} тестов · Ур.{s.level}"
 
     return _ranking_panel(snapshots, value_key="avg", max_y=5.5,
-                          bar_colors=_AVG_BAR_COLORS, top_label_fn=_top, tooltip_fn=_tip)
+                          bar_colors=_AVG_BAR_COLORS, top_label_fn=_top)
 
 
 # ax3 ---------------------------------------------- class averages + counts
@@ -299,13 +324,23 @@ def _line_chart(points: list[tuple[str, float]], *, color: str, y_title: str,
                 min_y: float | None = None, max_y: float | None = None,
                 show_x_labels: bool = True) -> fc.LineChart:
     data = [
-        fc.LineChartDataPoint(x=i, y=float(v), tooltip=f"{label}: {v}")
+        fc.LineChartDataPoint(
+            x=i, y=float(v),
+            selected=True,
+            tooltip=fc.LineChartDataPointTooltip(
+                text=str(v),
+                text_style=ft.TextStyle(size=9, weight=ft.FontWeight.NORMAL, color="#1F1F1F"),
+            ),
+            show_tooltip=True,
+        )
         for i, (label, v) in enumerate(points)
     ]
     series = fc.LineChartData(
-        points=data, color=color, stroke_width=2, curved=False,
+        points=data, color=color, stroke_width=1, curved=False,
         point=fc.ChartCirclePoint(color=color, radius=3, stroke_width=0),
+        selected_point=fc.ChartCirclePoint(color=color, radius=3, stroke_width=0),
         below_line_bgcolor=color + "33",
+        selected_below_line=fc.ChartPointLine(width=1, color=color),
     )
     bottom = fc.ChartAxis(
         labels=[fc.ChartAxisLabel(value=i, label=_axis_text(label))
@@ -313,10 +348,13 @@ def _line_chart(points: list[tuple[str, float]], *, color: str, y_title: str,
         label_size=22,
     ) if show_x_labels else fc.ChartAxis(label_size=4)
 
+    lo = min_y or 0
+    hi = max_y or 100
     return fc.LineChart(
         data_series=[series],
         border=ft.border.all(1, Theme.BORDER),
         left_axis=fc.ChartAxis(
+            labels=_auto_left_labels(min_y=lo, max_y=hi),
             label_size=32,
             title=ft.Text(y_title, size=Theme.SIZE_SMALL, color=Theme.TEXT_SECONDARY),
             title_size=14,
@@ -325,7 +363,12 @@ def _line_chart(points: list[tuple[str, float]], *, color: str, y_title: str,
         horizontal_grid_lines=_grid_lines(),
         min_x=0, max_x=max(0, len(points) - 1),
         min_y=min_y, max_y=max_y,
-        interactive=True, expand=True,
+        interactive=False, expand=True,
+        tooltip=fc.LineChartTooltip(
+            bgcolor="#00000000",
+            margin=2,
+            padding=ft.Padding.symmetric(vertical=1, horizontal=2),
+        ),
     )
 
 
@@ -382,11 +425,25 @@ def build_class_skills_chart() -> ft.Control:
     if not data:
         return _no_data("Нет данных о навыках")
 
+    _SKILLS_COLORS = ["#2563EB", "#0EA5E9", "#06B6D4", "#6366F1", "#8B5CF6", "#A855F7", "#3B82F6", "#0891B2"]
     groups = [
         fc.BarChartGroup(
             x=i,
-            rods=[fc.BarChartRod(from_y=0, to_y=value, width=20, color="#6366f1",
-                                 tooltip=f"{cls}: {value}%", border_radius=2)],
+            rods=[fc.BarChartRod(
+                from_y=0, to_y=value, width=36,
+                gradient=ft.LinearGradient(
+                    begin=ft.Alignment(0, 1),
+                    end=ft.Alignment(0, -1),
+                    colors=[_SKILLS_COLORS[i % len(_SKILLS_COLORS)], "#FFFFFF4D"],
+                ),
+                border_radius=ft.BorderRadius(top_left=2, top_right=2, bottom_left=0, bottom_right=0),
+                selected=True,
+                tooltip=fc.BarChartRodTooltip(
+                    text=f"{value}%",
+                    text_style=ft.TextStyle(size=9, weight=ft.FontWeight.NORMAL, color="#1F1F1F"),
+                ),
+                show_tooltip=True,
+            )],
         )
         for i, (cls, value) in enumerate(data)
     ]
@@ -394,6 +451,7 @@ def build_class_skills_chart() -> ft.Control:
     chart = fc.BarChart(
         groups=groups, border=ft.border.all(1, Theme.BORDER),
         left_axis=fc.ChartAxis(
+            labels=_left_labels(),
             label_size=32,
             title=ft.Text("Прогресс, %", size=Theme.SIZE_SMALL, color=Theme.TEXT_SECONDARY),
             title_size=18,
@@ -404,7 +462,12 @@ def build_class_skills_chart() -> ft.Control:
             label_size=22,
         ),
         horizontal_grid_lines=_grid_lines(),
-        min_y=0, max_y=100, interactive=True, expand=True,
+        min_y=0, max_y=100, interactive=False, expand=True,
+        tooltip=fc.BarChartTooltip(
+            bgcolor="#00000000",
+            margin=2,
+            padding=ft.Padding.symmetric(vertical=1, horizontal=2),
+        ),
     )
     return ft.Container(content=chart, expand=True)
 

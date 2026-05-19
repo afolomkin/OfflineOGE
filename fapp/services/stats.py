@@ -117,15 +117,16 @@ def compute_top_bar_stats(filepath: str) -> TopBarStats:
                 conn.execute("SELECT COUNT(*) FROM test_history").fetchone()[0]
             )
             row = conn.execute("""
-                SELECT COALESCE(s.lname,'') || ' ' || COALESCE(s.fname,''),
+                SELECT TRIM(COALESCE(s.lname,'') || ' ' || COALESCE(s.fname,'')),
                        COUNT(*) as cnt
                 FROM test_history th
                 LEFT JOIN students s ON s.id = th.student_id
+                WHERE s.lname IS NOT NULL AND s.lname != ''
                 GROUP BY th.student_id
                 ORDER BY cnt DESC
                 LIMIT 1
             """).fetchone()
-            if row:
+            if row and row[0]:
                 top_student_name = row[0]
                 top_student_tests = int(row[1])
         finally:
