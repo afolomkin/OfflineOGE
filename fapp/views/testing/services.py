@@ -12,10 +12,10 @@ import random
 import socket
 import threading
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
+from sqlite3 import Connection
 
-from app.core import log_repo, settings_repo, test_history_repo
-from app.core.tasks_repository import get_answer_map
+from app.core import settings_repo, test_history_repo
 from fapp.services.db_pool import close_connection, get_connection
 
 
@@ -72,6 +72,48 @@ _DIR_CACHE_LOCK = threading.Lock()
 
 def db_path(base_path: str) -> str:
     return os.path.join(base_path, "database.db")
+
+
+def _normalize_task_image_path(task_number: int, image_name: str) -> str:
+    return f"{task_number}/{image_name}".strip().replace("\\", "/").lstrip("/")
+
+
+def _load_answer_map(conn: Connection) -> dict[str, str]:
+    rows = conn.execute("SELECT image_path, answer FROM tasks").fetchall()
+    answers: dict[str, str] = {}
+    for image_path, answer in rows:
+        normalized = str(image_path).strip().replace("\\", "/").lstrip("/")
+        answer_text = str(answer).lower()
+        answers[normalized] = answer_text
+        answers[os.path.basename(normalized)] = answer_text
+    return answers
+
+
+def _ensure_task_mistakes_table(conn: Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS task_mistakes (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            task_path  TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_task_mistakes_task_path "
+        "ON task_mistakes(task_path)"
+    )
+
+
+def _append_mistakes(conn: Connection, task_paths: list[str]) -> None:
+    if not task_paths:
+        return
+    _ensure_task_mistakes_table(conn)
+    created_at = datetime.now().isoformat(timespec="seconds")
+    conn.executemany(
+        "INSERT INTO task_mistakes (created_at, task_path) VALUES (?, ?)",
+        [(created_at, path) for path in task_paths],
+    )
 
 
 def list_students(base_path: str) -> list[Student]:
@@ -465,31 +507,28 @@ def finish_session(
     duration_seconds: float,
     theory_used_tasks: dict[int, int],
 ) -> FinishResult:
-    answer_map = get_answer_map(base_path)
+    database_path = db_path(base_path)
+    conn = get_connection(database_path)
+    answer_map = _load_answer_map(conn)
     image_names = [os.path.basename(path) for path in session.images[:10]]
 
     task_results: list[tuple[int, str, bool]] = []
     task_marks: list[int] = []
+    mistake_paths: list[str] = []
     total_score = 0
 
     for idx in range(10):
         image_name = image_names[idx] if idx < len(image_names) else ""
         user_answer = answers[idx].strip().lower() if idx < len(answers) else ""
-        right_answer = answer_map.get(image_name)
+        task_path = _normalize_task_image_path(idx + 1, image_name) if image_name else ""
+        right_answer = answer_map.get(task_path) or answer_map.get(image_name)
         is_solved = bool(right_answer and user_answer == right_answer)
         task_results.append((idx + 1, image_name, is_solved))
         task_marks.append(1 if is_solved else 0)
         if is_solved:
             total_score += 1
         elif image_name:
-            log_repo.append_mistake(base_path, f"/{idx + 1}/{image_name}")
-
-    _update_student_skills_after_test(
-        session.student.key,
-        task_results,
-        base_path,
-        theory_used_tasks,
-    )
+            mistake_paths.append(f"/{task_path}")
 
     grade = _calculate_grade(total_score)
     duration = _format_duration(duration_seconds)
@@ -505,22 +544,45 @@ def finish_session(
         for idx in range(10)
     }
 
-    delete_session(base_path, session.student.key)
-    test_history_repo.insert_test_record(
-        db_path(base_path),
-        student_id=session.student.id,
-        test_date=session.test_date,
-        duration=duration,
-        total_score=total_score,
-        grade=grade,
-        theory_total=session.theory_total,
-        computer_name=os.environ.get("COMPUTERNAME", socket.gethostname()),
-        tasks=tasks_payload,
-        explicit_id=int(session.variant) if str(session.variant).isdigit() else None,
-    )
+    try:
+        conn.execute("BEGIN")
+        _append_mistakes(conn, mistake_paths)
+        _update_student_skills_after_test(
+            session.student.id,
+            task_results,
+            base_path,
+            theory_used_tasks,
+            conn,
+        )
+        test_history_repo.insert_test_record(
+            database_path,
+            student_id=session.student.id,
+            test_date=session.test_date,
+            duration=duration,
+            total_score=total_score,
+            grade=grade,
+            theory_total=session.theory_total,
+            computer_name=os.environ.get("COMPUTERNAME", socket.gethostname()),
+            tasks=tasks_payload,
+            explicit_id=int(session.variant) if str(session.variant).isdigit() else None,
+            connection=conn,
+        )
+        _update_student_average_marks(base_path, session.student.id, conn)
+        _update_student_levels(base_path, session.student.id, conn)
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        close_connection(database_path)
+        raise
 
-    _update_student_average_marks(base_path)
-    _update_student_levels(base_path)
+    delete_session(base_path, session.student.key)
+    from fapp.services import data_cache
+
+    data_cache.invalidate()
+    invalidate_task_cache(base_path)
     try:
         from fapp.services.stats import invalidate_main_dashboard_cache
 
@@ -557,109 +619,114 @@ def _calculate_grade(total_score: int) -> int:
     return 2
 
 
-def _update_student_average_marks(base_path: str) -> None:
+def _update_student_average_marks(
+    base_path: str,
+    student_id: int,
+    conn: Connection | None = None,
+) -> None:
     database_path = db_path(base_path)
-    students = list_students(base_path)
-    if not students:
-        return
-    student_index = {
-        f"{student.klass} {student.lname} {student.fname} {student.och}": student
-        for student in students
-    }
-    sums = {key: {"sum": 0.0, "count": 0} for key in student_index}
-
-    for line in test_history_repo.read_legacy_lines(database_path):
-        fields = line.strip().split("|")
-        if len(fields) < 49:
-            continue
-        student_key = (
-            f"{fields[3].strip()} {fields[4].strip()} "
-            f"{fields[5].strip()} {fields[6].strip()}"
-        )
-        try:
-            mark = float(fields[48])
-        except ValueError:
-            continue
-        if student_key in sums:
-            sums[student_key]["sum"] += mark
-            sums[student_key]["count"] += 1
-
+    should_commit = conn is None
     try:
-        conn = get_connection(database_path)
-        for key, totals in sums.items():
-            avg_mark = (
-                round(totals["sum"] / totals["count"], 2)
-                if totals["count"] > 0
-                else 3.0
-            )
-            conn.execute(
-                "UPDATE students SET avg = ? WHERE id = ?",
-                (avg_mark, student_index[key].id),
-            )
-        conn.commit()
+        active_conn = conn or get_connection(database_path)
+        row = active_conn.execute(
+            "SELECT AVG(grade), COUNT(*) FROM test_history WHERE student_id = ?",
+            (int(student_id),),
+        ).fetchone()
+        avg_mark = round(float(row[0]), 2) if row and row[0] is not None else 3.0
+        active_conn.execute(
+            "UPDATE students SET avg = ? WHERE id = ?",
+            (avg_mark, int(student_id)),
+        )
+        if should_commit:
+            active_conn.commit()
     except Exception as exc:
-        close_connection(database_path)
+        if should_commit:
+            close_connection(database_path)
         print(f"Ошибка при обновлении среднего балла в database.db: {exc}")
+        if not should_commit:
+            raise
 
 
-def _update_student_levels(base_path: str) -> None:
+def _update_student_levels(
+    base_path: str,
+    student_id: int | None = None,
+    conn: Connection | None = None,
+) -> None:
     database_path = db_path(base_path)
     if not os.path.exists(database_path):
         return
+    should_commit = conn is None
     try:
-        conn = get_connection(database_path)
-        conn.execute(
+        active_conn = conn or get_connection(database_path)
+        where = " WHERE id = ?" if student_id is not None else ""
+        params = (int(student_id),) if student_id is not None else ()
+        active_conn.execute(
             "UPDATE students SET level = CASE "
             "WHEN COALESCE(avg, 0) <= 4 THEN 0 "
             "WHEN COALESCE(avg, 0) <= 4.5 THEN 1 "
             "ELSE 2 END"
+            + where,
+            params,
         )
-        conn.commit()
+        if should_commit:
+            active_conn.commit()
     except Exception as exc:
-        close_connection(database_path)
+        if should_commit:
+            close_connection(database_path)
         print(f"Ошибка при обновлении уровня учеников: {exc}")
+        if not should_commit:
+            raise
 
 
 def _update_student_skills_after_test(
-    student_key: str,
+    student_id: int,
     task_results: list[tuple[int, str, bool]],
     base_path: str,
     theory_used_tasks: dict[int, int],
+    conn: Connection | None = None,
 ) -> None:
-    parts = student_key.split("_")
-    if len(parts) < 4:
-        return
     database_path = db_path(base_path)
     if not os.path.exists(database_path):
         return
 
+    should_commit = conn is None
     try:
-        conn = get_connection(database_path)
-        row = conn.execute(
-            "SELECT id, skills FROM students "
-            "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
-            "AND COALESCE(och, '') = ? LIMIT 1",
-            (parts[0], parts[1], parts[2], parts[3]),
+        active_conn = conn or get_connection(database_path)
+        row = active_conn.execute(
+            "SELECT skills FROM students WHERE id = ? LIMIT 1",
+            (int(student_id),),
         ).fetchone()
         if not row:
             return
-        student_id = int(row[0])
         try:
-            student_skills = json.loads(row[1]) if row[1] else {}
+            student_skills = json.loads(row[0]) if row[0] else {}
         except json.JSONDecodeError:
             student_skills = {}
         if not isinstance(student_skills, dict):
             student_skills = {}
 
-        for task_num, filename, is_solved in task_results:
-            task_id = f"{task_num}/{filename}"
-            skill_rows = conn.execute(
-                "SELECT skill_id FROM task_skills WHERE task_id = ?",
-                (task_id,),
+        task_ids = [
+            _normalize_task_image_path(task_num, filename)
+            for task_num, filename, _is_solved in task_results
+            if filename
+        ]
+        skills_by_task: dict[str, list[str]] = {}
+        if task_ids:
+            placeholders = ",".join("?" for _ in task_ids)
+            skill_rows = active_conn.execute(
+                f"SELECT task_id, skill_id FROM task_skills "
+                f"WHERE task_id IN ({placeholders})",
+                task_ids,
             ).fetchall()
+            for task_id, skill_id in skill_rows:
+                skills_by_task.setdefault(str(task_id), []).append(str(skill_id))
+
+        for task_num, filename, is_solved in task_results:
+            if not filename:
+                continue
+            task_id = _normalize_task_image_path(task_num, filename)
             used_in_task: set[str] = set()
-            for (skill_id,) in skill_rows:
-                skill_key = str(skill_id)
+            for skill_key in skills_by_task.get(task_id, []):
                 if skill_key in used_in_task:
                     continue
                 used_in_task.add(skill_key)
@@ -671,11 +738,15 @@ def _update_student_skills_after_test(
                     new_value = current_value
                 student_skills[skill_key] = round(new_value, 2)
 
-        conn.execute(
+        active_conn.execute(
             "UPDATE students SET skills = ? WHERE id = ?",
             (json.dumps(student_skills, ensure_ascii=False), student_id),
         )
-        conn.commit()
+        if should_commit:
+            active_conn.commit()
     except Exception as exc:
-        close_connection(database_path)
+        if should_commit:
+            close_connection(database_path)
         print(f"Ошибка обновления навыков ученика: {exc}")
+        if not should_commit:
+            raise
