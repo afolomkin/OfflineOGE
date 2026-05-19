@@ -1322,8 +1322,8 @@ class ActiveTestArea:
                                         color=Theme.TEXT_PRIMARY,
                                         weight=ft.FontWeight.W_600)
 
-        RAIN_COLS = 15
-        RAIN_ROWS = 12
+        RAIN_COLS = 12
+        RAIN_ROWS = 16
         self._rain_refs: list[list[ft.Text]] = []
         cols = []
         for col in range(RAIN_COLS):
@@ -1331,11 +1331,11 @@ class ActiveTestArea:
             for row in range(RAIN_ROWS):
                 t = ft.Text(
                     random.choice(["0", "1"]),
-                    size=12,
-                    color="#2563EB",
+                    size=18,
+                    color="#60A5FA",
                     font_family="Consolas",
-                    weight=ft.FontWeight.W_600,
-                    opacity=0.04,
+                    weight=ft.FontWeight.W_700,
+                    opacity=0.06,
                 )
                 row_texts.append(t)
             self._rain_refs.append(row_texts)
@@ -1351,7 +1351,7 @@ class ActiveTestArea:
         self.controller.content.content = ft.Stack([
             ft.Container(
                 expand=True,
-                content=ft.Row(cols, spacing=2,
+                content=ft.Row(cols, spacing=6,
                                alignment=ft.MainAxisAlignment.SPACE_EVENLY),
             ),
             ft.Container(
@@ -1398,9 +1398,9 @@ class ActiveTestArea:
                 for r in range(rows):
                     dist = st["head"] - r
                     if 0 <= dist <= 3:
-                        refs[c][r].opacity = [0.85, 0.40, 0.15, 0.06][dist]
+                        refs[c][r].opacity = [1.0, 0.65, 0.30, 0.12][dist]
                     else:
-                        refs[c][r].opacity = 0.03
+                        refs[c][r].opacity = 0.06
             if any_moved:
                 try:
                     await self.page.update_async()
