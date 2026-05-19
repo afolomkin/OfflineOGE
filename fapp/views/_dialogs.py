@@ -29,22 +29,38 @@ def open_dialog(page: ft.Page, dialog: ft.AlertDialog) -> None:
 
 
 def close_dialog(page: ft.Page, dialog: ft.AlertDialog) -> None:
-    """Закрывает диалог, не вызывая удалённых API."""
+    """Закрывает диалог любым доступным способом."""
+    # 1 — page.close (flet >= 0.25)
     try:
-        # flet 0.25+: page.close(dialog)
         if hasattr(page, "close") and callable(page.close):
             page.close(dialog)
             return
     except Exception:
         pass
+    # 2 — dialog.open = False + page.update
     try:
         dialog.open = False
-        _safe_page_update(page, "close_dialog")
     except Exception:
         pass
     try:
-        if dialog in page.overlay:
+        _safe_page_update(page, "close_dialog")
+    except Exception:
+        pass
+    # 3 — page.dialog = None (flet < 0.25)
+    try:
+        page.dialog = None
+        _safe_page_update(page, "close_dialog_v3")
+        return
+    except Exception:
+        pass
+    # 4 — удалить из overlay вручную
+    try:
+        while dialog in page.overlay:
             page.overlay.remove(dialog)
+    except Exception:
+        pass
+    try:
+        _safe_page_update(page, "close_dialog_v4")
     except Exception:
         pass
 

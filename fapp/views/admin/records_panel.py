@@ -982,9 +982,15 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         )
 
         def _finish(do_delete: bool) -> None:
+            if not do_delete:
+                close_dialog(page, dialog)
+                return
             close_dialog(page, dialog)
-            if do_delete:
-                _do_delete(orig_idx)
+            _do_delete(orig_idx)
+            try:
+                page.update()
+            except Exception:
+                pass
 
         dialog.on_dismiss = lambda _e: _finish(False)
         open_dialog(page, dialog)

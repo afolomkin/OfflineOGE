@@ -1421,7 +1421,6 @@ class ActiveTestArea:
                 height=BAR_MAX_H,
                 bgcolor=color,
                 border_radius=ft.border_radius.only(top_left=5, top_right=5),
-                alignment=ft.alignment.bottom_center,
                 on_click=lambda _e, td=td: _on_bar_click(td),
                 ink=True,
             )
