@@ -51,7 +51,7 @@ from fapp.views.stats_view import invalidate_stats_panel_cache
 # ----------------------------------------------------------------- constants
 
 _ALL_CLASSES_OPTION = "__all__"
-_ROW_HEIGHT = 56  # компактно, но место для бейджа балла и иконок действий
+_ROW_HEIGHT = 40
 
 # Ленивая пагинация (этап «исправление долгой загрузки записей»).
 # Первый чанк ``_PAGE_SIZE`` рендерится синхронно при ``_refresh()``,
@@ -194,21 +194,21 @@ def _grade_badge(grade: int, total: int) -> ft.Control:
                     label,
                     color=fg,
                     weight=ft.FontWeight.BOLD,
-                    size=Theme.SIZE_NORMAL,
+                    size=11,
                 ),
                 bgcolor=bg,
-                width=28,
-                height=24,
+                width=22,
+                height=18,
                 alignment=ft.Alignment.CENTER,
-                border_radius=6,
+                border_radius=4,
             ),
             ft.Text(
                 f"{total}/10",
                 color=Theme.TEXT_TERTIARY,
-                size=Theme.SIZE_SMALL,
+                size=9,
             ),
         ],
-        spacing=8,
+        spacing=4,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
@@ -303,12 +303,12 @@ def _header_cell(label: str, width: int, align: ft.Alignment) -> ft.Container:
     return ft.Container(
         content=ft.Text(
             label.upper(),
-            size=Theme.SIZE_SMALL,
+            size=10,
             color=Theme.TEXT_TERTIARY,
             weight=ft.FontWeight.BOLD,
         ),
         width=width,
-        padding=ft.padding.symmetric(horizontal=12, vertical=10),
+        padding=ft.padding.symmetric(horizontal=10, vertical=6),
         alignment=align,
     )
 
@@ -317,7 +317,7 @@ def _data_cell(content: ft.Control, width: int, align: ft.Alignment) -> ft.Conta
     return ft.Container(
         content=content,
         width=width,
-        padding=ft.padding.symmetric(horizontal=12, vertical=8),
+        padding=ft.padding.symmetric(horizontal=10, vertical=4),
         alignment=align,
     )
 
@@ -336,11 +336,11 @@ def _build_action_icon(
     собранный «руками» Container даёт нам полный контроль над
     цветом иконки + фоном на hover.
     """
-    icon_widget = ft.Icon(icon, size=18, color=base_color)
+    icon_widget = ft.Icon(icon, size=14, color=base_color)
     container = ft.Container(
         content=icon_widget,
-        width=32,
-        height=32,
+        width=26,
+        height=26,
         alignment=ft.Alignment.CENTER,
         border_radius=8,
         bgcolor="transparent",
@@ -626,7 +626,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         # Дата
         date_text = ft.Text(
             summary.date or "—",
-            size=Theme.SIZE_NORMAL,
+            size=11,
             color=Theme.TEXT_PRIMARY if not summary.is_blocked else Theme.TEXT_TERTIARY,
             weight=ft.FontWeight.W_500,
         )
@@ -637,7 +637,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
             [
                 ft.Text(
                     full_name,
-                    size=Theme.SIZE_NORMAL,
+                    size=11,
                     color=(
                         Theme.TEXT_PRIMARY
                         if not summary.is_blocked
@@ -649,45 +649,45 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                 ),
                 ft.Text(
                     summary.computer_name or "",
-                    size=Theme.SIZE_SMALL,
+                    size=9,
                     color=Theme.TEXT_MUTED,
                     no_wrap=True,
                     overflow=ft.TextOverflow.ELLIPSIS,
                 ),
             ],
-            spacing=1,
+            spacing=0,
             tight=True,
         )
 
         klass_chip = ft.Container(
             content=ft.Text(
                 summary.klass or "—",
-                size=Theme.SIZE_SMALL,
+                size=10,
                 color=Theme.TEXT_SECONDARY,
                 weight=ft.FontWeight.W_600,
             ),
             bgcolor=Theme.BG_SUBTLE,
             border=ft.border.all(1, Theme.BORDER),
-            border_radius=6,
-            padding=ft.padding.symmetric(horizontal=8, vertical=2),
+            border_radius=4,
+            padding=ft.padding.symmetric(horizontal=6, vertical=1),
         )
 
         variant_text = ft.Row(
             [
                 (
-                    ft.Icon(icons.WARNING_AMBER, size=14, color=Theme.WARNING)
+                    ft.Icon(icons.WARNING_AMBER, size=12, color=Theme.WARNING)
                     if summary.is_blocked
                     else ft.Container(width=0, height=0)
                 ),
                 ft.Text(
                     summary.variant or "—",
-                    size=Theme.SIZE_NORMAL,
+                    size=11,
                     color=Theme.TEXT_PRIMARY,
                     weight=ft.FontWeight.W_500,
                     selectable=True,
                 ),
             ],
-            spacing=4,
+            spacing=3,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
 
@@ -695,7 +695,7 @@ def build_records_panel(page: ft.Page) -> ft.Control:
 
         duration_text = ft.Text(
             summary.duration or "—",
-            size=Theme.SIZE_NORMAL,
+            size=11,
             color=Theme.TEXT_SECONDARY,
         )
 
