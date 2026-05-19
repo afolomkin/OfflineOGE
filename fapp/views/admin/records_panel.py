@@ -1809,9 +1809,9 @@ def build_records_panel(page: ft.Page) -> ft.Control:
                     ft.Row(
                         [ft.Text(f"№{n}", size=9, color=Theme.TEXT_TERTIARY, width=18, text_align=ft.TextAlign.CENTER),
                          ft.Text(admin_svc.get_field(record, admin_svc.IDX_SCORES.start + n - 1, "—"), size=11, color=Theme.SUCCESS if admin_svc.get_field(record, admin_svc.IDX_SCORES.start + n - 1, "0") == "1" else Theme.DANGER, selectable=True, width=16, text_align=ft.TextAlign.CENTER),
-                         ft.Text(admin_svc.get_field(record, admin_svc.IDX_ANSWERS.start + n - 1, ""), size=10, color=Theme.TEXT_SECONDARY, selectable=True, expand=True)]
-                        for n in range(1, 11)
-                    ),
+                         ft.Text(admin_svc.get_field(record, admin_svc.IDX_ANSWERS.start + n - 1, ""), size=10, color=Theme.TEXT_SECONDARY, selectable=True, expand=True)],
+                        spacing=4,
+                    ) for n in range(1, 11)
                 ],
                 spacing=2,
             ),
