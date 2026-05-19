@@ -917,22 +917,6 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         else:
             _refresh_footer()
 
-    # ---- selection (visual highlight only) --------------------------
-    def _on_select(orig_idx: int) -> None:
-        nonlocal selected_idx
-        # снимаем выделение с предыдущей строки
-        prev = row_refs.get(selected_idx)
-        if prev is not None and isinstance(prev.data, dict):
-            prev.data["selected"] = False
-            _row_apply_state(prev, False, False)
-            _safe_update(prev)
-        selected_idx = orig_idx
-        new_row = row_refs.get(orig_idx)
-        if new_row is not None and isinstance(new_row.data, dict):
-            new_row.data["selected"] = True
-            _row_apply_state(new_row, True, False)
-            _safe_update(new_row)
-
     # ---- delete -----------------------------------------------------
     def _on_delete(orig_idx: int) -> None:
         if orig_idx < 0 or orig_idx >= len(records):
@@ -1739,7 +1723,108 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         padding=ft.padding.only(left=24, right=24, top=24, bottom=18),
     )
 
-    table_card = ft.Container(
+    # ---- detail panel (bottom) ---------------------------------------
+    detail_content = ft.Column(spacing=6, scroll=ft.ScrollMode.AUTO, expand=True)
+    detail_placeholder = ft.Container(
+        content=ft.Column(
+            [
+                ft.Container(expand=True),
+                ft.Icon(icons.INFO, size=36, color=Theme.TEXT_MUTED),
+                ft.Text(
+                    "Выберите запись из таблицы",
+                    size=Theme.SIZE_NORMAL,
+                    color=Theme.TEXT_MUTED,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+                ft.Container(expand=True),
+            ],
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            alignment=ft.MainAxisAlignment.CENTER,
+        ),
+        expand=True,
+    )
+    detail_box = ft.Container(
+        content=detail_placeholder,
+        bgcolor=Theme.BG_PANEL,
+        border=ft.border.all(1, ft.Colors.with_opacity(0.75, Theme.BORDER)),
+        border_radius=18,
+        margin=ft.margin.only(left=22, right=22, bottom=22),
+        shadow=_PANEL_SHADOW,
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+        expand=True,
+        visible=False,
+    )
+
+    # ---- select handler — заполняет detail ---------------------------
+    def _on_select(orig_idx: int) -> None:
+        nonlocal selected_idx
+        prev = row_refs.get(selected_idx)
+        if prev is not None and isinstance(prev.data, dict):
+            prev.data["selected"] = False
+            _row_apply_state(prev, False, False)
+            _safe_update(prev)
+        selected_idx = orig_idx
+        new_row = row_refs.get(orig_idx)
+        if new_row is not None and isinstance(new_row.data, dict):
+            new_row.data["selected"] = True
+            _row_apply_state(new_row, True, False)
+            _safe_update(new_row)
+
+        if orig_idx < 0 or orig_idx >= len(records):
+            return
+        _fill_detail(records[orig_idx], orig_idx)
+
+    def _fill_detail(record: list[str], orig_idx: int) -> None:
+        summary = admin_svc.summarize(record, orig_idx)
+        detail_content.controls.clear()
+
+        def _lab(text: str) -> ft.Text:
+            return ft.Text(text, size=10, color=Theme.TEXT_TERTIARY, weight=ft.FontWeight.BOLD)
+
+        def _val(text: str) -> ft.Text:
+            return ft.Text(text or "—", size=11, color=Theme.TEXT_PRIMARY, selectable=True)
+
+        meta = ft.Container(
+            content=ft.Column([
+                ft.Row([
+                    ft.Column([_lab("Ученик"), _val(summary.student_full_name)], spacing=1),
+                    ft.Column([_lab("Класс"), _val(summary.klass)], spacing=1),
+                    ft.Column([_lab("Компьютер"), _val(summary.computer_name)], spacing=1),
+                ], spacing=20),
+                ft.Row([
+                    ft.Column([_lab("Вариант"), _val(summary.variant)], spacing=1),
+                    ft.Column([_lab("Дата"), _val(summary.date)], spacing=1),
+                    ft.Column([_lab("Время"), _val(summary.duration)], spacing=1),
+                    ft.Column([_lab("Балл"), _val(f"{summary.total_score}/10 — {summary.grade}")], spacing=1),
+                ], spacing=20),
+            ], spacing=8),
+            padding=ft.padding.all(14),
+            bgcolor=Theme.BG_SUBTLE,
+            border_radius=10,
+        )
+
+        tasks = ft.Container(
+            content=ft.Column(
+                [
+                    ft.Row(
+                        [ft.Text(f"№{n}", size=9, color=Theme.TEXT_TERTIARY, width=18, text_align=ft.TextAlign.CENTER),
+                         ft.Text(admin_svc.get_field(record, admin_svc.IDX_SCORES.start + n - 1, "—"), size=11, color=Theme.SUCCESS if admin_svc.get_field(record, admin_svc.IDX_SCORES.start + n - 1, "0") == "1" else Theme.DANGER, selectable=True, width=16, text_align=ft.TextAlign.CENTER),
+                         ft.Text(admin_svc.get_field(record, admin_svc.IDX_ANSWERS.start + n - 1, ""), size=10, color=Theme.TEXT_SECONDARY, selectable=True, expand=True)]
+                        for n in range(1, 11)
+                    ),
+                ],
+                spacing=2,
+            ),
+            padding=ft.padding.only(left=14, right=14, top=8, bottom=8),
+        )
+
+        detail_content.controls = [meta, tasks]
+        detail_box.content = detail_content
+        detail_box.visible = True
+        _safe_update(detail_box)
+
+    # ---- split layout ------------------------------------------------
+    top_card = ft.Container(
         content=ft.Column(
             [header_row, loading_bar, list_view, empty_state, footer],
             spacing=0,
@@ -1748,15 +1833,21 @@ def build_records_panel(page: ft.Page) -> ft.Control:
         bgcolor=Theme.BG_PANEL,
         border=ft.border.all(1, ft.Colors.with_opacity(0.75, Theme.BORDER)),
         border_radius=18,
-        margin=ft.margin.only(left=22, right=22, bottom=22),
+        margin=ft.margin.only(left=22, right=22, top=0, bottom=0),
         shadow=_PANEL_SHADOW,
         clip_behavior=ft.ClipBehavior.HARD_EDGE,
         expand=True,
     )
 
+    body = ft.Column(
+        [top_card, ft.Divider(height=1, color=Theme.DIVIDER), detail_box],
+        spacing=0,
+        expand=True,
+    )
+
     panel = ft.Container(
         content=ft.Column(
-            [header, table_card],
+            [header, body],
             spacing=0,
             expand=True,
         ),
