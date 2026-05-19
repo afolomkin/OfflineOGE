@@ -43,6 +43,7 @@ import flet as ft
 
 from fapp import icons
 from fapp.services import admin as admin_svc
+from fapp.services.stats import invalidate_main_dashboard_cache
 from fapp.state import state
 from fapp.theme import Theme
 from fapp.views._dialogs import close_dialog, open_dialog, show_snackbar
@@ -1874,5 +1875,6 @@ def _invalidate_stats_and_records_cache() -> None:
     from fapp.views.admin.admin_view import invalidate_admin_panel
 
     state.extra.pop(_RECORDS_CACHE_KEY, None)
+    invalidate_main_dashboard_cache()
     invalidate_stats_panel_cache()
     invalidate_admin_panel("records")

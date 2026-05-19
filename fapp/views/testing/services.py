@@ -521,6 +521,12 @@ def finish_session(
 
     _update_student_average_marks(base_path)
     _update_student_levels(base_path)
+    try:
+        from fapp.services.stats import invalidate_main_dashboard_cache
+
+        invalidate_main_dashboard_cache()
+    except Exception:
+        pass
 
     return FinishResult(
         total_score=total_score,

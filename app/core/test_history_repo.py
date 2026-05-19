@@ -420,6 +420,21 @@ def used_variant_ids(db_path: str) -> set:
         raise
 
 
+def get_max_rowid(db_path: str) -> int:
+    """Возвращает максимальный ``rowid`` таблицы ``test_history``."""
+    if not os.path.exists(db_path):
+        return 0
+    conn = _connect(db_path)
+    try:
+        if not _table_exists(conn):
+            return 0
+        row = conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM test_history").fetchone()
+        return int(row[0]) if row and row[0] is not None else 0
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+
+
 def existing_classes(db_path: str) -> list:
     """Список классов, для которых есть записи в test_history.
 
@@ -538,6 +553,7 @@ __all__ = [
     "read_legacy_lines",
     "replace_all_from_legacy_lines",
     "used_variant_ids",
+    "get_max_rowid",
     "existing_classes",
     "VARIANT_ID_MIN",
     "VARIANT_ID_MAX",
