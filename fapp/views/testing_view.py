@@ -1314,6 +1314,25 @@ class ActiveTestArea:
     def _finish(self, _e: ft.ControlEvent) -> None:
         self._commit_active_time()
         self.state.finished = True
+
+        # Промежуточный экран «Проверка…» — блокирует повторные клики
+        self.controller.content.content = ft.Container(
+            expand=True,
+            bgcolor=Theme.BG_BASE,
+            content=ft.Column([
+                ft.ProgressRing(width=48, height=48,
+                                stroke_width=4, color=Theme.PRIMARY),
+                ft.Container(height=20),
+                ft.Text("Проверка работы…", size=Theme.SIZE_XLARGE,
+                        color=Theme.TEXT_PRIMARY, weight=ft.FontWeight.W_500),
+                ft.Text("Пожалуйста, подождите",
+                        size=Theme.SIZE_NORMAL, color=Theme.TEXT_TERTIARY),
+            ], horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+               alignment=ft.MainAxisAlignment.CENTER,
+               spacing=0),
+        )
+        self.page.update()
+
         try:
             res = services.finish_session(
                 state.filepath,
