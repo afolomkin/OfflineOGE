@@ -93,6 +93,7 @@ def insert_test_record(
     computer_name: str,
     tasks: dict,
     explicit_id: int | None = None,
+    connection: sqlite3.Connection | None = None,
 ) -> int:
     """Вставляет запись о тесте.
 
@@ -108,7 +109,8 @@ def insert_test_record(
     ``RuntimeError`` — приложение не создаёт таблицу автоматически.
     """
     payload = json.dumps(tasks, ensure_ascii=False)
-    conn = _connect(db_path)
+    conn = connection if connection is not None else _connect(db_path)
+    should_commit = connection is None
     try:
         if not _table_exists(conn):
             raise RuntimeError(
@@ -137,13 +139,15 @@ def insert_test_record(
                         payload,
                     ),
                 )
-                conn.commit()
+                if should_commit:
+                    conn.commit()
                 return candidate
             except sqlite3.IntegrityError:
                 candidate = random.randint(VARIANT_ID_MIN, VARIANT_ID_MAX)
         raise RuntimeError("Не удалось подобрать уникальный id для test_history")
     except sqlite3.Error:
-        _reset_connection(db_path)
+        if should_commit:
+            _reset_connection(db_path)
         raise
 
 
