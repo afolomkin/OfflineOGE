@@ -38,7 +38,7 @@ def _fix_ssl_for_pyinstaller() -> None:
 
 _fix_ssl_for_pyinstaller()
 
-from fapp.main import main
+from app.main import main
 
 
 if __name__ == "__main__":
