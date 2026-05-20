@@ -30,23 +30,38 @@ class AnswersEditorDialog:
                 except Exception:
                     return " "
 
-            editor_window = tk.Toplevel(root)
-            editor_window.title("Редактирование таблицы tasks")
-
             def on_closing():
                 """Обрабатывает the closing event."""
-                for child in editor_window.winfo_children():
+                for child in root.winfo_children():
                     if isinstance(child, tk.Toplevel):
                         child.destroy()
-                editor_window.destroy()
                 try:
                     root.destroy()
                 except Exception:
                     pass
 
-            editor_window.protocol("WM_DELETE_WINDOW", on_closing)
+            root.protocol("WM_DELETE_WINDOW", on_closing)
 
-            text_area = scrolledtext.ScrolledText(editor_window, undo=True)
+            header_frame = tk.Frame(root, bg=Theme.PRIMARY, height=56)
+            header_frame.pack(fill="x", side="top")
+            header_frame.pack_propagate(False)
+
+            tk.Label(
+                header_frame,
+                text="Редактор таблицы tasks",
+                font=(Theme.FONT_FAMILY_UI, 18, "bold"),
+                bg=Theme.PRIMARY,
+                fg="white",
+            ).pack(expand=True)
+
+            text_area = scrolledtext.ScrolledText(
+                root, undo=True,
+                bg=Theme.BG_PANEL, fg=Theme.TEXT_PRIMARY,
+                insertbackground=Theme.TEXT_PRIMARY,
+                font=("Consolas", 12),
+                padx=16, pady=16,
+                highlightthickness=0, bd=0,
+            )
             text_area.pack(expand=True, fill="both")
             text_area.insert("1.0", load_data())
 
@@ -80,20 +95,20 @@ class AnswersEditorDialog:
                     )
                     return
 
-                dialog = tk.Toplevel(editor_window)
+                dialog = tk.Toplevel(root)
                 dialog.title("Добавить задачу")
-                dialog.geometry("1400x900")
-                dialog.transient(editor_window)
+                dialog.state("zoomed")
+                dialog.transient(root)
                 Utils.safe_grab_set(dialog)
 
                 CANVAS_WIDTH = 600
                 CANVAS_HEIGHT = 500
 
-                main_container = tk.Frame(dialog)
+                main_container = tk.Frame(dialog, bg=Theme.BG_BASE)
                 main_container.pack(fill="both", expand=True, padx=15, pady=15)
 
 
-                left_frame = tk.Frame(main_container)
+                left_frame = tk.Frame(main_container, bg=Theme.BG_BASE)
                 left_frame.pack(side="left", fill="both", padx=(0, 10))
 
                 canvas = tk.Canvas(
@@ -109,23 +124,23 @@ class AnswersEditorDialog:
                 current_image_pil = None
                 image_references = []
 
-                input_frame = tk.Frame(left_frame)
+                input_frame = tk.Frame(left_frame, bg=Theme.BG_BASE)
                 input_frame.pack(fill="x", pady=10)
 
 
-                tk.Label(input_frame, text="Префикс: ", font=(Theme.FONT_FAMILY_UI, 12)).grid(
+                tk.Label(input_frame, text="Префикс: ", font=(Theme.FONT_FAMILY_UI, 12), bg=Theme.BG_BASE).grid(
                     row=0, column=0, sticky="w", pady=6
                 )
                 ent1 = tk.Entry(input_frame, width=40, font=(Theme.FONT_FAMILY_UI, 12))
                 ent1.grid(row=0, column=1, padx=(10, 0), pady=6)
 
-                tk.Label(input_frame, text="Ответ: ", font=(Theme.FONT_FAMILY_UI, 12)).grid(
+                tk.Label(input_frame, text="Ответ: ", font=(Theme.FONT_FAMILY_UI, 12), bg=Theme.BG_BASE).grid(
                     row=1, column=0, sticky="w", pady=6
                 )
                 ent2 = tk.Entry(input_frame, width=40, font=(Theme.FONT_FAMILY_UI, 12))
                 ent2.grid(row=1, column=1, padx=(10, 0), pady=6)
 
-                tk.Label(input_frame, text="Сложность (0-2): ", font=(Theme.FONT_FAMILY_UI, 12)).grid(
+                tk.Label(input_frame, text="Сложность (0-2): ", font=(Theme.FONT_FAMILY_UI, 12), bg=Theme.BG_BASE).grid(
                     row=2, column=0, sticky="w", pady=6
                 )
                 difficulty_var = tk.StringVar(value="0")
@@ -139,7 +154,7 @@ class AnswersEditorDialog:
                 )
                 difficulty_combo.grid(row=2, column=1, sticky="w", padx=(10, 0), pady=6)
 
-                tk.Label(input_frame, text="Задание (1-10): ", font=(Theme.FONT_FAMILY_UI, 12)).grid(
+                tk.Label(input_frame, text="Задание (1-10): ", font=(Theme.FONT_FAMILY_UI, 12), bg=Theme.BG_BASE).grid(
                     row=3, column=0, sticky="w", pady=6
                 )
                 task_num_var = tk.StringVar(value="1")
@@ -154,11 +169,11 @@ class AnswersEditorDialog:
                 task_num_combo.grid(row=3, column=1, sticky="w", padx=(10, 0), pady=6)
 
 
-                right_frame = tk.Frame(main_container)
+                right_frame = tk.Frame(main_container, bg=Theme.BG_BASE)
                 right_frame.pack(side="right", fill="both", expand=True, padx=(10, 0))
 
                 tk.Label(
-                    right_frame, text="Доступные микронавыки:", font=(Theme.FONT_FAMILY_UI, 13, "bold")
+                    right_frame, text="Доступные микронавыки:", font=(Theme.FONT_FAMILY_UI, 13, "bold"), bg=Theme.BG_BASE
                 ).pack(anchor="w", pady=(0, 8))
 
 
@@ -200,9 +215,9 @@ class AnswersEditorDialog:
                         font=(Theme.FONT_FAMILY_UI, 11),
                     ).pack()
 
-                prio_frame = tk.Frame(right_frame)
+                prio_frame = tk.Frame(right_frame, bg=Theme.BG_BASE)
                 prio_frame.pack(fill="x", pady=5)
-                tk.Label(prio_frame, text="Приоритет: ", font=(Theme.FONT_FAMILY_UI, 12)).pack(
+                tk.Label(prio_frame, text="Приоритет: ", font=(Theme.FONT_FAMILY_UI, 12), bg=Theme.BG_BASE).pack(
                     side="left"
                 )
                 priority_var = tk.StringVar(value="средний")
@@ -360,7 +375,7 @@ class AnswersEditorDialog:
                     except Exception as e:
                         messagebox.showerror("Ошибка", f"Не удалось сохранить:\n{e}")
 
-                btn_frame = tk.Frame(left_frame)
+                btn_frame = tk.Frame(left_frame, bg=Theme.BG_BASE)
                 btn_frame.pack(fill="x", pady=15)
 
                 tk.Button(
@@ -410,9 +425,10 @@ class AnswersEditorDialog:
 
             def open_errors_window():
                 """Окно управления ошибками."""
-                errors_window = tk.Toplevel(editor_window)
+                errors_window = tk.Toplevel(root)
                 errors_window.title("Ошибки")
-                errors_window.geometry("1400x800")
+                errors_window.state("zoomed")
+                errors_window.configure(bg=Theme.BG_BASE)
 
                 list_frame = ttk.Frame(errors_window)
                 list_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5, side=tk.TOP)
@@ -634,7 +650,7 @@ class AnswersEditorDialog:
 
                     preview_win = tk.Toplevel(errors_window)
                     preview_win.title("Каскадный пересчёт")
-                    preview_win.geometry("1400x700")
+                    preview_win.state("zoomed")
                     preview_win.transient(errors_window)
                     Utils.safe_grab_set(preview_win)
 
@@ -822,8 +838,8 @@ class AnswersEditorDialog:
                                             new_lines.append("|".join(parts))
                                             modified = True
                                             break
-                            if not modified:
-                                new_lines.append(line)
+                                if not modified:
+                                    new_lines.append(line)
 
                         test_history_repo.replace_all_from_legacy_lines(db_path, new_lines)
                         return True
@@ -1036,7 +1052,7 @@ class AnswersEditorDialog:
                     """Открывает окно с изображением и возможностью рисования."""
                     draw_window = tk.Toplevel(errors_window)
                     draw_window.title(f"Черновик - {os.path.basename(filename_display)}")
-                    draw_window.geometry("1200x800")
+                    draw_window.state("zoomed")
 
 
                     try:
@@ -1145,27 +1161,30 @@ class AnswersEditorDialog:
                 tree.bind("<Double-1>", on_double_click)
                 update_tree()
 
-            button_frame = tk.Frame(editor_window)
+            button_frame = tk.Frame(root, bg=Theme.BG_BASE)
             button_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=20, pady=20)
 
-            tk.Button(button_frame, text="Сохранить изменения", command=save_text_area_changes).pack(
+            btn_style = {"font": (Theme.FONT_FAMILY_UI, 12, "bold"), "height": 1, "padx": 20, "pady": 6}
+
+            tk.Button(button_frame, text="💾 Сохранить изменения", command=save_text_area_changes, bg=Theme.PRIMARY, fg="white", **btn_style).pack(
                 side=tk.LEFT, padx=(0, 10)
             )
-            tk.Button(button_frame, text="Добавить задачу", command=add_task_dialog).pack(
+            tk.Button(button_frame, text="➕ Добавить задачу", command=add_task_dialog, bg=Theme.SUCCESS, fg="white", **btn_style).pack(
                 side=tk.LEFT, padx=(0, 10)
             )
             tk.Button(
-                button_frame, text="Управление ошибками", command=open_errors_window
+                button_frame, text="⚠ Управление ошибками", command=open_errors_window, bg=Theme.WARNING, fg="white", **btn_style
             ).pack(side=tk.LEFT, padx=(0, 10))
             tk.Button(
-                button_frame, text="Обновить содержимое", command=refresh_text_area
+                button_frame, text="🔄 Обновить", command=refresh_text_area, **btn_style
             ).pack(side=tk.LEFT, padx=(0, 10))
             tk.Button(
-                button_frame, text="Закрыть без изменений", command=close_without_saving
+                button_frame, text="✕ Закрыть", command=close_without_saving, bg=Theme.DANGER, fg="white", **btn_style
             ).pack(side=tk.RIGHT)
 
         root = tk.Tk()
-        root.title("Редактор заданий")
-        root.withdraw()
-        open_editor_window()
+        root.title("Редактирование таблицы tasks")
+        root.state("zoomed")
+        root.configure(bg=Theme.BG_BASE)
+        open_root()
         root.mainloop()

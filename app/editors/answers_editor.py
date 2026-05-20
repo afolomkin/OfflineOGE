@@ -30,23 +30,37 @@ class AnswersEditorDialog:
                 except Exception:
                     return " "
 
-            editor_window = tk.Toplevel(root)
-            editor_window.title("Редактирование таблицы tasks")
-
             def on_closing():
                 """Обрабатывает the closing event."""
-                for child in editor_window.winfo_children():
+                for child in root.winfo_children():
                     if isinstance(child, tk.Toplevel):
                         child.destroy()
-                editor_window.destroy()
                 try:
                     root.destroy()
                 except Exception:
                     pass
 
-            editor_window.protocol("WM_DELETE_WINDOW", on_closing)
+            root.protocol("WM_DELETE_WINDOW", on_closing)
 
-            text_area = scrolledtext.ScrolledText(editor_window, undo=True)
+            header_frame = tk.Frame(root, bg=Theme.PRIMARY, height=56)
+            header_frame.pack(fill="x", side="top")
+            header_frame.pack_propagate(False)
+            tk.Label(
+                header_frame,
+                text="Редактор таблицы tasks",
+                font=(Theme.FONT_FAMILY_UI, 18, "bold"),
+                bg=Theme.PRIMARY,
+                fg="white",
+            ).pack(expand=True)
+
+            text_area = scrolledtext.ScrolledText(
+                root, undo=True,
+                bg=Theme.BG_PANEL, fg=Theme.TEXT_PRIMARY,
+                insertbackground=Theme.TEXT_PRIMARY,
+                font=("Consolas", 12),
+                padx=16, pady=16,
+                highlightthickness=0, bd=0,
+            )
             text_area.pack(expand=True, fill="both")
             text_area.insert("1.0", load_data())
 
@@ -80,10 +94,10 @@ class AnswersEditorDialog:
                     )
                     return
 
-                dialog = tk.Toplevel(editor_window)
+                dialog = tk.Toplevel(root)
                 dialog.title("Добавить задачу")
                 dialog.geometry("1400x900")
-                dialog.transient(editor_window)
+                dialog.transient(root)
                 Utils.safe_grab_set(dialog)
 
                 CANVAS_WIDTH = 600
@@ -360,42 +374,36 @@ class AnswersEditorDialog:
                     except Exception as e:
                         messagebox.showerror("Ошибка", f"Не удалось сохранить:\n{e}")
 
-                btn_frame = tk.Frame(left_frame)
+                btn_frame = tk.Frame(left_frame, bg=Theme.BG_BASE)
                 btn_frame.pack(fill="x", pady=15)
 
-                tk.Button(
-                    btn_frame,
-                    text="Вставить изображение",
-                    command=insert_image,
-                    font=(Theme.FONT_FAMILY_UI, 13, "bold"),
-                    height=2,
-                ).pack(side="top", pady=8, fill="x")
-                tk.Button(
-                    btn_frame,
-                    text="Сохранить",
-                    command=save_data,
-                    font=(Theme.FONT_FAMILY_UI, 14, "bold"),
-                    bg=Theme.SUCCESS,
-                    fg="white",
-                    height=2,
-                ).pack(side="top", pady=8, fill="x")
+                def _dlg_btn(text, cmd, accent=False):
+                    return tk.Button(
+                        btn_frame, text=text, command=cmd,
+                        font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                        bg=Theme.PRIMARY if accent else Theme.BG_PANEL,
+                        fg="white" if accent else Theme.TEXT_PRIMARY,
+                        activebackground=Theme.PRIMARY_HOVER if accent else Theme.BG_CARD,
+                        activeforeground="white" if accent else Theme.TEXT_PRIMARY,
+                        relief="flat", bd=0, cursor="hand2",
+                        height=2,
+                    )
 
-                tk.Button(
-                    right_frame,
-                    text="➕ Добавить к задаче",
-                    bg=Theme.PRIMARY,
-                    fg="white",
-                    font=(Theme.FONT_FAMILY_UI, 11, "bold"),
-                    command=add_selected_skill,
-                ).pack(fill="x", pady=5)
-                tk.Button(
-                    right_frame,
-                    text="❌ Убрать выделенный",
-                    bg=Theme.DANGER,
-                    fg="white",
-                    font=(Theme.FONT_FAMILY_UI, 10),
-                    command=remove_selected_skill,
-                ).pack(fill="x", pady=5)
+                _dlg_btn("📋 Вставить изображение", insert_image).pack(side="top", pady=6, fill="x")
+                _dlg_btn("💾 Сохранить", save_data, accent=True).pack(side="top", pady=6, fill="x")
+
+                def _rbtn(text, cmd):
+                    return tk.Button(
+                        right_frame, text=text, command=cmd,
+                        font=(Theme.FONT_FAMILY_UI, 11, "bold"),
+                        bg=Theme.BG_PANEL, fg=Theme.TEXT_PRIMARY,
+                        activebackground=Theme.BG_CARD,
+                        relief="flat", bd=0, cursor="hand2",
+                        padx=12, pady=6,
+                    )
+
+                _rbtn("➕ Добавить к задаче", add_selected_skill).pack(fill="x", pady=4)
+                _rbtn("❌ Убрать выделенный", remove_selected_skill).pack(fill="x", pady=4)
 
                 return dialog
 
@@ -410,7 +418,7 @@ class AnswersEditorDialog:
 
             def open_errors_window():
                 """Окно управления ошибками."""
-                errors_window = tk.Toplevel(editor_window)
+                errors_window = tk.Toplevel(root)
                 errors_window.title("Ошибки")
                 errors_window.geometry("1400x800")
 
@@ -1126,46 +1134,51 @@ class AnswersEditorDialog:
                     canv.bind("<B3-Motion>", erase)
                     canv.bind("<Button-3>", erase)
 
-                ttk.Button(
-                    edit_frame, text="Каскадный пересчёт", command=save_changes_errors
-                ).grid(row=3, column=0, columnspan=2, pady=(15, 5), sticky=tk.EW, padx=5)
-                ttk.Button(
-                    edit_frame,
-                    text="Сохранить ответ (без пересчёта)",
-                    command=save_answer_only,
-                ).grid(row=4, column=0, columnspan=2, pady=(5, 5), sticky=tk.EW, padx=5)
-                ttk.Button(
-                    edit_frame, text="Убрать из отчёта", command=remove_selected_from_report
-                ).grid(row=5, column=0, columnspan=2, pady=(5, 5), sticky=tk.EW, padx=5)
-                ttk.Button(
-                    edit_frame, text="Убрать все ошибки", command=remove_all_errors_global
-                ).grid(row=6, column=0, columnspan=2, pady=(5, 15), sticky=tk.EW, padx=5)
+                def _ebtn(text, cmd, accent=False):
+                    return tk.Button(
+                        edit_frame, text=text, command=cmd,
+                        font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+                        bg=Theme.PRIMARY if accent else Theme.BG_PANEL,
+                        fg="white" if accent else Theme.TEXT_PRIMARY,
+                        activebackground=Theme.PRIMARY_HOVER if accent else Theme.BG_CARD,
+                        activeforeground="white" if accent else Theme.TEXT_PRIMARY,
+                        relief="flat", bd=0, cursor="hand2",
+                        padx=8, pady=4,
+                    )
+
+                _ebtn("🔄 Каскадный пересчёт", save_changes_errors).grid(row=3, column=0, columnspan=2, pady=(15, 5), sticky=tk.EW, padx=5)
+                _ebtn("💾 Сохранить ответ (без пересчёта)", save_answer_only).grid(row=4, column=0, columnspan=2, pady=(5, 5), sticky=tk.EW, padx=5)
+                _ebtn("🗑 Убрать из отчёта", remove_selected_from_report).grid(row=5, column=0, columnspan=2, pady=(5, 5), sticky=tk.EW, padx=5)
+                _ebtn("❌ Убрать все ошибки", remove_all_errors_global).grid(row=6, column=0, columnspan=2, pady=(5, 15), sticky=tk.EW, padx=5)
 
                 tree.bind("<<TreeviewSelect>>", on_select)
                 tree.bind("<Double-1>", on_double_click)
                 update_tree()
 
-            button_frame = tk.Frame(editor_window)
-            button_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=20, pady=20)
+            button_frame = tk.Frame(root, bg=Theme.BG_BASE)
+            button_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=20, pady=16)
 
-            tk.Button(button_frame, text="Сохранить изменения", command=save_text_area_changes).pack(
-                side=tk.LEFT, padx=(0, 10)
-            )
-            tk.Button(button_frame, text="Добавить задачу", command=add_task_dialog).pack(
-                side=tk.LEFT, padx=(0, 10)
-            )
-            tk.Button(
-                button_frame, text="Управление ошибками", command=open_errors_window
-            ).pack(side=tk.LEFT, padx=(0, 10))
-            tk.Button(
-                button_frame, text="Обновить содержимое", command=refresh_text_area
-            ).pack(side=tk.LEFT, padx=(0, 10))
-            tk.Button(
-                button_frame, text="Закрыть без изменений", command=close_without_saving
-            ).pack(side=tk.RIGHT)
+            def _make_btn(text, cmd, accent=False):
+                return tk.Button(
+                    button_frame, text=text, command=cmd,
+                    font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                    bg=Theme.PRIMARY if accent else Theme.BG_PANEL,
+                    fg="white" if accent else Theme.TEXT_PRIMARY,
+                    activebackground=Theme.PRIMARY_HOVER if accent else Theme.BG_CARD,
+                    activeforeground="white" if accent else Theme.TEXT_PRIMARY,
+                    relief="flat", bd=0, cursor="hand2",
+                    padx=20, pady=8, height=1,
+                )
+
+            _make_btn("💾 Сохранить изменения", save_text_area_changes, accent=True).pack(side=tk.LEFT, padx=(0, 10))
+            _make_btn("➕ Добавить задачу", add_task_dialog).pack(side=tk.LEFT, padx=(0, 10))
+            _make_btn("⚠ Управление ошибками", open_errors_window).pack(side=tk.LEFT, padx=(0, 10))
+            _make_btn("🔄 Обновить", refresh_text_area).pack(side=tk.LEFT, padx=(0, 10))
+            _make_btn("✕ Закрыть", close_without_saving).pack(side=tk.RIGHT)
 
         root = tk.Tk()
-        root.title("Редактор заданий")
-        root.withdraw()
+        root.title("Редактирование таблицы tasks")
+        root.state("zoomed")
+        root.configure(bg=Theme.BG_BASE)
         open_editor_window()
         root.mainloop()

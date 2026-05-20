@@ -66,7 +66,7 @@ class _TopBar(QFrame):
         self.setFixedHeight(40)
         self._drag_pos = QPoint()
 
-        self.setStyleSheet(f"background-color: {Theme.SIDEBAR};")
+        self.setStyleSheet("background-color: #2D3748;")
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(16, 0, 0, 0)
@@ -76,7 +76,7 @@ class _TopBar(QFrame):
 
         self.info_label = QLabel("Загружаем сводку...")
         self.info_label.setAlignment(Qt.AlignCenter)
-        self.info_label.setStyleSheet(f"color: {Theme.SIDEBAR_TEXT}; font-size: 11px; background: transparent;")
+        self.info_label.setStyleSheet("color: #FFFFFF; font-size: 11px; background: transparent;")
         layout.addWidget(self.info_label)
 
         layout.addStretch()
@@ -91,11 +91,11 @@ class _TopBar(QFrame):
             btn.setFixedSize(46, 40)
             btn.setStyleSheet(f"""
                 QPushButton {{
-                    background: transparent; color: {Theme.SIDEBAR_TEXT}; border: none;
+                    background: transparent; color: #FFFFFF; border: none;
                     border-radius: 0; font-size: 16px; font-weight: normal;
                 }}
                 QPushButton:hover {{
-                    background-color: {Theme.DANGER if is_close else Theme.SIDEBAR_HOVER};
+                    background-color: {Theme.DANGER if is_close else '#4A5568'};
                 }}
             """)
             layout.addWidget(btn)
@@ -197,18 +197,18 @@ class MainWindow(QMainWindow):
 
         self.logo_btn = QPushButton()
         self.logo_btn.setCursor(Qt.PointingHandCursor)
-        self.logo_btn.setFixedSize(120, 120)
+        self.logo_btn.setFixedSize(260, 260)
         self.logo_btn.clicked.connect(self._show_about)
         if logo_path and os.path.exists(logo_path):
             self.logo_btn.setIcon(QIcon(logo_path))
-            self.logo_btn.setIconSize(QSize(100, 100))
-            self.logo_btn.setStyleSheet("QPushButton { background: transparent; border: none; border-radius: 60px; }")
+            self.logo_btn.setIconSize(QSize(220, 220))
+            self.logo_btn.setStyleSheet("QPushButton { background: transparent; border: none; border-radius: 130px; }")
         else:
             self.logo_btn.setText("ОГЭ")
             self.logo_btn.setStyleSheet(f"""
                 QPushButton {{
                     background-color: {Theme.SIDEBAR_HOVER}; color: {Theme.SIDEBAR_TEXT};
-                    border: none; border-radius: 60px; font-size: 26px; font-weight: bold;
+                    border: none; border-radius: 130px; font-size: 48px; font-weight: bold;
                 }}
             """)
         ll.addWidget(self.logo_btn, alignment=Qt.AlignCenter)

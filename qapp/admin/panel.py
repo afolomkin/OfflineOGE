@@ -326,10 +326,17 @@ class AdminPanelWindow:
                     lambda: SkillLabeler(parent=_state.nachalo, base_path=_state.filepath).run(),
                     opens_window=True,
                 )
+                def _open_tasks_editor():
+                    try:
+                        from qapp.ui_qt.bridge import app_bridge
+                        app_bridge.open_tasks_editor.emit()
+                    except Exception:
+                        AnswersEditorDialog()
+
                 add_nav_button(
                     "answers_editor",
                     "Задания для тестов",
-                    lambda: AnswersEditorDialog(),
+                    _open_tasks_editor,
                     opens_window=True,
                 )
                 add_nav_button(

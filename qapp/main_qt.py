@@ -78,6 +78,12 @@ def _run_qt():
 
     app.setStyleSheet(Theme.qss())
 
+    # Импорт моста в Qt-потоке — QObject создаётся здесь
+    from qapp.ui_qt.bridge import app_bridge  # noqa: F401
+    # Импорт редактора — подключает сигнал моста к слоту
+    from qapp.editors.tasks_editor_qt import _setup_bridge  # noqa: F401
+    _setup_bridge()
+
     win = MainWindow()
     win.showMaximized()
 

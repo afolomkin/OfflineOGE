@@ -309,9 +309,9 @@ class ChartPanel(QWidget):
         except: pass
 
         lbl = QLabel(title)
+        lbl.setAlignment(Qt.AlignCenter)
         lbl.setStyleSheet(f"color: {Theme.TEXT_PRIMARY}; font-size: 14px; font-weight: 600; font-family: {Theme.FONT_FAMILY};")
-        hl.addWidget(lbl, alignment=Qt.AlignVCenter)
-        hl.addStretch()
+        hl.addWidget(lbl, alignment=Qt.AlignCenter)
         h.setLayout(hl)
         l.addWidget(h)
         return w
