@@ -58,6 +58,10 @@ class AdminPanelWindow:
 
 
                 self.top.update_idletasks()
+                self.top.lift()
+                self.top.attributes('-topmost', True)
+                self.top.focus_force()
+                self.top.after(100, lambda: self.top.attributes('-topmost', False))
                 Utils.safe_grab_set(self.top)
                 self.top.focus_set()
 
