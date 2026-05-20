@@ -12,6 +12,7 @@ import sqlite3
 from typing import Iterable
 
 from fapp.services import data_cache
+from fapp.services.db_pool import close_connection, get_connection
 
 
 def db_path(filepath: str) -> str:
@@ -35,17 +36,15 @@ def load_class_list(filepath: str) -> list[str]:
     if not path or not os.path.exists(path):
         return []
     try:
-        conn = sqlite3.connect(path)
-        try:
-            rows = conn.execute(
-                "SELECT DISTINCT klass FROM students "
-                "WHERE klass IS NOT NULL AND TRIM(klass) <> '' "
-                "ORDER BY klass"
-            ).fetchall()
-        finally:
-            conn.close()
+        conn = get_connection(path)
+        rows = conn.execute(
+            "SELECT DISTINCT klass FROM students "
+            "WHERE klass IS NOT NULL AND TRIM(klass) <> '' "
+            "ORDER BY klass"
+        ).fetchall()
         return [row[0] for row in rows]
     except sqlite3.Error as exc:  # pragma: no cover — best-effort
+        close_connection(path)
         print(f"[fapp] load_class_list error: {exc}")
         return []
 
@@ -91,14 +90,12 @@ def get_setting(filepath: str, key: str, default: str | None = None) -> str | No
     if not path or not os.path.exists(path):
         return default
     try:
-        conn = sqlite3.connect(path)
-        try:
-            row = conn.execute(
-                "SELECT value FROM settings WHERE key = ?", (key,)
-            ).fetchone()
-        finally:
-            conn.close()
+        conn = get_connection(path)
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key = ?", (key,)
+        ).fetchone()
     except sqlite3.Error:
+        close_connection(path)
         return default
     if row is None or row[0] is None:
         return default

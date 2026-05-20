@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 import sqlite3
 
+from app.core.db_pool import close_connection, get_connection
+
 
 TASKS_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -23,8 +25,8 @@ def get_database_path(base_path):
 
 def ensure_tasks_table(db_path):
     """Создаёт таблицу tasks, если её ещё нет."""
-    conn = sqlite3.connect(db_path)
     try:
+        conn = get_connection(db_path)
         conn.execute(TASKS_TABLE_SQL)
         existing_columns = {
             row[1] for row in conn.execute("PRAGMA table_info(tasks)").fetchall()
@@ -45,8 +47,9 @@ def ensure_tasks_table(db_path):
         except sqlite3.IntegrityError:
             pass
         conn.commit()
-    finally:
-        conn.close()
+    except sqlite3.Error:
+        close_connection(db_path)
+        raise
 
 
 def normalize_image_path(image_path):
@@ -75,8 +78,8 @@ def upsert_task(base_path, image_path, answer, level, reference_level=None):
     task_level = int(level)
     task_reference_level = int(reference_level if reference_level is not None else level)
 
-    conn = sqlite3.connect(db_path)
     try:
+        conn = get_connection(db_path)
         current_id = conn.execute(
             "SELECT id FROM tasks WHERE image_path = ? ORDER BY id LIMIT 1",
             (normalized_path,),
@@ -99,23 +102,25 @@ def upsert_task(base_path, image_path, answer, level, reference_level=None):
                 (normalized_path, str(answer), task_level, task_reference_level),
             )
         conn.commit()
-    finally:
-        conn.close()
+    except sqlite3.Error:
+        close_connection(db_path)
+        raise
 
 
 def update_task_level(base_path, image_path, level):
     """Обновляет изменяемый уровень задания."""
     db_path = get_database_path(base_path)
     ensure_tasks_table(db_path)
-    conn = sqlite3.connect(db_path)
     try:
+        conn = get_connection(db_path)
         conn.execute(
             "UPDATE tasks SET level = ? WHERE image_path = ?",
             (int(level), normalize_image_path(image_path)),
         )
         conn.commit()
-    finally:
-        conn.close()
+    except sqlite3.Error:
+        close_connection(db_path)
+        raise
 
 
 def list_tasks_with_level_diff(base_path):
@@ -140,15 +145,16 @@ def reset_all_levels_to_reference(base_path):
     """
     db_path = get_database_path(base_path)
     ensure_tasks_table(db_path)
-    conn = sqlite3.connect(db_path)
     try:
+        conn = get_connection(db_path)
         cursor = conn.execute(
             "UPDATE tasks SET level = reference_level WHERE level != reference_level"
         )
         changed = cursor.rowcount if cursor.rowcount is not None else 0
         conn.commit()
-    finally:
-        conn.close()
+    except sqlite3.Error:
+        close_connection(db_path)
+        raise
     return int(changed)
 
 
@@ -156,8 +162,8 @@ def list_tasks(base_path):
     """Возвращает все задания из таблицы tasks."""
     db_path = get_database_path(base_path)
     ensure_tasks_table(db_path)
-    conn = sqlite3.connect(db_path)
     try:
+        conn = get_connection(db_path)
         rows = conn.execute(
             """
             SELECT image_path, answer, level, reference_level
@@ -165,8 +171,9 @@ def list_tasks(base_path):
             ORDER BY id
             """
         ).fetchall()
-    finally:
-        conn.close()
+    except sqlite3.Error:
+        close_connection(db_path)
+        raise
     return [
         {
             "image_path": normalize_image_path(image_path),
@@ -182,11 +189,12 @@ def count_tasks(base_path):
     """Считает задания в таблице tasks."""
     db_path = get_database_path(base_path)
     ensure_tasks_table(db_path)
-    conn = sqlite3.connect(db_path)
     try:
+        conn = get_connection(db_path)
         return int(conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0])
-    finally:
-        conn.close()
+    except sqlite3.Error:
+        close_connection(db_path)
+        raise
 
 
 def get_answer_map(base_path):
@@ -257,8 +265,8 @@ def replace_tasks_from_text(base_path, tasks_text):
 
     db_path = get_database_path(base_path)
     ensure_tasks_table(db_path)
-    conn = sqlite3.connect(db_path)
     try:
+        conn = get_connection(db_path)
         conn.execute("DELETE FROM tasks")
         conn.execute("DELETE FROM sqlite_sequence WHERE name = 'tasks'")
         conn.executemany(
@@ -269,8 +277,9 @@ def replace_tasks_from_text(base_path, tasks_text):
             rows,
         )
         conn.commit()
-    finally:
-        conn.close()
+    except sqlite3.Error:
+        close_connection(db_path)
+        raise
 
 
 def migrate_lines_to_tasks(base_path, lines):
@@ -288,8 +297,8 @@ def migrate_lines_to_tasks(base_path, lines):
 
     db_path = get_database_path(base_path)
     ensure_tasks_table(db_path)
-    conn = sqlite3.connect(db_path)
     try:
+        conn = get_connection(db_path)
         conn.execute("DELETE FROM tasks")
         conn.execute("DELETE FROM sqlite_sequence WHERE name = 'tasks'")
         conn.executemany(
@@ -301,6 +310,7 @@ def migrate_lines_to_tasks(base_path, lines):
         )
         conn.commit()
         migrated_count = int(conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0])
-    finally:
-        conn.close()
+    except sqlite3.Error:
+        close_connection(db_path)
+        raise
     return migrated_count

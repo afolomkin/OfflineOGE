@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import json
 import os
-import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from fapp.services import data_cache
+from fapp.services.db_pool import close_connection, get_connection
 
 
 # --------------------------------------------------------------------- helpers
@@ -34,6 +34,35 @@ def _fmt_date(d: date) -> str:
     return d.strftime("%Y-%m-%d")
 
 
+def _date_filter_clause(
+    column_name: str,
+    date_from: date | None,
+    date_to: date | None,
+) -> tuple[list[str], list[str]]:
+    clauses: list[str] = []
+    params: list[str] = []
+    if date_from:
+        clauses.append(f"{column_name} >= ?")
+        params.append(_fmt_date(date_from))
+    if date_to:
+        clauses.append(f"{column_name} <= ?")
+        params.append(_fmt_date(date_to))
+    return clauses, params
+
+
+def _get_data_version(filepath: str) -> int:
+    db = _db_path(filepath)
+    if not db or not os.path.exists(db):
+        return 0
+    try:
+        from app.core.test_history_repo import get_max_rowid
+
+        return get_max_rowid(db)
+    except Exception:
+        close_connection(db)
+        return 0
+
+
 # --------------------------------------------------------------- ax1: solutions
 
 def gather_solutions_statistics(
@@ -49,27 +78,28 @@ def gather_solutions_statistics(
     if not db or not os.path.exists(db):
         return list(range(1, 11)), [0.0] * 10
 
-    from app.core.test_history_repo import iter_records
+    clauses, params = _date_filter_clause("test_date", date_from, date_to)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    select_parts: list[str] = []
+    for i in range(1, 11):
+        path = f'$."{i}".is_solved'
+        select_parts.append(
+            f"COUNT(json_extract(tasks, '{path}')) AS total_{i}"
+        )
+        select_parts.append(
+            f"SUM(CASE WHEN CAST(json_extract(tasks, '{path}') AS INTEGER) = 1 "
+            f"THEN 1 ELSE 0 END) AS solved_{i}"
+        )
+    sql = f"SELECT {', '.join(select_parts)} FROM test_history {where}"
     try:
-        df = _fmt_date(date_from) if date_from else None
-        dt = _fmt_date(date_to) if date_to else None
-        for rec in iter_records(db, date_from=df, date_to=dt):
-            tasks = rec.get("tasks") or {}
-            for i in range(1, 11):
-                slot = tasks.get(str(i)) or tasks.get(i) or {}
-                if not isinstance(slot, dict):
-                    continue
-                val = slot.get("is_solved")
-                if val is None:
-                    continue
-                try:
-                    v = 1 if int(val) == 1 else 0
-                    total_count[i - 1] += 1
-                    if v == 1:
-                        solved_count[i - 1] += 1
-                except (TypeError, ValueError):
-                    pass
+        conn = get_connection(db)
+        row = conn.execute(sql, params).fetchone()
+        if row:
+            for i in range(10):
+                total_count[i] = int(row[i * 2] or 0)
+                solved_count[i] = int(row[i * 2 + 1] or 0)
     except Exception:
+        close_connection(db)
         pass
 
     percentages = [
@@ -108,30 +138,28 @@ def compute_top_bar_stats(filepath: str) -> TopBarStats:
         return TopBarStats(0, "Нет данных", 0, 0)
 
     try:
-        conn = sqlite3.connect(db)
-        try:
-            task_count = max(0, int(
-                conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
-            ))
-            total_tests = int(
-                conn.execute("SELECT COUNT(*) FROM test_history").fetchone()[0]
-            )
-            row = conn.execute("""
-                SELECT TRIM(COALESCE(s.lname,'') || ' ' || COALESCE(s.fname,'')),
-                       COUNT(*) as cnt
-                FROM test_history th
-                LEFT JOIN students s ON s.id = th.student_id
-                WHERE s.lname IS NOT NULL AND s.lname != ''
-                GROUP BY th.student_id
-                ORDER BY cnt DESC
-                LIMIT 1
-            """).fetchone()
-            if row and row[0]:
-                top_student_name = row[0]
-                top_student_tests = int(row[1])
-        finally:
-            conn.close()
+        conn = get_connection(db)
+        task_count = max(0, int(
+            conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+        ))
+        total_tests = int(
+            conn.execute("SELECT COUNT(*) FROM test_history").fetchone()[0]
+        )
+        row = conn.execute("""
+            SELECT TRIM(COALESCE(s.lname,'') || ' ' || COALESCE(s.fname,'')),
+                   COUNT(*) as cnt
+            FROM test_history th
+            LEFT JOIN students s ON s.id = th.student_id
+            WHERE s.lname IS NOT NULL AND s.lname != ''
+            GROUP BY th.student_id
+            ORDER BY cnt DESC
+            LIMIT 1
+        """).fetchone()
+        if row and row[0]:
+            top_student_name = row[0]
+            top_student_tests = int(row[1])
     except Exception:
+        close_connection(db)
         pass
 
     return TopBarStats(task_count, top_student_name, top_student_tests, total_tests)
@@ -153,14 +181,9 @@ def _test_counts_for_period(filepath: str, date_from: date | None, date_to: date
     db = _db_path(filepath)
     if not db or not os.path.exists(db):
         return {}
-    clauses = ["1=1"]
-    params: list[str] = []
-    if date_from:
-        clauses.append("th.test_date >= ?")
-        params.append(_fmt_date(date_from))
-    if date_to:
-        clauses.append("th.test_date <= ?")
-        params.append(_fmt_date(date_to))
+    clauses, params = _date_filter_clause("th.test_date", date_from, date_to)
+    if not clauses:
+        clauses.append("1=1")
     sql = f"""
         SELECT th.student_id, COUNT(*) as cnt
         FROM test_history th
@@ -168,28 +191,18 @@ def _test_counts_for_period(filepath: str, date_from: date | None, date_to: date
         GROUP BY th.student_id
     """
     try:
-        conn = sqlite3.connect(db)
-        try:
-            rows = conn.execute(sql, params).fetchall()
-        finally:
-            conn.close()
+        conn = get_connection(db)
+        rows = conn.execute(sql, params).fetchall()
     except Exception:
+        close_connection(db)
         return {}
     return {int(r[0]): int(r[1]) for r in rows}
 
 
-def _build_student_snapshots(
-    filepath: str,
-    date_from: date | None,
-    date_to: date | None,
+def _student_snapshots_from_counts(
+    students: list[data_cache.CachedStudent],
+    test_counts: dict[int, int],
 ) -> list[StudentSnapshot]:
-    """Строит ``StudentSnapshot`` через SQL COUNT + кэш students."""
-    students = data_cache.get_students(filepath)
-    if not students:
-        return []
-
-    test_counts = _test_counts_for_period(filepath, date_from, date_to)
-
     raw: list[dict] = []
     for s in students:
         cnt = test_counts.get(s.id, 0)
@@ -224,6 +237,20 @@ def _build_student_snapshots(
             score=round(score, 4),
         ))
     return snapshots
+
+
+def _build_student_snapshots(
+    filepath: str,
+    date_from: date | None,
+    date_to: date | None,
+) -> list[StudentSnapshot]:
+    """Строит ``StudentSnapshot`` через SQL COUNT + кэш students."""
+    students = data_cache.get_students(filepath)
+    if not students:
+        return []
+
+    test_counts = _test_counts_for_period(filepath, date_from, date_to)
+    return _student_snapshots_from_counts(students, test_counts)
 
 
 # ax2 -----------------------------------------------------------------------
@@ -277,19 +304,136 @@ def _graph_range() -> tuple[date | None, date | None]:
 
 def compute_main_dashboard_stats(filepath: str) -> MainDashboardStats:
     start_60, end_60, start_30, end_30 = gather_default_periods()
-    tasks_left, percent_left = gather_solutions_statistics(filepath, start_60, end_60)
-    _, percent_right = gather_solutions_statistics(filepath, start_30, end_30)
     graph_start, graph_end = _graph_range()
+    task_count = 0
+    total_tests = 0
+    top_student_name = "Нет данных"
+    top_student_tests = 0
+    solution_totals_60 = [0] * 10
+    solution_solved_60 = [0] * 10
+    solution_totals_30 = [0] * 10
+    solution_solved_30 = [0] * 10
+    graph_student_counts: dict[int, int] = {}
+    class_test_counts: dict[str, int] = {}
+    daily_counts: dict[str, int] = {}
+    class_theory_usage: dict[str, int] = {}
+
+    today = datetime.now().date()
+    dynamics_start = today - timedelta(days=30 - 1)
+    db = _db_path(filepath)
+    if db and os.path.exists(db):
+        try:
+            conn = get_connection(db)
+            task_count = max(0, int(
+                conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+            ))
+            rows = conn.execute(
+                """
+                SELECT th.student_id, th.test_date, th.theory_total, th.tasks,
+                       COALESCE(s.klass,''), COALESCE(s.lname,''), COALESCE(s.fname,'')
+                FROM test_history th
+                LEFT JOIN students s ON s.id = th.student_id
+                """
+            ).fetchall()
+            total_tests = len(rows)
+            student_total_counts: dict[int, int] = {}
+            student_names: dict[int, str] = {}
+            for student_id, test_date_raw, theory_total, tasks_raw, klass, lname, fname in rows:
+                student_id_int = int(student_id or 0)
+                test_date = _parse_date(str(test_date_raw or ""))
+                klass_text = str(klass or "")
+                lname_text = str(lname or "")
+                fname_text = str(fname or "")
+                if lname_text:
+                    student_total_counts[student_id_int] = (
+                        student_total_counts.get(student_id_int, 0) + 1
+                    )
+                    student_names[student_id_int] = (
+                        f"{lname_text} {fname_text}".strip()
+                    )
+                if graph_start and (test_date is None or test_date < graph_start):
+                    in_graph_range = False
+                elif graph_end and (test_date is None or test_date > graph_end):
+                    in_graph_range = False
+                else:
+                    in_graph_range = True
+                if in_graph_range:
+                    graph_student_counts[student_id_int] = (
+                        graph_student_counts.get(student_id_int, 0) + 1
+                    )
+                    if klass_text:
+                        class_test_counts[klass_text] = class_test_counts.get(klass_text, 0) + 1
+                if test_date is not None and dynamics_start <= test_date <= today:
+                    date_key = _fmt_date(test_date)
+                    daily_counts[date_key] = daily_counts.get(date_key, 0) + 1
+                    if klass_text:
+                        class_theory_usage[klass_text] = (
+                            class_theory_usage.get(klass_text, 0) + int(theory_total or 0)
+                        )
+                if test_date is not None and (
+                    start_60 <= test_date <= end_60
+                    or start_30 <= test_date <= end_30
+                ):
+                    try:
+                        tasks = json.loads(tasks_raw) if tasks_raw else {}
+                    except (json.JSONDecodeError, TypeError):
+                        tasks = {}
+                    if isinstance(tasks, dict):
+                        for i in range(1, 11):
+                            slot = tasks.get(str(i)) or tasks.get(i) or {}
+                            if not isinstance(slot, dict) or "is_solved" not in slot:
+                                continue
+                            try:
+                                is_solved = int(slot.get("is_solved") or 0) == 1
+                            except (TypeError, ValueError):
+                                is_solved = False
+                            if start_60 <= test_date <= end_60:
+                                solution_totals_60[i - 1] += 1
+                                if is_solved:
+                                    solution_solved_60[i - 1] += 1
+                            if start_30 <= test_date <= end_30:
+                                solution_totals_30[i - 1] += 1
+                                if is_solved:
+                                    solution_solved_30[i - 1] += 1
+            if student_total_counts:
+                top_student_id, top_student_tests = max(
+                    student_total_counts.items(),
+                    key=lambda item: item[1],
+                )
+                top_student_name = student_names.get(top_student_id) or "Нет данных"
+        except Exception:
+            close_connection(db)
+
+    students = data_cache.get_students(filepath)
+    snapshots = _student_snapshots_from_counts(students, graph_student_counts)
+    top_rating = sorted(snapshots, key=lambda s: s.score, reverse=True)[:5]
+    top_avg = sorted(snapshots, key=lambda s: s.avg, reverse=True)[:5]
+    percent_left = [
+        round((solution_solved_60[i] / solution_totals_60[i]) * 100, 1)
+        if solution_totals_60[i] > 0 else 0.0
+        for i in range(10)
+    ]
+    percent_right = [
+        round((solution_solved_30[i] / solution_totals_30[i]) * 100, 1)
+        if solution_totals_30[i] > 0 else 0.0
+        for i in range(10)
+    ]
+    dynamics = []
+    for i in range(0, 30, 3):
+        d = dynamics_start + timedelta(days=i)
+        dynamics.append((d.strftime("%d.%m"), daily_counts.get(_fmt_date(d), 0)))
     return MainDashboardStats(
-        top_bar=compute_top_bar_stats(filepath),
-        solutions=(tasks_left, percent_left, percent_right, start_60, end_60, start_30, end_30),
-        top_rating=gather_top_students_by_rating(filepath, graph_start, graph_end),
+        top_bar=TopBarStats(task_count, top_student_name, top_student_tests, total_tests),
+        solutions=(list(range(1, 11)), percent_left, percent_right, start_60, end_60, start_30, end_30),
+        top_rating=top_rating,
         class_averages=gather_class_averages(filepath),
-        class_test_counts=gather_class_test_counts(filepath, graph_start, graph_end),
+        class_test_counts=[(cls, class_test_counts[cls]) for cls in sorted(class_test_counts)],
         class_skills=gather_class_skills(filepath),
-        top_avg=gather_top_students_by_avg(filepath, graph_start, graph_end),
-        testing_dynamics=gather_testing_dynamics(filepath, days=30, step=3),
-        class_theory_usage=gather_class_theory_usage(filepath, days=30),
+        top_avg=top_avg,
+        testing_dynamics=dynamics,
+        class_theory_usage=[
+            (cls, class_theory_usage[cls]) for cls in sorted(class_theory_usage)
+        ],
     )
 
 
@@ -298,7 +442,12 @@ def get_cached_main_dashboard_stats(filepath: str) -> MainDashboardStats | None:
 
     if not filepath:
         return None
-    key = (filepath, state.graph_start_date, state.graph_end_date)
+    key = (
+        filepath,
+        state.graph_start_date,
+        state.graph_end_date,
+        _get_data_version(filepath),
+    )
     if state.extra.get("main_dashboard_stats_key") == key:
         cached = state.extra.get("main_dashboard_stats")
         if isinstance(cached, MainDashboardStats):
@@ -318,9 +467,18 @@ def get_main_dashboard_stats(filepath: str) -> MainDashboardStats:
         filepath,
         state.graph_start_date,
         state.graph_end_date,
+        _get_data_version(filepath),
     )
     state.extra["top_bar_stats"] = stats.top_bar
     return stats
+
+
+def invalidate_main_dashboard_cache() -> None:
+    from fapp.state import state
+
+    state.extra.pop("main_dashboard_stats", None)
+    state.extra.pop("main_dashboard_stats_key", None)
+    state.extra.pop("top_bar_stats", None)
 
 
 # ax3 ----------------------------------------------------- class averages
@@ -367,12 +525,10 @@ def gather_class_test_counts(
         ORDER BY s.klass
     """
     try:
-        conn = sqlite3.connect(db)
-        try:
-            return [(str(r[0]), int(r[1])) for r in conn.execute(sql, params).fetchall()]
-        finally:
-            conn.close()
+        conn = get_connection(db)
+        return [(str(r[0]), int(r[1])) for r in conn.execute(sql, params).fetchall()]
     except Exception:
+        close_connection(db)
         return []
 
 
@@ -419,19 +575,17 @@ def gather_testing_dynamics(
     daily: dict[str, int] = {}
     if db and os.path.exists(db):
         try:
-            conn = sqlite3.connect(db)
-            try:
-                rows = conn.execute(
-                    "SELECT test_date, COUNT(*) FROM test_history "
-                    "WHERE test_date >= ? AND test_date <= ? "
-                    "GROUP BY test_date ORDER BY test_date",
-                    (_fmt_date(month_ago), _fmt_date(today)),
-                ).fetchall()
-                for date_str, cnt in rows:
-                    daily[date_str] = int(cnt)
-            finally:
-                conn.close()
+            conn = get_connection(db)
+            rows = conn.execute(
+                "SELECT test_date, COUNT(*) FROM test_history "
+                "WHERE test_date >= ? AND test_date <= ? "
+                "GROUP BY test_date ORDER BY test_date",
+                (_fmt_date(month_ago), _fmt_date(today)),
+            ).fetchall()
+            for date_str, cnt in rows:
+                daily[date_str] = int(cnt)
         except Exception:
+            close_connection(db)
             pass
 
     out = []
@@ -456,19 +610,17 @@ def gather_class_theory_usage(
     if not db or not os.path.exists(db):
         return []
     try:
-        conn = sqlite3.connect(db)
-        try:
-            rows = conn.execute("""
-                SELECT s.klass, SUM(th.theory_total)
-                FROM test_history th
-                INNER JOIN students s ON s.id = th.student_id
-                WHERE th.test_date >= ? AND th.test_date <= ?
-                  AND s.klass IS NOT NULL AND s.klass != ''
-                GROUP BY s.klass
-                ORDER BY s.klass
-            """, (_fmt_date(month_ago), _fmt_date(today))).fetchall()
-            return [(str(r[0]), int(r[1])) for r in rows]
-        finally:
-            conn.close()
+        conn = get_connection(db)
+        rows = conn.execute("""
+            SELECT s.klass, SUM(th.theory_total)
+            FROM test_history th
+            INNER JOIN students s ON s.id = th.student_id
+            WHERE th.test_date >= ? AND th.test_date <= ?
+              AND s.klass IS NOT NULL AND s.klass != ''
+            GROUP BY s.klass
+            ORDER BY s.klass
+        """, (_fmt_date(month_ago), _fmt_date(today))).fetchall()
+        return [(str(r[0]), int(r[1])) for r in rows]
     except Exception:
+        close_connection(db)
         return []

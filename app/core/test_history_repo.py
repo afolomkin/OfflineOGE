@@ -43,6 +43,8 @@ import random
 import sqlite3
 from typing import Iterable, Iterator
 
+from app.core.db_pool import close_connection, get_connection
+
 
 VARIANT_ID_MIN = 100_000
 VARIANT_ID_MAX = 99_999_999
@@ -50,7 +52,11 @@ LEGACY_FIELD_COUNT = 52
 
 
 def _connect(db_path: str) -> sqlite3.Connection:
-    return sqlite3.connect(db_path)
+    return get_connection(db_path)
+
+
+def _reset_connection(db_path: str) -> None:
+    close_connection(db_path)
 
 
 def _table_exists(conn: sqlite3.Connection) -> bool:
@@ -87,6 +93,7 @@ def insert_test_record(
     computer_name: str,
     tasks: dict,
     explicit_id: int | None = None,
+    connection: sqlite3.Connection | None = None,
 ) -> int:
     """Вставляет запись о тесте.
 
@@ -102,7 +109,8 @@ def insert_test_record(
     ``RuntimeError`` — приложение не создаёт таблицу автоматически.
     """
     payload = json.dumps(tasks, ensure_ascii=False)
-    conn = _connect(db_path)
+    conn = connection if connection is not None else _connect(db_path)
+    should_commit = connection is None
     try:
         if not _table_exists(conn):
             raise RuntimeError(
@@ -131,13 +139,16 @@ def insert_test_record(
                         payload,
                     ),
                 )
-                conn.commit()
+                if should_commit:
+                    conn.commit()
                 return candidate
             except sqlite3.IntegrityError:
                 candidate = random.randint(VARIANT_ID_MIN, VARIANT_ID_MAX)
         raise RuntimeError("Не удалось подобрать уникальный id для test_history")
-    finally:
-        conn.close()
+    except sqlite3.Error:
+        if should_commit:
+            _reset_connection(db_path)
+        raise
 
 
 def _row_to_record(row: tuple) -> dict:
@@ -228,8 +239,9 @@ def iter_records(
 
         c.execute(sql, params)
         rows = c.fetchall()
-    finally:
-        conn.close()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
 
     return (_row_to_record(row) for row in rows)
 
@@ -407,8 +419,24 @@ def used_variant_ids(db_path: str) -> set:
         c = conn.cursor()
         c.execute("SELECT id FROM test_history")
         return {int(row[0]) for row in c.fetchall() if row[0] is not None}
-    finally:
-        conn.close()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+
+
+def get_max_rowid(db_path: str) -> int:
+    """Возвращает максимальный ``rowid`` таблицы ``test_history``."""
+    if not os.path.exists(db_path):
+        return 0
+    conn = _connect(db_path)
+    try:
+        if not _table_exists(conn):
+            return 0
+        row = conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM test_history").fetchone()
+        return int(row[0]) if row and row[0] is not None else 0
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
 
 
 def existing_classes(db_path: str) -> list:
@@ -429,8 +457,9 @@ def existing_classes(db_path: str) -> list:
             "WHERE COALESCE(s.klass,'') <> '' ORDER BY kl"
         )
         return [row[0] for row in c.fetchall() if row[0]]
-    finally:
-        conn.close()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
 
 
 def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
@@ -496,8 +525,9 @@ def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
             )
             inserted += 1
         conn.commit()
-    finally:
-        conn.close()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
     return inserted
 
 
@@ -514,8 +544,9 @@ def delete_record(db_path: str, variant_id: int) -> bool:
         c.execute("DELETE FROM test_history WHERE id = ?", (variant_id,))
         conn.commit()
         return c.rowcount > 0
-    finally:
-        conn.close()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
 
 
 __all__ = [
@@ -526,6 +557,7 @@ __all__ = [
     "read_legacy_lines",
     "replace_all_from_legacy_lines",
     "used_variant_ids",
+    "get_max_rowid",
     "existing_classes",
     "VARIANT_ID_MIN",
     "VARIANT_ID_MAX",
