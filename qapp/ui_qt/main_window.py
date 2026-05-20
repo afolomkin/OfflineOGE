@@ -1,349 +1,323 @@
-"""PySide6 frameless main window for OfflineOGE."""
-from __future__ import annotations
-
 import os
-from dataclasses import dataclass
+import sys
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt
-from PySide6.QtGui import QCursor, QMouseEvent, QPixmap
+import qtawesome as qta
+
 from PySide6.QtWidgets import (
-    QApplication,
-    QDialog,
-    QFrame,
-    QGraphicsOpacityEffect,
-    QHBoxLayout,
-    QLabel,
-    QMainWindow,
-    QPushButton,
-    QSizePolicy,
-    QStackedWidget,
-    QVBoxLayout,
-    QWidget,
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFrame,
+    QPushButton, QLabel, QStackedWidget, QApplication, QDialog,
+    QGraphicsDropShadowEffect
 )
+from PySide6.QtCore import Qt, QPoint, QTimer, QSize
+from PySide6.QtGui import QMouseEvent, QIcon, QFont
 
-from qapp.ui_qt.admin_view import AdminView
-from qapp.ui_qt.main_charts import MainCharts, gather_dashboard_stats
-from qapp.ui_qt.stats_view import StatsView
-from qapp.ui_qt.testing_view import TestingView
+from app import _state
+from app.core import settings_repo
+from app.testing.training import TrainingWindow
+from app.stats.hub import StatisticsHubWindow
+from app.admin.panel import AdminPanelWindow
 from qapp.ui_qt.theme import Theme
+from qapp.ui_qt.main_charts import ChartPanel
 
 
-SIDEBAR_WIDTH = 280
-TOP_BAR_HEIGHT = 44
-
-
-@dataclass(frozen=True)
-class MainWindowState:
-    filepath: str
-    version: str
-    graph_start_date: str = ""
-    graph_end_date: str = ""
-    organization_name: str = ""
-
-
-class WindowDragArea(QWidget):
-    def __init__(self, window: QMainWindow, parent: QWidget | None = None) -> None:
+class _AboutDialog(QDialog):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self._window = window
-        self._drag_pos: QPoint | None = None
-        self.setCursor(QCursor(Qt.CursorShape.SizeAllCursor))
+        self.setWindowTitle("О программе")
+        self.setFixedSize(560, 340)
+        self.setStyleSheet(f"QDialog {{ background-color: {Theme.BG_PANEL}; }}")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._drag_pos = event.globalPosition().toPoint() - self._window.frameGeometry().topLeft()
-            event.accept()
-            return
-        super().mousePressEvent(event)
+        h = QFrame()
+        h.setStyleSheet(f"background-color: {Theme.PRIMARY}; min-height: 56px;")
+        hl = QHBoxLayout(h)
+        hl.setContentsMargins(20, 0, 20, 0)
+        t = QLabel("OfflineOGE")
+        t.setStyleSheet(f"color: white; font-size: 18px; font-weight: bold; font-family: {Theme.FONT_FAMILY};")
+        hl.addWidget(t)
+        layout.addWidget(h)
 
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if event.buttons() & Qt.MouseButton.LeftButton and self._drag_pos is not None:
-            if self._window.isMaximized():
-                self._window.showNormal()
-                self._drag_pos = QPoint(self._window.width() // 2, TOP_BAR_HEIGHT // 2)
-            self._window.move(event.globalPosition().toPoint() - self._drag_pos)
-            event.accept()
-            return
-        super().mouseMoveEvent(event)
+        b = QVBoxLayout()
+        b.setContentsMargins(24, 20, 24, 20)
+        b.setSpacing(12)
+        d = QLabel("Адаптивная система персонализированной\nподготовки к ОГЭ по информатике")
+        d.setAlignment(Qt.AlignCenter)
+        d.setStyleSheet(f"font-size: 13px; color: {Theme.TEXT_SECONDARY};")
+        b.addWidget(d)
+        a = QLabel("Авторы:\nСиницын В.\nСарычев С.\nФоломкин А.И.")
+        a.setStyleSheet(f"font-size: 12px; color: {Theme.TEXT_TERTIARY}; padding-left: 10px;")
+        b.addWidget(a)
+        btn = QPushButton("Закрыть")
+        btn.setStyleSheet(f"""
+            QPushButton {{ background-color: {Theme.PRIMARY}; color: white; border: none;
+                border-radius: 6px; padding: 8px 28px; font-size: 13px; font-weight: bold; }}
+            QPushButton:hover {{ background-color: {Theme.PRIMARY_HOVER}; }}
+        """)
+        btn.clicked.connect(self.accept)
+        b.addWidget(btn, alignment=Qt.AlignCenter)
+        layout.addLayout(b)
 
-    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.MouseButton.LeftButton and hasattr(self._window, "toggle_maximized"):
-            self._window.toggle_maximized()  # type: ignore[attr-defined]
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
 
-
-class NavButton(QWidget):
-    def __init__(self, icon: str, text: str, on_click, parent: QWidget | None = None) -> None:
+class _TopBar(QFrame):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self._active = False
-        self.indicator = QFrame()
-        self.indicator.setFixedWidth(4)
-        self.indicator.setStyleSheet("background: transparent; border-radius: 2px;")
-        self.button = QPushButton(f"{icon}  {text}")
-        self.button.setObjectName("NavButton")
-        self.button.setFixedHeight(48)
-        self.button.clicked.connect(on_click)
+        self.setFixedHeight(40)
+        self._drag_pos = QPoint()
+
+        self.setStyleSheet(f"background-color: {Theme.SIDEBAR};")
+
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 2, 12, 2)
-        layout.setSpacing(8)
-        layout.addWidget(self.indicator)
-        layout.addWidget(self.button, 1)
-        effect = QGraphicsOpacityEffect(self.indicator)
-        effect.setOpacity(0.0)
-        self.indicator.setGraphicsEffect(effect)
-        self._indicator_effect = effect
+        layout.setContentsMargins(16, 0, 0, 0)
+        layout.setSpacing(0)
 
-    def set_active(self, active: bool) -> None:
-        self._active = active
-        self.indicator.setStyleSheet(
-            f"background: {Theme.SIDEBAR_INDICATOR if active else 'transparent'}; border-radius: 2px;"
-        )
-        self.button.setStyleSheet(
-            f"background: {Theme.SIDEBAR_HOVER if active else 'transparent'};"
-            f"color: {Theme.SIDEBAR_TEXT};"
-        )
-        animation = QPropertyAnimation(self._indicator_effect, b"opacity", self)
-        animation.setDuration(180)
-        animation.setStartValue(self._indicator_effect.opacity())
-        animation.setEndValue(1.0 if active else 0.0)
-        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        animation.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
+        layout.addStretch()
+
+        self.info_label = QLabel("Загружаем сводку...")
+        self.info_label.setAlignment(Qt.AlignCenter)
+        self.info_label.setStyleSheet(f"color: {Theme.SIDEBAR_TEXT}; font-size: 11px; background: transparent;")
+        layout.addWidget(self.info_label)
+
+        layout.addStretch()
+
+        for icon_name, tooltip, is_close in [
+            ('─', 'Свернуть', False),
+            ('□', 'Развернуть', False),
+            ('✕', 'Закрыть', True),
+        ]:
+            btn = QPushButton(icon_name)
+            btn.setToolTip(tooltip)
+            btn.setFixedSize(46, 40)
+            btn.setStyleSheet(f"""
+                QPushButton {{
+                    background: transparent; color: {Theme.SIDEBAR_TEXT}; border: none;
+                    border-radius: 0; font-size: 16px; font-weight: normal;
+                }}
+                QPushButton:hover {{
+                    background-color: {Theme.DANGER if is_close else Theme.SIDEBAR_HOVER};
+                }}
+            """)
+            layout.addWidget(btn)
+            if is_close:
+                self.close_btn = btn
+            elif '□' in icon_name:
+                self.max_btn = btn
+            else:
+                self.min_btn = btn
+
+    def mousePressEvent(self, e: QMouseEvent):
+        if e.button() == Qt.LeftButton:
+            self._drag_pos = e.globalPosition().toPoint()
+
+    def mouseMoveEvent(self, e: QMouseEvent):
+        if e.buttons() == Qt.LeftButton:
+            w = self.window()
+            w.move(w.pos() + e.globalPosition().toPoint() - self._drag_pos)
+            self._drag_pos = e.globalPosition().toPoint()
+
+
+class _SidebarBtn(QPushButton):
+    def __init__(self, icon_name: str, text: str, parent=None):
+        super().__init__(text, parent)
+        self._icon_name = icon_name
+        self._update_icon(Theme.SIDEBAR_TEXT)
+        self.setFixedHeight(52)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {Theme.SIDEBAR}; color: {Theme.SIDEBAR_TEXT};
+                font-size: 15px; font-weight: 500; text-align: left;
+                padding: 0 20px 0 24px; border: none;
+                border-left: 4px solid transparent;
+            }}
+            QPushButton:hover {{
+                background-color: {Theme.SIDEBAR_HOVER};
+                border-left: 4px solid {Theme.SIDEBAR_INDICATOR};
+            }}
+        """)
+
+    def _update_icon(self, color):
+        try:
+            self.setIcon(qta.icon(self._icon_name, color=color))
+            self.setIconSize(QSize(18, 18))
+        except:
+            pass
+
+    def flash(self):
+        old = self.styleSheet()
+        self.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {Theme.SIDEBAR}; color: {Theme.SIDEBAR_TEXT};
+                font-size: 15px; font-weight: 500; text-align: left;
+                padding: 0 20px 0 24px; border: none;
+                border-left: 4px solid {Theme.WARNING};
+            }}
+        """)
+        QTimer.singleShot(250, lambda: self.setStyleSheet(old))
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, state: MainWindowState, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.state = state
-        self.nav_buttons: list[NavButton] = []
+    def __init__(self):
+        super().__init__()
         self.setWindowTitle("OfflineOGE")
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Window)
-        self.setMinimumSize(1100, 700)
-        self.resize(1440, 900)
-        self._build_ui()
-        self._center_on_screen()
+        self.setWindowFlags(Qt.FramelessWindowHint)
 
-    def _build_ui(self) -> None:
-        root = QWidget()
-        root.setObjectName("Root")
-        self.setCentralWidget(root)
-        main_layout = QHBoxLayout(root)
+        screen = QApplication.primaryScreen().geometry()
+        w, h = int(screen.width() * 0.92), int(screen.height() * 0.88)
+        self.setGeometry((screen.width()-w)//2, (screen.height()-h)//2, w, h)
+
+        central = QWidget()
+        self.setCentralWidget(central)
+        main_layout = QHBoxLayout(central)
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
-        main_layout.addWidget(self._build_sidebar())
-        right = QWidget()
-        right.setObjectName("ContentArea")
-        right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(0)
-        right_layout.addWidget(self._build_top_bar())
-        self.stack = QStackedWidget()
-        self.charts = MainCharts(
-            self.state.filepath,
-            self.state.graph_start_date,
-            self.state.graph_end_date,
-        )
-        self.stack.addWidget(self.charts)
-        self.stack.addWidget(TestingView())
-        self.stack.addWidget(StatsView())
-        self.stack.addWidget(AdminView())
-        right_layout.addWidget(self.stack, 1)
-        main_layout.addWidget(right, 1)
-        self._select_page(0)
 
-    def _build_sidebar(self) -> QWidget:
-        sidebar = QWidget()
-        sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(SIDEBAR_WIDTH)
+        main_layout.addWidget(self._build_sidebar())
+        main_layout.addWidget(self._build_right_panel(), 1)
+
+        self._update_top_bar_stats()
+
+    def _build_sidebar(self):
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(280)
+
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(0, 12, 0, 12)
-        layout.setSpacing(6)
-        logo = self._build_logo()
-        layout.addWidget(logo)
-        layout.addWidget(self._divider())
+        layout.setContentsMargins(0, 8, 0, 8)
+        layout.setSpacing(0)
+
+        logo_path = os.path.join(_state.filepath, "logo.png") if _state.filepath else ""
+
+        lw = QWidget()
+        lw.setStyleSheet("background: transparent;")
+        ll = QVBoxLayout(lw)
+        ll.setAlignment(Qt.AlignCenter)
+        ll.setSpacing(4)
+
+        self.logo_btn = QPushButton()
+        self.logo_btn.setCursor(Qt.PointingHandCursor)
+        self.logo_btn.setFixedSize(120, 120)
+        self.logo_btn.clicked.connect(self._show_about)
+        if logo_path and os.path.exists(logo_path):
+            self.logo_btn.setIcon(QIcon(logo_path))
+            self.logo_btn.setIconSize(QSize(100, 100))
+            self.logo_btn.setStyleSheet("QPushButton { background: transparent; border: none; border-radius: 60px; }")
+        else:
+            self.logo_btn.setText("ОГЭ")
+            self.logo_btn.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {Theme.SIDEBAR_HOVER}; color: {Theme.SIDEBAR_TEXT};
+                    border: none; border-radius: 60px; font-size: 26px; font-weight: bold;
+                }}
+            """)
+        ll.addWidget(self.logo_btn, alignment=Qt.AlignCenter)
+
+        lt = QLabel("OfflineOGE")
+        lt.setAlignment(Qt.AlignCenter)
+        lt.setStyleSheet(f"color: {Theme.SIDEBAR_TEXT}; font-size: 18px; font-weight: bold; background: transparent;")
+        lt.setCursor(Qt.PointingHandCursor)
+        lt.mousePressEvent = lambda e: self._show_about() if e.button() == Qt.LeftButton else None
+        ll.addWidget(lt)
+        layout.addWidget(lw)
+
+        div = QFrame()
+        div.setFixedHeight(1)
+        div.setStyleSheet(f"background-color: {Theme.SIDEBAR_DIVIDER};")
+        layout.addWidget(div)
         layout.addSpacing(6)
-        items = [
-            ("▶", "Тестирование", 1),
-            ("▣", "Статистика", 2),
-            ("⚙", "Администратор", 3),
-        ]
-        for icon, title, index in items:
-            nav = NavButton(icon, title, lambda _checked=False, i=index: self._select_page(i))
-            self.nav_buttons.append(nav)
-            layout.addWidget(nav)
-        layout.addStretch(1)
-        if self.state.organization_name:
-            org = QLabel(self.state.organization_name)
-            org.setObjectName("OrganizationLabel")
-            org.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            org.setWordWrap(True)
-            org.setContentsMargins(14, 10, 14, 10)
-            layout.addWidget(org)
-        layout.addWidget(self._divider())
-        exit_button = NavButton("⎋", "Выход", self.close)
-        layout.addWidget(exit_button)
+
+        self.btns = []
+        for icon, text, idx in [
+            ('fa5s.play-circle', 'Тестирование', 0),
+            ('fa5s.chart-bar', 'Статистика', 1),
+            ('fa5s.cog', 'Администратор', 2),
+        ]:
+            btn = _SidebarBtn(icon, text)
+            btn.clicked.connect(lambda checked=False, i=idx, b=btn: (b.flash(), self._nav_click(i)))
+            layout.addWidget(btn)
+            self.btns.append(btn)
+
+        layout.addStretch()
+
+        org_name = settings_repo.get_setting(_state.filepath, "organization_name", "") if _state.filepath else ""
+        if org_name:
+            ol = QLabel(org_name)
+            ol.setAlignment(Qt.AlignCenter)
+            ol.setWordWrap(True)
+            ol.setStyleSheet(f"color: {Theme.SIDEBAR_TEXT_MUTED}; font-size: 11px; background: transparent; padding: 4px 12px;")
+            layout.addWidget(ol)
+
+        div2 = QFrame()
+        div2.setFixedHeight(1)
+        div2.setStyleSheet(f"background-color: {Theme.SIDEBAR_DIVIDER};")
+        layout.addWidget(div2)
+
+        exit_btn = _SidebarBtn('fa5s.sign-out-alt', 'Выход')
+        exit_btn.clicked.connect(self._exit_app)
+        layout.addWidget(exit_btn)
+
         return sidebar
 
-    def _build_logo(self) -> QWidget:
-        logo_box = QWidget()
-        logo_box.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
-        logo_box.mousePressEvent = lambda event: self.show_about_dialog() if event.button() == Qt.MouseButton.LeftButton else None
-        layout = QVBoxLayout(logo_box)
-        layout.setContentsMargins(12, 0, 12, 6)
-        layout.setSpacing(2)
-        logo_path = os.path.join(self.state.filepath, "logo.png") if self.state.filepath else ""
-        if not os.path.exists(logo_path):
-            logo_path = os.path.abspath(os.path.join(os.getcwd(), ".any_files", "pictures", "logo.png"))
-        image_label = QLabel()
-        image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        if os.path.exists(logo_path):
-            pixmap = QPixmap(logo_path)
-            image_label.setPixmap(pixmap.scaled(156, 156, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-        else:
-            image_label.setText("ОГЭ")
-            image_label.setStyleSheet(f"color: {Theme.SIDEBAR_TEXT}; font-size: 40px; font-weight: 700;")
-        title = QLabel("Оффлайн ОГЭ")
-        title.setObjectName("LogoTitle")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(image_label)
-        layout.addWidget(title)
-        return logo_box
+    def _nav_click(self, idx: int):
+        if _state.nachalo is None:
+            print("[Qt] _state.nachalo not set — skipping")
+            return
+        def _create():
+            try:
+                if idx == 0:
+                    TrainingWindow()
+                elif idx == 1:
+                    StatisticsHubWindow(_state.nachalo)
+                elif idx == 2:
+                    AdminPanelWindow()
+            except Exception as ex:
+                print(f"[Qt] Tk window error: {ex}")
+        _state.nachalo.after(0, _create)
 
-    def _divider(self) -> QFrame:
-        divider = QFrame()
-        divider.setObjectName("SidebarDivider")
-        divider.setFrameShape(QFrame.Shape.HLine)
-        divider.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        return divider
+    def _build_right_panel(self):
+        self.top_bar = _TopBar()
+        self.top_bar.min_btn.clicked.connect(self.showMinimized)
+        self.top_bar.max_btn.clicked.connect(self._toggle_max)
+        self.top_bar.close_btn.clicked.connect(self._exit_app)
 
-    def _build_top_bar(self) -> QWidget:
-        top_bar = QWidget()
-        top_bar.setObjectName("TopBar")
-        top_bar.setFixedHeight(TOP_BAR_HEIGHT)
-        layout = QHBoxLayout(top_bar)
-        layout.setContentsMargins(14, 0, 0, 0)
+        self.stacked = QStackedWidget()
+        self.chart_panel = ChartPanel()
+        self.stacked.addWidget(self.chart_panel)
+
+        panel = QFrame()
+        panel.setStyleSheet(f"background-color: {Theme.BG_BASE}; border: none;")
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        drag = WindowDragArea(self)
-        drag_layout = QHBoxLayout(drag)
-        drag_layout.setContentsMargins(0, 0, 0, 0)
-        self.info_label = QLabel(self._build_info_text())
-        self.info_label.setObjectName("TopBarInfo")
-        self.info_label.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
-        drag_layout.addWidget(self.info_label)
-        layout.addWidget(drag, 1)
-        layout.addWidget(self._window_button("—", self.showMinimized, "Свернуть"))
-        layout.addWidget(self._window_button("□", self.toggle_maximized, "Развернуть"))
-        layout.addWidget(self._window_button("×", self.close, "Закрыть", close=True))
-        return top_bar
+        layout.addWidget(self.top_bar)
+        layout.addWidget(self.stacked, 1)
+        return panel
 
-    def _window_button(self, text: str, handler, tooltip: str, *, close: bool = False) -> QPushButton:
-        button = QPushButton(text)
-        button.setObjectName("CloseButton" if close else "WindowButton")
-        button.setToolTip(tooltip)
-        button.setFixedSize(46, TOP_BAR_HEIGHT)
-        button.clicked.connect(handler)
-        return button
-
-    def _build_info_text(self) -> str:
-        graph_start = self._parse_state_date(self.state.graph_start_date)
-        graph_end = self._parse_state_date(self.state.graph_end_date)
-        period_info = ""
-        if self.state.graph_start_date or self.state.graph_end_date:
-            parts = []
-            if graph_start:
-                parts.append(f"с {graph_start:%d.%m.%Y}")
-            elif self.state.graph_start_date:
-                parts.append(f"с {self.state.graph_start_date}")
-            if graph_end:
-                parts.append(f"по {graph_end:%d.%m.%Y}")
-            elif self.state.graph_end_date:
-                parts.append(f"по {self.state.graph_end_date}")
-            period_info = f" (Период: {' '.join(parts)})"
-        try:
-            stats = gather_dashboard_stats(
-                self.state.filepath,
-                graph_start,
-                graph_end,
-            ).top_bar
-        except Exception:
-            stats = None
-        if stats is None:
-            return f"Загружаем сводку... {self.state.version}".strip()
-        task_count = max(0, stats.task_count - 1)
-        return (
-            f"Заданий в тренажёре: {task_count}. "
-            f"Самый трудолюбивый: {stats.top_student_name} ({stats.top_student_tests} шт). "
-            f"Тестов пройдено: {stats.total_tests}{period_info}. {self.state.version}"
-        )
-
-    @staticmethod
-    def _parse_state_date(value: str):
-        from qapp.ui_qt.main_charts import _parse_date
-        return _parse_date(value)
-
-    def _select_page(self, index: int) -> None:
-        self.stack.setCurrentIndex(index)
-        for offset, nav in enumerate(self.nav_buttons, start=1):
-            nav.set_active(offset == index)
-
-    def toggle_maximized(self) -> None:
+    def _toggle_max(self):
         if self.isMaximized():
             self.showNormal()
+            self.top_bar.max_btn.setText("□")
         else:
             self.showMaximized()
+            self.top_bar.max_btn.setText("❐")
 
-    def show_about_dialog(self) -> None:
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Оффлайн ОГЭ")
-        dialog.setModal(True)
-        dialog.setFixedSize(560, 360)
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(28, 22, 28, 22)
-        layout.setSpacing(14)
-        title = QLabel("Оффлайн ОГЭ")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title.setStyleSheet(f"color: {Theme.PRIMARY}; font-size: 24px; font-weight: 700;")
-        desc = QLabel("Адаптивная система персонализированной\nподготовки к ОГЭ по информатике")
-        desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        desc.setStyleSheet(f"color: {Theme.TEXT_SECONDARY}; font-size: 14px;")
-        body = QHBoxLayout()
-        body.setSpacing(28)
-        logo = QLabel()
-        logo.setFixedSize(126, 126)
-        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        logo_path = os.path.join(self.state.filepath, "logo.png") if self.state.filepath else ""
-        if not os.path.exists(logo_path):
-            logo_path = os.path.abspath(os.path.join(os.getcwd(), ".any_files", "pictures", "logo.png"))
-        if os.path.exists(logo_path):
-            logo.setPixmap(QPixmap(logo_path).scaled(120, 120, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-        authors = QLabel("Авторы:\nСиницын В.\nСарычев С.\nФоломкин А.И.")
-        authors.setStyleSheet(f"color: {Theme.TEXT_SECONDARY}; font-size: 14px; line-height: 1.3;")
-        body.addStretch(1)
-        body.addWidget(logo)
-        body.addWidget(authors)
-        body.addStretch(1)
-        version = QLabel(self.state.version)
-        version.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        version.setStyleSheet(f"color: {Theme.TEXT_MUTED}; font-size: 12px;")
-        close = QPushButton("Закрыть")
-        close.setObjectName("PrimaryButton")
-        close.clicked.connect(dialog.accept)
-        layout.addWidget(title)
-        layout.addWidget(desc)
-        layout.addLayout(body)
-        layout.addWidget(version)
-        layout.addWidget(close, alignment=Qt.AlignmentFlag.AlignCenter)
-        dialog.exec()
+    def _exit_app(self):
+        try:
+            from app.core.network_guard import NetworkGuard
+            NetworkGuard.unblock_internet()
+        except: pass
+        if _state.nachalo is not None:
+            _state.nachalo.after(0, _state.nachalo.destroy)
+        QApplication.quit()
 
-    def _center_on_screen(self) -> None:
-        screen = QApplication.primaryScreen()
-        if screen is None:
-            return
-        geometry = screen.availableGeometry()
-        self.move(
-            geometry.center().x() - self.width() // 2,
-            geometry.center().y() - self.height() // 2,
-        )
+    def _show_about(self):
+        _AboutDialog(self).exec()
 
-    def closeEvent(self, event) -> None:
-        super().closeEvent(event)
+    def _update_top_bar_stats(self):
+        from qapp.ui_qt.main_charts import _ChartData
+        d = _ChartData()
+        d.collect()
+        ver = _state.vers or ""
+        text = f"Заданий в тренажёре: {d.total_tasks}. Самый трудолюбивый: {d.top_student} ({d.top_tests} шт). Тестов пройдено: {d.total_tests}. {ver}".strip()
+        self.top_bar.info_label.setText(text)

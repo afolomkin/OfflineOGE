@@ -1,30 +1,14 @@
-"""Стартовый скрипт Flet-варианта OfflineOGE.
-
-Параллель к ``start.py`` (классический tkinter UI) — старый стартер
-не трогаем до конца миграции, чтобы в любой момент можно было
-запустить полнофункциональный tk-вариант командой ``python start.py``.
+"""Стартовый скрипт Qt-варианта OfflineOGE (PySide6).
 
 Использование::
 
-    python start_flet.py
+    python start.py
 """
 import os
 import sys
 
 
 def _fix_ssl_for_pyinstaller() -> None:
-    """Ensure SSL certificates are available inside a PyInstaller bundle.
-
-    PyInstaller does not automatically set the path to the CA bundle,
-    so ``urllib`` / ``http.client`` raise
-    ``SSL: CERTIFICATE_VERIFY_FAILED — unable to get local issuer
-    certificate`` on machines where the system cert store is not
-    reachable from the frozen process.
-
-    We try ``certifi`` first (ships a well-maintained Mozilla CA 
-    bundle); as a last resort we fall back to an unverified default
-    SSL context so the app at least starts.
-    """
     if not getattr(sys, "frozen", False):
         return
     try:
@@ -38,7 +22,7 @@ def _fix_ssl_for_pyinstaller() -> None:
 
 _fix_ssl_for_pyinstaller()
 
-from app.main import main
+from qapp.main_qt import main
 
 
 if __name__ == "__main__":

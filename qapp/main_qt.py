@@ -1,79 +1,102 @@
-"""Qt entry point for the PySide6 version of OfflineOGE.
-
-Run with:
-
-    python -m qapp.main_qt
-"""
-from __future__ import annotations
-
 import os
 import sys
+import threading
+
+PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if PACKAGE_DIR not in sys.path:
+    sys.path.insert(0, PACKAGE_DIR)
+
+from app import _state
+from app.core import settings_repo, tasks_repository, test_history_repo  # noqa: F401 — triggers _deps before Qt
+from app.core.data_manager import read_students_from_db  # noqa: F401 — triggers _deps before Qt
+from app.core.utils import Utils
 
 from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
 
-from qapp import _state
-from qapp.core import settings_repo
-from qapp.ui_qt.main_window import MainWindow, MainWindowState
 from qapp.ui_qt.theme import Theme
+from qapp.ui_qt.main_window import MainWindow
 
-VERS = "Версия 3.2.9-050526 · Qt"
 
-
-def _read_filepath() -> str:
+def _read_set_txt():
     try:
-        with open("set.txt", "r", encoding="utf-8") as fp:
-            return fp.read().strip()
-    except FileNotFoundError:
-        return ""
+        st = os.path.join(os.path.dirname(__file__), "..", "set.txt")
+        st = os.path.normpath(st)
+        if os.path.exists(st):
+            with open(st, "r", encoding="utf-8") as f:
+                return f.read().strip()
+    except: pass
+    try:
+        st = os.path.join(os.path.dirname(__file__), "set.txt")
+        if os.path.exists(st):
+            with open(st, "r", encoding="utf-8") as f:
+                return f.read().strip()
+    except: pass
+    return ""
 
 
-def _bootstrap_state() -> MainWindowState:
-    _state.vers = VERS
-    _state.filepath = _read_filepath()
-    if _state.filepath:
-        _state.GRAPH_START_DATE, _state.GRAPH_END_DATE = settings_repo.get_date_range(
+def _bootstrap_state():
+    fp = _read_set_txt()
+    if not fp:
+        fp = os.path.join(os.path.dirname(__file__), "..")
+    _state.filepath = os.path.normpath(fp)
+
+    try:
+        _state.vers = settings_repo.get_setting(_state.filepath, "version", "")
+    except:
+        pass
+
+    try:
+        sd = settings_repo.get_date_range(
             _state.filepath,
             default_start="2022-09-01",
             default_end="2026-12-31",
         )
-        organization_name = (
-            settings_repo.get_setting(_state.filepath, "organization_name", "") or ""
-        ).strip()
-    else:
-        _state.GRAPH_START_DATE = "2022-09-01"
-        _state.GRAPH_END_DATE = "2026-12-31"
-        organization_name = ""
-    return MainWindowState(
-        filepath=_state.filepath,
-        version=_state.vers,
-        graph_start_date=_state.GRAPH_START_DATE,
-        graph_end_date=_state.GRAPH_END_DATE,
-        organization_name=organization_name,
-    )
+        if sd:
+            _state.GRAPH_START_DATE, _state.GRAPH_END_DATE = sd
+    except:
+        pass
+
+    try:
+        _state.utils = Utils(_state.filepath)
+    except:
+        pass
+
+    print(f"[Qt] Filepath: {_state.filepath}")
 
 
-def main() -> int:
-    state = _bootstrap_state()
-    if not state.filepath:
-        print(
-            "[qapp.qt] Внимание: файл set.txt не найден или пуст. "
-            "Главное окно запустится, но графики и БД будут недоступны.",
-            file=sys.stderr,
-        )
-    elif not os.path.isdir(state.filepath):
-        print(
-            f"[qapp.qt] Внимание: рабочий каталог '{state.filepath}' не существует. "
-            "Графики и БД будут недоступны.",
-            file=sys.stderr,
-        )
+def _run_qt():
+    """Запускает Qt-приложение в фоновом потоке."""
+    QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    app = QApplication(sys.argv)
 
-    app = QApplication.instance() or QApplication(sys.argv)
-    app.setApplicationName("OfflineOGE")
-    app.setStyleSheet(Theme.stylesheet())
-    window = MainWindow(state)
-    window.show()
-    return app.exec()
+    font = QFont()
+    font.setFamilies([Theme.FONT_FAMILY])
+    font.setPointSize(Theme.FONT_SIZE_NORMAL)
+    app.setFont(font)
+
+    app.setStyleSheet(Theme.qss())
+
+    win = MainWindow()
+    win.showMaximized()
+
+    app.exec()
+
+
+def main():
+    _bootstrap_state()
+
+    import customtkinter as ctk
+    root = ctk.CTk()
+    root.withdraw()
+    _state.nachalo = root
+
+    t = threading.Thread(target=_run_qt, daemon=True)
+    t.start()
+
+    root.mainloop()
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
