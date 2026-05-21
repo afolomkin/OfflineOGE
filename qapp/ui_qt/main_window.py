@@ -20,6 +20,44 @@ from qapp.ui_qt.theme import Theme
 from qapp.ui_qt.main_charts import ChartPanel
 
 
+class _RippleWidget(QWidget):
+    def __init__(self, parent, center_x, center_y, max_r, color="#60CDFF"):
+        super().__init__(parent)
+        self._radius = 0
+        self._opacity = 0.7
+        self._center = QPointF(center_x, center_y)
+        self._max_r = max_r
+        self._color = QColor(color)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        margin = int(max_r * 0.3)
+        self.setGeometry(int(center_x - max_r - margin), int(center_y - max_r - margin),
+                         int((max_r + margin) * 2), int((max_r + margin) * 2))
+
+    def get_radius(self): return self._radius
+    def set_radius(self, v):
+        self._radius = v
+        self.update()
+    radius = property(get_radius, set_radius)
+
+    def get_opacity(self): return self._opacity
+    def set_opacity(self, v):
+        self._opacity = v
+        self.update()
+    opacity = property(get_opacity, set_opacity)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        c = QColor(self._color)
+        c.setAlphaF(self._opacity)
+        p.setPen(Qt.NoPen)
+        p.setBrush(c)
+        p.translate(-self.geometry().topLeft())
+        p.drawEllipse(self._center, self._radius, self._radius)
+        p.end()
+
+
 class _GradientHeader(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -531,19 +569,27 @@ class MainWindow(QMainWindow):
         QApplication.quit()
 
     def _show_about(self, checked=False):
-        self._logo_pulse()
-        QTimer.singleShot(200, lambda: _AboutDialog(self).exec())
+        self._logo_ripple()
+        QTimer.singleShot(400, lambda: _AboutDialog(self).exec())
 
-    def _logo_pulse(self):
-        eff = QGraphicsOpacityEffect()
-        self.logo_btn.setGraphicsEffect(eff)
-        self._logo_anim = QPropertyAnimation(eff, b"opacity")
-        self._logo_anim.setDuration(200)
-        self._logo_anim.setKeyValueAt(0, 1.0)
-        self._logo_anim.setKeyValueAt(0.4, 0.4)
-        self._logo_anim.setKeyValueAt(1, 1.0)
-        self._logo_anim.setEasingCurve(QEasingCurve.InOutSine)
-        self._logo_anim.start()
+    def _logo_ripple(self):
+        parent = self.logo_btn.parent()
+        gp = self.logo_btn.mapTo(parent, self.logo_btn.rect().center())
+        ripple = _RippleWidget(parent, gp.x(), gp.y(), 200, Theme.SIDEBAR_INDICATOR)
+        ripple.setVisible(True)
+        ripple.raise_()
+        self._ripple_radius_anim = QPropertyAnimation(ripple, b"radius")
+        self._ripple_radius_anim.setDuration(350)
+        self._ripple_radius_anim.setStartValue(10)
+        self._ripple_radius_anim.setEndValue(200)
+        self._ripple_radius_anim.setEasingCurve(QEasingCurve.OutQuad)
+        self._ripple_opacity_anim = QPropertyAnimation(ripple, b"opacity")
+        self._ripple_opacity_anim.setDuration(350)
+        self._ripple_opacity_anim.setStartValue(0.6)
+        self._ripple_opacity_anim.setEndValue(0.0)
+        self._ripple_opacity_anim.setEasingCurve(QEasingCurve.InCubic)
+        self._ripple_radius_anim.start()
+        self._ripple_opacity_anim.start()
 
     def _update_top_bar_stats(self):
         from qapp.ui_qt.main_charts import _ChartData
