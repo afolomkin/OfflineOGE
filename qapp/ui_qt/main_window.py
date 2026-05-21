@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QPushButton, QLabel, QStackedWidget, QApplication, QDialog,
     QGraphicsDropShadowEffect, QGraphicsOpacityEffect
 )
-from PySide6.QtCore import Qt, QPoint, QTimer, QSize, QPropertyAnimation, QEasingCurve, QRect, QRectF, QPointF
+from PySide6.QtCore import Qt, QPoint, QTimer, QSize, QPropertyAnimation, QEasingCurve, QRect, QRectF, QPointF, Property
 from PySide6.QtGui import QMouseEvent, QIcon, QFont, QColor, QPainter, QPainterPath, QPixmap, QLinearGradient
 
 from app import _state
@@ -36,13 +36,13 @@ class _RippleWidget(QWidget):
     def set_radius(self, v):
         self._radius = v
         self.update()
-    radius = property(get_radius, set_radius)
+    radius = Property(float, get_radius, set_radius)
 
     def get_opacity(self): return self._opacity
     def set_opacity(self, v):
         self._opacity = v
         self.update()
-    opacity = property(get_opacity, set_opacity)
+    opacity = Property(float, get_opacity, set_opacity)
 
     def paintEvent(self, event):
         p = QPainter(self)
