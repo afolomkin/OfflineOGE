@@ -24,13 +24,13 @@ class _AboutDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("О программе")
-        self.setFixedSize(500, 520)
+        self.setFixedSize(560, 520)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
         self.setAttribute(Qt.WA_TranslucentBackground)
 
         outer = QFrame(self)
         outer.setObjectName("about-outer")
-        outer.setGeometry(10, 10, 480, 500)
+        outer.setGeometry(10, 10, 540, 500)
         outer.setStyleSheet(f"""
             QFrame#about-outer {{
                 background-color: {Theme.BG_PANEL};
@@ -47,55 +47,63 @@ class _AboutDialog(QDialog):
         lo.setContentsMargins(0, 0, 0, 0)
         lo.setSpacing(0)
 
+        # ── header: logo left, title+version right ──
         header = QFrame()
         header.setStyleSheet(f"""
             background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1,
                 stop:0 {Theme.PRIMARY}, stop:1 #7C3AED);
             border-radius: 16px 16px 0 0;
-            min-height: 150px;
+            min-height: 120px;
         """)
-        hl = QVBoxLayout(header)
-        hl.setAlignment(Qt.AlignCenter)
-        hl.setSpacing(4)
+        hl = QHBoxLayout(header)
+        hl.setContentsMargins(32, 16, 32, 16)
+        hl.setSpacing(20)
 
         logo_path = os.path.join(_state.filepath, "logo.png") if _state.filepath else ""
         logo_label = QLabel()
-        logo_label.setFixedSize(80, 80)
+        logo_label.setFixedSize(100, 100)
         logo_label.setAlignment(Qt.AlignCenter)
         if logo_path and os.path.exists(logo_path):
-            pix = QPixmap(logo_path).scaled(80, 80, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            pix = QPixmap(logo_path).scaled(100, 100, Qt.KeepAspectRatio, Qt.SmoothTransformation)
             if not pix.isNull():
-                rounded = QPixmap(80, 80)
+                rounded = QPixmap(100, 100)
                 rounded.fill(QColor("transparent"))
                 p = QPainter(rounded)
                 p.setRenderHint(QPainter.Antialiasing)
                 path = QPainterPath()
-                path.addEllipse(0, 0, 80, 80)
+                path.addEllipse(0, 0, 100, 100)
                 p.setClipPath(path)
                 p.drawPixmap(0, 0, pix)
                 p.end()
                 logo_label.setPixmap(rounded)
             else:
                 logo_label.setText("📘")
-                logo_label.setStyleSheet("font-size: 40px; color: white;")
+                logo_label.setStyleSheet("font-size: 48px; color: white;")
         else:
             logo_label.setText("📘")
-            logo_label.setStyleSheet("font-size: 40px; color: white;")
-        hl.addWidget(logo_label, alignment=Qt.AlignCenter)
+            logo_label.setStyleSheet("font-size: 48px; color: white;")
+        hl.addWidget(logo_label, alignment=Qt.AlignVCenter)
+
+        text_block = QWidget()
+        text_block.setStyleSheet("background: transparent;")
+        tbl = QVBoxLayout(text_block)
+        tbl.setContentsMargins(0, 0, 0, 0)
+        tbl.setSpacing(2)
 
         title = QLabel("OfflineOGE")
-        title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet("color: white; font-size: 22px; font-weight: bold; background: transparent;")
-        hl.addWidget(title)
+        title.setStyleSheet("color: white; font-size: 24px; font-weight: bold; background: transparent;")
+        tbl.addWidget(title)
 
         ver = _state.vers or "Версия 3.5.9_210526"
         vlabel = QLabel(ver)
-        vlabel.setAlignment(Qt.AlignCenter)
-        vlabel.setStyleSheet("color: rgba(255,255,255,0.75); font-size: 12px; background: transparent;")
-        hl.addWidget(vlabel)
+        vlabel.setStyleSheet("color: rgba(255,255,255,0.75); font-size: 13px; background: transparent;")
+        tbl.addWidget(vlabel)
 
+        hl.addWidget(text_block, alignment=Qt.AlignVCenter)
+        hl.addStretch()
         lo.addWidget(header)
 
+        # ── body ──
         body = QVBoxLayout()
         body.setContentsMargins(28, 20, 28, 20)
         body.setSpacing(16)
@@ -159,7 +167,7 @@ class _AboutDialog(QDialog):
 
         lo.addLayout(body)
 
-        # fade in
+        # ── fade in ──
         oe = QGraphicsOpacityEffect()
         oe.setOpacity(0.0)
         outer.setGraphicsEffect(oe)
@@ -427,8 +435,19 @@ class MainWindow(QMainWindow):
         QApplication.quit()
 
     def _show_about(self, checked=False):
-        dlg = _AboutDialog(self)
-        dlg.exec()
+        self._logo_pulse()
+        QTimer.singleShot(200, lambda: _AboutDialog(self).exec())
+
+    def _logo_pulse(self):
+        eff = QGraphicsOpacityEffect()
+        self.logo_btn.setGraphicsEffect(eff)
+        self._logo_anim = QPropertyAnimation(eff, b"opacity")
+        self._logo_anim.setDuration(200)
+        self._logo_anim.setKeyValueAt(0, 1.0)
+        self._logo_anim.setKeyValueAt(0.4, 0.4)
+        self._logo_anim.setKeyValueAt(1, 1.0)
+        self._logo_anim.setEasingCurve(QEasingCurve.InOutSine)
+        self._logo_anim.start()
 
     def _update_top_bar_stats(self):
         from qapp.ui_qt.main_charts import _ChartData
