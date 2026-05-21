@@ -117,14 +117,14 @@ class _AboutDialog(QDialog):
         outer.setGeometry(10, 10, 600, 540)
         outer.setStyleSheet(f"""
             QFrame#about-outer {{
-                background-color: {Theme.BG_PANEL};
+                background-color: #1E1E2E;
                 border-radius: 16px;
             }}
         """)
         shadow = QGraphicsDropShadowEffect()
         shadow.setBlurRadius(50)
         shadow.setOffset(0, 10)
-        shadow.setColor(QColor("#40000000"))
+        shadow.setColor(QColor("#60000000"))
         outer.setGraphicsEffect(shadow)
 
         lo = QVBoxLayout(outer)
@@ -199,7 +199,7 @@ class _AboutDialog(QDialog):
 
         desc_bg = QLabel("Адаптивная система персонализированной\nподготовки к ОГЭ по информатике")
         desc_bg.setAlignment(Qt.AlignCenter)
-        desc_bg.setStyleSheet(f"font-size: 14px; color: {Theme.TEXT_SECONDARY}; font-weight: 500; padding: 8px 0;")
+        desc_bg.setStyleSheet("font-size: 14px; color: #C4C4D0; font-weight: 500; padding: 8px 0;")
         body.addWidget(desc_bg)
 
         # ── glassmorphism card ──
@@ -207,22 +207,22 @@ class _AboutDialog(QDialog):
         info_card.setObjectName("about-card")
         info_card.setStyleSheet(f"""
             QFrame#about-card {{
-                background-color: rgba(255,255,255,0.7);
-                border: 1px solid rgba(255,255,255,0.5);
+                background-color: rgba(255,255,255,0.06);
+                border: 1px solid rgba(255,255,255,0.08);
                 border-radius: 16px;
             }}
         """)
         card_shadow = QGraphicsDropShadowEffect()
         card_shadow.setBlurRadius(20)
         card_shadow.setOffset(0, 4)
-        card_shadow.setColor(QColor("#18000000"))
+        card_shadow.setColor(QColor("#40000000"))
         info_card.setGraphicsEffect(card_shadow)
         icl = QVBoxLayout(info_card)
         icl.setContentsMargins(24, 18, 24, 18)
         icl.setSpacing(10)
 
         authors_title = QLabel("Авторский коллектив")
-        authors_title.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {Theme.TEXT_PRIMARY}; background: transparent; letter-spacing: 0.3px;")
+        authors_title.setStyleSheet("font-size: 14px; font-weight: bold; color: #E0E0E8; background: transparent; letter-spacing: 0.3px;")
         icl.addWidget(authors_title)
 
         for name, role in [
@@ -236,16 +236,16 @@ class _AboutDialog(QDialog):
             rl.setContentsMargins(0, 0, 0, 0)
             rl.setSpacing(10)
             dot = QLabel("◆")
-            dot.setStyleSheet(f"color: {Theme.PRIMARY}; font-size: 7px; background: transparent;")
+            dot.setStyleSheet("color: #60CDFF; font-size: 7px; background: transparent;")
             rl.addWidget(dot)
             nl = QLabel(name)
-            nl.setStyleSheet(f"font-size: 13px; color: {Theme.TEXT_PRIMARY}; background: transparent;")
+            nl.setStyleSheet("font-size: 13px; color: #E0E0E8; background: transparent;")
             rl.addWidget(nl)
             rl.addStretch()
             role_badge = QLabel(role)
-            role_badge.setStyleSheet(f"""
-                background-color: {Theme.PRIMARY_LIGHT};
-                color: {Theme.PRIMARY};
+            role_badge.setStyleSheet("""
+                background-color: rgba(96,205,255,0.15);
+                color: #60CDFF;
                 font-size: 10px;
                 font-weight: bold;
                 padding: 2px 10px;
