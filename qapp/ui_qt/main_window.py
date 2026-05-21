@@ -431,14 +431,14 @@ class MainWindow(QMainWindow):
     def _animate_logo(self, callback):
         eff = QGraphicsOpacityEffect()
         self.logo_btn.setGraphicsEffect(eff)
-        anim = QPropertyAnimation(eff, b"opacity")
-        anim.setDuration(300)
-        anim.setKeyValueAt(0, 1.0)
-        anim.setKeyValueAt(0.5, 0.5)
-        anim.setKeyValueAt(1, 1.0)
-        anim.setEasingCurve(QEasingCurve.InOutSine)
-        anim.finished.connect(callback)
-        anim.start()
+        self._logo_anim = QPropertyAnimation(eff, b"opacity")
+        self._logo_anim.setDuration(300)
+        self._logo_anim.setKeyValueAt(0, 1.0)
+        self._logo_anim.setKeyValueAt(0.5, 0.5)
+        self._logo_anim.setKeyValueAt(1, 1.0)
+        self._logo_anim.setEasingCurve(QEasingCurve.InOutSine)
+        self._logo_anim.finished.connect(callback)
+        self._logo_anim.start()
 
     def _update_top_bar_stats(self):
         from qapp.ui_qt.main_charts import _ChartData
