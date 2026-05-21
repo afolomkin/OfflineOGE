@@ -8,8 +8,8 @@ from PySide6.QtWidgets import (
     QPushButton, QLabel, QStackedWidget, QApplication, QDialog,
     QGraphicsDropShadowEffect, QGraphicsOpacityEffect
 )
-from PySide6.QtCore import Qt, QPoint, QTimer, QSize, QPropertyAnimation, QEasingCurve, QRect, QPointF
-from PySide6.QtGui import QMouseEvent, QIcon, QFont, QColor, QPainter, QPainterPath, QPixmap, QLinearGradient
+from PySide6.QtCore import Qt, QPoint, QTimer, QSize, QPropertyAnimation, QEasingCurve, QRect
+from PySide6.QtGui import QMouseEvent, QIcon, QFont, QColor, QPainter, QPainterPath, QPixmap
 
 from app import _state
 from app.core import settings_repo
@@ -20,63 +20,17 @@ from qapp.ui_qt.theme import Theme
 from qapp.ui_qt.main_charts import ChartPanel
 
 
-class _GradientHeader(QFrame):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._hue = 220
-        self._timer = QTimer(self)
-        self._timer.timeout.connect(self._shift)
-        self._timer.start(80)
-
-    def _shift(self):
-        self._hue = (self._hue + 0.4) % 360
-        self.update()
-
-    def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = self.rect()
-        path = QPainterPath()
-        path.addRoundedRect(QRectF(r), 16, 16)
-        clip = QPainterPath()
-        clip.addRect(QRectF(r))
-        clip_path = clip.intersected(path)
-        p.setClipPath(clip_path)
-
-        grad = QLinearGradient(r.topLeft(), r.bottomRight())
-        h = self._hue
-        grad.setColorAt(0, QColor.fromHsv(h, 220, 220))
-        grad.setColorAt(0.5, QColor.fromHsv((h + 40) % 360, 200, 200))
-        grad.setColorAt(1, QColor.fromHsv((h + 80) % 360, 180, 180))
-        p.fillRect(r, grad)
-
-        # subtle shimmer
-        shimmer = QLinearGradient(r.topLeft(), r.topRight())
-        shimmer.setColorAt(0, QColor(255, 255, 255, 0))
-        shimmer.setColorAt(0.45, QColor(255, 255, 255, 18))
-        shimmer.setColorAt(0.55, QColor(255, 255, 255, 18))
-        shimmer.setColorAt(1, QColor(255, 255, 255, 0))
-        p.fillRect(r, shimmer)
-
-        # decorative circles
-        p.setPen(Qt.NoPen)
-        for cx, cy, rad, alpha in [(30, 30, 60, 8), (r.width()-60, r.height()-20, 40, 6), (r.width()//2, -10, 50, 5)]:
-            p.setBrush(QColor(255, 255, 255, alpha))
-            p.drawEllipse(QPointF(cx, cy), rad, rad)
-        p.end()
-
-
 class _AboutDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("О программе")
-        self.setFixedSize(620, 560)
+        self.setFixedSize(560, 520)
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
         self.setAttribute(Qt.WA_TranslucentBackground)
 
         outer = QFrame(self)
         outer.setObjectName("about-outer")
-        outer.setGeometry(10, 10, 600, 540)
+        outer.setGeometry(10, 10, 540, 500)
         outer.setStyleSheet(f"""
             QFrame#about-outer {{
                 background-color: {Theme.BG_PANEL};
@@ -84,21 +38,26 @@ class _AboutDialog(QDialog):
             }}
         """)
         shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(50)
-        shadow.setOffset(0, 10)
-        shadow.setColor(QColor("#40000000"))
+        shadow.setBlurRadius(40)
+        shadow.setOffset(0, 8)
+        shadow.setColor(QColor("#30000000"))
         outer.setGraphicsEffect(shadow)
 
         lo = QVBoxLayout(outer)
         lo.setContentsMargins(0, 0, 0, 0)
         lo.setSpacing(0)
 
-        # ── animated gradient header ──
-        header = _GradientHeader()
-        header.setFixedHeight(150)
+        # ── header: logo left, title+version right ──
+        header = QFrame()
+        header.setStyleSheet(f"""
+            background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                stop:0 {Theme.PRIMARY}, stop:1 #7C3AED);
+            border-radius: 16px 16px 0 0;
+            min-height: 120px;
+        """)
         hl = QHBoxLayout(header)
-        hl.setContentsMargins(36, 0, 36, 0)
-        hl.setSpacing(24)
+        hl.setContentsMargins(32, 16, 32, 16)
+        hl.setSpacing(20)
 
         logo_path = os.path.join(_state.filepath, "logo.png") if _state.filepath else ""
         logo_label = QLabel()
@@ -119,36 +78,26 @@ class _AboutDialog(QDialog):
                 logo_label.setPixmap(rounded)
             else:
                 logo_label.setText("📘")
-                logo_label.setStyleSheet("font-size: 48px; color: white; background: transparent;")
+                logo_label.setStyleSheet("font-size: 48px; color: white;")
         else:
             logo_label.setText("📘")
-            logo_label.setStyleSheet("font-size: 48px; color: white; background: transparent;")
-
-        logo_shadow = QGraphicsDropShadowEffect()
-        logo_shadow.setBlurRadius(12)
-        logo_shadow.setOffset(0, 3)
-        logo_shadow.setColor(QColor("#60000000"))
-        logo_label.setGraphicsEffect(logo_shadow)
+            logo_label.setStyleSheet("font-size: 48px; color: white;")
         hl.addWidget(logo_label, alignment=Qt.AlignVCenter)
 
         text_block = QWidget()
         text_block.setStyleSheet("background: transparent;")
         tbl = QVBoxLayout(text_block)
         tbl.setContentsMargins(0, 0, 0, 0)
-        tbl.setSpacing(4)
+        tbl.setSpacing(2)
 
         title = QLabel("OfflineOGE")
-        title.setStyleSheet("color: white; font-size: 28px; font-weight: bold; background: transparent; letter-spacing: 1px;")
+        title.setStyleSheet("color: white; font-size: 24px; font-weight: bold; background: transparent;")
         tbl.addWidget(title)
 
         ver = _state.vers or "Версия 3.5.9_210526"
         vlabel = QLabel(ver)
-        vlabel.setStyleSheet("color: rgba(255,255,255,0.85); font-size: 14px; background: transparent; letter-spacing: 0.5px;")
+        vlabel.setStyleSheet("color: rgba(255,255,255,0.75); font-size: 13px; background: transparent;")
         tbl.addWidget(vlabel)
-
-        subtitle = QLabel("Персонализированная подготовка к ОГЭ")
-        subtitle.setStyleSheet("color: rgba(255,255,255,0.55); font-size: 11px; background: transparent;")
-        tbl.addWidget(subtitle)
 
         hl.addWidget(text_block, alignment=Qt.AlignVCenter)
         hl.addStretch()
@@ -156,35 +105,28 @@ class _AboutDialog(QDialog):
 
         # ── body ──
         body = QVBoxLayout()
-        body.setContentsMargins(32, 24, 32, 24)
-        body.setSpacing(20)
+        body.setContentsMargins(28, 20, 28, 20)
+        body.setSpacing(16)
 
-        desc_bg = QLabel("Адаптивная система персонализированной\nподготовки к ОГЭ по информатике")
-        desc_bg.setAlignment(Qt.AlignCenter)
-        desc_bg.setStyleSheet(f"font-size: 14px; color: {Theme.TEXT_SECONDARY}; font-weight: 500; padding: 8px 0;")
-        body.addWidget(desc_bg)
+        desc = QLabel("Адаптивная система персонализированной\nподготовки к ОГЭ по информатике")
+        desc.setAlignment(Qt.AlignCenter)
+        desc.setStyleSheet(f"font-size: 13px; color: {Theme.TEXT_SECONDARY}; font-weight: 500;")
+        body.addWidget(desc)
 
-        # ── glassmorphism card ──
         info_card = QFrame()
         info_card.setObjectName("about-card")
         info_card.setStyleSheet(f"""
             QFrame#about-card {{
-                background-color: rgba(255,255,255,0.7);
-                border: 1px solid rgba(255,255,255,0.5);
-                border-radius: 16px;
+                background-color: {Theme.BG_CARD}; border-radius: 12px;
+                border: 1px solid {Theme.BORDER};
             }}
         """)
-        card_shadow = QGraphicsDropShadowEffect()
-        card_shadow.setBlurRadius(20)
-        card_shadow.setOffset(0, 4)
-        card_shadow.setColor(QColor("#18000000"))
-        info_card.setGraphicsEffect(card_shadow)
         icl = QVBoxLayout(info_card)
-        icl.setContentsMargins(24, 18, 24, 18)
-        icl.setSpacing(10)
+        icl.setContentsMargins(20, 16, 20, 16)
+        icl.setSpacing(6)
 
-        authors_title = QLabel("Авторский коллектив")
-        authors_title.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {Theme.TEXT_PRIMARY}; background: transparent; letter-spacing: 0.3px;")
+        authors_title = QLabel("Авторы")
+        authors_title.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {Theme.TEXT_PRIMARY}; background: transparent;")
         icl.addWidget(authors_title)
 
         for name, role in [
@@ -196,81 +138,45 @@ class _AboutDialog(QDialog):
             row.setStyleSheet("background: transparent;")
             rl = QHBoxLayout(row)
             rl.setContentsMargins(0, 0, 0, 0)
-            rl.setSpacing(10)
-            dot = QLabel("◆")
-            dot.setStyleSheet(f"color: {Theme.PRIMARY}; font-size: 7px; background: transparent;")
+            rl.setSpacing(8)
+            dot = QLabel("●")
+            dot.setStyleSheet(f"color: {Theme.PRIMARY}; font-size: 8px; background: transparent;")
             rl.addWidget(dot)
             nl = QLabel(name)
-            nl.setStyleSheet(f"font-size: 13px; color: {Theme.TEXT_PRIMARY}; background: transparent;")
+            nl.setStyleSheet(f"font-size: 12px; color: {Theme.TEXT_PRIMARY}; background: transparent;")
             rl.addWidget(nl)
             rl.addStretch()
-            role_badge = QLabel(role)
-            role_badge.setStyleSheet(f"""
-                background-color: {Theme.PRIMARY_LIGHT};
-                color: {Theme.PRIMARY};
-                font-size: 10px;
-                font-weight: bold;
-                padding: 2px 10px;
-                border-radius: 8px;
-            """)
-            rl.addWidget(role_badge)
+            rl2 = QLabel(role)
+            rl2.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY}; background: transparent;")
+            rl.addWidget(rl2)
             icl.addWidget(row)
 
         body.addWidget(info_card)
 
-        # ── кнопка с glow на hover ──
         btn = QPushButton("Закрыть")
         btn.setCursor(Qt.PointingHandCursor)
         btn.setStyleSheet(f"""
             QPushButton {{
-                background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                    stop:0 {Theme.PRIMARY}, stop:1 #7C3AED);
-                color: white; border: none;
-                border-radius: 12px; padding: 14px 48px;
-                font-size: 15px; font-weight: bold; letter-spacing: 0.5px;
+                background-color: {Theme.PRIMARY}; color: white; border: none;
+                border-radius: 10px; padding: 12px 40px; font-size: 14px; font-weight: bold;
             }}
-            QPushButton:hover {{
-                background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                    stop:0 #2563EB, stop:1 #6D28D9);
-            }}
+            QPushButton:hover {{ background-color: {Theme.PRIMARY_HOVER}; }}
         """)
-        btn_shadow = QGraphicsDropShadowEffect()
-        btn_shadow.setBlurRadius(16)
-        btn_shadow.setOffset(0, 4)
-        btn_shadow.setColor(QColor("#304347E1"))
-        btn.setGraphicsEffect(btn_shadow)
         btn.clicked.connect(self.accept)
         body.addWidget(btn, alignment=Qt.AlignCenter)
 
         lo.addLayout(body)
 
-        # ── pop entrance ──
-        self._outer = outer
-        self._pop_in()
-
-    def _pop_in(self):
-        self._fade_eff = QGraphicsOpacityEffect()
-        self._fade_eff.setOpacity(0.0)
-        self._outer.setGraphicsEffect(self._fade_eff)
-
-        self._fade_anim = QPropertyAnimation(self._fade_eff, b"opacity")
-        self._fade_anim.setDuration(300)
-        self._fade_anim.setStartValue(0.0)
-        self._fade_anim.setEndValue(1.0)
-        self._fade_anim.setEasingCurve(QEasingCurve.OutCubic)
-
-        self._pop_anim = QPropertyAnimation(self, b"geometry")
-        r = self.geometry()
-        margin = int(r.width() * 0.06)
-        small = QRect(r.x() + margin, r.y() + margin,
-                      r.width() - margin * 2, r.height() - margin * 2)
-        self._pop_anim.setDuration(400)
-        self._pop_anim.setStartValue(small)
-        self._pop_anim.setEndValue(r)
-        self._pop_anim.setEasingCurve(QEasingCurve.OutBack)
-
-        self._fade_anim.start()
-        self._pop_anim.start()
+        # ── fade in ──
+        oe = QGraphicsOpacityEffect()
+        oe.setOpacity(0.0)
+        outer.setGraphicsEffect(oe)
+        self._about_fade = QPropertyAnimation(oe, b"opacity")
+        self._about_fade.setDuration(250)
+        self._about_fade.setStartValue(0.0)
+        self._about_fade.setEndValue(1.0)
+        self._about_fade.setEasingCurve(QEasingCurve.OutCubic)
+        self._about_fade.start()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
