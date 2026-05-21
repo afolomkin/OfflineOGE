@@ -7,6 +7,8 @@
 import os
 import sys
 
+os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.window=false")
+
 
 def _fix_ssl_for_pyinstaller() -> None:
     if not getattr(sys, "frozen", False):
