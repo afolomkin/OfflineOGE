@@ -90,8 +90,10 @@ def _run_qt():
     app.exec()
 
 
-def main():
+def main(ver=""):
     _bootstrap_state()
+    if ver:
+        _state.vers = _state.vers or f"Версия {ver}"
 
     import customtkinter as ctk
     root = ctk.CTk()

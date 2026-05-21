@@ -44,9 +44,9 @@ plt.rcParams.update({
 
 def _shadow(widget):
     s = QGraphicsDropShadowEffect()
-    s.setBlurRadius(10)
-    s.setOffset(0, 2)
-    s.setColor(QColor("#1F00000F"))
+    s.setBlurRadius(Theme.CARD_SHADOW_BLUR)
+    s.setOffset(0, 3)
+    s.setColor(QColor(Theme.CARD_SHADOW_COLOR))
     widget.setGraphicsEffect(s)
 
 
@@ -72,8 +72,8 @@ def _style_ax(ax):
     ax.spines['bottom'].set_linewidth(1.2)
 
 
-def _add_bar_highlight(bars, ax, lighten=0.12):
-    n = 15
+def _add_bar_gradient(bars, ax, strength=0.35):
+    n = 25
     for bar in bars:
         x = bar.get_x()
         w = bar.get_width()
@@ -84,9 +84,11 @@ def _add_bar_highlight(bars, ax, lighten=0.12):
         for i in range(n):
             y0 = y + h * i / n
             y1 = y + h * (i + 1) / n
-            a = lighten * (1 - i / n)
+            t = i / n
+            a = strength * t
             if a > 0.001:
-                ax.fill_between([x, x+w], y0, y1, color='white', alpha=a, zorder=3, edgecolor='none')
+                ax.fill_between([x, x + w], y0, y1, color='white', alpha=a, zorder=3, edgecolor='none')
+
 
 
 class _ChartData:
@@ -292,7 +294,7 @@ class ChartPanel(QWidget):
 
     def _make_header(self, title: str, icon_name: str) -> QWidget:
         w = QWidget()
-        w.setStyleSheet("background-color: transparent;")
+        w.setStyleSheet(f"background-color: transparent; border-bottom: 1px solid {Theme.BORDER};")
         l = QVBoxLayout(w)
         l.setContentsMargins(16, 4, 16, 0)
         h = QWidget()
@@ -310,7 +312,7 @@ class ChartPanel(QWidget):
 
         lbl = QLabel(title)
         lbl.setAlignment(Qt.AlignCenter)
-        lbl.setStyleSheet(f"color: {Theme.TEXT_PRIMARY}; font-size: 14px; font-weight: 600; font-family: {Theme.FONT_FAMILY};")
+        lbl.setStyleSheet(f"color: {Theme.TEXT_PRIMARY}; font-size: 14px; font-weight: 600; font-family: {Theme.FONT_FAMILY}; background: transparent;")
         hl.addWidget(lbl, alignment=Qt.AlignCenter)
         h.setLayout(hl)
         l.addWidget(h)
@@ -369,8 +371,8 @@ class ChartPanel(QWidget):
         ax.set_ylim(0, 100)
         ax.legend(fontsize=8, loc='upper right', frameon=False)
         fig.subplots_adjust(left=0.08, right=0.96, top=0.88, bottom=0.15)
-        _add_bar_highlight(b1, ax)
-        _add_bar_highlight(b2, ax)
+        _add_bar_gradient(b1, ax)
+        _add_bar_gradient(b2, ax)
         canvas.draw()
         return card
 
@@ -404,7 +406,7 @@ class ChartPanel(QWidget):
         ax.set_ylabel("Рейтинг", fontsize=9)
         ax.set_ylim(0, max(scores)*1.25)
         fig.subplots_adjust(left=0.08, right=0.96, top=0.85, bottom=0.15)
-        _add_bar_highlight(bars, ax)
+        _add_bar_gradient(bars, ax)
         canvas.draw()
         return card
 
@@ -418,7 +420,9 @@ class ChartPanel(QWidget):
             ax1 = fig.add_subplot(211)
             _add_grid(ax1)
             _style_ax(ax1)
-            ax1.plot(range(len(d.class_avgs)), d.class_avgs, color=Theme.CHART_LINE_CLASS_AVG, linewidth=2, marker='o', markersize=5)
+            x = range(len(d.class_avgs))
+            ax1.plot(x, d.class_avgs, color=Theme.CHART_LINE_CLASS_AVG, linewidth=2.5, marker='o', markersize=6, markerfacecolor='white', markeredgecolor=Theme.CHART_LINE_CLASS_AVG, markeredgewidth=2)
+            ax1.fill_between(x, d.class_avgs, alpha=0.12, color=Theme.CHART_LINE_CLASS_AVG)
             for i, v in enumerate(d.class_avgs):
                 ax1.text(i, v + 0.08, f"{v:.2f}", ha='center', va='bottom', fontsize=8, color=Theme.TEXT_SECONDARY)
             ax1.set_xticks(range(len(d.class_names)))
@@ -430,7 +434,9 @@ class ChartPanel(QWidget):
             ax2 = fig.add_subplot(212) if has_avg else fig.add_subplot(111)
             _add_grid(ax2)
             _style_ax(ax2)
-            ax2.plot(range(len(d.class_test_counts)), d.class_test_counts, color=Theme.CHART_LINE_CLASS_TESTS, linewidth=2, marker='o', markersize=5)
+            x = range(len(d.class_test_counts))
+            ax2.plot(x, d.class_test_counts, color=Theme.CHART_LINE_CLASS_TESTS, linewidth=2.5, marker='o', markersize=6, markerfacecolor='white', markeredgecolor=Theme.CHART_LINE_CLASS_TESTS, markeredgewidth=2)
+            ax2.fill_between(x, d.class_test_counts, alpha=0.12, color=Theme.CHART_LINE_CLASS_TESTS)
             for i, v in enumerate(d.class_test_counts):
                 ax2.text(i, v + (max(d.class_test_counts)*0.08), str(v), ha='center', va='bottom', fontsize=8, color=Theme.TEXT_SECONDARY)
             ax2.set_xticks(range(len(d.class_test_names)))
@@ -464,7 +470,7 @@ class ChartPanel(QWidget):
         ax.set_ylabel("Прогресс, %", fontsize=9)
         ax.set_ylim(0, 105)
         fig.subplots_adjust(left=0.08, right=0.96, top=0.88, bottom=0.15)
-        _add_bar_highlight(bars, ax)
+        _add_bar_gradient(bars, ax)
         canvas.draw()
         return card
 
@@ -497,7 +503,7 @@ class ChartPanel(QWidget):
         ax.set_ylabel("Средний балл", fontsize=9)
         ax.set_ylim(0, 5.5)
         fig.subplots_adjust(left=0.08, right=0.96, top=0.85, bottom=0.15)
-        _add_bar_highlight(bars, ax)
+        _add_bar_gradient(bars, ax)
         canvas.draw()
         return card
 
@@ -512,8 +518,8 @@ class ChartPanel(QWidget):
             _add_grid(ax1)
             _style_ax(ax1)
             x = range(len(d.dyn_counts))
-            ax1.plot(x, d.dyn_counts, color=Theme.CHART_LINE_DYN_TESTS, linewidth=2, marker='o', markersize=5)
-            ax1.fill_between(x, d.dyn_counts, alpha=0.08, color=Theme.CHART_LINE_DYN_TESTS)
+            ax1.plot(x, d.dyn_counts, color=Theme.CHART_LINE_DYN_TESTS, linewidth=2.5, marker='o', markersize=6, markerfacecolor='white', markeredgecolor=Theme.CHART_LINE_DYN_TESTS, markeredgewidth=2)
+            ax1.fill_between(x, d.dyn_counts, alpha=0.18, color=Theme.CHART_LINE_DYN_TESTS)
             for i, v in enumerate(d.dyn_counts):
                 if v > 0:
                     ax1.text(i, v + (max(d.dyn_counts)*0.08), str(v), ha='center', va='bottom', fontsize=7, color=Theme.TEXT_SECONDARY)
@@ -526,8 +532,8 @@ class ChartPanel(QWidget):
             _add_grid(ax2)
             _style_ax(ax2)
             x = range(len(d.theory_counts))
-            ax2.plot(x, d.theory_counts, color=Theme.CHART_LINE_DYN_THEORY, linewidth=2, marker='s', markersize=5)
-            ax2.fill_between(x, d.theory_counts, alpha=0.08, color=Theme.CHART_LINE_DYN_THEORY)
+            ax2.plot(x, d.theory_counts, color=Theme.CHART_LINE_DYN_THEORY, linewidth=2.5, marker='s', markersize=6, markerfacecolor='white', markeredgecolor=Theme.CHART_LINE_DYN_THEORY, markeredgewidth=2)
+            ax2.fill_between(x, d.theory_counts, alpha=0.18, color=Theme.CHART_LINE_DYN_THEORY)
             for i, v in enumerate(d.theory_counts):
                 if v > 0:
                     ax2.text(i, v + (max(d.theory_counts)*0.08), str(v), ha='center', va='bottom', fontsize=7, color=Theme.TEXT_SECONDARY)
