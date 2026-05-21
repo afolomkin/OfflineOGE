@@ -354,17 +354,34 @@ class ChartPanel(QWidget):
 
     def _animate_cards(self, cards):
         self._card_anims = []
-        for i, card in enumerate(cards):
-            eff = QGraphicsOpacityEffect()
-            eff.setOpacity(0.0)
-            card.setGraphicsEffect(eff)
-            anim = QPropertyAnimation(eff, b"opacity")
-            anim.setDuration(350)
-            anim.setStartValue(0.0)
-            anim.setEndValue(1.0)
-            anim.setEasingCurve(QEasingCurve.OutCubic)
-            self._card_anims.append(anim)
-            QTimer.singleShot(i * 100, anim.start)
+        self._card_idx = 0
+        self._card_timer = QTimer(self)
+        self._card_timer.timeout.connect(lambda: self._card_tick(cards))
+        self._card_timer.start(120)
+
+    def _card_tick(self, cards):
+        if self._card_idx >= len(cards):
+            self._card_timer.stop()
+            return
+        card = cards[self._card_idx]
+        self._card_idx += 1
+        old_eff = card.graphicsEffect()
+        if old_eff:
+            old_eff.deleteLater()
+        eff = QGraphicsOpacityEffect()
+        eff.setOpacity(0.0)
+        card.setGraphicsEffect(eff)
+        anim = QPropertyAnimation(eff, b"opacity")
+        anim.setDuration(350)
+        anim.setStartValue(0.0)
+        anim.setEndValue(1.0)
+        anim.setEasingCurve(QEasingCurve.OutCubic)
+        def _done(c=card):
+            c.setGraphicsEffect(None)
+            _shadow(c)
+        anim.finished.connect(_done)
+        self._card_anims.append(anim)
+        anim.start()
 
     def _build_solutions(self):
         d = self.data
