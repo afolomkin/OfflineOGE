@@ -42,8 +42,13 @@ class StatisticsHubWindow(BaseWindow):
         main_paned.pack(fill=BOTH, expand=True)
 
 
+        sidebar_bg = "#1F1F1F"
+        sidebar_hover = "#2D2D2D"
+        sidebar_text = "#FFFFFF"
+        self._sidebar_indicator = "#60CDFF"
+
         left_menu_frame = ctk.CTkFrame(
-            main_paned, fg_color="white", border_width=0, width=280
+            main_paned, fg_color=sidebar_bg, border_width=0, width=280
         )
         main_paned.add(left_menu_frame, minsize=250)
         left_menu_frame.pack_propagate(False)
@@ -52,8 +57,8 @@ class StatisticsHubWindow(BaseWindow):
         label_title = ctk.CTkLabel(
             left_menu_frame,
             text="Статистика",
-            bg_color="white",
-            text_color=Theme.TEXT_PRIMARY,
+            bg_color=sidebar_bg,
+            text_color=sidebar_text,
             height=60,
             font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=20, weight="bold"),
         )
@@ -61,10 +66,6 @@ class StatisticsHubWindow(BaseWindow):
 
 
         button_height = 50
-        button_color = "white"
-        button_hover_color = "#e5e5e5"
-        button_text_color = Theme.TEXT_PRIMARY
-        button_active_color = "#cce8ff"
 
         menu_buttons = [
             ("Статистика класса", self._show_class_stats),
@@ -83,25 +84,25 @@ class StatisticsHubWindow(BaseWindow):
 
         for btn_text, btn_cmd in menu_buttons:
 
-            btn_container = tk.Frame(left_menu_frame, bg="white", height=button_height)
+            btn_container = tk.Frame(left_menu_frame, bg=sidebar_bg, height=button_height)
             btn_container.pack(fill="x", padx=0, pady=0)
             btn_container.pack_propagate(False)
 
 
-            indicator = tk.Frame(btn_container, bg="white", width=4)
+            indicator = tk.Frame(btn_container, bg=sidebar_bg, width=4)
             indicator.pack(side="left", fill="y")
 
 
             btn = ctk.CTkButton(
                 btn_container,
                 text=btn_text.strip(),
-                fg_color=button_color,
-                hover_color=button_hover_color,
-                text_color=button_text_color,
+                fg_color="transparent",
+                hover_color=sidebar_hover,
+                text_color=sidebar_text,
                 height=button_height,
                 corner_radius=0,
                 anchor="w",
-                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=15, weight="normal"),
                 command=lambda cmd=btn_cmd, b=None, ind=None: self._on_menu_click(cmd, b, ind),
             )
             btn.pack(side="left", fill="both", expand=True)
@@ -117,13 +118,13 @@ class StatisticsHubWindow(BaseWindow):
         close_btn = ctk.CTkButton(
             left_menu_frame,
             text="Выход",
-            fg_color=button_color,
-            hover_color=button_hover_color,
-            text_color=button_text_color,
+            fg_color="transparent",
+            hover_color=sidebar_hover,
+            text_color=sidebar_text,
             height=button_height,
             corner_radius=0,
             anchor="w",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=15, weight="normal"),
             command=self.window.destroy,
         )
         close_btn.pack(padx=0, pady=0, fill="x")
@@ -136,11 +137,11 @@ class StatisticsHubWindow(BaseWindow):
         """Обработка клика по кнопке меню."""
 
         for ind in self.menu_indicators:
-            ind.configure(bg="white")
+            ind.configure(bg="#1F1F1F")
 
 
         if indicator:
-            indicator.configure(bg=Theme.PRIMARY)
+            indicator.configure(bg=self._sidebar_indicator)
 
 
         command()
