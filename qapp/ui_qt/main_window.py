@@ -37,11 +37,11 @@ class _AboutDialog(QDialog):
                 border-radius: 16px;
             }}
         """)
-        _shadow = QGraphicsDropShadowEffect()
-        _shadow.setBlurRadius(40)
-        _shadow.setOffset(0, 8)
-        _shadow.setColor(QColor("#30000000"))
-        outer.setGraphicsEffect(_shadow)
+        shadow = QGraphicsDropShadowEffect()
+        shadow.setBlurRadius(40)
+        shadow.setOffset(0, 8)
+        shadow.setColor(QColor("#30000000"))
+        outer.setGraphicsEffect(shadow)
 
         lo = QVBoxLayout(outer)
         lo.setContentsMargins(0, 0, 0, 0)
@@ -64,30 +64,34 @@ class _AboutDialog(QDialog):
         logo_label.setAlignment(Qt.AlignCenter)
         if logo_path and os.path.exists(logo_path):
             pix = QPixmap(logo_path).scaled(80, 80, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            rounded = QPixmap(80, 80)
-            rounded.fill(QColor("transparent"))
-            p = QPainter(rounded)
-            p.setRenderHint(QPainter.Antialiasing)
-            path = QPainterPath()
-            path.addEllipse(0, 0, 80, 80)
-            p.setClipPath(path)
-            p.drawPixmap(0, 0, pix)
-            p.end()
-            logo_label.setPixmap(rounded)
+            if not pix.isNull():
+                rounded = QPixmap(80, 80)
+                rounded.fill(QColor("transparent"))
+                p = QPainter(rounded)
+                p.setRenderHint(QPainter.Antialiasing)
+                path = QPainterPath()
+                path.addEllipse(0, 0, 80, 80)
+                p.setClipPath(path)
+                p.drawPixmap(0, 0, pix)
+                p.end()
+                logo_label.setPixmap(rounded)
+            else:
+                logo_label.setText("📘")
+                logo_label.setStyleSheet("font-size: 40px; color: white;")
         else:
             logo_label.setText("📘")
-            logo_label.setStyleSheet(f"font-size: 40px; color: white;")
+            logo_label.setStyleSheet("font-size: 40px; color: white;")
         hl.addWidget(logo_label, alignment=Qt.AlignCenter)
 
         title = QLabel("OfflineOGE")
         title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet(f"color: white; font-size: 22px; font-weight: bold; background: transparent;")
+        title.setStyleSheet("color: white; font-size: 22px; font-weight: bold; background: transparent;")
         hl.addWidget(title)
 
         ver = _state.vers or "Версия 3.5.9_210526"
         vlabel = QLabel(ver)
         vlabel.setAlignment(Qt.AlignCenter)
-        vlabel.setStyleSheet(f"color: rgba(255,255,255,0.75); font-size: 12px; background: transparent;")
+        vlabel.setStyleSheet("color: rgba(255,255,255,0.75); font-size: 12px; background: transparent;")
         hl.addWidget(vlabel)
 
         lo.addWidget(header)
@@ -98,7 +102,7 @@ class _AboutDialog(QDialog):
 
         desc = QLabel("Адаптивная система персонализированной\nподготовки к ОГЭ по информатике")
         desc.setAlignment(Qt.AlignCenter)
-        desc.setStyleSheet(f"font-size: 13px; color: {Theme.TEXT_SECONDARY}; font-weight: 500; line-height: 1.5;")
+        desc.setStyleSheet(f"font-size: 13px; color: {Theme.TEXT_SECONDARY}; font-weight: 500;")
         body.addWidget(desc)
 
         info_card = QFrame()
@@ -149,25 +153,22 @@ class _AboutDialog(QDialog):
                 border-radius: 10px; padding: 12px 40px; font-size: 14px; font-weight: bold;
             }}
             QPushButton:hover {{ background-color: {Theme.PRIMARY_HOVER}; }}
-            QPushButton:pressed {{ background-color: #1E3A8A; }}
         """)
         btn.clicked.connect(self.accept)
         body.addWidget(btn, alignment=Qt.AlignCenter)
 
         lo.addLayout(body)
 
-        self._fade_in(outer)
-
-    def _fade_in(self, widget):
-        self.opacity_effect = QGraphicsOpacityEffect()
-        self.opacity_effect.setOpacity(0.0)
-        widget.setGraphicsEffect(self.opacity_effect)
-        self.anim = QPropertyAnimation(self.opacity_effect, b"opacity")
-        self.anim.setDuration(250)
-        self.anim.setStartValue(0.0)
-        self.anim.setEndValue(1.0)
-        self.anim.setEasingCurve(QEasingCurve.OutCubic)
-        self.anim.start()
+        # fade in
+        oe = QGraphicsOpacityEffect()
+        oe.setOpacity(0.0)
+        outer.setGraphicsEffect(oe)
+        self._about_fade = QPropertyAnimation(oe, b"opacity")
+        self._about_fade.setDuration(250)
+        self._about_fade.setStartValue(0.0)
+        self._about_fade.setEndValue(1.0)
+        self._about_fade.setEasingCurve(QEasingCurve.OutCubic)
+        self._about_fade.start()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -425,20 +426,9 @@ class MainWindow(QMainWindow):
             _state.nachalo.after(0, _state.nachalo.destroy)
         QApplication.quit()
 
-    def _show_about(self):
-        self._animate_logo(lambda: _AboutDialog(self).exec())
-
-    def _animate_logo(self, callback):
-        eff = QGraphicsOpacityEffect()
-        self.logo_btn.setGraphicsEffect(eff)
-        self._logo_anim = QPropertyAnimation(eff, b"opacity")
-        self._logo_anim.setDuration(300)
-        self._logo_anim.setKeyValueAt(0, 1.0)
-        self._logo_anim.setKeyValueAt(0.5, 0.5)
-        self._logo_anim.setKeyValueAt(1, 1.0)
-        self._logo_anim.setEasingCurve(QEasingCurve.InOutSine)
-        self._logo_anim.finished.connect(callback)
-        self._logo_anim.start()
+    def _show_about(self, checked=False):
+        dlg = _AboutDialog(self)
+        dlg.exec()
 
     def _update_top_bar_stats(self):
         from qapp.ui_qt.main_charts import _ChartData
