@@ -25,14 +25,12 @@ class _RippleWidget(QWidget):
         super().__init__(parent)
         self._radius = 0
         self._opacity = 0.7
-        self._center = QPointF(center_x, center_y)
         self._max_r = max_r
         self._color = QColor(color)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WA_DeleteOnClose)
-        margin = int(max_r * 0.3)
-        self.setGeometry(int(center_x - max_r - margin), int(center_y - max_r - margin),
-                         int((max_r + margin) * 2), int((max_r + margin) * 2))
+        sz = int((max_r + 20) * 2)
+        self.setGeometry(int(center_x - sz // 2), int(center_y - sz // 2), sz, sz)
 
     def get_radius(self): return self._radius
     def set_radius(self, v):
@@ -53,8 +51,8 @@ class _RippleWidget(QWidget):
         c.setAlphaF(self._opacity)
         p.setPen(Qt.NoPen)
         p.setBrush(c)
-        p.translate(-self.geometry().topLeft())
-        p.drawEllipse(self._center, self._radius, self._radius)
+        cx, cy = self.width() / 2, self.height() / 2
+        p.drawEllipse(QPointF(cx, cy), self._radius, self._radius)
         p.end()
 
 
@@ -439,6 +437,7 @@ class MainWindow(QMainWindow):
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(280)
+        self.sidebar = sidebar
 
         layout = QVBoxLayout(sidebar)
         layout.setContentsMargins(0, 8, 0, 8)
@@ -570,24 +569,24 @@ class MainWindow(QMainWindow):
 
     def _show_about(self, checked=False):
         self._logo_ripple()
-        QTimer.singleShot(400, lambda: _AboutDialog(self).exec())
 
     def _logo_ripple(self):
-        parent = self.logo_btn.parent()
-        gp = self.logo_btn.mapTo(parent, self.logo_btn.rect().center())
-        ripple = _RippleWidget(parent, gp.x(), gp.y(), 200, Theme.SIDEBAR_INDICATOR)
-        ripple.setVisible(True)
+        sidebar = self.sidebar
+        gp = self.logo_btn.mapTo(sidebar, self.logo_btn.rect().center())
+        ripple = _RippleWidget(sidebar, gp.x(), gp.y(), 180, Theme.SIDEBAR_INDICATOR)
+        ripple.show()
         ripple.raise_()
         self._ripple_radius_anim = QPropertyAnimation(ripple, b"radius")
         self._ripple_radius_anim.setDuration(350)
-        self._ripple_radius_anim.setStartValue(10)
-        self._ripple_radius_anim.setEndValue(200)
+        self._ripple_radius_anim.setStartValue(5)
+        self._ripple_radius_anim.setEndValue(180)
         self._ripple_radius_anim.setEasingCurve(QEasingCurve.OutQuad)
         self._ripple_opacity_anim = QPropertyAnimation(ripple, b"opacity")
         self._ripple_opacity_anim.setDuration(350)
-        self._ripple_opacity_anim.setStartValue(0.6)
+        self._ripple_opacity_anim.setStartValue(0.5)
         self._ripple_opacity_anim.setEndValue(0.0)
         self._ripple_opacity_anim.setEasingCurve(QEasingCurve.InCubic)
+        self._ripple_radius_anim.finished.connect(lambda: QTimer.singleShot(50, lambda: _AboutDialog(self).exec()))
         self._ripple_radius_anim.start()
         self._ripple_opacity_anim.start()
 
