@@ -586,7 +586,13 @@ class MainWindow(QMainWindow):
         self._ripple_opacity_anim.setStartValue(0.5)
         self._ripple_opacity_anim.setEndValue(0.0)
         self._ripple_opacity_anim.setEasingCurve(QEasingCurve.InCubic)
-        self._ripple_radius_anim.finished.connect(lambda: QTimer.singleShot(50, lambda: _AboutDialog(self).exec()))
+        self._ripple_radius_anim.finished.connect(lambda: QTimer.singleShot(50, self._open_about))
+
+    def _open_about(self):
+        self.logo_btn.clearFocus()
+        dlg = _AboutDialog(self)
+        dlg.finished.connect(lambda: self.logo_btn.clearFocus())
+        dlg.exec()
         self._ripple_radius_anim.start()
         self._ripple_opacity_anim.start()
 
