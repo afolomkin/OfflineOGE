@@ -451,6 +451,24 @@ class AdminPanelWindow:
                 )
                 self.cancel_btn.pack(side="left", padx=4, pady=4)
 
+                self.recalc_btn = tk.Button(
+                    action_bar,
+                    text="🔄 Пересчёт ср.балла",
+                    command=self._recalculate_averages,
+                    bg=Theme.WARNING,
+                    fg="white",
+                    activebackground="#D97706",
+                    activeforeground="white",
+                    disabledforeground=Theme.TEXT_DISABLED,
+                    relief="flat",
+                    bd=0,
+                    cursor="hand2",
+                    padx=12,
+                    pady=6,
+                    font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+                )
+                self.recalc_btn.pack(side="left", padx=4, pady=4)
+
 
                 tk.Label(
                     action_bar,
@@ -734,6 +752,17 @@ class AdminPanelWindow:
                     self.image_canvas.configure(scrollregion=self.image_canvas.bbox("all"))
 
                 self.image_label.bind("<Configure>", configure_image_scroll)
+
+                self.notif_label = tk.Label(
+                    self.records_workspace,
+                    text="",
+                    bg=Theme.SUCCESS,
+                    fg="white",
+                    font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+                    anchor="center",
+                    padx=10,
+                    pady=8,
+                )
 
 
                 def _hk_save(event=None):
@@ -1344,6 +1373,29 @@ class AdminPanelWindow:
                 self.delete_btn.config(state=tk.DISABLED)
                 self.block_btn.config(state=tk.DISABLED)
                 self.cancel_btn.config(state=tk.DISABLED)
+
+            def _recalculate_averages(self):
+                """Пересчёт среднего балла учеников."""
+                try:
+                    utils = Utils(_state.filepath)
+                    utils.pere_stat()
+                except Exception as e:
+                    utils = getattr(_state, "utils", None)
+                    if utils:
+                        try:
+                            utils.pere_stat()
+                        except Exception as e2:
+                            self._show_notification(f"Ошибка: {e2}", is_error=True)
+                            return
+                    else:
+                        self._show_notification(f"Ошибка: {e}", is_error=True)
+                        return
+                self._show_notification("Пересчёт среднего балла выполнен")
+
+            def _show_notification(self, msg, is_error=False):
+                self.notif_label.config(text=msg, bg=Theme.DANGER if is_error else Theme.SUCCESS)
+                self.notif_label.pack(side=tk.BOTTOM, fill=tk.X, padx=5, pady=(0, 5))
+                self.root.after(3000, lambda: self.notif_label.pack_forget())
 
             def show_image_for_task(self, field_index):
                 """Отображает изображение для выбранного поля задания"""

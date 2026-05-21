@@ -1,8 +1,4 @@
-"""Стартовый скрипт Qt-варианта OfflineOGE (PySide6).
 
-Использование:
-    python start.py
-"""
 import os
 import sys
 
@@ -26,7 +22,7 @@ _fix_ssl_for_pyinstaller()
 from qapp.main_qt import main
 
 
-ver = "3.5.9_210526"
+ver = "3.5.9_210526s"
 
 if __name__ == "__main__":
     main(ver)
