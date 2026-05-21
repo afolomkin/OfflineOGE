@@ -425,6 +425,12 @@ class TasksEditorQt(QMainWindow):
             c = conn.cursor()
             c.execute("UPDATE tasks SET image_path = ? WHERE image_path = ?", (new_path, old_path))
             c.execute("UPDATE task_skills SET task_id = ? WHERE task_id = ?", (new_path, old_path))
+            c.execute("""
+                UPDATE skills SET task_type = ?
+                WHERE skill_id IN (
+                    SELECT DISTINCT skill_id FROM task_skills WHERE task_id = ?
+                )
+            """, (int(new_num), new_path))
             conn.commit()
             conn.close()
             task["image_path"] = new_path
