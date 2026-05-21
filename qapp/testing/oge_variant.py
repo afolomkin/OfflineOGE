@@ -618,7 +618,7 @@ class OgeVariantWindow:
                 all_sessions[student_key] = session_data
                 _state.utils.save_sessions(all_sessions)
                 glavnoe.destroy()
-                _state.nachalo.deiconify()
+                _state.nachalo.withdraw()
 
             def save_times():
                 """Сохраняет times."""
@@ -643,6 +643,14 @@ class OgeVariantWindow:
                 for e in inputs:
                     e.configure(state="disabled")
                 btn_finish.configure(state="disabled")
+                draft_btn_top.configure(state="disabled")
+                messages_btn.configure(state="disabled")
+                for btn in buttons_ui:
+                    btn.configure(state="disabled")
+                try:
+                    theory_btn.configure(state="disabled")
+                except NameError:
+                    pass
 
                 time_str = save_times()
 
@@ -762,51 +770,232 @@ class OgeVariantWindow:
                     text_color=Theme.TEXT_TERTIARY,
                 ).pack(pady=(0, 15))
 
-                fig = Figure(figsize=(7, 3.5), dpi=100, facecolor="white")
-                ax = fig.add_subplot(111)
-                ax.set_facecolor("white")
                 display_s = _state.s if (_state.s and len(_state.s) == 10) else [0] * 10
-                colors = [Theme.SUCCESS if val == 1 else Theme.DANGER for val in display_s]
-                x_positions = list(range(1, 11))
-                bars = ax.bar(
-                    x_positions,
-                    [1] * 10,
-                    width=0.7,
-                    color=colors,
-                    edgecolor=Theme.TEXT_PRIMARY,
-                    linewidth=2,
-                    alpha=0.85,
-                )
-                for i, (bar, val) in enumerate(zip(bars, display_s)):
-                    symbol = "✓" if val == 1 else "✗"
-                    color_text = Theme.SUCCESS_HOVER if val == 1 else Theme.DANGER_HOVER
-                    ax.text(
-                        bar.get_x() + bar.get_width() / 2,
-                        1.15,
-                        symbol,
-                        ha="center",
-                        va="center",
-                        fontsize=22,
-                        fontweight="bold",
-                        color=color_text,
-                    )
-                ax.set_xticks(x_positions)
-                ax.set_ylim(0, 1.4)
-                ax.spines["top"].set_visible(False)
-                ax.spines["right"].set_visible(False)
-                ax.spines["left"].set_visible(False)
-                fig.tight_layout(pad=2)
+
+                def _interpolate(c1, c2, t):
+                    r1, g1, b1 = int(c1[1:3], 16), int(c1[3:5], 16), int(c1[5:7], 16)
+                    r2, g2, b2 = int(c2[1:3], 16), int(c2[3:5], 16), int(c2[5:7], 16)
+                    r = int(r1 + (r2 - r1) * t)
+                    g = int(g1 + (g2 - g1) * t)
+                    b = int(b1 + (b2 - b1) * t)
+                    return f"#{r:02x}{g:02x}{b:02x}"
+
                 chart_frame = ctk.CTkFrame(res_win, fg_color="white")
                 chart_frame.pack(fill="both", expand=True, padx=25, pady=(5, 15))
-                canvas_chart = FigureCanvasTkAgg(fig, master=chart_frame)
-                canvas_chart.draw()
-                canvas_chart.get_tk_widget().pack(fill="both", expand=True)
+
+                canv = tk.Canvas(chart_frame, bg="white", highlightthickness=0)
+                canv.pack(fill="both", expand=True)
+
+                def _draw_chart():
+                    canv.update()
+                    cw = canv.winfo_width()
+                    ch = canv.winfo_height()
+                    if cw < 50 or ch < 50:
+                        canv.after(50, _draw_chart)
+                        return
+
+                    num_bars = 10
+                    bar_w = int(cw * 0.055)
+                    gap = int((cw - num_bars * bar_w) / (num_bars + 1))
+                    max_h = int(ch * 0.8)
+                    base_y = ch - 40
+
+                    green_light = "#DFF6DD"
+                    green_dark = "#0E6E0E"
+                    red_light = "#FFCCCC"
+                    red_dark = "#FF0000"
+
+                    for i in range(num_bars):
+                        val = display_s[i]
+                        x0 = gap + i * (bar_w + gap)
+                        bar_h = int(max_h * (0.5 + 0.5 * (1 if val == 1 else 0.5)))
+                        y0 = base_y - bar_h
+
+                        light_c = green_light if val == 1 else red_light
+                        dark_c = green_dark if val == 1 else red_dark
+
+                        for step in range(bar_h):
+                            t = step / bar_h
+                            color = _interpolate(dark_c, light_c, t)
+                            canv.create_line(
+                                x0, y0 + step, x0 + bar_w, y0 + step,
+                                fill=color, width=1,
+                                tags=("bar", f"bar_{i}")
+                            )
+
+                        symbol = "✓" if val == 1 else "✗"
+                        sym_color = green_dark if val == 1 else red_dark
+                        canv.create_text(
+                            x0 + bar_w // 2, y0 - 8,
+                            text=symbol, font=(Theme.FONT_FAMILY_UI, 16, "bold"),
+                            fill=sym_color, tags=("bar", f"bar_{i}")
+                        )
+                        canv.create_text(
+                            x0 + bar_w // 2, base_y + 10,
+                            text=str(i + 1), font=(Theme.FONT_FAMILY_UI, 11),
+                            fill=Theme.TEXT_PRIMARY, tags=("bar", f"bar_{i}")
+                        )
+
+                canv.after(50, _draw_chart)
+
+                def _on_bar_click(event):
+                    canv.update()
+                    cw = canv.winfo_width()
+                    num_bars = 10
+                    bar_w = int(cw * 0.055)
+                    gap = int((cw - num_bars * bar_w) / (num_bars + 1))
+                    for i in range(num_bars):
+                        x0 = gap + i * (bar_w + gap)
+                        if x0 <= event.x <= x0 + bar_w:
+                            if display_s[i] == 0:
+                                _open_retry_review(i)
+                            break
+
+                canv.bind("<Button-1>", _on_bar_click)
+
+                def _open_retry_review(task_idx):
+                    """Открывает full-screen окно с заданием, черновиком, ответом ученика и верным ответом."""
+                    res_win.withdraw()
+
+                    rev = ctk.CTkToplevel()
+                    rev.title(f"Задание №{task_idx + 1} — разбор ошибки")
+                    rev.state("zoomed")
+                    rev.lift()
+                    rev.focus_force()
+
+                    rev.update_idletasks()
+
+                    main = tk.Frame(rev, bg="white")
+                    main.pack(fill="both", expand=True, padx=10, pady=10)
+
+                    left = tk.Frame(main, bg="white")
+                    left.pack(side="left", fill="both", expand=True)
+
+                    canv_rev = tk.Canvas(left, bg="white", cursor="crosshair", highlightthickness=0)
+                    canv_rev.pack(fill="both", expand=True)
+
+                    img_path = p[task_idx]
+                    student_ans = inputs[task_idx].get().strip() if task_idx < len(inputs) else ""
+                    img_name = os.path.basename(img_path)
+                    ca = {}
+                    try:
+                        ca = get_answer_map(_state.filepath)
+                    except Exception:
+                        pass
+                    right_ans = ca.get(img_name, "") if img_name else ""
+
+                    right_panel = tk.Frame(main, bg="#f8fafc", relief="solid", bd=1, highlightbackground="#cbd5e1", highlightthickness=1, width=280)
+                    right_panel.pack(side="right", fill="y", padx=(10, 0))
+                    right_panel.pack_propagate(False)
+
+                    tk.Label(
+                        right_panel, text="Разбор ошибки",
+                        bg="#334155", fg="white",
+                        font=(Theme.FONT_FAMILY_UI, 14, "bold"),
+                    ).pack(fill="x")
+
+                    body = tk.Frame(right_panel, bg="#f8fafc")
+                    body.pack(fill="both", expand=True, padx=10, pady=10)
+
+                    def _add_info(parent, label, value, fg="#334155"):
+                        row = tk.Frame(parent, bg="#f8fafc")
+                        row.pack(fill="x", pady=(0, 8))
+                        tk.Label(row, text=label, bg="#f8fafc", fg="#64748b",
+                                font=(Theme.FONT_FAMILY_UI, 11, "bold"), width=10, anchor="w").pack(side="left")
+                        tk.Label(row, text=value, bg="#f8fafc", fg=fg,
+                                font=(Theme.FONT_FAMILY_UI, 11), wraplength=180, justify="left").pack(side="left", padx=(5, 0))
+
+                    _add_info(body, "Задание:", str(task_idx + 1))
+                    _add_info(body, "Ваш ответ:", student_ans if student_ans else "—", Theme.DANGER)
+                    _add_info(body, "Верный ответ:", right_ans if right_ans else "—", Theme.SUCCESS)
+
+                    tk.Frame(body, bg="#e2e8f0", height=1).pack(fill="x", pady=5)
+                    ctk.CTkLabel(
+                        body, text="Черновик активен —\nрисуйте ЛКМ, стирайте ПКМ",
+                        font=(Theme.FONT_FAMILY_UI, 11),
+                        text_color="#64748b",
+                        justify="left",
+                    ).pack(pady=(10, 0))
+
+                    rev.update_idletasks()
+
+                    try:
+                        pil_img = Image.open(img_path)
+                        cw = canv_rev.winfo_width()
+                        ch = canv_rev.winfo_height()
+                        if cw < 50 and ch < 50:
+                            cw, ch = 1200, 800
+                        img_w, img_h = pil_img.size
+                        img_ratio = img_w / img_h
+                        max_h = int(ch * 0.65)
+                        max_w = cw - 60
+                        if max_w / img_ratio <= max_h:
+                            new_w = max_w
+                            new_h = int(new_w / img_ratio)
+                        else:
+                            new_h = max_h
+                            new_w = int(new_h * img_ratio)
+                        resized = pil_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+                        photo = ImageTk.PhotoImage(resized, master=canv_rev)
+                        canv_rev.image = photo
+                        x_pos = (cw - new_w) // 2
+                        y_pos = 20
+                        canv_rev.create_image(x_pos, y_pos, anchor="nw", image=photo)
+
+                        line_y = y_pos + new_h + 15
+                        canv_rev.create_line(30, line_y, cw - 30, line_y,
+                                             fill="#cbd5e1", width=2, dash=(5, 5))
+                        canv_rev.create_text(
+                            cw // 2, line_y + 15,
+                            text="↓ Черновик ↓",
+                            fill="#94a3b8", font=(Theme.FONT_FAMILY_UI, 11),
+                        )
+
+                        def paint_rev(event):
+                            x1, y1 = event.x - 2, event.y - 2
+                            x2, y2 = event.x + 2, event.y + 2
+                            canv_rev.create_oval(x1, y1, x2, y2,
+                                                 fill="red", outline="red", width=2, tags=("d",))
+
+                        def erase_rev(event):
+                            items = canv_rev.find_overlapping(event.x - 15, event.y - 15,
+                                                               event.x + 15, event.y + 15)
+                            for item in items:
+                                if "d" in canv_rev.gettags(item):
+                                    canv_rev.delete(item)
+
+                        canv_rev.bind("<B1-Motion>", paint_rev)
+                        canv_rev.bind("<B3-Motion>", erase_rev)
+                        canv_rev.bind("<Button-3>", erase_rev)
+                    except Exception as e:
+                        canv_rev.create_text(
+                            canv_rev.winfo_width() // 2 or 600,
+                            canv_rev.winfo_height() // 2 or 400,
+                            text=f"Ошибка загрузки: {e}",
+                            fill=Theme.DANGER, font=(Theme.FONT_FAMILY_UI, 12),
+                        )
+                        import traceback
+                        traceback.print_exc()
+
+                    def _close_review():
+                        rev.destroy()
+                        res_win.deiconify()
+
+                    rev.protocol("WM_DELETE_WINDOW", _close_review)
+                    ctk.CTkButton(
+                        rev, text="Закрыть",
+                        command=_close_review,
+                        fg_color=Theme.TEXT_PRIMARY,
+                        height=45,
+                        font=(Theme.FONT_FAMILY_UI, 13, "bold"),
+                        corner_radius=10,
+                    ).pack(side="bottom", pady=(0, 15), padx=40, fill="x")
 
                 def close_all():
                     """Закрывает all."""
                     res_win.destroy()
                     glavnoe.destroy()
-                    _state.nachalo.deiconify()
+                    _state.nachalo.withdraw()
 
                 ctk.CTkButton(
                     res_win,
@@ -823,7 +1012,7 @@ class OgeVariantWindow:
                 """Exit file."""
                 if messagebox.askyesno("Выход", "Завершить тестирование без сохранения?"):
                     glavnoe.destroy()
-                    _state.nachalo.deiconify()
+                    _state.nachalo.withdraw()
 
             glavnoe.protocol("WM_DELETE_WINDOW", exit_file)
             if is_restoring:

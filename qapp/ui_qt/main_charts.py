@@ -294,7 +294,7 @@ class ChartPanel(QWidget):
         w = QWidget()
         w.setStyleSheet("background-color: transparent;")
         l = QVBoxLayout(w)
-        l.setContentsMargins(16, 16, 16, 0)
+        l.setContentsMargins(16, 4, 16, 0)
         h = QWidget()
         hl = QVBoxLayout(h)
         hl.setContentsMargins(0, 0, 0, 0)
@@ -330,7 +330,7 @@ class ChartPanel(QWidget):
 
     def _setup_ui(self):
         grid = QGridLayout(self)
-        grid.setContentsMargins(20, 20, 20, 20)
+        grid.setContentsMargins(20, 0, 20, 20)
         grid.setSpacing(16)
 
         cards = [

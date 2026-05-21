@@ -7,7 +7,7 @@ from app import _state
 from app.core.tasks_repository import get_task_filenames_by_level_and_task_number
 from app.core.data_manager import read_students_from_db
 from app.core import test_history_repo
-from app.testing.oge_variant import OgeVariantWindow
+from qapp.testing.oge_variant import OgeVariantWindow
 
 
 _custom_combobox_style_configured = False

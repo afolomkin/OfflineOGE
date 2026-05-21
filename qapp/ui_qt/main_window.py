@@ -13,7 +13,7 @@ from PySide6.QtGui import QMouseEvent, QIcon, QFont
 
 from app import _state
 from app.core import settings_repo
-from app.testing.training import TrainingWindow
+from qapp.testing.training import TrainingWindow
 from app.stats.hub import StatisticsHubWindow
 from qapp.admin.panel import AdminPanelWindow
 from qapp.ui_qt.theme import Theme
@@ -160,7 +160,7 @@ class _SidebarBtn(QPushButton):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("OfflineOGE")
+        self.setWindowTitle(f"OfflineOGE {_state.vers}" if _state.vers else "OfflineOGE")
         self.setWindowFlags(Qt.FramelessWindowHint)
 
         screen = QApplication.primaryScreen().geometry()
