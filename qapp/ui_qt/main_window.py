@@ -6,9 +6,9 @@ import qtawesome as qta
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFrame,
     QPushButton, QLabel, QStackedWidget, QApplication, QDialog,
-    QGraphicsDropShadowEffect
+    QGraphicsDropShadowEffect, QGraphicsOpacityEffect
 )
-from PySide6.QtCore import Qt, QPoint, QTimer, QSize
+from PySide6.QtCore import Qt, QPoint, QTimer, QSize, QPropertyAnimation, QEasingCurve, QRect
 from PySide6.QtGui import QMouseEvent, QIcon, QFont
 
 from app import _state
@@ -24,40 +24,154 @@ class _AboutDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("О программе")
-        self.setFixedSize(560, 340)
-        self.setStyleSheet(f"QDialog {{ background-color: {Theme.BG_PANEL}; }}")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        self.setFixedSize(500, 520)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
+        self.setAttribute(Qt.WA_TranslucentBackground)
 
-        h = QFrame()
-        h.setStyleSheet(f"background-color: {Theme.PRIMARY}; min-height: 56px;")
-        hl = QHBoxLayout(h)
-        hl.setContentsMargins(20, 0, 20, 0)
-        t = QLabel("OfflineOGE")
-        t.setStyleSheet(f"color: white; font-size: 18px; font-weight: bold; font-family: {Theme.FONT_FAMILY};")
-        hl.addWidget(t)
-        layout.addWidget(h)
+        outer = QFrame(self)
+        outer.setObjectName("about-outer")
+        outer.setGeometry(10, 10, 480, 500)
+        outer.setStyleSheet(f"""
+            QFrame#about-outer {{
+                background-color: {Theme.BG_PANEL};
+                border-radius: 16px;
+            }}
+        """)
+        _shadow = QGraphicsDropShadowEffect()
+        _shadow.setBlurRadius(40)
+        _shadow.setOffset(0, 8)
+        _shadow.setColor(QColor("#30000000"))
+        outer.setGraphicsEffect(_shadow)
 
-        b = QVBoxLayout()
-        b.setContentsMargins(24, 20, 24, 20)
-        b.setSpacing(12)
-        d = QLabel("Адаптивная система персонализированной\nподготовки к ОГЭ по информатике")
-        d.setAlignment(Qt.AlignCenter)
-        d.setStyleSheet(f"font-size: 13px; color: {Theme.TEXT_SECONDARY};")
-        b.addWidget(d)
-        a = QLabel("Авторы:\nСиницын В.\nСарычев С.\nФоломкин А.И.")
-        a.setStyleSheet(f"font-size: 12px; color: {Theme.TEXT_TERTIARY}; padding-left: 10px;")
-        b.addWidget(a)
+        lo = QVBoxLayout(outer)
+        lo.setContentsMargins(0, 0, 0, 0)
+        lo.setSpacing(0)
+
+        header = QFrame()
+        header.setStyleSheet(f"""
+            background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                stop:0 {Theme.PRIMARY}, stop:1 #7C3AED);
+            border-radius: 16px 16px 0 0;
+            min-height: 150px;
+        """)
+        hl = QVBoxLayout(header)
+        hl.setAlignment(Qt.AlignCenter)
+        hl.setSpacing(4)
+
+        logo_path = os.path.join(_state.filepath, "logo.png") if _state.filepath else ""
+        logo_label = QLabel()
+        logo_label.setFixedSize(80, 80)
+        logo_label.setAlignment(Qt.AlignCenter)
+        if logo_path and os.path.exists(logo_path):
+            pix = QPixmap(logo_path).scaled(80, 80, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            rounded = QPixmap(80, 80)
+            rounded.fill(QColor("transparent"))
+            p = QPainter(rounded)
+            p.setRenderHint(QPainter.Antialiasing)
+            path = QPainterPath()
+            path.addEllipse(0, 0, 80, 80)
+            p.setClipPath(path)
+            p.drawPixmap(0, 0, pix)
+            p.end()
+            logo_label.setPixmap(rounded)
+        else:
+            logo_label.setText("📘")
+            logo_label.setStyleSheet(f"font-size: 40px; color: white;")
+        hl.addWidget(logo_label, alignment=Qt.AlignCenter)
+
+        title = QLabel("OfflineOGE")
+        title.setAlignment(Qt.AlignCenter)
+        title.setStyleSheet(f"color: white; font-size: 22px; font-weight: bold; background: transparent;")
+        hl.addWidget(title)
+
+        ver = _state.vers or "Версия 3.5.9_210526"
+        vlabel = QLabel(ver)
+        vlabel.setAlignment(Qt.AlignCenter)
+        vlabel.setStyleSheet(f"color: rgba(255,255,255,0.75); font-size: 12px; background: transparent;")
+        hl.addWidget(vlabel)
+
+        lo.addWidget(header)
+
+        body = QVBoxLayout()
+        body.setContentsMargins(28, 20, 28, 20)
+        body.setSpacing(16)
+
+        desc = QLabel("Адаптивная система персонализированной\nподготовки к ОГЭ по информатике")
+        desc.setAlignment(Qt.AlignCenter)
+        desc.setStyleSheet(f"font-size: 13px; color: {Theme.TEXT_SECONDARY}; font-weight: 500; line-height: 1.5;")
+        body.addWidget(desc)
+
+        info_card = QFrame()
+        info_card.setObjectName("about-card")
+        info_card.setStyleSheet(f"""
+            QFrame#about-card {{
+                background-color: {Theme.BG_CARD}; border-radius: 12px;
+                border: 1px solid {Theme.BORDER};
+            }}
+        """)
+        icl = QVBoxLayout(info_card)
+        icl.setContentsMargins(20, 16, 20, 16)
+        icl.setSpacing(6)
+
+        authors_title = QLabel("Авторы")
+        authors_title.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {Theme.TEXT_PRIMARY}; background: transparent;")
+        icl.addWidget(authors_title)
+
+        for name, role in [
+            ("Синицын Владимир", "Разработчик"),
+            ("Сарычев Сергей", "Разработчик"),
+            ("Фоломкин А.И.", "Руководитель проекта"),
+        ]:
+            row = QWidget()
+            row.setStyleSheet("background: transparent;")
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(8)
+            dot = QLabel("●")
+            dot.setStyleSheet(f"color: {Theme.PRIMARY}; font-size: 8px; background: transparent;")
+            rl.addWidget(dot)
+            nl = QLabel(name)
+            nl.setStyleSheet(f"font-size: 12px; color: {Theme.TEXT_PRIMARY}; background: transparent;")
+            rl.addWidget(nl)
+            rl.addStretch()
+            rl2 = QLabel(role)
+            rl2.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY}; background: transparent;")
+            rl.addWidget(rl2)
+            icl.addWidget(row)
+
+        body.addWidget(info_card)
+
         btn = QPushButton("Закрыть")
+        btn.setCursor(Qt.PointingHandCursor)
         btn.setStyleSheet(f"""
-            QPushButton {{ background-color: {Theme.PRIMARY}; color: white; border: none;
-                border-radius: 6px; padding: 8px 28px; font-size: 13px; font-weight: bold; }}
+            QPushButton {{
+                background-color: {Theme.PRIMARY}; color: white; border: none;
+                border-radius: 10px; padding: 12px 40px; font-size: 14px; font-weight: bold;
+            }}
             QPushButton:hover {{ background-color: {Theme.PRIMARY_HOVER}; }}
+            QPushButton:pressed {{ background-color: #1E3A8A; }}
         """)
         btn.clicked.connect(self.accept)
-        b.addWidget(btn, alignment=Qt.AlignCenter)
-        layout.addLayout(b)
+        body.addWidget(btn, alignment=Qt.AlignCenter)
+
+        lo.addLayout(body)
+
+        self._fade_in(outer)
+
+    def _fade_in(self, widget):
+        self.opacity_effect = QGraphicsOpacityEffect()
+        self.opacity_effect.setOpacity(0.0)
+        widget.setGraphicsEffect(self.opacity_effect)
+        self.anim = QPropertyAnimation(self.opacity_effect, b"opacity")
+        self.anim.setDuration(250)
+        self.anim.setStartValue(0.0)
+        self.anim.setEndValue(1.0)
+        self.anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.anim.start()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.accept()
 
 
 class _TopBar(QFrame):
@@ -312,7 +426,19 @@ class MainWindow(QMainWindow):
         QApplication.quit()
 
     def _show_about(self):
-        _AboutDialog(self).exec()
+        self._animate_logo(lambda: _AboutDialog(self).exec())
+
+    def _animate_logo(self, callback):
+        eff = QGraphicsOpacityEffect()
+        self.logo_btn.setGraphicsEffect(eff)
+        anim = QPropertyAnimation(eff, b"opacity")
+        anim.setDuration(300)
+        anim.setKeyValueAt(0, 1.0)
+        anim.setKeyValueAt(0.5, 0.5)
+        anim.setKeyValueAt(1, 1.0)
+        anim.setEasingCurve(QEasingCurve.InOutSine)
+        anim.finished.connect(callback)
+        anim.start()
 
     def _update_top_bar_stats(self):
         from qapp.ui_qt.main_charts import _ChartData
