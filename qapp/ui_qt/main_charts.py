@@ -11,8 +11,8 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QGridLayout, QFrame, QLabel, QGraphicsDropShadowEffect
-from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QGridLayout, QFrame, QLabel, QGraphicsDropShadowEffect, QGraphicsOpacityEffect
+from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QColor
 
 from app import _state
@@ -349,6 +349,22 @@ class ChartPanel(QWidget):
             grid.addWidget(card, r, c)
             grid.setRowStretch(r, 1)
             grid.setColumnStretch(c, 1)
+
+        QTimer.singleShot(50, lambda: self._animate_cards(cards))
+
+    def _animate_cards(self, cards):
+        self._card_anims = []
+        for i, card in enumerate(cards):
+            eff = QGraphicsOpacityEffect()
+            eff.setOpacity(0.0)
+            card.setGraphicsEffect(eff)
+            anim = QPropertyAnimation(eff, b"opacity")
+            anim.setDuration(350)
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            anim.setEasingCurve(QEasingCurve.OutCubic)
+            self._card_anims.append(anim)
+            QTimer.singleShot(i * 100, anim.start)
 
     def _build_solutions(self):
         d = self.data
