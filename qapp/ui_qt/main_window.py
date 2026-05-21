@@ -15,7 +15,7 @@ from app import _state
 from app.core import settings_repo
 from app.testing.training import TrainingWindow
 from app.stats.hub import StatisticsHubWindow
-from app.admin.panel import AdminPanelWindow
+from qapp.admin.panel import AdminPanelWindow
 from qapp.ui_qt.theme import Theme
 from qapp.ui_qt.main_charts import ChartPanel
 

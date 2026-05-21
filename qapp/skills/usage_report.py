@@ -6,7 +6,7 @@ from app import _state
 from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.skills.reports import SkillReports
-from app.skills.task_list import TaskListWindow
+from qapp.skills.task_list import TaskListWindow
 
 
 class SkillsUsageReportPanel:

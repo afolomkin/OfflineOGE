@@ -1,7 +1,6 @@
 """Стартовый скрипт Qt-варианта OfflineOGE (PySide6).
 
-Использование::
-
+Использование:
     python start.py
 """
 import os

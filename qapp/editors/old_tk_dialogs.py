@@ -26,8 +26,13 @@ def _bring_to_front(win):
     win.after(100, lambda: win.attributes('-topmost', False))
 
 
-def show_add_task_dialog():
-    """Старый tkinter-диалог добавления задачи (как было до PySide6)."""
+def show_add_task_dialog(task_type=None, skill_id=None, on_save_callback=None):
+    """Старый tkinter-диалог добавления задачи (как было до PySide6).
+    
+    task_type — номер задания (1-10) для предвыбора.
+    skill_id — ID навыка для авто-добавления.
+    on_save_callback — вызывается после успешного сохранения задачи.
+    """
     global _add_task_window
     if _add_task_window is not None and _add_task_window.winfo_exists():
         _bring_to_front(_add_task_window)
@@ -92,19 +97,30 @@ def show_add_task_dialog():
     skills_listbox.pack(fill="both", expand=True, pady=5)
     skills_listbox.bind("<Double-1>", lambda e: add_selected_skill())
 
-    skill_ids_map = []
+    all_skills_data = []
     try:
         conn = sqlite3.connect(db_path)
         c = conn.cursor()
         c.execute("SELECT skill_id, skill_name, task_type, priority FROM skills ORDER BY task_type, skill_name")
-        skills_data = c.fetchall()
+        all_skills_data = c.fetchall()
         conn.close()
-        for skill_id, skill_name, task_type, _ in skills_data:
-            display_text = f"[Задание {task_type}] {skill_name} (ID: {skill_id})"
-            skills_listbox.insert(tk.END, display_text)
-            skill_ids_map.append(skill_id)
     except Exception as e:
         tk.Label(right_frame, text=f"Ошибка загрузки навыков: {e}", fg="red", font=(Theme.FONT_FAMILY_UI, 11)).pack()
+
+    skill_ids_map = []
+
+    def _refresh_skills_list(task_type_val):
+        nonlocal skill_ids_map
+        skills_listbox.delete(0, tk.END)
+        skill_ids_map = []
+        for sid, sname, stype, _ in all_skills_data:
+            if str(stype) == str(task_type_val):
+                display_text = f"{sname} (ID: {sid})"
+                skills_listbox.insert(tk.END, display_text)
+                skill_ids_map.append(sid)
+
+    task_num_combo.bind("<<ComboboxSelected>>", lambda e: _refresh_skills_list(task_num_var.get()))
+    _refresh_skills_list(task_num_var.get())
 
     prio_frame = tk.Frame(right_frame)
     prio_frame.pack(fill="x", pady=5)
@@ -210,7 +226,9 @@ def show_add_task_dialog():
             canvas.delete("all")
             current_image_pil[0] = None
             ent2.delete(0, tk.END)
-            messagebox.showinfo("Успех", f"Задача сохранена:\n{task_num}/{task_filename}")
+            if on_save_callback:
+                on_save_callback()
+            _on_close()
         except Exception as e:
             messagebox.showerror("Ошибка", f"Не удалось сохранить:\n{e}")
 
@@ -229,6 +247,17 @@ def show_add_task_dialog():
     tk.Button(right_frame, text="❌ Убрать выделенный", command=remove_selected_skill,
               font=(Theme.FONT_FAMILY_UI, 11, "bold"), bg=Theme.BG_PANEL, fg=Theme.TEXT_PRIMARY,
               relief="flat", bd=0, cursor="hand2", padx=12, pady=6).pack(fill="x", pady=4)
+
+
+    if task_type is not None:
+        task_num_var.set(str(task_type))
+    if skill_id is not None:
+        for idx, sid in enumerate(skill_ids_map):
+            if sid == skill_id:
+                skills_listbox.selection_set(idx)
+                skills_listbox.see(idx)
+                dialog.after(100, add_selected_skill)
+                break
 
     dialog.wait_window()
 
