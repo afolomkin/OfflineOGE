@@ -23,7 +23,7 @@ class SkillDynamicsWindow:
         if self._embedded:
             self.window = parent_frame
         else:
-            self.window = tk.Toplevel(parent) if parent else tk.Tk()
+            self.window = tk.Toplevel(parent) if parent else tk.Toplevel(_state.nachalo)
             self.window.title("Динамика навыков ученика")
             self.window.geometry("1400x900")
             Utils.maximize_window(self.window)

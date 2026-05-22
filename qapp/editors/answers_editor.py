@@ -1182,9 +1182,8 @@ class AnswersEditorDialog:
                 button_frame, text="✕ Закрыть", command=close_without_saving, bg=Theme.DANGER, fg="white", **btn_style
             ).pack(side=tk.RIGHT)
 
-        root = tk.Tk()
+        root = tk.Toplevel(_state.nachalo)
         root.title("Редактирование таблицы tasks")
-        root.state("zoomed")
+        Utils.maximize_window(root)
         root.configure(bg=Theme.BG_BASE)
         open_root()
-        root.mainloop()

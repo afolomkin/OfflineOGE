@@ -72,8 +72,8 @@ class SkillLabeler:
             self.root = tk.Toplevel(parent)
             self.is_standalone = False
         else:
-            self.root = tk.Tk()
-            self.is_standalone = True
+            self.root = tk.Toplevel(_state.nachalo)
+            self.is_standalone = False
 
         self.root.title("Редактор навыков заданий v.4.0")
         self.root.geometry("1200x850")
@@ -230,10 +230,6 @@ class SkillLabeler:
         ).pack(pady=5)
         self.tree.bind("<Double-1>", self.edit_weight_dialog)
 
-        self.type_combo.current(0)
-        self.current_task_type.set("1")
-        self.on_task_type_selected()
-
 
         status_frame = tk.Frame(self.root, bg="#1e293b", height=35)
         status_frame.pack(fill="x", side="bottom")
@@ -248,6 +244,9 @@ class SkillLabeler:
         )
         self.status_label.pack(side="left", fill="x", expand=True)
 
+        self.type_combo.current(0)
+        self.current_task_type.set("1")
+        self.on_task_type_selected()
         ttk.Button(
             status_frame,
             text="Расчёт статистики",
