@@ -41,12 +41,19 @@ class TestingView(QWidget):
         self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(40, 20, 40, 20)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        center = QWidget()
+        center.setStyleSheet("background: transparent;")
+        center.setMaximumWidth(520)
+        cl = QVBoxLayout(center)
+        cl.setContentsMargins(20, 20, 20, 20)
+        cl.setSpacing(16)
 
         header = QLabel("Тестирование — выбор ученика")
         header.setAlignment(Qt.AlignCenter)
-        header.setStyleSheet(f"font-size: 22px; font-weight: bold; color: {Theme.TEXT_PRIMARY}; padding: 10px 0;")
-        outer.addWidget(header)
+        header.setStyleSheet(f"font-size: 20px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
+        cl.addWidget(header)
 
         card = QFrame()
         card.setObjectName("testing-card")
@@ -60,8 +67,8 @@ class TestingView(QWidget):
         _shadow(card)
 
         lo = QVBoxLayout(card)
-        lo.setContentsMargins(32, 24, 32, 24)
-        lo.setSpacing(14)
+        lo.setContentsMargins(24, 20, 24, 20)
+        lo.setSpacing(10)
 
         self.class_combo = self._make_combo("Выберите класс:")
         lo.addWidget(self.class_combo)
@@ -80,7 +87,7 @@ class TestingView(QWidget):
         drl = QHBoxLayout(date_row)
         drl.setContentsMargins(0, 0, 0, 0)
         date_label = QLabel("Дата теста:")
-        date_label.setStyleSheet(f"font-size: 14px; color: {Theme.TEXT_SECONDARY}; font-weight: 500; background: transparent;")
+        date_label.setStyleSheet(f"font-size: 13px; color: {Theme.TEXT_SECONDARY}; font-weight: 500; background: transparent;")
         drl.addWidget(date_label)
         drl.addSpacing(12)
 
@@ -92,7 +99,7 @@ class TestingView(QWidget):
         self.date_edit.setStyleSheet(f"""
             QDateEdit {{
                 background-color: {Theme.BG_BASE}; border: 1px solid {Theme.BORDER};
-                border-radius: 8px; padding: 8px 12px; font-size: 14px;
+                border-radius: 8px; padding: 6px 10px; font-size: 13px;
                 color: {Theme.TEXT_PRIMARY}; selection-background-color: transparent;
             }}
         """)
@@ -106,8 +113,8 @@ class TestingView(QWidget):
             QPushButton {{
                 background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
                     stop:0 {Theme.PRIMARY}, stop:1 #0284C7);
-                color: white; border: none; border-radius: 12px;
-                padding: 14px 48px; font-size: 15px; font-weight: bold;
+                color: white; border: none; border-radius: 10px;
+                padding: 12px 40px; font-size: 14px; font-weight: bold;
             }}
             QPushButton:hover {{
                 background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
@@ -131,8 +138,8 @@ class TestingView(QWidget):
         self.back_btn.setStyleSheet(f"""
             QPushButton {{
                 background: transparent; color: {Theme.PRIMARY};
-                border: 1px solid {Theme.PRIMARY}; border-radius: 10px;
-                padding: 10px 28px; font-size: 14px;
+                border: 1px solid {Theme.PRIMARY}; border-radius: 8px;
+                padding: 8px 24px; font-size: 13px;
             }}
             QPushButton:hover {{
                 background-color: {Theme.PRIMARY_LIGHT};
@@ -141,13 +148,16 @@ class TestingView(QWidget):
         self.back_btn.clicked.connect(self._go_home)
         lo.addWidget(self.back_btn, alignment=Qt.AlignCenter)
 
-        outer.addWidget(card, alignment=Qt.AlignTop)
+        cl.addWidget(card)
+        cl.addStretch()
+        outer.addWidget(center, alignment=Qt.AlignCenter)
 
         self._load_classes()
 
         self.class_combo.combo.currentTextChanged.connect(self._on_class_changed)
         self.surname_combo.combo.currentTextChanged.connect(self._on_surname_changed)
         self.name_combo.combo.currentTextChanged.connect(self._on_name_changed)
+        self.patronymic_combo.combo.currentTextChanged.connect(self._check_ready)
 
     def _make_combo(self, label: str):
         w = QWidget()
@@ -187,6 +197,11 @@ class TestingView(QWidget):
         return w
 
     def _load_classes(self):
+        self.class_combo.combo.blockSignals(True)
+        self.surname_combo.combo.blockSignals(True)
+        self.name_combo.combo.blockSignals(True)
+        self.patronymic_combo.combo.blockSignals(True)
+
         db_path = os.path.join(_state.filepath, "database.db")
         self.classes = {}
         try:
@@ -204,7 +219,17 @@ class TestingView(QWidget):
         self.class_combo.combo.addItem("")
         for cn in sorted(self.classes.keys()):
             self.class_combo.combo.addItem(cn)
-        self.class_combo.combo.currentIndexChanged.connect(self._check_ready)
+        self.surname_combo.combo.clear()
+        self.surname_combo.combo.addItem("")
+        self.name_combo.combo.clear()
+        self.name_combo.combo.addItem("")
+        self.patronymic_combo.combo.clear()
+        self.patronymic_combo.combo.addItem("")
+
+        self.class_combo.combo.blockSignals(False)
+        self.surname_combo.combo.blockSignals(False)
+        self.name_combo.combo.blockSignals(False)
+        self.patronymic_combo.combo.blockSignals(False)
 
     def _on_class_changed(self, text):
         if not text:
@@ -471,11 +496,19 @@ class TestingView(QWidget):
         return file_scores[-1][0]
 
     def _load_students(self):
+        self.class_combo.combo.blockSignals(True)
+        self.surname_combo.combo.blockSignals(True)
+        self.name_combo.combo.blockSignals(True)
+        self.patronymic_combo.combo.blockSignals(True)
         self._load_classes()
         self.class_combo.combo.setCurrentIndex(0)
-        self.surname_combo.combo.clear()
-        self.name_combo.combo.clear()
-        self.patronymic_combo.combo.clear()
+        self.surname_combo.combo.setCurrentIndex(0)
+        self.name_combo.combo.setCurrentIndex(0)
+        self.patronymic_combo.combo.setCurrentIndex(0)
+        self.class_combo.combo.blockSignals(False)
+        self.surname_combo.combo.blockSignals(False)
+        self.name_combo.combo.blockSignals(False)
+        self.patronymic_combo.combo.blockSignals(False)
         self.start_btn.setEnabled(False)
 
     def _go_home(self):
