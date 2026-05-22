@@ -270,7 +270,7 @@ class AdminPanelWindow:
                     indicator = tk.Frame(btn_container, bg=Theme.SIDEBAR, width=4)
                     indicator.pack(side="left", fill="y")
                     self._nav_indicators[name] = indicator
-                    ctk.CTkButton(
+                    btn = ctk.CTkButton(
                         btn_container,
                         text=text + ("  ↗" if opens_window else ""),
                         fg_color=Theme.SIDEBAR,
@@ -281,7 +281,8 @@ class AdminPanelWindow:
                         anchor="w",
                         font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14),
                         command=command,
-                    ).pack(side="left", fill="both", expand=True, padx=(8, 0))
+                    )
+                    btn.pack(side="left", fill="both", expand=True, padx=(8, 0))
                     self._nav_buttons[name] = btn
 
                 add_section_label("Основные")
