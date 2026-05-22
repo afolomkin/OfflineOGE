@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
     QPushButton, QFrame, QGraphicsDropShadowEffect, QDateEdit,
-    QMessageBox, QSizePolicy
+    QMessageBox, QSizePolicy, QAbstractSpinBox
 )
 from PySide6.QtGui import QColor
 
@@ -64,16 +64,16 @@ class TestingView(QWidget):
         lo.setSpacing(14)
 
         self.class_combo = self._make_combo("Выберите класс:")
-        lo.addWidget(self.class_combo.widget)
+        lo.addWidget(self.class_combo)
 
         self.surname_combo = self._make_combo("Фамилия:")
-        lo.addWidget(self.surname_combo.widget)
+        lo.addWidget(self.surname_combo)
 
         self.name_combo = self._make_combo("Имя:")
-        lo.addWidget(self.name_combo.widget)
+        lo.addWidget(self.name_combo)
 
         self.patronymic_combo = self._make_combo("Отчество:")
-        lo.addWidget(self.patronymic_combo.widget)
+        lo.addWidget(self.patronymic_combo)
 
         date_row = QWidget()
         date_row.setStyleSheet("background: transparent;")
@@ -85,17 +85,16 @@ class TestingView(QWidget):
         drl.addSpacing(12)
 
         self.date_edit = QDateEdit()
-        self.date_edit.setCalendarPopup(True)
         self.date_edit.setDate(datetime.now())
         self.date_edit.setDisplayFormat("yyyy-MM-dd")
+        self.date_edit.setReadOnly(True)
+        self.date_edit.setButtonSymbols(QAbstractSpinBox.NoButtons)
         self.date_edit.setStyleSheet(f"""
             QDateEdit {{
                 background-color: {Theme.BG_BASE}; border: 1px solid {Theme.BORDER};
                 border-radius: 8px; padding: 8px 12px; font-size: 14px;
-                color: {Theme.TEXT_PRIMARY};
+                color: {Theme.TEXT_PRIMARY}; selection-background-color: transparent;
             }}
-            QDateEdit:focus {{ border-color: {Theme.PRIMARY}; }}
-            QCalendarWidget {{ background-color: {Theme.BG_PANEL}; }}
         """)
         drl.addWidget(self.date_edit)
         drl.addStretch()
@@ -208,6 +207,12 @@ class TestingView(QWidget):
         self.class_combo.combo.currentIndexChanged.connect(self._check_ready)
 
     def _on_class_changed(self, text):
+        if not text:
+            self.surname_combo.combo.clear()
+            self.name_combo.combo.clear()
+            self.patronymic_combo.combo.clear()
+            self._check_ready()
+            return
         self.surname_combo.combo.clear()
         self.name_combo.combo.clear()
         self.patronymic_combo.combo.clear()
@@ -220,6 +225,11 @@ class TestingView(QWidget):
         self._check_ready()
 
     def _on_surname_changed(self, text):
+        if not text:
+            self.name_combo.combo.clear()
+            self.patronymic_combo.combo.clear()
+            self._check_ready()
+            return
         self.name_combo.combo.clear()
         self.patronymic_combo.combo.clear()
         self.name_combo.combo.addItem("")
@@ -229,9 +239,16 @@ class TestingView(QWidget):
             names = sorted(set(n for n, _ in self.classes[cn][text]))
             for n in names:
                 self.name_combo.combo.addItem(n)
+            students = self.classes[cn][text]
+            if len(names) == 1 and len(students) == 1:
+                self.name_combo.combo.setCurrentText(names[0])
         self._check_ready()
 
     def _on_name_changed(self, text):
+        if not text:
+            self.patronymic_combo.combo.clear()
+            self._check_ready()
+            return
         self.patronymic_combo.combo.clear()
         self.patronymic_combo.combo.addItem("")
         cn = self.class_combo.combo.currentText()
@@ -240,6 +257,8 @@ class TestingView(QWidget):
             pats = sorted(p for n, p in self.classes[cn][sn] if n == text)
             for p in pats:
                 self.patronymic_combo.combo.addItem(p)
+            if len(pats) == 1:
+                self.patronymic_combo.combo.setCurrentText(pats[0])
         self._check_ready()
 
     def _check_ready(self):
