@@ -71,7 +71,7 @@ class StatisticsHubWindow(BaseWindow):
                 left_menu_frame,
                 text=text.upper(),
                 bg=sidebar_bg,
-                fg=sidebar_divider,
+                fg="#9CA3AF",
                 font=(Theme.FONT_FAMILY_UI, 9, "bold"),
                 anchor="w",
             ).pack(fill="x", padx=20, pady=(14, 2))
