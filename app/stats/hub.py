@@ -5,6 +5,7 @@ from app import _state
 
 from app.ui.toplevel_mixin import BaseWindow
 from app.ui.theme import Theme
+from app.ui.icons import chart_bar, chart_line, person, users, star, clock, book, student, dynamics, exit_icon
 from app.core.utils import Utils
 from app.core.data_manager import DataManager
 from app.core import settings_repo
@@ -41,10 +42,10 @@ class StatisticsHubWindow(BaseWindow):
         main_paned = tk.PanedWindow(self.window, orient=tk.HORIZONTAL, sashwidth=3)
         main_paned.pack(fill=BOTH, expand=True)
 
-
         sidebar_bg = "#1F1F1F"
         sidebar_hover = "#2D2D2D"
         sidebar_text = "#FFFFFF"
+        sidebar_divider = "#2E2E2E"
         self._sidebar_indicator = "#60CDFF"
 
         left_menu_frame = ctk.CTkFrame(
@@ -52,7 +53,6 @@ class StatisticsHubWindow(BaseWindow):
         )
         main_paned.add(left_menu_frame, minsize=250)
         left_menu_frame.pack_propagate(False)
-
 
         label_title = ctk.CTkLabel(
             left_menu_frame,
@@ -64,71 +64,100 @@ class StatisticsHubWindow(BaseWindow):
         )
         label_title.pack(side="top", fill="x", padx=0, pady=(20, 10))
 
+        button_height = 48
 
-        button_height = 50
+        def add_section_label(text):
+            tk.Label(
+                left_menu_frame,
+                text=text.upper(),
+                bg=sidebar_bg,
+                fg=sidebar_divider,
+                font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+                anchor="w",
+            ).pack(fill="x", padx=20, pady=(14, 2))
 
-        menu_buttons = [
-            ("Статистика класса", self._show_class_stats),
-            ("Статистика по заданиям", self._show_task_stats),
-            ("Динамика класса", self._show_class_dynamics),
-            ("Индивидуальный анализ", self._show_individual_analysis),
-            ("Анализ использования теории", self._show_theory_analysis),
-            ("График использования теории", self._show_theory_graph),
-            ("Навыки ученика", self._show_student_skills),
-            ("Навыки класса", self._show_class_skills),
-            ("Проверка времени", self._show_time_check),
-        ]
+        def add_divider():
+            div = tk.Frame(left_menu_frame, bg=sidebar_divider, height=1)
+            div.pack(fill="x", padx=14, pady=4)
 
-        self.menu_buttons = []
-        self.menu_indicators = []
-
-        for btn_text, btn_cmd in menu_buttons:
-
+        def add_nav_button(icon, text, command):
             btn_container = tk.Frame(left_menu_frame, bg=sidebar_bg, height=button_height)
             btn_container.pack(fill="x", padx=0, pady=0)
             btn_container.pack_propagate(False)
 
-
             indicator = tk.Frame(btn_container, bg=sidebar_bg, width=4)
             indicator.pack(side="left", fill="y")
 
-
             btn = ctk.CTkButton(
                 btn_container,
-                text=btn_text.strip(),
+                text=f"  {text}",
+                image=icon,
                 fg_color="transparent",
                 hover_color=sidebar_hover,
                 text_color=sidebar_text,
                 height=button_height,
                 corner_radius=0,
                 anchor="w",
-                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=15, weight="normal"),
-                command=lambda cmd=btn_cmd, b=None, ind=None: self._on_menu_click(cmd, b, ind),
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14, weight="normal"),
+                command=command,
             )
             btn.pack(side="left", fill="both", expand=True)
+            return btn, indicator
 
+        self.menu_buttons = []
+        self.menu_indicators = []
 
+        add_section_label("Основное")
+        for icon, text, cmd in [
+            (chart_bar(), "Статистика класса", self._show_class_stats),
+            (chart_line(), "Статистика по заданиям", self._show_task_stats),
+            (dynamics(), "Динамика класса", self._show_class_dynamics),
+        ]:
+            btn, ind = add_nav_button(icon, text, cmd)
             self.menu_buttons.append(btn)
-            self.menu_indicators.append(indicator)
+            self.menu_indicators.append(ind)
 
+        add_divider()
+        add_section_label("Ученики")
+        for icon, text, cmd in [
+            (person(), "Индивидуальный анализ", self._show_individual_analysis),
+            (student(), "Навыки ученика", self._show_student_skills),
+            (users(), "Навыки класса", self._show_class_skills),
+        ]:
+            btn, ind = add_nav_button(icon, text, cmd)
+            self.menu_buttons.append(btn)
+            self.menu_indicators.append(ind)
 
-            btn.configure(command=lambda cmd=btn_cmd, b=btn, ind=indicator: self._on_menu_click(cmd, b, ind))
+        add_divider()
+        add_section_label("Теория")
+        for icon, text, cmd in [
+            (book(), "Анализ использования теории", self._show_theory_analysis),
+            (chart_line(), "График использования теории", self._show_theory_graph),
+        ]:
+            btn, ind = add_nav_button(icon, text, cmd)
+            self.menu_buttons.append(btn)
+            self.menu_indicators.append(ind)
 
+        add_divider()
+        add_section_label("Прочее")
+        btn, ind = add_nav_button(clock(), "Проверка времени", self._show_time_check)
+        self.menu_buttons.append(btn)
+        self.menu_indicators.append(ind)
 
-        close_btn = ctk.CTkButton(
+        add_divider()
+        ctk.CTkButton(
             left_menu_frame,
-            text="Выход",
+            text="  Выход",
+            image=exit_icon(),
             fg_color="transparent",
             hover_color=sidebar_hover,
             text_color=sidebar_text,
             height=button_height,
             corner_radius=0,
             anchor="w",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=15, weight="normal"),
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14, weight="normal"),
             command=self.window.destroy,
-        )
-        close_btn.pack(padx=0, pady=0, fill="x")
-
+        ).pack(padx=0, pady=(4, 0), fill="x")
 
         self.content_container = Frame(main_paned, bg="white")
         main_paned.add(self.content_container)
