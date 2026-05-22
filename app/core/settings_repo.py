@@ -67,7 +67,7 @@ def get_setting(base_path: str, key: str, default: str | None = None) -> str | N
             ).fetchone()
         finally:
             conn.close()
-    except sqlite3.OperationalError:
+    except sqlite3.Error:
         return default
     if row is None:
         return default

@@ -28,7 +28,14 @@ VERS = "Версия 3.2.9-050526 · Flet"
 
 
 def _read_filepath() -> str:
-    """Читает рабочий каталог из ``set.txt`` (как в ``app/main.py``)."""
+    """Читает рабочий каталог из ``set.txt``."""
+    if getattr(sys, "frozen", False):
+        st = os.path.join(os.path.dirname(sys.executable), "set.txt")
+        try:
+            with open(st, "r", encoding="utf-8") as fp:
+                return fp.read().strip()
+        except FileNotFoundError:
+            return ""
     try:
         with open("set.txt", "r", encoding="utf-8") as fp:
             return fp.read().strip()

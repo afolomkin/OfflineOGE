@@ -20,6 +20,12 @@ from qapp.ui_qt.main_window import MainWindow
 
 
 def _read_set_txt():
+    if getattr(sys, "frozen", False):
+        st = os.path.join(os.path.dirname(sys.executable), "set.txt")
+        try:
+            with open(st, "r", encoding="utf-8") as f:
+                return f.read().strip()
+        except: pass
     try:
         st = os.path.join(os.path.dirname(__file__), "..", "set.txt")
         st = os.path.normpath(st)
@@ -33,13 +39,18 @@ def _read_set_txt():
             with open(st, "r", encoding="utf-8") as f:
                 return f.read().strip()
     except: pass
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(sys.executable)
     return ""
 
 
 def _bootstrap_state():
     fp = _read_set_txt()
     if not fp:
-        fp = os.path.join(os.path.dirname(__file__), "..")
+        if getattr(sys, "frozen", False):
+            fp = os.path.dirname(sys.executable)
+        else:
+            fp = os.path.join(os.path.dirname(__file__), "..")
     _state.filepath = os.path.normpath(fp)
 
     try:

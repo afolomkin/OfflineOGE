@@ -16,6 +16,7 @@ start.py itself is untouched and remains a working fallback.
 """
 from __future__ import annotations
 
+import os as _os
 import sys as _sys
 
 from app import _state
@@ -28,7 +29,17 @@ _splash.show(_state.vers)
 
 
 _splash.update_progress(5, "Чтение настроек...")
-_state.filepath = open("set.txt").read().strip()
+if getattr(_sys, "frozen", False):
+    _set_txt = _os.path.join(_os.path.dirname(_sys.executable), "set.txt")
+    try:
+        _state.filepath = open(_set_txt).read().strip()
+    except FileNotFoundError:
+        _state.filepath = _os.path.dirname(_sys.executable)
+else:
+    try:
+        _state.filepath = open("set.txt").read().strip()
+    except FileNotFoundError:
+        _state.filepath = ""
 _state.GRAPH_START_DATE, _state.GRAPH_END_DATE = _settings_repo.get_date_range(
     _state.filepath,
     default_start="2022-09-01",
