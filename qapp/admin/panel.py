@@ -4,11 +4,6 @@ from app._deps import *  # noqa: F401,F403
 from app import _state
 
 from app.ui.theme import Theme
-from app.ui.icons import (
-    chart_bar, chart_line, person, users, gear, exit_icon,
-    message, edit_icon, refresh, warning_icon, theory,
-    student, report, dynamics, task_list
-)
 from app.core.utils import Utils
 from app.core.data_manager import DataManager
 from app.core import test_history_repo
@@ -266,10 +261,7 @@ class AdminPanelWindow:
                     div = tk.Frame(sidebar, bg=_divider_color, height=1)
                     div.pack(fill="x", padx=14, pady=4)
 
-                if not hasattr(self, "_icon_refs"):
-                    self._icon_refs = []
-
-                def add_nav_button(name, text, command, icon=None, opens_window=False):
+                def add_nav_button(name, text, command, opens_window=False):
                     """Добавляет nav button."""
                     btn_container = tk.Frame(sidebar, bg=Theme.SIDEBAR, height=46)
                     btn_container.pack(fill="x")
@@ -278,8 +270,9 @@ class AdminPanelWindow:
                     indicator = tk.Frame(btn_container, bg=Theme.SIDEBAR, width=4)
                     indicator.pack(side="left", fill="y")
                     self._nav_indicators[name] = indicator
-                    suffix = "  ↗" if opens_window else ""
-                    kwargs = dict(
+                    ctk.CTkButton(
+                        btn_container,
+                        text=text + ("  ↗" if opens_window else ""),
                         fg_color=Theme.SIDEBAR,
                         hover_color=Theme.SIDEBAR_HOVER,
                         text_color=Theme.BG_PANEL,
@@ -288,76 +281,53 @@ class AdminPanelWindow:
                         anchor="w",
                         font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14),
                         command=command,
-                    )
-                    if icon is not None:
-                        try:
-                            kwargs["image"] = icon
-                            self._icon_refs.append(icon)
-                        except Exception:
-                            pass
-                    btn = ctk.CTkButton(
-                        btn_container,
-                        text=f"  {text}{suffix}",
-                        **kwargs,
-                    )
-                    btn.pack(side="left", fill="both", expand=True, padx=(8, 0))
+                    ).pack(side="left", fill="both", expand=True, padx=(8, 0))
                     self._nav_buttons[name] = btn
 
-
-                def _safe_icon(make_icon):
-                    try:
-                        return make_icon()
-                    except Exception:
-                        return None
-
                 add_section_label("Основные")
-                add_nav_button("records", "Записи", self._show_records_view, icon=_safe_icon(task_list))
+                add_nav_button("records", "Записи", self._show_records_view)
                 add_nav_button(
                     "students",
                     "Пользователи",
                     lambda: StudentsEditorWindow(),
-                    icon=_safe_icon(users),
                     opens_window=True,
                 )
 
                 add_divider()
                 add_section_label("Навыки")
                 add_nav_button(
-                    "skills", "Навыки ученика", self._show_skills_panel_view, icon=_safe_icon(student)
+                    "skills", "Навыки ученика", self._show_skills_panel_view
                 )
                 add_nav_button(
-                    "skills_report", "Отчёт навыков", self._show_skills_usage_view, icon=_safe_icon(report)
+                    "skills_report", "Отчёт навыков", self._show_skills_usage_view
                 )
                 add_nav_button(
                     "problem_skills",
                     "Проблемные навыки",
                     self._show_low_coverage_view,
-                    icon=_safe_icon(warning_icon),
                 )
 
                 add_divider()
                 add_section_label("Аналитика")
-                add_nav_button("dynamics", "Динамика", self._show_dynamics_view, icon=_safe_icon(dynamics))
+                add_nav_button("dynamics", "Динамика", self._show_dynamics_view)
                 add_nav_button(
-                    "analytics", "Аналитика навыков", self._show_analytics_view, icon=_safe_icon(chart_bar)
+                    "analytics", "Аналитика навыков", self._show_analytics_view
                 )
                 add_nav_button(
                     "theory_report",
                     "Отчёт по теории",
                     self._show_theory_report_view,
-                    icon=_safe_icon(theory),
                 )
 
                 add_divider()
                 add_section_label("Прочее")
                 add_nav_button(
-                    "messages", "Переписка", self._show_correspondence_view, icon=_safe_icon(message)
+                    "messages", "Переписка", self._show_correspondence_view
                 )
                 add_nav_button(
                     "skill_labeler",
                     "Редактор навыков",
                     lambda: SkillLabeler(parent=_state.nachalo, base_path=_state.filepath).run(),
-                    icon=_safe_icon(edit_icon),
                     opens_window=True,
                 )
                 def _open_tasks_editor():
@@ -371,33 +341,29 @@ class AdminPanelWindow:
                     "answers_editor",
                     "Задания для тестов",
                     _open_tasks_editor,
-                    icon=_safe_icon(task_list),
                     opens_window=True,
                 )
                 add_nav_button(
                     "level_recalc",
                     "Пересчёт уровня заданий",
                     lambda: LevelRecalcWindow(),
-                    icon=_safe_icon(refresh),
                     opens_window=True,
                 )
                 add_nav_button(
                     "level_reset",
                     "Сброс уровней",
                     self._open_level_reset,
-                    icon=_safe_icon(warning_icon),
                     opens_window=True,
                 )
                 add_nav_button(
                     "settings",
                     "Настройка",
                     self._open_settings,
-                    icon=_safe_icon(gear),
                     opens_window=True,
                 )
 
                 add_divider()
-                add_nav_button("exit", "Выход", self.exit_app, icon=_safe_icon(exit_icon))
+                add_nav_button("exit", "Выход", self.exit_app)
                 self.exit_btn = self._nav_buttons["exit"]
 
 
