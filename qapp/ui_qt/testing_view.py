@@ -287,7 +287,7 @@ class TestingView(QWidget):
         self._check_ready()
 
     def _check_ready(self):
-        ok = (
+        ok = bool(
             self.class_combo.combo.currentText()
             and self.surname_combo.combo.currentText()
             and self.name_combo.combo.currentText()
