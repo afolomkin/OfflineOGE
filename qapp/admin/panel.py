@@ -266,6 +266,9 @@ class AdminPanelWindow:
                     div = tk.Frame(sidebar, bg=_divider_color, height=1)
                     div.pack(fill="x", padx=14, pady=4)
 
+                if not hasattr(self, "_icon_refs"):
+                    self._icon_refs = []
+
                 def add_nav_button(name, text, command, icon=None, opens_window=False):
                     """Добавляет nav button."""
                     btn_container = tk.Frame(sidebar, bg=Theme.SIDEBAR, height=46)
@@ -286,11 +289,12 @@ class AdminPanelWindow:
                         font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14),
                         command=command,
                     )
-                    try:
-                        if icon is not None:
+                    if icon is not None:
+                        try:
                             kwargs["image"] = icon
-                    except Exception:
-                        pass
+                            self._icon_refs.append(icon)
+                        except Exception:
+                            pass
                     btn = ctk.CTkButton(
                         btn_container,
                         text=f"  {text}{suffix}",

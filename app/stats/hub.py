@@ -80,6 +80,8 @@ class StatisticsHubWindow(BaseWindow):
             div = tk.Frame(left_menu_frame, bg=sidebar_divider, height=1)
             div.pack(fill="x", padx=14, pady=4)
 
+        self._icon_refs = []
+
         def add_nav_button(icon, text, command):
             btn_container = tk.Frame(left_menu_frame, bg=sidebar_bg, height=button_height)
             btn_container.pack(fill="x", padx=0, pady=0)
@@ -88,10 +90,8 @@ class StatisticsHubWindow(BaseWindow):
             indicator = tk.Frame(btn_container, bg=sidebar_bg, width=4)
             indicator.pack(side="left", fill="y")
 
-            btn = ctk.CTkButton(
-                btn_container,
+            kwargs = dict(
                 text=f"  {text}",
-                image=icon,
                 fg_color="transparent",
                 hover_color=sidebar_hover,
                 text_color=sidebar_text,
@@ -101,6 +101,13 @@ class StatisticsHubWindow(BaseWindow):
                 font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14, weight="normal"),
                 command=command,
             )
+            if icon is not None:
+                try:
+                    kwargs["image"] = icon
+                    self._icon_refs.append(icon)
+                except Exception:
+                    pass
+            btn = ctk.CTkButton(btn_container, **kwargs)
             btn.pack(side="left", fill="both", expand=True)
             return btn, indicator
 
@@ -108,33 +115,33 @@ class StatisticsHubWindow(BaseWindow):
         self.menu_indicators = []
 
         add_section_label("Основное")
-        for icon, text, cmd in [
-            (chart_bar(), "Статистика класса", self._show_class_stats),
-            (chart_line(), "Статистика по заданиям", self._show_task_stats),
-            (dynamics(), "Динамика класса", self._show_class_dynamics),
+        for icon_fn, text, cmd in [
+            (chart_bar, "Статистика класса", self._show_class_stats),
+            (chart_line, "Статистика по заданиям", self._show_task_stats),
+            (dynamics, "Динамика класса", self._show_class_dynamics),
         ]:
-            btn, ind = add_nav_button(icon, text, cmd)
+            btn, ind = add_nav_button(icon_fn(), text, cmd)
             self.menu_buttons.append(btn)
             self.menu_indicators.append(ind)
 
         add_divider()
         add_section_label("Ученики")
-        for icon, text, cmd in [
-            (person(), "Индивидуальный анализ", self._show_individual_analysis),
-            (student(), "Навыки ученика", self._show_student_skills),
-            (users(), "Навыки класса", self._show_class_skills),
+        for icon_fn, text, cmd in [
+            (person, "Индивидуальный анализ", self._show_individual_analysis),
+            (student, "Навыки ученика", self._show_student_skills),
+            (users, "Навыки класса", self._show_class_skills),
         ]:
-            btn, ind = add_nav_button(icon, text, cmd)
+            btn, ind = add_nav_button(icon_fn(), text, cmd)
             self.menu_buttons.append(btn)
             self.menu_indicators.append(ind)
 
         add_divider()
         add_section_label("Теория")
-        for icon, text, cmd in [
-            (book(), "Анализ использования теории", self._show_theory_analysis),
-            (chart_line(), "График использования теории", self._show_theory_graph),
+        for icon_fn, text, cmd in [
+            (book, "Анализ использования теории", self._show_theory_analysis),
+            (chart_line, "График использования теории", self._show_theory_graph),
         ]:
-            btn, ind = add_nav_button(icon, text, cmd)
+            btn, ind = add_nav_button(icon_fn(), text, cmd)
             self.menu_buttons.append(btn)
             self.menu_indicators.append(ind)
 
@@ -145,10 +152,12 @@ class StatisticsHubWindow(BaseWindow):
         self.menu_indicators.append(ind)
 
         add_divider()
+        _exit_icon = exit_icon()
+        self._icon_refs.append(_exit_icon)
         ctk.CTkButton(
             left_menu_frame,
             text="  Выход",
-            image=exit_icon(),
+            image=_exit_icon,
             fg_color="transparent",
             hover_color=sidebar_hover,
             text_color=sidebar_text,
