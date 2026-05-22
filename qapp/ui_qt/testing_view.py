@@ -305,9 +305,7 @@ class TestingView(QWidget):
         variant_number = self._generate_variant_number()
         self._prepare_test(cn, sn, fn, pt, variant_number, date_str)
 
-        parent_w = self.window()
-        if parent_w and hasattr(parent_w, 'hide'):
-            parent_w.hide()
+        self._go_home()
 
         OgeVariantWindow()
 
