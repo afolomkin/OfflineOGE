@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QGridLayout, QFrame, QLabel, QGraphicsDropShadowEffect
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QGridLayout, QFrame, QLabel, QGraphicsDropShadowEffect, QSizePolicy
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
@@ -50,11 +50,22 @@ def _shadow(widget):
     widget.setGraphicsEffect(s)
 
 
-def _create_canvas(figsize=(4.2, 2.8)):
+class _ChartCanvas(FigureCanvasQTAgg):
+    def __init__(self, fig):
+        super().__init__(fig)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setStyleSheet("background: transparent;")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.figure.subplots_adjust(left=0.08, right=0.96, top=0.88, bottom=0.15)
+        self.draw()
+
+
+def _create_canvas(figsize=(5.0, 3.2)):
     fig = Figure(figsize=figsize, dpi=100)
     fig.subplots_adjust(left=0.08, right=0.96, top=0.88, bottom=0.15)
-    canvas = FigureCanvasQTAgg(fig)
-    canvas.setStyleSheet("background: transparent;")
+    canvas = _ChartCanvas(fig)
     return fig, canvas
 
 
@@ -294,28 +305,23 @@ class ChartPanel(QWidget):
 
     def _make_header(self, title: str, icon_name: str) -> QWidget:
         w = QWidget()
+        w.setFixedHeight(32)
         w.setStyleSheet(f"background-color: transparent; border-bottom: 1px solid {Theme.BORDER};")
-        l = QVBoxLayout(w)
-        l.setContentsMargins(16, 4, 16, 0)
-        h = QWidget()
-        hl = QVBoxLayout(h)
-        hl.setContentsMargins(0, 0, 0, 0)
-        hl.setSpacing(8)
-        hl.setDirection(QVBoxLayout.LeftToRight)
+        l = QHBoxLayout(w)
+        l.setContentsMargins(12, 0, 12, 0)
+        l.setSpacing(6)
 
         try:
             icon = qta.icon(icon_name, color=Theme.PRIMARY)
             il = QLabel()
-            il.setPixmap(icon.pixmap(16, 16))
-            hl.addWidget(il, alignment=Qt.AlignVCenter)
+            il.setPixmap(icon.pixmap(14, 14))
+            l.addWidget(il, alignment=Qt.AlignVCenter)
         except: pass
 
         lbl = QLabel(title)
         lbl.setAlignment(Qt.AlignCenter)
-        lbl.setStyleSheet(f"color: {Theme.TEXT_PRIMARY}; font-size: 14px; font-weight: 600; font-family: {Theme.FONT_FAMILY}; background: transparent;")
-        hl.addWidget(lbl, alignment=Qt.AlignCenter)
-        h.setLayout(hl)
-        l.addWidget(h)
+        lbl.setStyleSheet(f"color: {Theme.TEXT_PRIMARY}; font-size: 12px; font-weight: 600; font-family: {Theme.FONT_FAMILY}; background: transparent;")
+        l.addWidget(lbl, alignment=Qt.AlignCenter)
         return w
 
     def _card(self, title, icon) -> tuple[QFrame, QVBoxLayout, Figure, FigureCanvasQTAgg]:

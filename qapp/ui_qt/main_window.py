@@ -18,6 +18,7 @@ from app.stats.hub import StatisticsHubWindow
 from qapp.admin.panel import AdminPanelWindow
 from qapp.ui_qt.theme import Theme
 from qapp.ui_qt.main_charts import ChartPanel
+from qapp.ui_qt.testing_view import TestingView
 
 
 class _GradientHeader(QFrame):
@@ -154,7 +155,7 @@ class _AboutDialog(QDialog):
         tbl.addWidget(vlabel)
 
         subtitle = QLabel("Персонализированная подготовка к ОГЭ")
-        subtitle.setStyleSheet("color: rgba(255,255,255,0.55); font-size: 11px; background: transparent;")
+        subtitle.setStyleSheet(f"color: {Theme.TEXT_PRIMARY}; font-size: 11px; background: transparent;")
         tbl.addWidget(subtitle)
 
         hl.addWidget(text_block, alignment=Qt.AlignVCenter)
@@ -418,6 +419,7 @@ class MainWindow(QMainWindow):
         self.logo_btn = QPushButton()
         self.logo_btn.setCursor(Qt.PointingHandCursor)
         self.logo_btn.setFixedSize(260, 260)
+        self.logo_btn.setFocusPolicy(Qt.NoFocus)
         self.logo_btn.clicked.connect(self._show_about)
         if logo_path and os.path.exists(logo_path):
             self.logo_btn.setIcon(QIcon(logo_path))
@@ -480,14 +482,16 @@ class MainWindow(QMainWindow):
         return sidebar
 
     def _nav_click(self, idx: int):
+        if idx == 0:
+            self.stacked.setCurrentWidget(self.testing_panel)
+            self.testing_panel._load_students()
+            return
         if _state.nachalo is None:
             print("[Qt] _state.nachalo not set — skipping")
             return
         def _create():
             try:
-                if idx == 0:
-                    TrainingWindow()
-                elif idx == 1:
+                if idx == 1:
                     StatisticsHubWindow(_state.nachalo)
                 elif idx == 2:
                     AdminPanelWindow()
@@ -504,6 +508,8 @@ class MainWindow(QMainWindow):
         self.stacked = QStackedWidget()
         self.chart_panel = ChartPanel()
         self.stacked.addWidget(self.chart_panel)
+        self.testing_panel = TestingView()
+        self.stacked.addWidget(self.testing_panel)
 
         panel = QFrame()
         panel.setStyleSheet(f"background-color: {Theme.BG_BASE}; border: none;")
