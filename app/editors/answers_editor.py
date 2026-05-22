@@ -1178,7 +1178,7 @@ class AnswersEditorDialog:
 
         root = tk.Tk()
         root.title("Редактирование таблицы tasks")
-        Utils.maximize_window(root)
+        root.state("zoomed")
         root.configure(bg=Theme.BG_BASE)
         open_editor_window()
         root.mainloop()

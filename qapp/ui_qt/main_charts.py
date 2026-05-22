@@ -11,8 +11,8 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QGridLayout, QFrame, QLabel, QGraphicsDropShadowEffect, QGraphicsOpacityEffect, QSizePolicy
-from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QGridLayout, QFrame, QLabel, QGraphicsDropShadowEffect
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
 from app import _state
@@ -55,7 +55,6 @@ def _create_canvas(figsize=(4.2, 2.8)):
     fig.subplots_adjust(left=0.08, right=0.96, top=0.88, bottom=0.15)
     canvas = FigureCanvasQTAgg(fig)
     canvas.setStyleSheet("background: transparent;")
-    canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
     return fig, canvas
 
 
@@ -328,12 +327,12 @@ class ChartPanel(QWidget):
         layout.setSpacing(0)
         layout.addWidget(self._make_header(title, icon))
         fig, canvas = _create_canvas()
-        layout.addWidget(canvas, 1)
+        layout.addWidget(canvas)
         return card, layout, fig, canvas
 
     def _setup_ui(self):
         grid = QGridLayout(self)
-        grid.setContentsMargins(20, 16, 20, 20)
+        grid.setContentsMargins(20, 0, 20, 20)
         grid.setSpacing(16)
 
         cards = [
@@ -350,39 +349,6 @@ class ChartPanel(QWidget):
             grid.addWidget(card, r, c)
             grid.setRowStretch(r, 1)
             grid.setColumnStretch(c, 1)
-
-        QTimer.singleShot(50, lambda: self._animate_cards(cards))
-
-    def _animate_cards(self, cards):
-        self._card_anims = []
-        self._card_idx = 0
-        self._card_timer = QTimer(self)
-        self._card_timer.timeout.connect(lambda: self._card_tick(cards))
-        self._card_timer.start(120)
-
-    def _card_tick(self, cards):
-        if self._card_idx >= len(cards):
-            self._card_timer.stop()
-            return
-        card = cards[self._card_idx]
-        self._card_idx += 1
-        old_eff = card.graphicsEffect()
-        if old_eff:
-            old_eff.deleteLater()
-        eff = QGraphicsOpacityEffect()
-        eff.setOpacity(0.0)
-        card.setGraphicsEffect(eff)
-        anim = QPropertyAnimation(eff, b"opacity")
-        anim.setDuration(350)
-        anim.setStartValue(0.0)
-        anim.setEndValue(1.0)
-        anim.setEasingCurve(QEasingCurve.OutCubic)
-        def _done(c=card):
-            c.setGraphicsEffect(None)
-            _shadow(c)
-        anim.finished.connect(_done)
-        self._card_anims.append(anim)
-        anim.start()
 
     def _build_solutions(self):
         d = self.data

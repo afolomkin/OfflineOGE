@@ -97,7 +97,7 @@ class AnswersEditorDialog:
 
                 dialog = tk.Toplevel(root)
                 dialog.title("Добавить задачу")
-                Utils.maximize_window(dialog)
+                dialog.state("zoomed")
                 dialog.transient(root)
                 Utils.safe_grab_set(dialog)
 
@@ -427,7 +427,7 @@ class AnswersEditorDialog:
                 """Окно управления ошибками."""
                 errors_window = tk.Toplevel(root)
                 errors_window.title("Ошибки")
-                Utils.maximize_window(errors_window)
+                errors_window.state("zoomed")
                 errors_window.configure(bg=Theme.BG_BASE)
 
                 list_frame = ttk.Frame(errors_window)
@@ -650,7 +650,7 @@ class AnswersEditorDialog:
 
                     preview_win = tk.Toplevel(errors_window)
                     preview_win.title("Каскадный пересчёт")
-                    Utils.maximize_window(preview_win)
+                    preview_win.state("zoomed")
                     preview_win.transient(errors_window)
                     Utils.safe_grab_set(preview_win)
 
@@ -1052,7 +1052,7 @@ class AnswersEditorDialog:
                     """Открывает окно с изображением и возможностью рисования."""
                     draw_window = tk.Toplevel(errors_window)
                     draw_window.title(f"Черновик - {os.path.basename(filename_display)}")
-                    Utils.maximize_window(draw_window)
+                    draw_window.state("zoomed")
 
 
                     try:
@@ -1184,7 +1184,7 @@ class AnswersEditorDialog:
 
         root = tk.Tk()
         root.title("Редактирование таблицы tasks")
-        Utils.maximize_window(root)
+        root.state("zoomed")
         root.configure(bg=Theme.BG_BASE)
         open_root()
         root.mainloop()
