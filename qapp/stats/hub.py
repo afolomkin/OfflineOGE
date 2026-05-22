@@ -15,7 +15,7 @@ from app.stats.class_dynamics import ClassDynamicsPanel
 from app.stats.theory import TheoryAnalysisPanel
 from app.stats.theory import TheoryGraphPanel
 from app.skills.class_panel import ClassSkillsPanel
-from app.skills.student_panel import StudentSkillsPanel
+from qapp.skills.student_panel import StudentSkillsPanel
 from app.chat.teacher_messages import TeacherMessagesPanel
 from app.editors.time_check import TimeCheckWindow
 

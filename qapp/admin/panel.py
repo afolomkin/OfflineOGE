@@ -2884,7 +2884,7 @@ class AdminPanelWindow:
                 return self.cascade_res
 
 
-        root = tk.Tk()
+        root = ctk.CTkToplevel(_state.nachalo)
         root.withdraw()
 
 
@@ -2892,6 +2892,5 @@ class AdminPanelWindow:
         if dialog.result:
             root.deiconify()
             app = RecordEditor(root)
-            root.mainloop()
         else:
             root.destroy()

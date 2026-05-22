@@ -117,7 +117,7 @@ class StudentsEditorWindow:
 
     def _add_entry(self):
         """Диалог добавления записи."""
-        dialog = Tk()
+        dialog = Toplevel(_state.nachalo)
         dialog.title("Добавить новую запись")
 
         Label(dialog, text="Класс:").grid(row=0, column=0)
@@ -169,11 +169,10 @@ class StudentsEditorWindow:
         Button(dialog, text="Добавить", command=on_confirm).grid(
             row=5, column=0, columnspan=2
         )
-        dialog.mainloop()
 
     def _show_table(self):
         """Отображение таблицы."""
-        self.root = Tk()
+        self.root = Toplevel(_state.nachalo)
         self.root.title("Редактор таблицы")
         Utils.maximize_window(self.root)
 
@@ -199,5 +198,3 @@ class StudentsEditorWindow:
         Button(
             self.root, text="Ручной пересчёт ср.балла", command=self.utils.pere_stat
         ).pack(side=LEFT, padx=10, pady=10)
-
-        self.root.mainloop()
