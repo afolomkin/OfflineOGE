@@ -59,13 +59,20 @@ class _RippleWidget(QWidget):
 class _GradientHeader(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._hue = 220
+        self._hue = 145.0
+        self._dir = 1.0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._shift)
         self._timer.start(80)
 
     def _shift(self):
-        self._hue = (self._hue + 0.4) % 360
+        self._hue += self._dir * 0.3
+        if self._hue >= 175.0:
+            self._hue = 175.0
+            self._dir = -1.0
+        elif self._hue <= 145.0:
+            self._hue = 145.0
+            self._dir = 1.0
         self.update()
 
     def paintEvent(self, event):
@@ -81,9 +88,9 @@ class _GradientHeader(QFrame):
 
         grad = QLinearGradient(r.topLeft(), r.bottomRight())
         h = self._hue
-        grad.setColorAt(0, QColor.fromHsv(h, 220, 220))
-        grad.setColorAt(0.5, QColor.fromHsv((h + 40) % 360, 200, 200))
-        grad.setColorAt(1, QColor.fromHsv((h + 80) % 360, 180, 180))
+        grad.setColorAt(0, QColor.fromHsv(int(h), 185, 225))
+        grad.setColorAt(0.5, QColor.fromHsv(int(h + 15), 170, 205))
+        grad.setColorAt(1, QColor.fromHsv(int(h + 30), 155, 185))
         p.fillRect(r, grad)
 
         # subtle shimmer
@@ -117,7 +124,8 @@ class _AboutDialog(QDialog):
         outer.setGeometry(10, 10, 600, 540)
         outer.setStyleSheet(f"""
             QFrame#about-outer {{
-                background-color: #1E1E2E;
+                background-color: {Theme.BG_PANEL};
+                border: 1px solid {Theme.BORDER};
                 border-radius: 16px;
             }}
         """)
@@ -199,7 +207,7 @@ class _AboutDialog(QDialog):
 
         desc_bg = QLabel("Адаптивная система персонализированной\nподготовки к ОГЭ по информатике")
         desc_bg.setAlignment(Qt.AlignCenter)
-        desc_bg.setStyleSheet("font-size: 14px; color: #C4C4D0; font-weight: 500; padding: 8px 0;")
+        desc_bg.setStyleSheet(f"font-size: 14px; color: {Theme.TEXT_SECONDARY}; font-weight: 500; padding: 8px 0;")
         body.addWidget(desc_bg)
 
         # ── glassmorphism card ──
@@ -207,28 +215,28 @@ class _AboutDialog(QDialog):
         info_card.setObjectName("about-card")
         info_card.setStyleSheet(f"""
             QFrame#about-card {{
-                background-color: rgba(255,255,255,0.06);
-                border: 1px solid rgba(255,255,255,0.08);
+                background-color: {Theme.BG_BASE};
+                border: 1px solid {Theme.BORDER};
                 border-radius: 16px;
             }}
         """)
         card_shadow = QGraphicsDropShadowEffect()
         card_shadow.setBlurRadius(20)
         card_shadow.setOffset(0, 4)
-        card_shadow.setColor(QColor("#40000000"))
+        card_shadow.setColor(QColor("#10000000"))
         info_card.setGraphicsEffect(card_shadow)
         icl = QVBoxLayout(info_card)
         icl.setContentsMargins(24, 18, 24, 18)
         icl.setSpacing(10)
 
         authors_title = QLabel("Авторский коллектив")
-        authors_title.setStyleSheet("font-size: 14px; font-weight: bold; color: #E0E0E8; background: transparent; letter-spacing: 0.3px;")
+        authors_title.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {Theme.TEXT_PRIMARY}; background: transparent; letter-spacing: 0.3px;")
         icl.addWidget(authors_title)
 
         for name, role in [
-            ("Синицын Владимир", "Разработчик"),
-            ("Сарычев Сергей", "Разработчик"),
             ("Фоломкин А.И.", "Руководитель проекта"),
+            ("Сарычев Семён", "Разработчик"),
+            ("Синицын Владислав", "Разработчик"),
         ]:
             row = QWidget()
             row.setStyleSheet("background: transparent;")
@@ -236,16 +244,16 @@ class _AboutDialog(QDialog):
             rl.setContentsMargins(0, 0, 0, 0)
             rl.setSpacing(10)
             dot = QLabel("◆")
-            dot.setStyleSheet("color: #60CDFF; font-size: 7px; background: transparent;")
+            dot.setStyleSheet(f"color: {Theme.PRIMARY}; font-size: 7px; background: transparent;")
             rl.addWidget(dot)
             nl = QLabel(name)
-            nl.setStyleSheet("font-size: 13px; color: #E0E0E8; background: transparent;")
+            nl.setStyleSheet(f"font-size: 13px; color: {Theme.TEXT_PRIMARY}; background: transparent;")
             rl.addWidget(nl)
             rl.addStretch()
             role_badge = QLabel(role)
-            role_badge.setStyleSheet("""
-                background-color: rgba(96,205,255,0.15);
-                color: #60CDFF;
+            role_badge.setStyleSheet(f"""
+                background-color: {Theme.PRIMARY_LIGHT};
+                color: {Theme.PRIMARY};
                 font-size: 10px;
                 font-weight: bold;
                 padding: 2px 10px;
@@ -262,20 +270,20 @@ class _AboutDialog(QDialog):
         btn.setStyleSheet(f"""
             QPushButton {{
                 background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                    stop:0 {Theme.PRIMARY}, stop:1 #7C3AED);
+                    stop:0 {Theme.PRIMARY}, stop:1 #0284C7);
                 color: white; border: none;
                 border-radius: 12px; padding: 14px 48px;
                 font-size: 15px; font-weight: bold; letter-spacing: 0.5px;
             }}
             QPushButton:hover {{
                 background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                    stop:0 #2563EB, stop:1 #6D28D9);
+                    stop:0 #1D4ED8, stop:1 #0369A1);
             }}
         """)
         btn_shadow = QGraphicsDropShadowEffect()
         btn_shadow.setBlurRadius(16)
         btn_shadow.setOffset(0, 4)
-        btn_shadow.setColor(QColor("#304347E1"))
+        btn_shadow.setColor(QColor("#302563EB"))
         btn.setGraphicsEffect(btn_shadow)
         btn.clicked.connect(self.accept)
         body.addWidget(btn, alignment=Qt.AlignCenter)
@@ -321,17 +329,14 @@ class _TopBar(QFrame):
         self.setFixedHeight(40)
         self._drag_pos = QPoint()
 
-        self.setStyleSheet("background-color: #2D3748;")
+        self.setStyleSheet(f"background-color: {Theme.BG_PANEL}; border-bottom: 1px solid {Theme.BORDER};")
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(16, 0, 0, 0)
-        layout.setSpacing(0)
-
-        layout.addStretch()
+        layout.setContentsMargins(20, 0, 0, 0)
+        layout.setSpacing(10)
 
         self.info_label = QLabel("Загружаем сводку...")
-        self.info_label.setAlignment(Qt.AlignCenter)
-        self.info_label.setStyleSheet("color: #FFFFFF; font-size: 11px; background: transparent;")
+        self.info_label.setStyleSheet(f"color: {Theme.TEXT_SECONDARY}; font-size: 12px; font-weight: 500; background: transparent;")
         layout.addWidget(self.info_label)
 
         layout.addStretch()
@@ -346,11 +351,11 @@ class _TopBar(QFrame):
             btn.setFixedSize(46, 40)
             btn.setStyleSheet(f"""
                 QPushButton {{
-                    background: transparent; color: #FFFFFF; border: none;
+                    background: transparent; color: {Theme.TEXT_PRIMARY}; border: none;
                     border-radius: 0; font-size: 16px; font-weight: normal;
                 }}
                 QPushButton:hover {{
-                    background-color: {Theme.DANGER if is_close else '#4A5568'};
+                    background-color: {Theme.DANGER if is_close else 'rgba(0,0,0,0.06)'};
                 }}
             """)
             layout.addWidget(btn)
@@ -381,7 +386,7 @@ class _SidebarBtn(QPushButton):
         self.setCursor(Qt.PointingHandCursor)
         self.setStyleSheet(f"""
             QPushButton {{
-                background-color: {Theme.SIDEBAR}; color: {Theme.SIDEBAR_TEXT};
+                background-color: transparent; color: {Theme.SIDEBAR_TEXT};
                 font-size: 15px; font-weight: 500; text-align: left;
                 padding: 0 20px 0 24px; border: none;
                 border-left: 4px solid transparent;
@@ -431,6 +436,7 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(self._build_sidebar())
         main_layout.addWidget(self._build_right_panel(), 1)
 
+        _state.main_window = self
         self._update_top_bar_stats()
 
     def _build_sidebar(self):
@@ -448,33 +454,47 @@ class MainWindow(QMainWindow):
         lw = QWidget()
         lw.setStyleSheet("background: transparent;")
         ll = QVBoxLayout(lw)
+        ll.setContentsMargins(0, 20, 0, 20)
         ll.setAlignment(Qt.AlignCenter)
-        ll.setSpacing(4)
+        ll.setSpacing(12)
 
         self.logo_btn = QPushButton()
         self.logo_btn.setCursor(Qt.PointingHandCursor)
-        self.logo_btn.setFixedSize(260, 260)
+        self.logo_btn.setFixedSize(140, 140)
         self.logo_btn.clicked.connect(self._show_about)
         if logo_path and os.path.exists(logo_path):
             self.logo_btn.setIcon(QIcon(logo_path))
-            self.logo_btn.setIconSize(QSize(220, 220))
-            self.logo_btn.setStyleSheet("QPushButton { background: transparent; border: none; border-radius: 130px; }")
+            self.logo_btn.setIconSize(QSize(110, 110))
+            self.logo_btn.setStyleSheet("QPushButton { background: transparent; border: none; border-radius: 70px; }")
         else:
             self.logo_btn.setText("ОГЭ")
             self.logo_btn.setStyleSheet(f"""
                 QPushButton {{
-                    background-color: {Theme.SIDEBAR_HOVER}; color: {Theme.SIDEBAR_TEXT};
-                    border: none; border-radius: 130px; font-size: 48px; font-weight: bold;
+                    background-color: {Theme.PRIMARY_LIGHT}; color: {Theme.PRIMARY};
+                    border: none; border-radius: 70px; font-size: 32px; font-weight: bold;
                 }}
             """)
         ll.addWidget(self.logo_btn, alignment=Qt.AlignCenter)
 
+        lt_container = QWidget()
+        lt_container.setStyleSheet("background: transparent;")
+        ltl = QVBoxLayout(lt_container)
+        ltl.setContentsMargins(0, 0, 0, 0)
+        ltl.setSpacing(2)
+
         lt = QLabel("OfflineOGE")
         lt.setAlignment(Qt.AlignCenter)
-        lt.setStyleSheet(f"color: {Theme.SIDEBAR_TEXT}; font-size: 18px; font-weight: bold; background: transparent;")
+        lt.setStyleSheet(f"color: {Theme.SIDEBAR_TEXT}; font-size: 20px; font-weight: bold; background: transparent; letter-spacing: 0.5px;")
         lt.setCursor(Qt.PointingHandCursor)
         lt.mousePressEvent = lambda e: self._show_about() if e.button() == Qt.LeftButton else None
-        ll.addWidget(lt)
+        ltl.addWidget(lt)
+
+        sub_lt = QLabel("Тренажёр ОГЭ")
+        sub_lt.setAlignment(Qt.AlignCenter)
+        sub_lt.setStyleSheet(f"color: {Theme.SIDEBAR_TEXT_MUTED}; font-size: 11px; font-weight: 500; background: transparent;")
+        ltl.addWidget(sub_lt)
+
+        ll.addWidget(lt_container)
         layout.addWidget(lw)
 
         div = QFrame()
@@ -516,14 +536,24 @@ class MainWindow(QMainWindow):
         return sidebar
 
     def _nav_click(self, idx: int):
+        if idx == 0:
+            try:
+                from qapp.testing.training import TrainingWindow
+                self.training_win = TrainingWindow(self)
+                self.training_win.show()
+                self.hide()
+            except Exception as ex:
+                print(f"[Qt] TrainingWindow error: {ex}")
+                import traceback
+                traceback.print_exc()
+            return
+
         if _state.nachalo is None:
             print("[Qt] _state.nachalo not set — skipping")
             return
         def _create():
             try:
-                if idx == 0:
-                    TrainingWindow()
-                elif idx == 1:
+                if idx == 1:
                     StatisticsHubWindow(_state.nachalo)
                 elif idx == 2:
                     AdminPanelWindow()

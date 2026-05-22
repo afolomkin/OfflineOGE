@@ -25,7 +25,7 @@ class TaskListWindow:
         self.window.title(f"Задания навыка: {skill_name}")
         self.window.transient(parent)
         Utils.safe_grab_set(self.window)
-        self.window.state("zoomed")
+        Utils.maximize_window(self.window)
 
         self._create_widgets()
         self._load_tasks()
