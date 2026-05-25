@@ -69,7 +69,10 @@ class StudentSkillsPanel:
 
     def _read_classes(self):
         """Чтение классов из таблицы students в database.db."""
-        classes = _state.skill_manager._read_classes(self.db_path)
+        mgr = _state.skill_manager
+        if mgr is None:
+            mgr = SkillReports(self.filepath)
+        classes = mgr._read_classes(self.db_path)
         return classes if classes else {}
 
     def _load_classes(self):
@@ -145,7 +148,10 @@ class StudentSkillsPanel:
             messagebox.showerror("Ошибка", "Ученик не найден в БД.")
             return
 
-        data = _state.skill_manager._get_report_data(student_id, self.db_path)
+        mgr = _state.skill_manager
+        if mgr is None:
+            mgr = SkillReports(self.filepath)
+        data = mgr._get_report_data(student_id, self.db_path)
         if data:
             self._show_report(data)
         else:
