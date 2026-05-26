@@ -474,5 +474,15 @@ def _open_tasks_editor_qt():
     win.activateWindow()
 
 
+def _refresh_all_editors():
+    for win in _open_windows:
+        try:
+            win._refresh_text()
+            win._load_tasks()
+        except Exception:
+            pass
+
+
 def _setup_bridge():
     app_bridge.open_tasks_editor.connect(_open_tasks_editor_qt, Qt.QueuedConnection)
+    app_bridge.tasks_editor_saved.connect(_refresh_all_editors, Qt.QueuedConnection)

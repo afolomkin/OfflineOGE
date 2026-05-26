@@ -319,6 +319,11 @@ class AnswersEditorDialog:
                     answer = ent2.get().strip()
                     difficulty = difficulty_var.get().strip()
                     task_num = task_num_var.get().strip()
+                    # sync with combobox display (tkinter quirk workaround)
+                    combo_val = task_num_combo.get().strip()
+                    if task_num != combo_val:
+                        print(f"[fix] task_num_var={task_num!r} != combo={combo_val!r}, using combo")
+                        task_num = combo_val
 
                     if not prefix:
                         messagebox.showwarning("Ошибка", "Введите префикс!")

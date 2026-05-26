@@ -46,60 +46,115 @@ class AdminPanelWindow:
                 self.result = None
 
                 self.top = tk.Toplevel(parent)
-                self.top.title("Введите пароль")
-                self.top.geometry("300x150")
+                self.top.title("")
+                self.top.overrideredirect(True)
                 self.top.resizable(False, False)
+                self.top.attributes("-topmost", True)
+                self.top.attributes("-alpha", 0.0)
+
+                w, h = 380, 220
+                sw = parent.winfo_screenwidth()
+                sh = parent.winfo_screenheight()
+                self.top.geometry(f"{w}x{h}+{sw//2-w//2}+{sh//2-h//2}")
+
                 self.top.protocol("WM_DELETE_WINDOW", self.cancel)
 
+                # ---- outer frame (acts as shadow border) ----
+                outer = tk.Frame(self.top, bg=Theme.BORDER, bd=0)
+                outer.pack(fill=tk.BOTH, expand=True)
 
-                self.top.geometry(
-                    f"+{parent.winfo_screenwidth() // 2 - 150}+{parent.winfo_screenheight() // 2 - 75}"
+                inner = tk.Frame(outer, bg=Theme.BG_PANEL, bd=0)
+                inner.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
+
+                # ---- draggable header ----
+                header = tk.Frame(inner, bg=Theme.PRIMARY, height=52)
+                header.pack(fill=tk.X)
+                header.pack_propagate(False)
+
+                self._drag_data = {"x": 0, "y": 0}
+                header.bind("<Button-1>", self._drag_start)
+                header.bind("<B1-Motion>", self._drag_move)
+
+                tk.Label(
+                    header,
+                    text="🔐  Панель администратора",
+                    font=(Theme.FONT_FAMILY_UI, 13, "bold"),
+                    bg=Theme.PRIMARY, fg=Theme.TEXT_ON_PRIMARY,
+                ).place(relx=0.5, rely=0.5, anchor=tk.CENTER)
+
+                # ---- body ----
+                body = tk.Frame(inner, bg=Theme.BG_PANEL)
+                body.pack(fill=tk.BOTH, expand=True, padx=28, pady=(20, 14))
+
+                tk.Label(
+                    body,
+                    text="Введите пароль для доступа:",
+                    font=(Theme.FONT_FAMILY_UI, 10),
+                    bg=Theme.BG_PANEL, fg=Theme.TEXT_SECONDARY,
+                ).pack(anchor=tk.W)
+
+                self.password_entry = ttk.Entry(
+                    body, font=(Theme.FONT_FAMILY_UI, 12), show="*"
                 )
-
-
-                self.top.update_idletasks()
-                Utils.safe_grab_set(self.top)
-                self.top.focus_set()
-
-
-                ttk.Label(self.top, text="Введите пароль для доступа:").pack(pady=10)
-
-                self.password_entry = ttk.Entry(self.top, show="*")
-                self.password_entry.pack(pady=5, padx=20, fill=tk.X)
+                self.password_entry.pack(fill=tk.X, pady=(6, 18))
                 self.password_entry.bind("<Return>", self.check_password)
 
-
+                # Linux Cyrillic workaround
                 if Theme.IS_LINUX:
-
                     def _on_key_press(event):
                         _state.utils.filelog(
                             f"Key press char (PasswordDialog): {event.char!r} | Keycode: {event.keycode} | Keysym: {event.keysym!r}"
                         )
                         char_to_insert = None
-
                         if event.char and event.char.isprintable():
                             char_to_insert = event.char
                         elif event.keysym in _state.CYRILLIC_KEYSYM_TO_CHAR:
                             char_to_insert = _state.CYRILLIC_KEYSYM_TO_CHAR[event.keysym]
-
                         if char_to_insert:
                             event.widget.insert(tk.INSERT, char_to_insert)
                             return "break"
-
                     self.password_entry.bind("<KeyPress>", _on_key_press)
 
-                btn_frame = ttk.Frame(self.top)
-                btn_frame.pack(pady=10)
+                # ---- buttons ----
+                btn_fr = tk.Frame(body, bg=Theme.BG_PANEL)
+                btn_fr.pack(fill=tk.X)
 
-                ttk.Button(btn_frame, text="Войти", command=self.check_password).pack(
-                    side=tk.LEFT, padx=5
-                )
-                ttk.Button(btn_frame, text="Отмена", command=self.cancel).pack(
-                    side=tk.LEFT, padx=5
-                )
+                ttk.Button(
+                    btn_fr, text="Отмена", command=self.cancel, style="TButton"
+                ).pack(side=tk.RIGHT, padx=(6, 0))
 
+                ttk.Button(
+                    btn_fr, text="Войти", command=self.check_password, style="Accent.TButton"
+                ).pack(side=tk.RIGHT)
+
+                # ---- focus + grab ----
+                self.top.update_idletasks()
+                Utils.safe_grab_set(self.top)
+                self.top.focus_set()
+                self.password_entry.focus()
+
+                # ---- fade-in ----
+                self._fade_in()
 
                 self.parent.wait_window(self.top)
+
+            def _fade_in(self):
+                alpha = self.top.attributes("-alpha")
+                if alpha < 1.0:
+                    alpha = min(alpha + 0.1, 1.0)
+                    self.top.attributes("-alpha", alpha)
+                    self.top.after(25, self._fade_in)
+
+            def _drag_start(self, event):
+                self._drag_data["x"] = event.x
+                self._drag_data["y"] = event.y
+
+            def _drag_move(self, event):
+                dx = event.x - self._drag_data["x"]
+                dy = event.y - self._drag_data["y"]
+                x = self.top.winfo_x() + dx
+                y = self.top.winfo_y() + dy
+                self.top.geometry(f"+{x}+{y}")
 
             def check_password(self, event=None):
                 """Проверяет password."""
@@ -109,7 +164,7 @@ class AdminPanelWindow:
                 else:
                     messagebox.showerror("Ошибка", "Неверный пароль")
                     self.password_entry.delete(0, tk.END)
-                    self.password_entry.focus_set()
+                    self.password_entry.focus()
 
             def cancel(self):
                 """Cancel."""

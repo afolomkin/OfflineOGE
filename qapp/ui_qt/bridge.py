@@ -5,5 +5,6 @@ from PySide6.QtCore import QObject, Signal
 
 class _AppBridge(QObject):
     open_tasks_editor = Signal()
+    tasks_editor_saved = Signal()
 
 app_bridge = _AppBridge()

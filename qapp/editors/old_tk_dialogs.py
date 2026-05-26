@@ -190,6 +190,11 @@ def show_add_task_dialog(task_type=None, skill_id=None, on_save_callback=None):
         answer = ent2.get().strip()
         difficulty = difficulty_var.get().strip()
         task_num = task_num_var.get().strip()
+        # sync with combobox display (tkinter quirk workaround)
+        combo_val = task_num_combo.get().strip()
+        if task_num != combo_val:
+            print(f"[fix] task_num_var={task_num!r} != combo={combo_val!r}, using combo")
+            task_num = combo_val
         if not prefix:
             messagebox.showwarning("Ошибка", "Введите префикс!")
             return
@@ -202,6 +207,8 @@ def show_add_task_dialog(task_type=None, skill_id=None, on_save_callback=None):
         if not task_num.isdigit() or int(task_num) not in range(1, 11):
             messagebox.showwarning("Ошибка", "Выберите задание от 1 до 10!")
             return
+
+        print(f"[save] task_num={task_num} dir={_state.filepath}")
 
         task_filename = f"{prefix}_{random.randint(1000000, 9999999)}.jpg"
         task_dir = os.path.join(_state.filepath, task_num)
@@ -228,9 +235,26 @@ def show_add_task_dialog(task_type=None, skill_id=None, on_save_callback=None):
             ent2.delete(0, tk.END)
             if on_save_callback:
                 on_save_callback()
-            _on_close()
+            try:
+                from qapp.ui_qt.bridge import app_bridge
+                app_bridge.tasks_editor_saved.emit()
+            except Exception:
+                pass
         except Exception as e:
             messagebox.showerror("Ошибка", f"Не удалось сохранить:\n{e}")
+
+    def clear_fields():
+        canvas.delete("all")
+        current_image_pil[0] = None
+        ent1.delete(0, tk.END)
+        ent2.delete(0, tk.END)
+        task_num_var.set("1")
+        difficulty_var.set("0")
+        priority_var.set("средний")
+        _refresh_skills_list(task_num_var.get())
+        for item in selected_skills_tree.get_children():
+            selected_skills_tree.delete(item)
+        selected_skills_data.clear()
 
     btn_frame = tk.Frame(left_frame)
     btn_frame.pack(fill="x", pady=15)
@@ -243,9 +267,12 @@ def show_add_task_dialog(task_type=None, skill_id=None, on_save_callback=None):
 
     tk.Button(right_frame, text="➕ Добавить к задаче", command=add_selected_skill,
               font=(Theme.FONT_FAMILY_UI, 11, "bold"), bg=Theme.BG_PANEL, fg=Theme.TEXT_PRIMARY,
-              relief="flat", bd=0, cursor="hand2", padx=12, pady=6).pack(fill="x", pady=4)
+              relief="flat", bd=0, cursor="hand2", padx=12, pady=6).pack(fill="x", pady=(4, 0))
     tk.Button(right_frame, text="❌ Убрать выделенный", command=remove_selected_skill,
               font=(Theme.FONT_FAMILY_UI, 11, "bold"), bg=Theme.BG_PANEL, fg=Theme.TEXT_PRIMARY,
+              relief="flat", bd=0, cursor="hand2", padx=12, pady=6).pack(fill="x", pady=4)
+    tk.Button(right_frame, text="🗑 Очистить поля", command=clear_fields,
+              font=(Theme.FONT_FAMILY_UI, 11, "bold"), bg=Theme.DANGER, fg="white",
               relief="flat", bd=0, cursor="hand2", padx=12, pady=6).pack(fill="x", pady=4)
 
 
@@ -258,6 +285,16 @@ def show_add_task_dialog(task_type=None, skill_id=None, on_save_callback=None):
                 skills_listbox.see(idx)
                 dialog.after(100, add_selected_skill)
                 break
+
+    # периодически обрабатываем Qt-события, чтобы bridge-сигналы доходили
+    def _pump_qt():
+        try:
+            from PySide6.QtWidgets import QApplication
+            QApplication.processEvents()
+        except Exception:
+            pass
+        dialog.after(200, _pump_qt)
+    _pump_qt()
 
     dialog.wait_window()
 
