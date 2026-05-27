@@ -68,6 +68,14 @@ class SkillReports:
                 c.execute(
                     "ALTER TABLE students ADD COLUMN klass TEXT NOT NULL DEFAULT ''"
                 )
+            if "academic_year" not in existing_cols:
+                c.execute(
+                    "ALTER TABLE students ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''"
+                )
+            if "school" not in existing_cols:
+                c.execute(
+                    "ALTER TABLE students ADD COLUMN school TEXT NOT NULL DEFAULT ''"
+                )
             conn.commit()
             conn.close()
         except Exception as e:

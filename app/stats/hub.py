@@ -5,7 +5,7 @@ from app import _state
 
 from app.ui.toplevel_mixin import BaseWindow
 from app.ui.theme import Theme
-from app.ui.icons import chart_bar, chart_line, person, users, star, clock, book, student, dynamics, exit_icon
+from app.ui.icons import chart_bar, chart_line, person, users, star, clock, book, student, dynamics, exit_icon, report
 from app.core.utils import Utils
 from app.core.data_manager import DataManager
 from app.core import settings_repo
@@ -19,6 +19,8 @@ from app.skills.class_panel import ClassSkillsPanel
 from app.skills.student_panel import StudentSkillsPanel
 from app.chat.teacher_messages import TeacherMessagesPanel
 from app.editors.time_check import TimeCheckWindow
+from app.stats.teacher_report import ClassProgressPanel
+from app.stats.error_analysis import ErrorClusterPanel
 
 
 class StatisticsHubWindow(BaseWindow):
@@ -152,6 +154,16 @@ class StatisticsHubWindow(BaseWindow):
         self.menu_indicators.append(ind)
 
         add_divider()
+        add_section_label("Учителю")
+        btn, ind = add_nav_button(report(), "Прогресс класса", self._show_teacher_report)
+        self.menu_buttons.append(btn)
+        self.menu_indicators.append(ind)
+
+        btn, ind = add_nav_button(users(), "Анализ ошибок", self._show_error_analysis)
+        self.menu_buttons.append(btn)
+        self.menu_indicators.append(ind)
+
+        add_divider()
         _exit_icon = exit_icon()
         self._icon_refs.append(_exit_icon)
         ctk.CTkButton(
@@ -275,6 +287,24 @@ class StatisticsHubWindow(BaseWindow):
     def _show_time_check(self):
         """Открыть окно «Проверка времени» поверх центра статистики."""
         TimeCheckWindow()
+
+    def _show_teacher_report(self):
+        """Показать отчёт учителю — прогресс класса."""
+        self._clear_content()
+        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame.pack(fill=BOTH, expand=True)
+
+
+        ClassProgressPanel(self.current_content_frame)
+
+    def _show_error_analysis(self):
+        """Показать анализ ошибок — кластеризацию учеников."""
+        self._clear_content()
+        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame.pack(fill=BOTH, expand=True)
+
+
+        ErrorClusterPanel(self.current_content_frame)
 
     def _show_analytics(self):
         """Показать аналитику."""

@@ -23,6 +23,8 @@ class AppState:
     task_count: int = 0         # кэш count_tasks()
     graph_start_date: str = ""
     graph_end_date: str = ""
+    current_academic_year: str = ""
+    current_school: str = ""
 
     # Контейнеры для будущих экранов; заполняются по мере миграции.
     extra: dict[str, Any] = field(default_factory=dict)

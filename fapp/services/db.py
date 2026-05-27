@@ -20,14 +20,18 @@ def db_path(filepath: str) -> str:
     return os.path.join(filepath, "database.db") if filepath else ""
 
 
-def load_class_list(filepath: str) -> list[str]:
+def load_class_list(filepath: str, academic_year: str | None = None) -> list[str]:
     """Возвращает отсортированный список классов из таблицы ``students``.
 
+    Если ``academic_year`` задан — только классы этого учебного года.
     Возвращает пустой список, если БД не найдена или произошла ошибка —
     UI должен сам решить, что показать пользователю.
     """
     try:
-        classes = sorted({s.klass for s in data_cache.get_students(filepath) if s.klass})
+        students = data_cache.get_students(filepath)
+        if academic_year:
+            students = [s for s in students if s.academic_year == academic_year]
+        classes = sorted({s.klass for s in students if s.klass})
         if classes:
             return classes
     except Exception as exc:  # pragma: no cover — best-effort
@@ -37,11 +41,24 @@ def load_class_list(filepath: str) -> list[str]:
         return []
     try:
         conn = get_connection(path)
-        rows = conn.execute(
-            "SELECT DISTINCT klass FROM students "
-            "WHERE klass IS NOT NULL AND TRIM(klass) <> '' "
-            "ORDER BY klass"
-        ).fetchall()
+        try:
+            sql = (
+                "SELECT DISTINCT klass FROM students "
+                "WHERE klass IS NOT NULL AND TRIM(klass) <> ''"
+            )
+            params: list = []
+            if academic_year:
+                sql += " AND academic_year = ?"
+                params.append(academic_year)
+            sql += " ORDER BY klass"
+            rows = conn.execute(sql, params).fetchall()
+        except sqlite3.OperationalError:
+            # fallback — старый формат БД (без колонки academic_year)
+            rows = conn.execute(
+                "SELECT DISTINCT klass FROM students "
+                "WHERE klass IS NOT NULL AND TRIM(klass) <> '' "
+                "ORDER BY klass"
+            ).fetchall()
         return [row[0] for row in rows]
     except sqlite3.Error as exc:  # pragma: no cover — best-effort
         close_connection(path)

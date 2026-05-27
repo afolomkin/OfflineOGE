@@ -83,19 +83,35 @@ class Utils:
             del sessions[student_key]
             self.save_sessions(sessions)
 
-    def load_class_list(self):
-        """Загрузка списка классов из таблицы students в database.db."""
+    def load_class_list(self, academic_year=None):
+        """Загрузка списка классов из таблицы students в database.db.
+
+        Если ``academic_year`` задан — только классы этого учебного года.
+        """
         db_path = self.filepath + "/database.db"
         if not os.path.exists(db_path):
             return ["Нет данных"]
         try:
             conn = sqlite3.connect(db_path)
             c = conn.cursor()
-            c.execute(
-                "SELECT DISTINCT klass FROM students "
-                "WHERE klass IS NOT NULL AND TRIM(klass) <> '' "
-                "ORDER BY klass"
-            )
+            try:
+                sql = (
+                    "SELECT DISTINCT klass FROM students "
+                    "WHERE klass IS NOT NULL AND TRIM(klass) <> ''"
+                )
+                params: list = []
+                if academic_year:
+                    sql += " AND academic_year = ?"
+                    params.append(academic_year)
+                sql += " ORDER BY klass"
+                c.execute(sql, params)
+            except sqlite3.OperationalError:
+                # fallback — старый формат БД
+                c.execute(
+                    "SELECT DISTINCT klass FROM students "
+                    "WHERE klass IS NOT NULL AND TRIM(klass) <> '' "
+                    "ORDER BY klass"
+                )
             classes = [row[0] for row in c.fetchall()]
             conn.close()
             return classes if classes else ["Нет данных"]

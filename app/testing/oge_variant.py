@@ -152,7 +152,21 @@ class OgeVariantWindow:
                 corner_radius=10,
                 command=lambda: painting(),
             )
-            draft_btn_top.pack(side="right", padx=20, pady=10)
+            draft_btn_top.pack(side="right", padx=(5, 20), pady=10)
+
+            clear_btn = ctk.CTkButton(
+                task_header,
+                text="Очистить",
+                width=100,
+                height=40,
+                fg_color=Theme.BORDER,
+                hover_color=Theme.TEXT_MUTED,
+                text_color=Theme.TEXT_PRIMARY,
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14, weight="bold"),
+                corner_radius=10,
+                command=lambda: _clear_drawings(),
+            )
+            clear_btn.pack(side="right", padx=5, pady=10)
 
 
             def open_messages_window():
@@ -260,13 +274,14 @@ class OgeVariantWindow:
                     messagebox.showerror("Ошибка", f"Не удалось открыть изображение: {e}")
 
             current_user_level = 0
+            _state.plant_stage = 0
             try:
                 db_path = os.path.join(_state.filepath, "database.db")
                 if os.path.exists(db_path):
                     conn = sqlite3.connect(db_path)
                     c = conn.cursor()
                     c.execute(
-                        "SELECT COALESCE(level, 0) FROM students "
+                        "SELECT COALESCE(level, 0), COALESCE(plant_stage, 0) FROM students "
                         "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
                         "AND COALESCE(och, '') = ? LIMIT 1",
                         (m[0], m[1], m[2], m[3]),
@@ -275,6 +290,7 @@ class OgeVariantWindow:
                     conn.close()
                     if row:
                         current_user_level = int(row[0])
+                        _state.plant_stage = int(row[1])
             except Exception as e:
                 print(f"Ошибка определения уровня ученика: {e}")
 
@@ -306,6 +322,28 @@ class OgeVariantWindow:
 
             image_canvas = tk.Canvas(image_container, bg="white", highlightthickness=0)
             image_canvas.pack(fill="both", expand=True, padx=5, pady=5)
+
+            _plant_label = ctk.CTkLabel(left_frame, text="")
+            try:
+                from app.ui.plant_images import generate
+                from customtkinter import CTkImage
+                _plant_images = [
+                    CTkImage(
+                        light_image=generate(i),
+                        dark_image=generate(i),
+                        size=(100, 240),
+                    )
+                    for i in range(_state.plant_stage + 1)
+                ]
+                def _animate_plant(idx=0):
+                    if idx <= _state.plant_stage:
+                        _plant_label.configure(image=_plant_images[idx])
+                        _plant_label.after(250, _animate_plant, idx + 1)
+                _animate_plant()
+            except Exception:
+                pass
+            _plant_label.place(x=5, rely=1.0, anchor="sw")
+            _plant_label.tkraise()
 
 
             right_sidebar = ctk.CTkFrame(
@@ -394,6 +432,8 @@ class OgeVariantWindow:
                 "current_pil_image": None,
                 "current_photo_image": None,
                 "canvas_image_id": None,
+                "drawing_mode": False,
+                "drawing_data": {},
             }
             _state.class_combobox = type("obj", (object,), {"get": lambda: m[0]})
             _state.surname_combobox = type("obj", (object,), {"get": lambda: m[1]})
@@ -412,6 +452,9 @@ class OgeVariantWindow:
                     return
 
                 try:
+                    _save_drawings(_state.active_task)
+                    image_canvas.delete("drawing")
+
                     img_w, img_h = state["current_pil_image"].size
                     img_ratio = img_w / img_h
                     canvas_ratio = canvas_w / canvas_h
@@ -437,13 +480,42 @@ class OgeVariantWindow:
                     state["canvas_image_id"] = image_canvas.create_image(
                         x_pos, y_pos, anchor="n", image=state["current_photo_image"]
                     )
+                    _restore_drawings(_state.active_task)
                 except Exception as e:
                     print(f"Ошибка ресайза: {e}")
 
             image_canvas.bind("<Configure>", resize_image)
 
+            def _save_drawings(task_idx):
+                if task_idx is None:
+                    return
+                items = image_canvas.find_withtag("drawing")
+                coords_list = []
+                for item in items:
+                    coords = image_canvas.coords(item)
+                    if len(coords) == 4:
+                        coords_list.append(tuple(coords))
+                state["drawing_data"][task_idx] = coords_list
+
+            def _restore_drawings(task_idx):
+                image_canvas.delete("drawing")
+                if not state["drawing_mode"]:
+                    return
+                coords_list = state["drawing_data"].get(task_idx, [])
+                for x1, y1, x2, y2 in coords_list:
+                    image_canvas.create_oval(
+                        x1, y1, x2, y2,
+                        fill="red", outline="red", width=2, tags=("drawing",),
+                    )
+
+            def _clear_drawings():
+                image_canvas.delete("drawing")
+                if _state.active_task is not None:
+                    state["drawing_data"][_state.active_task] = []
+
             def img(fle, n):
                 """Img."""
+                _save_drawings(_state.active_task)
                 state["current_image_path"] = fle
                 try:
                     state["current_pil_image"] = Image.open(fle)
@@ -463,6 +535,8 @@ class OgeVariantWindow:
                 except Exception:
                     pass
                 resize_image()
+                task_idx = int(n) - 1 if n else None
+                _restore_drawings(task_idx)
 
             def switch_task(task_number):
                 """Switch task."""
@@ -499,96 +573,50 @@ class OgeVariantWindow:
             update_timer()
 
             def painting():
-                """Painting."""
-                if _state.chernovik is None:
-                    _state.chernovik = tk.Toplevel()
-                    _state.chernovik.title("Черновик (ЛКМ - Рисовать, ПКМ - Стереть)")
-                    _state.chernovik.geometry("1200x800")
+                """Переключает режим рисования прямо на задании."""
+                state["drawing_mode"] = not state["drawing_mode"]
+                if state["drawing_mode"]:
+                    draft_btn_top.configure(
+                        text="🖊 Рисование",
+                        fg_color=Theme.SUCCESS,
+                        hover_color=Theme.SUCCESS,
+                    )
+                    image_canvas.configure(cursor="pencil")
+                else:
+                    draft_btn_top.configure(
+                        text="Черновик",
+                        fg_color=Theme.DANGER,
+                        hover_color=Theme.DANGER_HOVER,
+                    )
+                    image_canvas.configure(cursor="arrow")
 
-                    canv = tk.Canvas(_state.chernovik, bg="white", cursor="arrow")
-                    canv.pack(fill="both", expand=True)
+            def _draw_paint(event):
+                if not state["drawing_mode"]:
+                    return
+                x1, y1 = (event.x - 2), (event.y - 2)
+                x2, y2 = (event.x + 2), (event.y + 2)
+                image_canvas.create_oval(
+                    x1, y1, x2, y2,
+                    fill="red", outline="red", width=2,
+                    tags=("drawing",),
+                )
+                if _state.active_task is not None:
+                    if _state.active_task not in state["drawing_data"]:
+                        state["drawing_data"][_state.active_task] = []
+                    state["drawing_data"][_state.active_task].append((x1, y1, x2, y2))
 
-                    def draw_scaled_image():
-                        """Рисует scaled image."""
-                        if not state["current_pil_image"]:
-                            return
-                        canv.update()
-                        canvas_w = canv.winfo_width()
-                        canvas_h = canv.winfo_height()
-                        if canvas_w < 50 or canvas_h < 50:
-                            return
-                        img_w, img_h = state["current_pil_image"].size
-                        img_ratio = img_w / img_h
-                        max_img_height = int(canvas_h * 0.55)
-                        max_img_width = canvas_w - 100
-                        if max_img_width / img_ratio <= max_img_height:
-                            new_w = max_img_width
-                            new_h = int(new_w / img_ratio)
-                        else:
-                            new_h = max_img_height
-                            new_w = int(new_h * img_ratio)
-                        resized_img = state["current_pil_image"].resize(
-                            (new_w, new_h), Image.Resampling.LANCZOS
-                        )
-                        _state.chernovik.scaled_img = ImageTk.PhotoImage(resized_img)
-                        x_pos = (canvas_w - new_w) // 2
-                        y_pos = 30
-                        canv.create_image(
-                            x_pos, y_pos, anchor="nw", image=_state.chernovik.scaled_img
-                        )
-                        line_y = y_pos + new_h + 20
-                        canv.create_line(
-                            50,
-                            line_y,
-                            canvas_w - 50,
-                            line_y,
-                            fill=Theme.BORDER,
-                            width=2,
-                            dash=(5, 5),
-                        )
-                        canv.create_text(
-                            canvas_w // 2,
-                            line_y + 15,
-                            text="↓ Место для вашей рекламы ↓",
-                            fill=Theme.TEXT_MUTED,
-                            font=(Theme.FONT_FAMILY_UI, 12),
-                        )
+            def _draw_erase(event):
+                if not state["drawing_mode"]:
+                    return
+                x, y = event.x, event.y
+                items = image_canvas.find_overlapping(x - 15, y - 15, x + 15, y + 15)
+                for item in items:
+                    if "drawing" in image_canvas.gettags(item):
+                        image_canvas.delete(item)
 
-                    _state.chernovik.after(100, draw_scaled_image)
-
-                    def paint(event):
-                        """Paint."""
-                        x1, y1 = (event.x - 2), (event.y - 2)
-                        x2, y2 = (event.x + 2), (event.y + 2)
-                        canv.create_oval(
-                            x1,
-                            y1,
-                            x2,
-                            y2,
-                            fill="red",
-                            outline="red",
-                            width=2,
-                            tags=("drawing",),
-                        )
-
-                    def erase(event):
-                        """Erase."""
-                        x, y = event.x, event.y
-                        items = canv.find_overlapping(x - 15, y - 15, x + 15, y + 15)
-                        for item in items:
-                            if "drawing" in canv.gettags(item):
-                                canv.delete(item)
-
-                    canv.bind("<B1-Motion>", paint)
-                    canv.bind("<B3-Motion>", erase)
-                    canv.bind("<Button-3>", erase)
-
-                    def on_close():
-                        """Обрабатывает the close event."""
-                        _state.chernovik.destroy()
-                        _state.chernovik = None
-
-                    _state.chernovik.protocol("WM_DELETE_WINDOW", on_close)
+            image_canvas.bind("<B1-Motion>", _draw_paint)
+            image_canvas.bind("<B3-Motion>", _draw_erase)
+            image_canvas.bind("<Button-3>", _draw_erase)
 
 
             def save_for_later():
@@ -730,6 +758,31 @@ class OgeVariantWindow:
                     print(e)
 
                 _state.utils.update_uchenik_progress()
+
+                student_id = _lookup_student_id(m)
+                _state.plant_stage = 0
+                if student_id:
+                    try:
+                        db_path = os.path.join(_state.filepath, "database.db")
+                        conn = sqlite3.connect(db_path)
+                        c = conn.cursor()
+                        c.execute(
+                            "SELECT plant_stage FROM students WHERE id = ?",
+                            (student_id,),
+                        )
+                        row = c.fetchone()
+                        current_stage = int(row[0]) if row else 0
+                        if _state.grade and _state.grade > 2 and current_stage < 7:
+                            current_stage += 1
+                            c.execute(
+                                "UPDATE students SET plant_stage = ? WHERE id = ?",
+                                (current_stage, student_id),
+                            )
+                            conn.commit()
+                        _state.plant_stage = current_stage
+                        conn.close()
+                    except Exception as e:
+                        print(f"Ошибка обновления plant_stage: {e}")
 
             def check_answers():
                 """Проверяет answers."""

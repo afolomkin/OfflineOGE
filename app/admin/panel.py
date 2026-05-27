@@ -2518,6 +2518,134 @@ class AdminPanelWindow:
 
                 internet_var.set(internet_control)
 
+                # ---- Голосовой ввод ----
+                tk.Label(
+                    tab5,
+                    text="Голосовой ввод ответов",
+                    font=(Theme.FONT_FAMILY_UI, 14, "bold"),
+                    fg=Theme.TEXT_PRIMARY
+                ).pack(pady=(20, 5), padx=20, anchor="w")
+
+                voice_input = self._load_voice_input()
+                voice_input_var = tk.IntVar(master=settings_window)
+
+                voice_frame = tk.Frame(tab5)
+                voice_frame.pack(pady=5, padx=40, anchor="w")
+
+                ttk.Radiobutton(
+                    voice_frame,
+                    text="Отключен",
+                    variable=voice_input_var,
+                    value=0
+                ).pack(pady=5, anchor="w")
+
+                ttk.Radiobutton(
+                    voice_frame,
+                    text="Включен (рядом с полем ответа появится кнопка Mic)",
+                    variable=voice_input_var,
+                    value=1
+                ).pack(pady=5, anchor="w")
+
+                voice_input_var.set(voice_input)
+
+
+                # ---- Tab 6: Учебный год и школа ----
+                tab6 = ttk.Frame(notebook)
+                notebook.add(tab6, text="Учебный год и школа")
+
+                tk.Label(
+                    tab6,
+                    text="Настройки учебного года и школы",
+                    font=(Theme.FONT_FAMILY_UI, 16, "bold"),
+                    fg=Theme.TEXT_PRIMARY
+                ).pack(pady=20, padx=20, anchor="w")
+
+                tk.Label(
+                    tab6,
+                    text="Текущий учебный год:",
+                    font=(Theme.FONT_FAMILY_UI, 12),
+                    fg=Theme.TEXT_TERTIARY
+                ).pack(pady=(10, 5), padx=20, anchor="w")
+
+                academic_year_var = tk.StringVar(master=settings_window)
+                current_year = _state.current_academic_year
+
+                ay_frame = tk.Frame(tab6)
+                ay_frame.pack(pady=5, padx=20, anchor="w", fill="x")
+
+                academic_year_combo = ttk.Combobox(
+                    ay_frame,
+                    textvariable=academic_year_var,
+                    width=20,
+                    font=(Theme.FONT_FAMILY_UI, 14),
+                    state="normal"
+                )
+                import datetime as _dt
+                _y = _dt.date.today().year
+                ay_options = [f"{y}-{y+1}" for y in range(_y-1, _y+30)]
+                academic_year_combo["values"] = ay_options
+                if current_year in ay_options:
+                    academic_year_combo.set(current_year)
+                elif current_year:
+                    academic_year_combo.set(current_year)
+                else:
+                    academic_year_combo.set(ay_options[0])
+                academic_year_combo.pack(side="left", padx=(0, 10))
+
+                tk.Label(
+                    tab6,
+                    text="Школа:",
+                    font=(Theme.FONT_FAMILY_UI, 12),
+                    fg=Theme.TEXT_TERTIARY
+                ).pack(pady=(15, 5), padx=20, anchor="w")
+
+                school_entry = ttk.Entry(
+                    tab6,
+                    width=60,
+                    font=(Theme.FONT_FAMILY_UI, 14)
+                )
+                school_entry.pack(pady=5, padx=20, anchor="w")
+                if _state.current_school:
+                    school_entry.insert(0, _state.current_school)
+
+                tk.Label(
+                    tab6,
+                    text="Этот год и школа будут проставлены всем новым ученикам при импорте.\n"
+                         "Статистика отфильтруется по выбранному учебному году.",
+                    font=(Theme.FONT_FAMILY_UI, 10),
+                    fg=Theme.TEXT_MUTED,
+                    wraplength=700,
+                    justify="left"
+                ).pack(pady=(30, 10), padx=40, anchor="w")
+
+
+                # Импорт учеников
+                import_frame = tk.Frame(tab6)
+                import_frame.pack(pady=10, padx=20, anchor="w", fill="x")
+
+                import_btn = tk.Button(
+                    import_frame,
+                    text="📥 Импорт учеников из файла",
+                    width=30,
+                    height=2,
+                    font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                    bg=Theme.PRIMARY,
+                    fg="white",
+                    relief="flat",
+                    cursor="hand2",
+                    command=lambda: self._import_students(
+                        academic_year_var, school_entry
+                    )
+                )
+                import_btn.pack(side="left", padx=5)
+
+                tk.Label(
+                    import_frame,
+                    text="(TXT/TSV: класс, фамилия, имя, отчество, балл, уровень)",
+                    font=(Theme.FONT_FAMILY_UI, 10),
+                    fg=Theme.TEXT_MUTED
+                ).pack(side="left", padx=10)
+
 
                 bottom_frame = tk.Frame(settings_window, bg=Theme.BG_HOVER, height=80)
                 bottom_frame.pack(fill="x", side="bottom")
@@ -2537,7 +2665,12 @@ class AdminPanelWindow:
                     fg="white",
                     relief="flat",
                     cursor="hand2",
-                    command=lambda: self._save_settings(settings_window, org_name_entry, path_entry, start_date_var, end_date_var, theory_level_var, internet_var)
+                    command=lambda: self._save_settings(
+                        settings_window, org_name_entry, path_entry,
+                        start_date_var, end_date_var, theory_level_var,
+                        internet_var, voice_input_var, academic_year_var,
+                        school_entry
+                    )
                 )
                 save_btn.pack(side="left", padx=5)
 
@@ -2626,6 +2759,21 @@ class AdminPanelWindow:
                 except Exception as e:
                     raise Exception(f"Не удалось сохранить настройку контроля интернета: {e}")
 
+            def _load_voice_input(self):
+                """Загрузка настройки голосового ввода."""
+                try:
+                    return settings_repo.get_int_setting(self.filepath, "voice_input", 0)
+                except Exception as e:
+                    print(f"Ошибка загрузки настройки голосового ввода: {e}")
+                    return 0
+
+            def _save_voice_input(self, value):
+                """Сохранение настройки голосового ввода."""
+                try:
+                    settings_repo.set_setting(self.filepath, "voice_input", int(value))
+                except Exception as e:
+                    raise Exception(f"Не удалось сохранить настройку голосового ввода: {e}")
+
             def _load_date_interval(self):
                 """Загрузка интервала дат из таблицы ``settings``."""
                 try:
@@ -2673,6 +2821,36 @@ class AdminPanelWindow:
                 except Exception as e:
                     print(f"Ошибка сохранения названия организации: {e}")
 
+            def _load_current_academic_year(self):
+                """Загрузка текущего учебного года из БД."""
+                try:
+                    return settings_repo.get_current_academic_year(self.filepath)
+                except Exception as e:
+                    print(f"Ошибка загрузки учебного года: {e}")
+                    return ""
+
+            def _save_current_academic_year(self, year):
+                """Сохранение текущего учебного года в БД."""
+                try:
+                    settings_repo.set_current_academic_year(self.filepath, year)
+                except Exception as e:
+                    print(f"Ошибка сохранения учебного года: {e}")
+
+            def _load_current_school(self):
+                """Загрузка названия школы из БД."""
+                try:
+                    return settings_repo.get_current_school(self.filepath)
+                except Exception as e:
+                    print(f"Ошибка загрузки школы: {e}")
+                    return ""
+
+            def _save_current_school(self, school):
+                """Сохранение названия школы в БД."""
+                try:
+                    settings_repo.set_current_school(self.filepath, school)
+                except Exception as e:
+                    print(f"Ошибка сохранения школы: {e}")
+
             def _read_theory_level(self):
                 """Читает текущий уровень доступа к теории из таблицы ``settings``."""
                 try:
@@ -2707,7 +2885,106 @@ class AdminPanelWindow:
                     entry_widget.delete(0, tk.END)
                     entry_widget.insert(0, folder_path)
 
-            def _save_settings(self, window, org_entry, path_entry, start_date_var, end_date_var, theory_level_var, internet_var):
+            def _import_students(self, academic_year_var, school_entry):
+                """Импорт учеников из TSV/TXT-файла в таблицу students."""
+                file_path = filedialog.askopenfilename(
+                    title="Выберите файл с учениками",
+                    filetypes=[
+                        ("Текстовые файлы", "*.txt *.tsv *.csv"),
+                        ("Все файлы", "*.*"),
+                    ],
+                )
+                if not file_path:
+                    return
+
+                ay = academic_year_var.get().strip() if academic_year_var else ""
+                school = school_entry.get().strip() if school_entry else ""
+
+                try:
+                    encodings = ("cp1251", "utf-8", "utf-8-sig")
+                    lines = None
+                    for enc in encodings:
+                        try:
+                            with open(file_path, "r", encoding=enc) as f:
+                                lines = f.readlines()
+                            if lines:
+                                break
+                        except (UnicodeDecodeError, UnicodeError):
+                            continue
+                    if not lines:
+                        raise Exception("Не удалось прочитать файл")
+
+                    students = []
+                    for line in lines:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        parts = line.split("\t")
+                        if len(parts) < 4:
+                            continue
+                        klass = parts[0].strip()
+                        lname = parts[1].strip()
+                        fname = parts[2].strip()
+                        och = parts[3].strip()
+                        try:
+                            avg = float(parts[4]) if len(parts) > 4 else 0.0
+                        except ValueError:
+                            avg = 0.0
+                        try:
+                            level = int(parts[5]) if len(parts) > 5 else 0
+                        except ValueError:
+                            level = 0
+                        students.append({
+                            "klass": klass, "lname": lname,
+                            "fname": fname, "och": och,
+                            "avg": avg, "level": level,
+                        })
+
+                    if not students:
+                        raise Exception("Нет данных для импорта")
+
+                    db_path = os.path.join(self.filepath, "database.db")
+                    conn = sqlite3.connect(db_path)
+                    c = conn.cursor()
+                    imported = 0
+                    for s in students:
+                        c.execute(
+                            "SELECT id FROM students WHERE lname=? AND fname=? AND COALESCE(och,'')=?",
+                            (s["lname"], s["fname"], s["och"]),
+                        )
+                        row = c.fetchone()
+                        if row:
+                            c.execute(
+                                "UPDATE students SET klass=?, avg=?, level=?, "
+                                "academic_year=?, school=? WHERE id=?",
+                                (s["klass"], s["avg"], s["level"],
+                                 ay, school, row[0]),
+                            )
+                        else:
+                            c.execute(
+                                "INSERT INTO students "
+                                "(klass, lname, fname, och, avg, level, academic_year, school, skills) "
+                                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}')",
+                                (s["klass"], s["lname"], s["fname"], s["och"],
+                                 s["avg"], s["level"], ay, school),
+                            )
+                        imported += 1
+                    conn.commit()
+                    conn.close()
+
+                    messagebox.showinfo(
+                        "Импорт завершён",
+                        f"Импортировано/обновлено: {imported}\n"
+                        f"Учебный год: {ay}\n"
+                        f"Школа: {school}",
+                    )
+                except Exception as e:
+                    messagebox.showerror(
+                        "Ошибка импорта",
+                        f"Не удалось импортировать учеников:\n{e}",
+                    )
+
+            def _save_settings(self, window, org_entry, path_entry, start_date_var, end_date_var, theory_level_var, internet_var, academic_year_var=None, school_entry=None):
                 """Сохранение настроек."""
                 try:
                     org_name = org_entry.get()
@@ -2736,7 +3013,20 @@ class AdminPanelWindow:
 
                     self._save_internet_control(internet_control)
 
-                    _state.utils.filelog(f"Сохранены настройки: {org_name}, {path}, даты: {start_date} - {end_date}, теория: {theory_level}, интернет: {internet_control}")
+                    if voice_input_var is not None:
+                        self._save_voice_input(voice_input_var.get())
+
+                    if academic_year_var is not None:
+                        ay = academic_year_var.get().strip()
+                        self._save_current_academic_year(ay)
+                        _state.current_academic_year = ay
+
+                    if school_entry is not None:
+                        school = school_entry.get().strip()
+                        self._save_current_school(school)
+                        _state.current_school = school
+
+                    _state.utils.filelog(f"Сохранены настройки: {org_name}, {path}, даты: {start_date} - {end_date}, теория: {theory_level}, интернет: {internet_control}, голосовой ввод: {voice_input_var.get() if voice_input_var is not None else '—'}")
 
                 except Exception as e:
                     messagebox.showerror("Ошибка сохранения", f"Не удалось сохранить настройки:\n{e}")

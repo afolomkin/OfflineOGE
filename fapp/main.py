@@ -43,15 +43,42 @@ def _read_filepath() -> str:
         return ""
 
 
+def _ensure_db_schema(db_path: str) -> None:
+    """Добавляет новые колонки в таблицу students, если их нет."""
+    if not db_path or not os.path.exists(db_path):
+        return
+    try:
+        import sqlite3
+        conn = sqlite3.connect(db_path)
+        c = conn.cursor()
+        c.execute("PRAGMA table_info(students)")
+        existing_cols = {row[1] for row in c.fetchall()}
+        if "academic_year" not in existing_cols:
+            c.execute("ALTER TABLE students ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''")
+        if "school" not in existing_cols:
+            c.execute("ALTER TABLE students ADD COLUMN school TEXT NOT NULL DEFAULT ''")
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        print(f"[fapp] schema migration: {e}")
+
+
 def _bootstrap_state() -> None:
     """Заполняет ``fapp.state.state`` тем же набором значений, что
     ``app/main.py`` записывает в ``app._state``."""
     state.vers = VERS
     state.filepath = _read_filepath()
     if state.filepath:
+        _ensure_db_schema(os.path.join(state.filepath, "database.db"))
         from fapp.services.db import get_setting
         state.organization_name = (
             get_setting(state.filepath, "organization_name", "") or ""
+        ).strip()
+        state.current_academic_year = (
+            get_setting(state.filepath, "current_academic_year", "") or ""
+        ).strip()
+        state.current_school = (
+            get_setting(state.filepath, "current_school", "") or ""
         ).strip()
 
 

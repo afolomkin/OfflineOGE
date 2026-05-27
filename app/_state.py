@@ -25,6 +25,8 @@ vers: str = ""
 filepath: str = ""
 GRAPH_START_DATE: str = ""
 GRAPH_END_DATE: str = ""
+current_academic_year: str = ""
+current_school: str = ""
 
 
 key: bytes = b""
@@ -81,6 +83,7 @@ total_spent_before: int = 0
 
 
 s = None
+plant_stage: int = 0
 
 
 selected_student = None

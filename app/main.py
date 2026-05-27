@@ -45,6 +45,36 @@ _state.GRAPH_START_DATE, _state.GRAPH_END_DATE = _settings_repo.get_date_range(
     default_start="2022-09-01",
     default_end="2026-12-31",
 )
+_state.current_academic_year = _settings_repo.get_current_academic_year(_state.filepath)
+_state.current_school = _settings_repo.get_current_school(_state.filepath)
+
+# Миграция схемы БД — добавляет колонки academic_year, school
+try:
+    import sqlite3
+    _db_path = _os.path.join(_state.filepath, "database.db") if _state.filepath else ""
+    if _db_path and _os.path.exists(_db_path):
+        _conn = sqlite3.connect(_db_path)
+        _c = _conn.cursor()
+        _c.execute("PRAGMA table_info(students)")
+        _existing_cols = {_row[1] for _row in _c.fetchall()}
+        if "academic_year" not in _existing_cols:
+            _c.execute("ALTER TABLE students ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''")
+        if "school" not in _existing_cols:
+            _c.execute("ALTER TABLE students ADD COLUMN school TEXT NOT NULL DEFAULT ''")
+        if "plant_stage" not in _existing_cols:
+            _c.execute("ALTER TABLE students ADD COLUMN plant_stage INTEGER NOT NULL DEFAULT 0")
+            _c.execute("""
+                UPDATE students SET plant_stage = (
+                    SELECT CASE WHEN COUNT(*) > 7 THEN 7 ELSE COUNT(*) END
+                    FROM test_history
+                    WHERE test_history.student_id = students.id
+                    AND test_history.grade > 2
+                )
+            """)
+        _conn.commit()
+        _conn.close()
+except Exception as _e:
+    print(f"[schema_migration] {_e}")
 
 
 _splash.update_progress(10, "Загрузка базовых модулей...")

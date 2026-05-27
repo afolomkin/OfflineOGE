@@ -51,14 +51,15 @@ class SkillReports:
             c.execute(
                 """
                 CREATE TABLE IF NOT EXISTS students (
-                    id     INTEGER PRIMARY KEY AUTOINCREMENT,
-                    klass  TEXT    NOT NULL DEFAULT '',
-                    lname  TEXT    NOT NULL,
-                    fname  TEXT    NOT NULL,
-                    och    TEXT,
-                    avg    REAL    DEFAULT 0.0,
-                    level  INTEGER DEFAULT 0,
-                    skills TEXT    DEFAULT '{}'
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    klass       TEXT    NOT NULL DEFAULT '',
+                    lname       TEXT    NOT NULL,
+                    fname       TEXT    NOT NULL,
+                    och         TEXT,
+                    avg         REAL    DEFAULT 0.0,
+                    level       INTEGER DEFAULT 0,
+                    skills      TEXT    DEFAULT '{}',
+                    plant_stage INTEGER DEFAULT 0
                 )
                 """
             )
@@ -68,6 +69,26 @@ class SkillReports:
                 c.execute(
                     "ALTER TABLE students ADD COLUMN klass TEXT NOT NULL DEFAULT ''"
                 )
+            if "academic_year" not in existing_cols:
+                c.execute(
+                    "ALTER TABLE students ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''"
+                )
+            if "school" not in existing_cols:
+                c.execute(
+                    "ALTER TABLE students ADD COLUMN school TEXT NOT NULL DEFAULT ''"
+                )
+            if "plant_stage" not in existing_cols:
+                c.execute(
+                    "ALTER TABLE students ADD COLUMN plant_stage INTEGER NOT NULL DEFAULT 0"
+                )
+                c.execute("""
+                    UPDATE students SET plant_stage = (
+                        SELECT CASE WHEN COUNT(*) > 7 THEN 7 ELSE COUNT(*) END
+                        FROM test_history
+                        WHERE test_history.student_id = students.id
+                        AND test_history.grade > 2
+                    )
+                """)
             conn.commit()
             conn.close()
         except Exception as e:

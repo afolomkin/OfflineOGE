@@ -152,7 +152,21 @@ class OgeVariantWindow:
                 corner_radius=10,
                 command=lambda: painting(),
             )
-            draft_btn_top.pack(side="right", padx=20, pady=10)
+            draft_btn_top.pack(side="right", padx=(5, 20), pady=10)
+
+            clear_btn = ctk.CTkButton(
+                task_header,
+                text="Очистить",
+                width=100,
+                height=40,
+                fg_color=Theme.BORDER,
+                hover_color=Theme.TEXT_MUTED,
+                text_color=Theme.TEXT_PRIMARY,
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14, weight="bold"),
+                corner_radius=10,
+                command=lambda: _clear_drawings(),
+            )
+            clear_btn.pack(side="right", padx=5, pady=10)
 
 
             def open_messages_window():
@@ -260,13 +274,14 @@ class OgeVariantWindow:
                     messagebox.showerror("Ошибка", f"Не удалось открыть изображение: {e}")
 
             current_user_level = 0
+            _state.plant_stage = 0
             try:
                 db_path = os.path.join(_state.filepath, "database.db")
                 if os.path.exists(db_path):
                     conn = sqlite3.connect(db_path)
                     c = conn.cursor()
                     c.execute(
-                        "SELECT COALESCE(level, 0) FROM students "
+                        "SELECT COALESCE(level, 0), COALESCE(plant_stage, 0) FROM students "
                         "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
                         "AND COALESCE(och, '') = ? LIMIT 1",
                         (m[0], m[1], m[2], m[3]),
@@ -275,6 +290,7 @@ class OgeVariantWindow:
                     conn.close()
                     if row:
                         current_user_level = int(row[0])
+                        _state.plant_stage = int(row[1])
             except Exception as e:
                 print(f"Ошибка определения уровня ученика: {e}")
 
@@ -307,6 +323,28 @@ class OgeVariantWindow:
             image_canvas = tk.Canvas(image_container, bg="white", highlightthickness=0)
             image_canvas.pack(fill="both", expand=True, padx=5, pady=5)
 
+            _plant_label = ctk.CTkLabel(left_frame, text="")
+            try:
+                from app.ui.plant_images import generate
+                from customtkinter import CTkImage
+                _plant_images = [
+                    CTkImage(
+                        light_image=generate(i),
+                        dark_image=generate(i),
+                        size=(100, 175),
+                    )
+                    for i in range(_state.plant_stage + 1)
+                ]
+                def _animate_plant(idx=0):
+                    if idx <= _state.plant_stage:
+                        _plant_label.configure(image=_plant_images[idx])
+                        _plant_label.after(250, _animate_plant, idx + 1)
+                _animate_plant()
+            except Exception:
+                pass
+            _plant_label.place(x=5, rely=1.0, anchor="sw")
+            _plant_label.tkraise()
+
 
             right_sidebar = ctk.CTkFrame(
                 glavnoe, width=320, fg_color=Theme.BG_HOVER, corner_radius=0
@@ -333,6 +371,10 @@ class OgeVariantWindow:
             inputs = []
             buttons_ui = []
 
+            voice_input_enabled = settings_repo.get_int_setting(
+                _state.filepath, "voice_input", 0
+            ) == 1
+
             for i in range(10):
                 row = ctk.CTkFrame(answers_scroll, fg_color="white", corner_radius=8)
                 row.pack(fill="x", pady=3)
@@ -351,6 +393,22 @@ class OgeVariantWindow:
                 btn.pack(side="left", padx=5, pady=5)
                 buttons_ui.append(btn)
 
+                if voice_input_enabled:
+                    mic_btn = ctk.CTkButton(
+                        row,
+                        text="Mic",
+                        width=40,
+                        height=32,
+                        fg_color=Theme.PRIMARY_LIGHT,
+                        hover_color=Theme.PRIMARY,
+                        text_color=Theme.PRIMARY,
+                        font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=11, weight="bold"),
+                        corner_radius=8,
+                    )
+                    mic_btn.pack(side="right", padx=(0, 5), pady=5)
+                else:
+                    mic_btn = None
+
                 entry = ctk.CTkEntry(
                     row,
                     placeholder_text="Ответ",
@@ -361,6 +419,21 @@ class OgeVariantWindow:
                 entry.pack(side="left", fill="x", expand=True, padx=5, pady=5)
                 Theme.fix_cyrillic_input(entry)
                 inputs.append(entry)
+
+                if mic_btn is not None:
+                    def _start_speech(ent=entry, mib=mic_btn):
+                        mib.configure(state="disabled", fg_color=Theme.SUCCESS, text_color="white")
+                        def _done(text):
+                            ent.delete(0, "end")
+                            ent.insert(0, text)
+                            mib.configure(state="normal", fg_color=Theme.PRIMARY_LIGHT, text_color=Theme.PRIMARY)
+                        def _error():
+                            mib.configure(state="normal", fg_color=Theme.DANGER, text_color="white")
+                            mib.after(500, lambda: mib.configure(fg_color=Theme.PRIMARY_LIGHT, text_color=Theme.PRIMARY))
+                        from qapp.core.speech_input import start_recording
+                        start_recording(_done, _error)
+
+                    mic_btn.configure(command=_start_speech)
 
             bottom_frame = ctk.CTkFrame(right_sidebar, fg_color=Theme.BG_HOVER)
             bottom_frame.pack(side="bottom", fill="x", padx=10, pady=15)
@@ -394,6 +467,8 @@ class OgeVariantWindow:
                 "current_pil_image": None,
                 "current_photo_image": None,
                 "canvas_image_id": None,
+                "drawing_mode": False,
+                "drawing_data": {},  # task_idx -> [(x1,y1,x2,y2), ...]
             }
             _state.class_combobox = type("obj", (object,), {"get": lambda: m[0]})
             _state.surname_combobox = type("obj", (object,), {"get": lambda: m[1]})
@@ -412,6 +487,10 @@ class OgeVariantWindow:
                     return
 
                 try:
+                    # Сохраняем рисунки перед перерисовкой
+                    _save_drawings(_state.active_task)
+                    image_canvas.delete("drawing")
+
                     img_w, img_h = state["current_pil_image"].size
                     img_ratio = img_w / img_h
                     canvas_ratio = canvas_w / canvas_h
@@ -437,13 +516,48 @@ class OgeVariantWindow:
                     state["canvas_image_id"] = image_canvas.create_image(
                         x_pos, y_pos, anchor="n", image=state["current_photo_image"]
                     )
+                    # Восстанавливаем рисунки
+                    _restore_drawings(_state.active_task)
                 except Exception as e:
                     print(f"Ошибка ресайза: {e}")
 
             image_canvas.bind("<Configure>", resize_image)
 
+            def _save_drawings(task_idx):
+                """Сохраняет координаты рисунков для задачи перед переключением."""
+                if task_idx is None:
+                    return
+                items = image_canvas.find_withtag("drawing")
+                coords_list = []
+                for item in items:
+                    coords = image_canvas.coords(item)
+                    if len(coords) == 4:
+                        coords_list.append(tuple(coords))
+                state["drawing_data"][task_idx] = coords_list
+
+            def _restore_drawings(task_idx):
+                """Восстанавливает рисунки для задачи после переключения."""
+                image_canvas.delete("drawing")
+                if not state["drawing_mode"]:
+                    return
+                coords_list = state["drawing_data"].get(task_idx, [])
+                for x1, y1, x2, y2 in coords_list:
+                    image_canvas.create_oval(
+                        x1, y1, x2, y2,
+                        fill="red", outline="red", width=2, tags=("drawing",),
+                    )
+
+            def _clear_drawings():
+                """Очищает рисунки на текущем задании."""
+                image_canvas.delete("drawing")
+                if _state.active_task is not None:
+                    state["drawing_data"][_state.active_task] = []
+
             def img(fle, n):
                 """Img."""
+                # Сохраняем рисунки текущего задания
+                _save_drawings(_state.active_task)
+
                 state["current_image_path"] = fle
                 try:
                     state["current_pil_image"] = Image.open(fle)
@@ -463,6 +577,9 @@ class OgeVariantWindow:
                 except Exception:
                     pass
                 resize_image()
+                # Восстанавливаем рисунки нового задания
+                task_idx = int(n) - 1 if n else None
+                _restore_drawings(task_idx)
 
             def switch_task(task_number):
                 """Switch task."""
@@ -499,96 +616,54 @@ class OgeVariantWindow:
             update_timer()
 
             def painting():
-                """Painting."""
-                if _state.chernovik is None:
-                    _state.chernovik = tk.Toplevel()
-                    _state.chernovik.title("Черновик (ЛКМ - Рисовать, ПКМ - Стереть)")
-                    _state.chernovik.geometry("1200x800")
+                """Переключает режим рисования прямо на задании."""
+                state["drawing_mode"] = not state["drawing_mode"]
+                if state["drawing_mode"]:
+                    draft_btn_top.configure(
+                        text="🖊 Рисование",
+                        fg_color=Theme.SUCCESS,
+                        hover_color=Theme.SUCCESS,
+                    )
+                    image_canvas.configure(cursor="pencil")
+                    # Включаем drawing-тег для всех новых овалов
+                else:
+                    draft_btn_top.configure(
+                        text="Черновик",
+                        fg_color=Theme.DANGER,
+                        hover_color=Theme.DANGER_HOVER,
+                    )
+                    image_canvas.configure(cursor="arrow")
 
-                    canv = tk.Canvas(_state.chernovik, bg="white", cursor="arrow")
-                    canv.pack(fill="both", expand=True)
+            def _draw_paint(event):
+                """Рисование на канвасе задания."""
+                if not state["drawing_mode"]:
+                    return
+                x1, y1 = (event.x - 2), (event.y - 2)
+                x2, y2 = (event.x + 2), (event.y + 2)
+                image_canvas.create_oval(
+                    x1, y1, x2, y2,
+                    fill="red", outline="red", width=2,
+                    tags=("drawing",),
+                )
+                # Сохраняем координаты
+                if _state.active_task is not None:
+                    if _state.active_task not in state["drawing_data"]:
+                        state["drawing_data"][_state.active_task] = []
+                    state["drawing_data"][_state.active_task].append((x1, y1, x2, y2))
 
-                    def draw_scaled_image():
-                        """Рисует scaled image."""
-                        if not state["current_pil_image"]:
-                            return
-                        canv.update()
-                        canvas_w = canv.winfo_width()
-                        canvas_h = canv.winfo_height()
-                        if canvas_w < 50 or canvas_h < 50:
-                            return
-                        img_w, img_h = state["current_pil_image"].size
-                        img_ratio = img_w / img_h
-                        max_img_height = int(canvas_h * 0.55)
-                        max_img_width = canvas_w - 100
-                        if max_img_width / img_ratio <= max_img_height:
-                            new_w = max_img_width
-                            new_h = int(new_w / img_ratio)
-                        else:
-                            new_h = max_img_height
-                            new_w = int(new_h * img_ratio)
-                        resized_img = state["current_pil_image"].resize(
-                            (new_w, new_h), Image.Resampling.LANCZOS
-                        )
-                        _state.chernovik.scaled_img = ImageTk.PhotoImage(resized_img)
-                        x_pos = (canvas_w - new_w) // 2
-                        y_pos = 30
-                        canv.create_image(
-                            x_pos, y_pos, anchor="nw", image=_state.chernovik.scaled_img
-                        )
-                        line_y = y_pos + new_h + 20
-                        canv.create_line(
-                            50,
-                            line_y,
-                            canvas_w - 50,
-                            line_y,
-                            fill=Theme.BORDER,
-                            width=2,
-                            dash=(5, 5),
-                        )
-                        canv.create_text(
-                            canvas_w // 2,
-                            line_y + 15,
-                            text="↓ Место для вашей рекламы ↓",
-                            fill=Theme.TEXT_MUTED,
-                            font=(Theme.FONT_FAMILY_UI, 12),
-                        )
+            def _draw_erase(event):
+                """Стирание рисунков на канвасе задания."""
+                if not state["drawing_mode"]:
+                    return
+                x, y = event.x, event.y
+                items = image_canvas.find_overlapping(x - 15, y - 15, x + 15, y + 15)
+                for item in items:
+                    if "drawing" in image_canvas.gettags(item):
+                        image_canvas.delete(item)
 
-                    _state.chernovik.after(100, draw_scaled_image)
-
-                    def paint(event):
-                        """Paint."""
-                        x1, y1 = (event.x - 2), (event.y - 2)
-                        x2, y2 = (event.x + 2), (event.y + 2)
-                        canv.create_oval(
-                            x1,
-                            y1,
-                            x2,
-                            y2,
-                            fill="red",
-                            outline="red",
-                            width=2,
-                            tags=("drawing",),
-                        )
-
-                    def erase(event):
-                        """Erase."""
-                        x, y = event.x, event.y
-                        items = canv.find_overlapping(x - 15, y - 15, x + 15, y + 15)
-                        for item in items:
-                            if "drawing" in canv.gettags(item):
-                                canv.delete(item)
-
-                    canv.bind("<B1-Motion>", paint)
-                    canv.bind("<B3-Motion>", erase)
-                    canv.bind("<Button-3>", erase)
-
-                    def on_close():
-                        """Обрабатывает the close event."""
-                        _state.chernovik.destroy()
-                        _state.chernovik = None
-
-                    _state.chernovik.protocol("WM_DELETE_WINDOW", on_close)
+            image_canvas.bind("<B1-Motion>", _draw_paint)
+            image_canvas.bind("<B3-Motion>", _draw_erase)
+            image_canvas.bind("<Button-3>", _draw_erase)
 
 
             def save_for_later():
@@ -739,36 +814,70 @@ class OgeVariantWindow:
 
                 _state.utils.update_uchenik_progress()
 
+                student_id = _lookup_student_id(m)
+                _state.plant_stage = 0
+                if student_id:
+                    try:
+                        db_path = os.path.join(_state.filepath, "database.db")
+                        conn = sqlite3.connect(db_path)
+                        c = conn.cursor()
+                        c.execute(
+                            "SELECT plant_stage FROM students WHERE id = ?",
+                            (student_id,),
+                        )
+                        row = c.fetchone()
+                        current_stage = int(row[0]) if row else 0
+                        if _state.grade and _state.grade > 2 and current_stage < 7:
+                            current_stage += 1
+                            c.execute(
+                                "UPDATE students SET plant_stage = ? WHERE id = ?",
+                                (current_stage, student_id),
+                            )
+                            conn.commit()
+                        _state.plant_stage = current_stage
+                        conn.close()
+                    except Exception as e:
+                        print(f"Ошибка обновления plant_stage: {e}")
+
             def check_answers():
                 """Проверяет answers."""
                 res_win = ctk.CTkToplevel()
                 res_win.title("Результат тестирования")
-                res_win.geometry("750x650")
-                res_win.resizable(False, False)
+                Utils.maximize_window(res_win)
+                res_win.resizable(True, True)
                 res_win.attributes("-topmost", True)
                 res_win.lift()
                 res_win.focus_force()
+
+                res_win.grid_rowconfigure(0, weight=0)  # header
+                res_win.grid_rowconfigure(1, weight=3)  # chart
+                res_win.grid_rowconfigure(2, weight=0)  # compliment
+                res_win.grid_rowconfigure(3, weight=4)  # extra block
+                res_win.grid_rowconfigure(4, weight=0)  # button
+                res_win.grid_columnconfigure(0, weight=1)
+
                 color = Theme.SUCCESS if _state.grade >= 4 else Theme.DANGER
                 header_frame = ctk.CTkFrame(res_win, fg_color="white")
-                header_frame.pack(fill="x", pady=(0, 10))
+                header_frame.grid(row=0, column=0, sticky="ew", padx=0, pady=(0, 5))
+                header_frame.grid_columnconfigure(0, weight=1)
                 ctk.CTkLabel(
                     header_frame,
                     text=f"Оценка: {_state.grade}",
                     font=(Theme.FONT_FAMILY_UI, 42, "bold"),
                     text_color=color,
-                ).pack(pady=(25, 5))
+                ).grid(row=0, column=0, pady=(25, 5))
                 ctk.CTkLabel(
                     header_frame,
                     text=f"Правильных ответов: {_state.total_score} из 10",
                     font=(Theme.FONT_FAMILY_UI, 16),
                     text_color=Theme.TEXT_SECONDARY,
-                ).pack(pady=(0, 5))
+                ).grid(row=1, column=0, pady=(0, 5))
                 ctk.CTkLabel(
                     header_frame,
                     text=f"Время: {_state.time_prohojdenye}",
                     font=(Theme.FONT_FAMILY_UI, 12),
                     text_color=Theme.TEXT_TERTIARY,
-                ).pack(pady=(0, 15))
+                ).grid(row=2, column=0, pady=(0, 15))
 
                 display_s = _state.s if (_state.s and len(_state.s) == 10) else [0] * 10
 
@@ -781,10 +890,12 @@ class OgeVariantWindow:
                     return f"#{r:02x}{g:02x}{b:02x}"
 
                 chart_frame = ctk.CTkFrame(res_win, fg_color="white")
-                chart_frame.pack(fill="both", expand=True, padx=25, pady=(5, 15))
+                chart_frame.grid(row=1, column=0, sticky="nsew", padx=25, pady=(0, 5))
+                chart_frame.grid_rowconfigure(0, weight=1)
+                chart_frame.grid_columnconfigure(0, weight=1)
 
                 canv = tk.Canvas(chart_frame, bg="white", highlightthickness=0)
-                canv.pack(fill="both", expand=True)
+                canv.grid(row=0, column=0, sticky="nsew")
 
                 def _draw_chart():
                     canv.update()
@@ -852,6 +963,139 @@ class OgeVariantWindow:
                             break
 
                 canv.bind("<Button-1>", _on_bar_click)
+
+                compliment_frame = ctk.CTkFrame(res_win, fg_color="white", corner_radius=10)
+                compliment_frame.grid(row=2, column=0, sticky="ew", padx=25, pady=(0, 5))
+                compliment_frame.grid_columnconfigure(0, weight=1)
+
+                from qapp.testing.compliments import pick_compliment
+                student_firstname = m[2] if len(m) > 2 else ""
+                compliment_text = pick_compliment(
+                    name=student_firstname,
+                    grade=_state.grade,
+                    score=_state.total_score,
+                    total=10,
+                    time_str=_state.time_prohojdenye,
+                    scores=display_s,
+                )
+                ctk.CTkLabel(
+                    compliment_frame,
+                    text=compliment_text,
+                    font=(Theme.FONT_FAMILY_UI, 18),
+                    text_color=Theme.TEXT_PRIMARY,
+                    wraplength=900,
+                    justify="center",
+                ).grid(row=0, column=0, padx=25, pady=18)
+
+                from qapp.testing.recommendations import generate_recommendations
+
+                theory_available = False
+                try:
+                    from app.core import settings_repo
+                    perm_level = settings_repo.get_int_setting(
+                        _state.filepath, "theory_perm_level", -1
+                    )
+                    theory_available = perm_level != -1 and (
+                        current_user_level <= perm_level
+                    )
+                except Exception:
+                    pass
+
+                current_tasks: dict[str, dict] = {}
+                image_names = [os.path.basename(path) for path in p[:10]]
+                for i in range(10):
+                    current_tasks[str(i + 1)] = {
+                        "image": image_names[i],
+                        "is_solved": _state.s[i] if i < len(_state.s) else 0,
+                        "theory_used": _state.theory_used_tasks.get(i + 1, 0),
+                    }
+
+                student_id = _lookup_student_id(m) or 0
+                db_path = os.path.join(_state.filepath, "database.db")
+                recommendations = generate_recommendations(
+                    db_path=db_path,
+                    student_id=student_id,
+                    scores=_state.s if _state.s else [0] * 10,
+                    grade=_state.grade,
+                    time_str=_state.time_prohojdenye,
+                    theory_used_tasks=_state.theory_used_tasks,
+                    current_tasks=current_tasks,
+                    level=current_user_level,
+                    theory_available=theory_available,
+                )
+
+                extra_frame = ctk.CTkFrame(res_win, fg_color="white", corner_radius=10)
+                extra_frame.grid(row=3, column=0, sticky="nsew", padx=25, pady=(0, 5))
+                extra_frame.grid_columnconfigure(0, weight=1)
+                extra_frame.grid_rowconfigure(0, weight=1)
+
+                extra_canvas = tk.Canvas(extra_frame, bg="white", highlightthickness=0)
+                extra_canvas.grid(row=0, column=0, sticky="nsew")
+
+                extra_scroll = ttk.Scrollbar(
+                    extra_frame, orient="vertical", command=extra_canvas.yview
+                )
+                extra_scroll.grid(row=0, column=1, sticky="ns")
+                extra_canvas.configure(yscrollcommand=extra_scroll.set)
+
+                scrollable_inner = ctk.CTkFrame(
+                    extra_canvas, fg_color="white", corner_radius=0
+                )
+                scrollable_inner_window = extra_canvas.create_window(
+                    (0, 0), window=scrollable_inner, anchor="nw", tags="inner"
+                )
+
+                header_label = ctk.CTkLabel(
+                    scrollable_inner,
+                    text="Рекомендации",
+                    font=(Theme.FONT_FAMILY_UI, 16, "bold"),
+                    text_color=Theme.TEXT_PRIMARY,
+                )
+                header_label.grid(row=0, column=0, sticky="w", padx=15, pady=(12, 4))
+
+                sep = ctk.CTkFrame(
+                    scrollable_inner, fg_color=Theme.BORDER, height=1
+                )
+                sep.grid(row=1, column=0, sticky="ew", padx=15, pady=(0, 6))
+
+                for idx, rec_text in enumerate(recommendations):
+                    rec_frame = ctk.CTkFrame(
+                        scrollable_inner, fg_color=Theme.BG_CARD, corner_radius=8
+                    )
+                    rec_frame.grid(
+                        row=idx + 2, column=0, sticky="ew",
+                        padx=15, pady=(0, 4),
+                    )
+                    rec_frame.grid_columnconfigure(0, weight=1)
+
+                    ctk.CTkLabel(
+                        rec_frame,
+                        text=f"•  {rec_text}",
+                        font=(Theme.FONT_FAMILY_UI, 12),
+                        text_color=Theme.TEXT_PRIMARY,
+                        wraplength=700,
+                        justify="left",
+                    ).grid(row=0, column=0, sticky="w", padx=12, pady=6)
+
+                def _configure_inner(event=None):
+                    scrollable_inner.update_idletasks()
+                    extra_canvas.configure(scrollregion=extra_canvas.bbox("all"))
+
+                scrollable_inner.bind("<Configure>", _configure_inner)
+
+                def _configure_canvas(event=None):
+                    extra_canvas.itemconfig(
+                        scrollable_inner_window, width=extra_canvas.winfo_width()
+                    )
+
+                extra_canvas.bind("<Configure>", _configure_canvas)
+
+                def _on_mousewheel(event):
+                    extra_canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+                extra_canvas.bind("<MouseWheel>", _on_mousewheel)
+                extra_canvas.bind("<Button-4>", lambda e: extra_canvas.yview_scroll(-1, "units"))
+                extra_canvas.bind("<Button-5>", lambda e: extra_canvas.yview_scroll(1, "units"))
 
                 def _open_retry_review(task_idx):
                     """Открывает full-screen окно с заданием, черновиком, ответом ученика и верным ответом."""
@@ -997,15 +1241,18 @@ class OgeVariantWindow:
                     glavnoe.destroy()
                     _state.nachalo.withdraw()
 
+                btn_frame = ctk.CTkFrame(res_win, fg_color="transparent")
+                btn_frame.grid(row=4, column=0, sticky="ew", padx=40, pady=(0, 25))
+                btn_frame.grid_columnconfigure(0, weight=1)
                 ctk.CTkButton(
-                    res_win,
+                    btn_frame,
                     text="Вернуться в меню",
                     command=close_all,
                     fg_color=Theme.TEXT_PRIMARY,
                     height=50,
                     font=(Theme.FONT_FAMILY_UI, 14, "bold"),
                     corner_radius=10,
-                ).pack(pady=(0, 20), padx=40, fill="x")
+                ).grid(row=0, column=0, sticky="ew")
                 res_win.protocol("WM_DELETE_WINDOW", close_all)
 
             def exit_file():

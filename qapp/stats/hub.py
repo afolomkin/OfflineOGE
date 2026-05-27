@@ -18,6 +18,8 @@ from app.skills.class_panel import ClassSkillsPanel
 from qapp.skills.student_panel import StudentSkillsPanel
 from app.chat.teacher_messages import TeacherMessagesPanel
 from app.editors.time_check import TimeCheckWindow
+from qapp.stats.teacher_report import ClassProgressPanel
+from qapp.stats.error_analysis import ErrorClusterPanel
 
 
 class StatisticsHubWindow(BaseWindow):
@@ -113,6 +115,47 @@ class StatisticsHubWindow(BaseWindow):
 
             btn.configure(command=lambda cmd=btn_cmd, b=btn, ind=indicator: self._on_menu_click(cmd, b, ind))
 
+
+        sep_frame = tk.Frame(left_menu_frame, bg="#e0e0e0", height=1)
+        sep_frame.pack(fill="x", padx=15, pady=(5, 0))
+
+        section_label = ctk.CTkLabel(
+            left_menu_frame,
+            text="Учителю",
+            bg_color="white",
+            text_color=Theme.TEXT_TERTIARY,
+            height=30,
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=11, weight="bold"),
+        )
+        section_label.pack(fill="x", padx=20, pady=(10, 0))
+
+        for btn_text, btn_cmd in [("Прогресс класса", self._show_teacher_report),
+                                   ("Анализ ошибок", self._show_error_analysis)]:
+            btn_container = tk.Frame(left_menu_frame, bg="white", height=button_height)
+            btn_container.pack(fill="x", padx=0, pady=0)
+            btn_container.pack_propagate(False)
+
+            indicator = tk.Frame(btn_container, bg="white", width=4)
+            indicator.pack(side="left", fill="y")
+
+            btn = ctk.CTkButton(
+                btn_container,
+                text=btn_text.strip(),
+                fg_color=button_color,
+                hover_color=button_hover_color,
+                text_color=button_text_color,
+                height=button_height,
+                corner_radius=0,
+                anchor="w",
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
+                command=lambda cmd=btn_cmd, b=None, ind=None: self._on_menu_click(cmd, b, ind),
+            )
+            btn.pack(side="left", fill="both", expand=True)
+
+            self.menu_buttons.append(btn)
+            self.menu_indicators.append(indicator)
+
+            btn.configure(command=lambda cmd=btn_cmd, b=btn, ind=indicator: self._on_menu_click(cmd, b, ind))
 
         close_btn = ctk.CTkButton(
             left_menu_frame,
@@ -232,6 +275,24 @@ class StatisticsHubWindow(BaseWindow):
 
 
         TeacherMessagesPanel(self.current_content_frame)
+
+    def _show_teacher_report(self):
+        """Показать отчёт учителю — прогресс класса."""
+        self._clear_content()
+        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame.pack(fill=BOTH, expand=True)
+
+
+        ClassProgressPanel(self.current_content_frame)
+
+    def _show_error_analysis(self):
+        """Показать анализ ошибок — кластеризацию учеников."""
+        self._clear_content()
+        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame.pack(fill=BOTH, expand=True)
+
+
+        ErrorClusterPanel(self.current_content_frame)
 
     def _show_time_check(self):
         """Открыть окно «Проверка времени» поверх центра статистики."""

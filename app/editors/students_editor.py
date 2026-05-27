@@ -15,6 +15,7 @@ STUDENT_COLUMNS = [
     "Отчество",
     "Средний балл",
     "Уровень",
+    "Школа",
     "ID",
 ]
 
@@ -44,6 +45,7 @@ class StudentsEditorWindow:
                 s["och"],
                 s["avg"],
                 s["level"],
+                s["school"],
                 s["id"],
             ]
             for s in students
@@ -66,6 +68,7 @@ class StudentsEditorWindow:
                 lname = str(row.get("Фамилия", "") or "").strip()
                 fname = str(row.get("Имя", "") or "").strip()
                 och = str(row.get("Отчество", "") or "").strip()
+                school = str(row.get("Школа", "") or "").strip()
                 try:
                     avg = float(str(row.get("Средний балл", 0) or 0).replace(",", "."))
                 except ValueError:
@@ -77,9 +80,9 @@ class StudentsEditorWindow:
                 raw_id = row.get("ID")
                 if raw_id is None or str(raw_id).strip() == "":
                     c.execute(
-                        "INSERT INTO students (klass, lname, fname, och, avg, level, skills) "
-                        "VALUES (?, ?, ?, ?, ?, ?, '{}')",
-                        (klass, lname, fname, och, avg, level),
+                        "INSERT INTO students (klass, lname, fname, och, avg, level, school, skills) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, '{}')",
+                        (klass, lname, fname, och, avg, level, school),
                     )
                     seen_ids.add(int(c.lastrowid))
                 else:
@@ -88,16 +91,16 @@ class StudentsEditorWindow:
                     if sid in existing_ids:
                         c.execute(
                             "UPDATE students "
-                            "SET klass=?, lname=?, fname=?, och=?, avg=?, level=? "
+                            "SET klass=?, lname=?, fname=?, och=?, avg=?, level=?, school=? "
                             "WHERE id=?",
-                            (klass, lname, fname, och, avg, level, sid),
+                            (klass, lname, fname, och, avg, level, school, sid),
                         )
                     else:
                         c.execute(
                             "INSERT INTO students "
-                            "(id, klass, lname, fname, och, avg, level, skills) "
-                            "VALUES (?, ?, ?, ?, ?, ?, ?, '{}')",
-                            (sid, klass, lname, fname, och, avg, level),
+                            "(id, klass, lname, fname, och, avg, level, school, skills) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}')",
+                            (sid, klass, lname, fname, och, avg, level, school),
                         )
 
             removed_ids = existing_ids - seen_ids
@@ -144,6 +147,12 @@ class StudentsEditorWindow:
         grade_entry = Entry(dialog)
         grade_entry.grid(row=4, column=1)
 
+        Label(dialog, text="Школа:").grid(row=5, column=0)
+        school_entry = Entry(dialog)
+        school_entry.grid(row=5, column=1)
+        Theme.fix_cyrillic_input(school_entry)
+        school_entry.insert(0, _state.current_school)
+
         def on_confirm():
             """Обрабатывает the confirm event."""
             new_record = {
@@ -153,6 +162,7 @@ class StudentsEditorWindow:
                 "Отчество": patronymic_entry.get(),
                 "Средний балл": grade_entry.get(),
                 "Уровень": 0,
+                "Школа": school_entry.get(),
                 "ID": "",
             }
             required = ("Класс", "Фамилия", "Имя", "Отчество", "Средний балл")
@@ -167,7 +177,7 @@ class StudentsEditorWindow:
                 )
 
         Button(dialog, text="Добавить", command=on_confirm).grid(
-            row=5, column=0, columnspan=2
+            row=6, column=0, columnspan=2
         )
         dialog.mainloop()
 

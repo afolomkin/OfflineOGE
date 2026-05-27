@@ -13,6 +13,7 @@ import socket
 import threading
 from dataclasses import dataclass
 from datetime import date, datetime
+import sqlite3
 from sqlite3 import Connection
 
 from app.core import settings_repo, test_history_repo
@@ -116,17 +117,31 @@ def _append_mistakes(conn: Connection, task_paths: list[str]) -> None:
     )
 
 
-def list_students(base_path: str) -> list[Student]:
+def list_students(base_path: str, academic_year: str | None = None) -> list[Student]:
     database_path = db_path(base_path)
     if not os.path.exists(database_path):
         return []
     try:
         conn = get_connection(database_path)
-        rows = conn.execute(
-            "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
-            "COALESCE(avg, 0.0), COALESCE(level, 0), id "
-            "FROM students ORDER BY klass, lname, fname"
-        ).fetchall()
+        try:
+            sql = (
+                "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
+                "COALESCE(avg, 0.0), COALESCE(level, 0), id "
+                "FROM students"
+            )
+            params: list = []
+            if academic_year:
+                sql += " WHERE academic_year = ?"
+                params.append(academic_year)
+            sql += " ORDER BY klass, lname, fname"
+            rows = conn.execute(sql, params).fetchall()
+        except sqlite3.OperationalError:
+            # fallback — старый формат БД
+            rows = conn.execute(
+                "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
+                "COALESCE(avg, 0.0), COALESCE(level, 0), id "
+                "FROM students ORDER BY klass, lname, fname"
+            ).fetchall()
     except Exception as exc:
         close_connection(database_path)
         print(f"Ошибка при чтении students из database.db: {exc}")

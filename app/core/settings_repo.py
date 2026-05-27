@@ -116,3 +116,33 @@ def set_date_range(base_path: str, start_date, end_date) -> None:
     """Записывает интервал дат графиков в таблицу ``settings``."""
     set_setting(base_path, "graph_start_date", start_date)
     set_setting(base_path, "graph_end_date", end_date)
+
+
+def get_current_academic_year(base_path: str) -> str:
+    """Текущий учебный год (например, '2025-2026')."""
+    return get_setting(base_path, "current_academic_year", "")
+
+
+def set_current_academic_year(base_path: str, year: str) -> None:
+    """Сохраняет текущий учебный год."""
+    set_setting(base_path, "current_academic_year", year)
+
+
+def get_current_school(base_path: str) -> str:
+    """Название текущей школы."""
+    return get_setting(base_path, "current_school", "")
+
+
+def get_voice_input_enabled(base_path: str) -> bool:
+    """Голосовой ввод включён?"""
+    return get_int_setting(base_path, "voice_input", 0) == 1
+
+
+def set_voice_input_enabled(base_path: str, enabled: bool) -> None:
+    """Включить/отключить голосовой ввод."""
+    set_setting(base_path, "voice_input", "1" if enabled else "0")
+
+
+def set_current_school(base_path: str, school: str) -> None:
+    """Сохраняет название школы."""
+    set_setting(base_path, "current_school", school)

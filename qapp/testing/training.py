@@ -81,7 +81,11 @@ class TrainingWindow:
         def read_classes_from_db(db_path):
             """Читает учеников из таблицы students и группирует их по классам и фамилиям."""
             classes = {}
-            for s in read_students_from_db(db_path):
+            ay = _state.current_academic_year or None
+            students = read_students_from_db(db_path, academic_year=ay)
+            if not students and ay:
+                students = read_students_from_db(db_path)
+            for s in students:
                 kl = s["klass"]
                 if not kl:
                     continue

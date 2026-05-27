@@ -83,6 +83,11 @@ class TestingController:
         cached_students = data_cache.get_cached_students_if_loaded() if state.filepath else []
         if cached_students is None:
             cached_students = []
+        ay = state.current_academic_year
+        if ay:
+            filtered = [s for s in cached_students if s.academic_year == ay]
+            if filtered:
+                cached_students = filtered
         self.students = [
             Student(
                 id=s.id, klass=s.klass, lname=s.lname, fname=s.fname,
@@ -140,6 +145,12 @@ class TestingController:
             cached_students = await asyncio.to_thread(
                 data_cache.get_students, state.filepath
             ) if state.filepath else []
+            ay = state.current_academic_year
+            if ay:
+                filtered = [s for s in cached_students if s.academic_year == ay]
+                if filtered:
+                    cached_students = filtered
+                # если filtered пуст — показываем всех (ещё не назначен год)
             students = [
                 Student(
                     id=s.id, klass=s.klass, lname=s.lname, fname=s.fname,

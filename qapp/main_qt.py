@@ -1,6 +1,7 @@
 import os
 import sys
 import threading
+import sqlite3
 
 PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PACKAGE_DIR not in sys.path:
@@ -10,6 +11,7 @@ from app import _state
 from app.core import settings_repo, tasks_repository, test_history_repo  # noqa: F401 — triggers _deps before Qt
 from app.core.data_manager import read_students_from_db  # noqa: F401 — triggers _deps before Qt
 from app.core.utils import Utils
+from app.core.settings_repo import ensure_settings_table
 
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import Qt
@@ -69,8 +71,43 @@ def _bootstrap_state():
     except:
         pass
 
+    # Миграция схемы БД — добавляет колонки academic_year, school и т.д.
+    try:
+        db_path = os.path.join(_state.filepath, "database.db")
+        if os.path.exists(db_path):
+            conn = sqlite3.connect(db_path)
+            c = conn.cursor()
+            c.execute("PRAGMA table_info(students)")
+            existing_cols = {row[1] for row in c.fetchall()}
+            if "academic_year" not in existing_cols:
+                c.execute("ALTER TABLE students ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''")
+            if "school" not in existing_cols:
+                c.execute("ALTER TABLE students ADD COLUMN school TEXT NOT NULL DEFAULT ''")
+            if "plant_stage" not in existing_cols:
+                c.execute("ALTER TABLE students ADD COLUMN plant_stage INTEGER NOT NULL DEFAULT 0")
+                c.execute("""
+                    UPDATE students SET plant_stage = (
+                        SELECT CASE WHEN COUNT(*) > 7 THEN 7 ELSE COUNT(*) END
+                        FROM test_history
+                        WHERE test_history.student_id = students.id
+                        AND test_history.grade > 2
+                    )
+                """)
+            conn.commit()
+            conn.close()
+    except Exception as e:
+        print(f"[schema_migration] {e}")
+
     try:
         _state.utils = Utils(_state.filepath)
+    except:
+        pass
+
+    try:
+        _state.current_academic_year = settings_repo.get_current_academic_year(
+            _state.filepath
+        )
+        _state.current_school = settings_repo.get_current_school(_state.filepath)
     except:
         pass
 

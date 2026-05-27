@@ -25,6 +25,8 @@ class CachedStudent:
     avg: float
     level: int
     skills_raw: str  # JSON blob
+    academic_year: str = ""
+    school: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -78,9 +80,20 @@ def _load_students(db_path: str) -> list[CachedStudent]:
             rows = conn.execute(
                 "SELECT id, COALESCE(klass,''), COALESCE(lname,''), "
                 "COALESCE(fname,''), COALESCE(och,''), "
+                "COALESCE(avg,0.0), COALESCE(level,0), COALESCE(skills,''), "
+                "COALESCE(academic_year,''), COALESCE(school,'') "
+                "FROM students ORDER BY klass, lname, fname"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            # fallback — старый формат БД
+            rows = conn.execute(
+                "SELECT id, COALESCE(klass,''), COALESCE(lname,''), "
+                "COALESCE(fname,''), COALESCE(och,''), "
                 "COALESCE(avg,0.0), COALESCE(level,0), COALESCE(skills,'') "
                 "FROM students ORDER BY klass, lname, fname"
             ).fetchall()
+            # дополняем пустыми значениями для новых колонок
+            rows = [tuple(row) + ("", "") for row in rows]
         finally:
             conn.close()
     except sqlite3.Error:
@@ -95,5 +108,7 @@ def _load_students(db_path: str) -> list[CachedStudent]:
             avg=float(row[5]) if row[5] is not None else 0.0,
             level=int(row[6]) if row[6] is not None else 0,
             skills_raw=str(row[7] or ""),
+            academic_year=str(row[8]) if len(row) > 8 else "",
+            school=str(row[9]) if len(row) > 9 else "",
         ))
     return out
