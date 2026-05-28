@@ -773,6 +773,70 @@ class Utils:
         return keys, [average_scores[k] for k in keys]
 
     @staticmethod
+    def get_draw_cursor() -> str:
+        """Возвращает spec для курсора-карандаша (остриё вверху).
+
+        Создаёт .cur файл в ``fle/`` при первом вызове. Карандаш нарисован
+        остриём вверх — горячая точка на острие, чтобы рисование шло
+        кончиком, а не ластиком.
+        """
+        attr = "_pencil_cursor_spec"
+        cached = getattr(_state, attr, None)
+        if cached is not None:
+            return cached
+
+        path = os.path.join(_state.filepath, "pencil_cursor.cur")
+        try:
+            from PIL import Image, ImageDraw
+            import struct
+
+            img = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
+            d = ImageDraw.Draw(img)
+            d.polygon([13, 0, 19, 0, 16, 6],
+                      fill=(80, 80, 80), outline=(40, 40, 40))
+            d.polygon([9, 6, 23, 6, 26, 22, 6, 22],
+                      fill=(255, 215, 80), outline=(200, 160, 40))
+            d.rectangle([6, 22, 26, 24], fill=(180, 180, 180), outline=(140, 140, 140))
+            d.rectangle([5, 24, 27, 32], fill=(240, 160, 180), outline=(180, 100, 120))
+
+            w = h = 32
+            pixels = bytearray()
+            for y in range(h):
+                for x in range(w):
+                    r, g, b, a = img.getpixel((x, y))
+                    pixels.extend([b, g, r, a])
+
+            row_size = w * 4
+            and_row_size = ((w + 31) // 32) * 4
+            bih = struct.pack("<IiiHHIIiiII",
+                              40, w, h * 2, 1, 32, 0, 0, 0, 0, 0, 0)
+            xor_mem = bytearray()
+            for y in range(h - 1, -1, -1):
+                xor_mem.extend(pixels[y * row_size:(y + 1) * row_size])
+            and_mem = bytearray()
+            for y in range(h - 1, -1, -1):
+                row = bytearray(and_row_size)
+                for x in range(w):
+                    if pixels[(y * w + x) * 4 + 3] < 128:
+                        row[x // 8] |= 1 << (7 - x % 8)
+                and_mem.extend(row)
+
+            data = bih + xor_mem + and_mem
+            with open(path, "wb") as f:
+                f.write(struct.pack("<HHH", 0, 2, 1))
+                f.write(struct.pack("<BBBBHHII",
+                                    w, h, 0, 0, 16, 0, len(data), 22))
+                f.write(data)
+        except Exception as exc:
+            print(f"Не удалось создать курсор: {exc}")
+            setattr(_state, attr, "pencil")
+            return "pencil"
+
+        spec = "@" + path.replace("\\", "/")
+        setattr(_state, attr, spec)
+        return spec
+
+    @staticmethod
     def collect_class_test_counts(db_path, date_from=None, date_to=None):
         """Собирает количество пройденных тестов по классам с учётом фильтрации по датам и только для учеников из БД."""
         class_counts = {}

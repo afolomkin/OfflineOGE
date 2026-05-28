@@ -6,6 +6,7 @@ from app import _state
 from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.skills.reports import SkillReports
+from app.skills.task_list import TaskListWindow
 
 
 class StudentSkillsPanel:
@@ -182,7 +183,16 @@ class StudentSkillsPanel:
             width=120,
             height=32,
             font=ctk.CTkFont(size=11),
-        ).pack(side="right", padx=10, pady=9)
+        ).pack(side="right", padx=(10, 5), pady=9)
+
+        ctk.CTkButton(
+            top_bar,
+            text="Домашняя работа",
+            command=self._generate_homework_pdf,
+            width=170,
+            height=32,
+            font=ctk.CTkFont(size=11),
+        ).pack(side="right", padx=(5, 10), pady=9)
 
         self._report_data = data
 
@@ -243,6 +253,7 @@ class StudentSkillsPanel:
         self.tree.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
         self.tree.pack(fill="both", expand=True)
+        self.tree.bind("<Double-Button-1>", self._on_skill_double_click)
 
         for status, bg in self.STATUS_BG.items():
             self.tree.tag_configure(
@@ -266,7 +277,7 @@ class StudentSkillsPanel:
             tf_val = self.task_var.get()
             sf_val = self.status_var.get()
 
-            for _, sk in sorted(
+            for sk_id, sk in sorted(
                 data["skills"].items(),
                 key=lambda x: (x[1]["task_type"], x[1]["skill_name"]),
             ):
@@ -277,6 +288,7 @@ class StudentSkillsPanel:
                 self.tree.insert(
                     "",
                     "end",
+                    iid=str(sk_id),
                     values=(
                         sk["task_type"],
                         sk["skill_name"],
@@ -344,6 +356,138 @@ class StudentSkillsPanel:
                 self.tree.heading(c, text=base_name + arrow)
             else:
                 self.tree.heading(c, text=base_name)
+
+    def _on_skill_double_click(self, event):
+        """Открыть окно с заданиями по двойному клику на навык."""
+        selected = self.tree.focus()
+        if not selected:
+            return
+        values = self.tree.item(selected, "values")
+        if not values or len(values) < 3:
+            return
+        task_type, skill_name = values[0], values[1]
+        try:
+            skill_id = int(selected)
+        except (ValueError, TypeError):
+            return
+        TaskListWindow(
+            self.parent,
+            skill_id=skill_id,
+            task_type=task_type,
+            skill_name=skill_name,
+        )
+
+    def _generate_homework_pdf(self):
+        """Сформировать PDF с заданиями для навыков со статусом 'Не начат'."""
+        data = getattr(self, "_report_data", None)
+        if data is None:
+            return
+
+        not_started = {
+            sk_id: sk
+            for sk_id, sk in data["skills"].items()
+            if sk["status"] == "Не начат"
+        }
+
+        if not not_started:
+            messagebox.showinfo("Информация", "Нет навыков со статусом 'Не начат'.")
+            return
+
+        by_task = {}
+        for sk_id, sk in not_started.items():
+            by_task.setdefault(sk["task_type"], []).append(sk)
+
+        safe_name = f"{data['lname']}_{data['fname']}_{data['och']}".replace(" ", "_")
+        pdf_path = os.path.join(self.filepath, f"homework_{safe_name}.pdf")
+
+        c = pdf_canvas.Canvas(pdf_path, pagesize=A4)
+        width, height = A4
+
+        font_path = "C:\\Windows\\Fonts\\arial.ttf"
+        has_arial = os.path.exists(font_path)
+        if has_arial:
+            pdfmetrics.registerFont(TTFont("Arial", font_path))
+
+        def sf(size, bold=False):
+            if has_arial:
+                c.setFont("Arial", size)
+            else:
+                c.setFont("Helvetica", size)
+
+        sf(18)
+        c.drawString(50, height - 50, "Домашняя работа")
+        sf(14)
+        c.drawString(50, height - 75, f"{data['lname']} {data['fname']} {data['och']}")
+        sf(11)
+        c.drawString(50, height - 95, "Выполните задания для навыков, которые ещё не освоены:")
+
+        y = height - 130
+
+        for task_type in sorted(by_task.keys()):
+            skills_list = by_task[task_type]
+
+            if y < 200:
+                c.showPage()
+                y = height - 50
+
+            sf(14)
+            c.drawString(50, y, f"Задание {task_type}")
+            y -= 22
+
+            sf(10)
+            c.drawString(50, y, "Навыки:")
+            y -= 16
+            for sk in skills_list:
+                if y < 100:
+                    c.showPage()
+                    y = height - 50
+                c.drawString(65, y, f"— {sk['skill_name']}")
+                y -= 16
+            y -= 14
+
+            task_dir = os.path.join(self.filepath, str(task_type))
+            img_path = None
+            if os.path.isdir(task_dir):
+                images = []
+                for ext in ("*.jpg", "*.jpeg", "*.png"):
+                    images.extend(glob.glob(os.path.join(task_dir, ext)))
+                if images:
+                    primary = os.path.join(task_dir, f"{task_type}_1.jpg")
+                    if os.path.exists(primary):
+                        img_path = primary
+                    else:
+                        images.sort()
+                        img_path = images[0]
+
+            if img_path:
+                try:
+                    pil_img = Image.open(img_path)
+                    iw, ih = pil_img.size
+                    aspect = ih / iw
+                    draw_w = min(450, width - 100)
+                    draw_h = draw_w * aspect
+                    if draw_h > height - 200:
+                        draw_h = height - 200
+                        draw_w = draw_h / aspect if aspect > 0 else draw_w
+
+                    if y - draw_h < 100:
+                        c.showPage()
+                        y = height - 50
+                        sf(14)
+                        c.drawString(50, y, f"Задание {task_type} (продолжение)")
+                        y -= 30
+
+                    c.drawImage(img_path, 50, y - draw_h, width=draw_w, height=draw_h)
+                    y -= draw_h + 30
+                except Exception:
+                    pass
+
+            sf(12)
+            c.drawString(50, y, "Ответ: _____________________________________________")
+            y -= 40
+
+        c.save()
+        os.startfile(pdf_path)
 
     def _show_graphs_view(self):
         """Показать графики навыков."""

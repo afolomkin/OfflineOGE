@@ -66,11 +66,16 @@ class StatisticsHubWindow(BaseWindow):
         )
         label_title.pack(side="top", fill="x", padx=0, pady=(20, 10))
 
+        scroll_frame = ctk.CTkScrollableFrame(
+            left_menu_frame, fg_color=sidebar_bg, border_width=0
+        )
+        scroll_frame.pack(side="top", fill="both", expand=True)
+
         button_height = 48
 
         def add_section_label(text):
             tk.Label(
-                left_menu_frame,
+                scroll_frame,
                 text=text.upper(),
                 bg=sidebar_bg,
                 fg="#9CA3AF",
@@ -79,13 +84,13 @@ class StatisticsHubWindow(BaseWindow):
             ).pack(fill="x", padx=20, pady=(14, 2))
 
         def add_divider():
-            div = tk.Frame(left_menu_frame, bg=sidebar_divider, height=1)
+            div = tk.Frame(scroll_frame, bg=sidebar_divider, height=1)
             div.pack(fill="x", padx=14, pady=4)
 
         self._icon_refs = []
 
         def add_nav_button(icon, text, command):
-            btn_container = tk.Frame(left_menu_frame, bg=sidebar_bg, height=button_height)
+            btn_container = tk.Frame(scroll_frame, bg=sidebar_bg, height=button_height)
             btn_container.pack(fill="x", padx=0, pady=0)
             btn_container.pack_propagate(False)
 
@@ -178,7 +183,7 @@ class StatisticsHubWindow(BaseWindow):
             anchor="w",
             font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14, weight="normal"),
             command=self.window.destroy,
-        ).pack(padx=0, pady=(4, 0), fill="x")
+        ).pack(side="bottom", padx=0, pady=(4, 0), fill="x")
 
         self.content_container = Frame(main_paned, bg="white")
         main_paned.add(self.content_container)

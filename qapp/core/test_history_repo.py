@@ -487,6 +487,15 @@ def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
                 ".any_files/add_scripts/migrate_statistic_to_db.py для её создания."
             )
         c = conn.cursor()
+
+        old_records: dict[int, tuple[int, str]] = {}
+        try:
+            c.execute("SELECT id, student_id, tasks FROM test_history")
+            for r in c.fetchall():
+                old_records[int(r[0])] = (int(r[1]) if r[1] else 0, r[2] or "{}")
+        except sqlite3.Error:
+            old_records = {}
+
         c.execute("DELETE FROM test_history")
         seen_ids: set = set()
         for entry in lines:
@@ -524,6 +533,15 @@ def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
                 ),
             )
             inserted += 1
+        deleted_ids = set(old_records.keys()) - seen_ids
+        for vid in deleted_ids:
+            student_id, tasks_json = old_records[vid]
+            if student_id and tasks_json:
+                try:
+                    tasks = json.loads(tasks_json)
+                except json.JSONDecodeError:
+                    tasks = {}
+                _decrease_skills_for_tasks(conn, student_id, tasks)
         conn.commit()
     except sqlite3.Error:
         _reset_connection(db_path)
@@ -531,8 +549,75 @@ def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
     return inserted
 
 
+def _decrease_skills_for_tasks(conn: sqlite3.Connection, student_id: int,
+                                tasks: dict) -> None:
+    """Уменьшает навыки ученика, сформированные при решении заданий.
+
+    Вызывается при удалении варианта — откатывает прибавку навыков,
+    которая была сделана в ``update_student_skills_after_test``.
+
+    - Задание решено без теории: −0.2
+    - Задание решено с теорией:   −0.15
+    - Не решено:                  без изменений
+    Значение навыка не опускается ниже 0.0.
+    """
+    if not student_id or not tasks:
+        return
+    c = conn.cursor()
+    c.execute("SELECT skills FROM students WHERE id = ?", (student_id,))
+    row = c.fetchone()
+    if not row or not row[0]:
+        return
+    try:
+        student_skills = json.loads(row[0])
+    except json.JSONDecodeError:
+        student_skills = {}
+    if not student_skills:
+        return
+
+    updated = False
+    for task_num, task_data in tasks.items():
+        if not isinstance(task_data, dict):
+            continue
+        is_solved = task_data.get("is_solved", 0)
+        if not is_solved:
+            continue
+        theory_used = bool(task_data.get("theory_used", 0))
+        image = task_data.get("image", "")
+        if not image:
+            continue
+        task_id = f"{task_num}/{image}"
+        c.execute("SELECT skill_id FROM task_skills WHERE task_id = ?", (task_id,))
+        skill_rows = c.fetchall()
+        if not skill_rows:
+            continue
+
+        delta = 0.15 if theory_used else 0.2
+        seen: set = set()
+        for (skill_id,) in skill_rows:
+            skill_key = str(skill_id)
+            if skill_key in seen:
+                continue
+            seen.add(skill_key)
+            current = student_skills.get(skill_key, 0.0)
+            new_val = round(max(0.0, current - delta), 2)
+            if abs(new_val - current) > 0.001:
+                student_skills[skill_key] = new_val
+                updated = True
+
+    if updated:
+        skills_json = json.dumps(student_skills, ensure_ascii=False)
+        c.execute(
+            "UPDATE students SET skills = ? WHERE id = ?",
+            (skills_json, student_id),
+        )
+
+
 def delete_record(db_path: str, variant_id: int) -> bool:
     """Удаляет одну запись из ``test_history`` по ``id`` (= variant).
+
+    Перед удалением откатывает прирост навыков, связанный с заданиями
+    этого варианта (см. :func:`_decrease_skills_for_tasks`).
 
     Возвращает ``True``, если запись была удалена.
     """
@@ -541,6 +626,19 @@ def delete_record(db_path: str, variant_id: int) -> bool:
         if not _table_exists(conn):
             return False
         c = conn.cursor()
+        c.execute(
+            "SELECT student_id, tasks FROM test_history WHERE id = ?",
+            (variant_id,),
+        )
+        row = c.fetchone()
+        if row:
+            student_id, tasks_json = row
+            if tasks_json:
+                try:
+                    tasks = json.loads(tasks_json)
+                except json.JSONDecodeError:
+                    tasks = {}
+                _decrease_skills_for_tasks(conn, student_id, tasks)
         c.execute("DELETE FROM test_history WHERE id = ?", (variant_id,))
         conn.commit()
         return c.rowcount > 0

@@ -624,7 +624,7 @@ class OgeVariantWindow:
                         fg_color=Theme.SUCCESS,
                         hover_color=Theme.SUCCESS,
                     )
-                    image_canvas.configure(cursor="pencil")
+                    image_canvas.configure(cursor=Utils.get_draw_cursor())
                     # Включаем drawing-тег для всех новых овалов
                 else:
                     draft_btn_top.configure(
@@ -1224,6 +1224,7 @@ class OgeVariantWindow:
                     def _close_review():
                         rev.destroy()
                         res_win.deiconify()
+                        res_win.after(50, lambda: Utils.maximize_window(res_win))
 
                     rev.protocol("WM_DELETE_WINDOW", _close_review)
                     ctk.CTkButton(

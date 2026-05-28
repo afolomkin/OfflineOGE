@@ -6,6 +6,7 @@ from app import _state
 from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core import test_history_repo
+from qapp.skills.task_list import TaskListWindow
 
 
 class ClassProgressPanel:
@@ -26,7 +27,7 @@ class ClassProgressPanel:
         self._current_week = 0
         self._playing = False
         self._anim_id = None
-        self._speed = 1000
+        self._speed = 250
         self._updating_slider = False
 
         self._create_widgets()
@@ -80,10 +81,10 @@ class ClassProgressPanel:
         ).pack(side="left", padx=5)
 
         ttk.Label(ctrl_frame, text="Скорость:").pack(side="left", padx=(20, 5))
-        self.speed_var = tk.StringVar(value="1 сек")
+        self.speed_var = tk.StringVar(value="0.25 сек")
         self.speed_combo = ttk.Combobox(
             ctrl_frame, textvariable=self.speed_var,
-            values=["0.5 сек", "1 сек", "2 сек"], state="readonly", width=10
+            values=["0.25 сек", "0.5 сек", "1 сек", "2 сек"], state="readonly", width=10
         )
         self.speed_combo.pack(side="left", padx=5)
         self.speed_combo.bind("<<ComboboxSelected>>", self._on_speed_change)
@@ -100,6 +101,14 @@ class ClassProgressPanel:
             font=(Theme.FONT_FAMILY_UI, 10), foreground="#555"
         ).pack(side="left", padx=5)
 
+        self.detail_var = tk.StringVar(value="")
+        detail_frame = ttk.Frame(bottom_frame)
+        detail_frame.pack(fill=tk.X, pady=(5, 0))
+        ttk.Label(
+            detail_frame, textvariable=self.detail_var,
+            font=(Theme.FONT_FAMILY_UI, 11), foreground=Theme.PRIMARY
+        ).pack(side="left", padx=5)
+
         self.chart_frame = ttk.Frame(self.parent)
         self.chart_frame.pack(fill=BOTH, expand=True, padx=10, pady=5)
 
@@ -114,8 +123,13 @@ class ClassProgressPanel:
                 conn.close()
                 return None, "Нет навыков в базе"
 
-            cursor.execute("SELECT skill_id, skill_name FROM skills ORDER BY skill_id")
-            all_skills = {str(row[0]): row[1] for row in cursor.fetchall()}
+            cursor.execute("SELECT skill_id, skill_name, priority FROM skills")
+            all_skills_rows = [
+                (str(r[0]), r[1], r[2]) for r in cursor.fetchall()
+            ]
+            prio_order = {"высокий": 0, "высок": 0, "средний": 1, "сред": 1, "низкий": 2, "низк": 2}
+            all_skills_rows.sort(key=lambda x: (prio_order.get(x[2].strip().lower(), 99), x[0]))
+            all_skills = {row[0]: row[1] for row in all_skills_rows}
 
             cursor.execute("SELECT task_id, skill_id FROM task_skills")
             task_skills_map = {}
@@ -180,7 +194,7 @@ class ClassProgressPanel:
                 return None, "Нет временных меток"
 
             students_sorted = sorted(student_progression.keys())
-            skill_ids_sorted = sorted(all_skills.keys(), key=int)
+            skill_ids_sorted = list(all_skills.keys())
 
             weekly_matrices = []
             for _ in all_weeks:
@@ -253,6 +267,8 @@ class ClassProgressPanel:
                 'matrices': filtered_matrices,
                 'students': students_sorted,
                 'skill_count': len(skill_ids_filtered),
+                'skill_ids': skill_ids_filtered,
+                'skill_names': skill_names_filtered,
                 'week_labels': week_labels,
                 'students_per_week': students_per_week,
                 'improved_counts': improved_counts,
@@ -307,6 +323,18 @@ class ClassProgressPanel:
             vmin=0, vmax=1, interpolation="nearest"
         )
 
+        self._avg_labels = []
+        avg_x = data['skill_count'] + 0.3
+        for i in range(n_students):
+            ann = self.ax.text(
+                avg_x, i, "",
+                ha="left", va="center",
+                fontsize=8, fontweight="bold",
+                color="#1e293b"
+            )
+            self._avg_labels.append(ann)
+        self.ax.set_xlim(-0.5, data['skill_count'] + 1.5)
+
         self.ax.set_yticks(range(n_students))
         self.ax.set_yticklabels(data['students'], fontsize=9)
 
@@ -323,7 +351,11 @@ class ClassProgressPanel:
 
         self.canvas = FigureCanvasTkAgg(self.fig, master=self.chart_frame)
         self.canvas.draw()
+        self.canvas.mpl_connect("button_press_event", self._on_heatmap_click)
         self.canvas.get_tk_widget().pack(fill="both", expand=True)
+        self.canvas.get_tk_widget().bind(
+            "<Double-Button-1>", self._on_heatmap_dblclick
+        )
 
         self._enable_controls()
         self.week_slider.configure(to=n_weeks - 1)
@@ -346,6 +378,11 @@ class ClassProgressPanel:
         )
 
         self.im.set_array(d['matrices'][idx])
+        mat = d['matrices'][idx]
+        for i, ann in enumerate(self._avg_labels):
+            row = mat[i]
+            avg = np.nanmean(row)
+            ann.set_text(f"{avg * 100:.0f}%" if not np.isnan(avg) else "—")
 
         title_text = (
             f"Прогресс класса {self.cb_class.get().strip()}\n"
@@ -413,8 +450,46 @@ class ClassProgressPanel:
 
     def _on_speed_change(self, event=None):
         val = self.speed_var.get()
-        mapping = {"0.5 сек": 500, "1 сек": 1000, "2 сек": 2000}
+        mapping = {"0.25 сек": 250, "0.5 сек": 500, "1 сек": 1000, "2 сек": 2000}
         self._speed = mapping.get(val, 1000)
+
+    def _on_heatmap_click(self, event):
+        """Показать название навыка в нижней панели при клике на ячейку."""
+        if event.inaxes != self.ax or self._weekly_data is None:
+            return
+        col = int(round(event.xdata))
+        row = int(round(event.ydata))
+        skill_names = self._weekly_data.get("skill_names", [])
+        students = self._weekly_data.get("students", [])
+        if 0 <= row < len(students) and 0 <= col < len(skill_names):
+            self.detail_var.set(
+                f"Ученик: {students[row]}  |  Навык: {skill_names[col]}"
+            )
+
+    def _on_heatmap_dblclick(self, event):
+        """Открыть окно с заданиями навыка по двойному клику."""
+        w = self.canvas.get_tk_widget()
+        x = event.x / w.winfo_width()
+        y = 1 - event.y / w.winfo_height()
+        data_coords = self.ax.transData.inverted().transform(
+            self.fig.transFigure.transform((x, y))
+        )
+        col = int(round(data_coords[0]))
+        row = int(round(data_coords[1]))
+        skill_ids = self._weekly_data.get("skill_ids", [])
+        skill_names = self._weekly_data.get("skill_names", [])
+        students = self._weekly_data.get("students", [])
+        if 0 <= row < len(students) and 0 <= col < len(skill_ids):
+            try:
+                skill_id = int(skill_ids[col])
+            except (ValueError, TypeError):
+                return
+            TaskListWindow(
+                self.parent,
+                skill_id=skill_id,
+                task_type="",
+                skill_name=skill_names[col],
+            )
 
     def _enable_controls(self):
         self.btn_play.configure(state="normal")

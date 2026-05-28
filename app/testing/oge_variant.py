@@ -581,7 +581,7 @@ class OgeVariantWindow:
                         fg_color=Theme.SUCCESS,
                         hover_color=Theme.SUCCESS,
                     )
-                    image_canvas.configure(cursor="pencil")
+                    image_canvas.configure(cursor=Utils.get_draw_cursor())
                 else:
                     draft_btn_top.configure(
                         text="Черновик",

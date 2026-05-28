@@ -61,6 +61,10 @@ class StatisticsHubWindow(BaseWindow):
         )
         label_title.pack(side="top", fill="x", padx=0, pady=(20, 10))
 
+        scroll_frame = ctk.CTkScrollableFrame(
+            left_menu_frame, fg_color="white", border_width=0
+        )
+        scroll_frame.pack(side="top", fill="both", expand=True)
 
         button_height = 50
         button_color = "white"
@@ -85,7 +89,7 @@ class StatisticsHubWindow(BaseWindow):
 
         for btn_text, btn_cmd in menu_buttons:
 
-            btn_container = tk.Frame(left_menu_frame, bg="white", height=button_height)
+            btn_container = tk.Frame(scroll_frame, bg="white", height=button_height)
             btn_container.pack(fill="x", padx=0, pady=0)
             btn_container.pack_propagate(False)
 
@@ -116,11 +120,11 @@ class StatisticsHubWindow(BaseWindow):
             btn.configure(command=lambda cmd=btn_cmd, b=btn, ind=indicator: self._on_menu_click(cmd, b, ind))
 
 
-        sep_frame = tk.Frame(left_menu_frame, bg="#e0e0e0", height=1)
+        sep_frame = tk.Frame(scroll_frame, bg="#e0e0e0", height=1)
         sep_frame.pack(fill="x", padx=15, pady=(5, 0))
 
         section_label = ctk.CTkLabel(
-            left_menu_frame,
+            scroll_frame,
             text="Учителю",
             bg_color="white",
             text_color=Theme.TEXT_TERTIARY,
@@ -131,7 +135,7 @@ class StatisticsHubWindow(BaseWindow):
 
         for btn_text, btn_cmd in [("Прогресс класса", self._show_teacher_report),
                                    ("Анализ ошибок", self._show_error_analysis)]:
-            btn_container = tk.Frame(left_menu_frame, bg="white", height=button_height)
+            btn_container = tk.Frame(scroll_frame, bg="white", height=button_height)
             btn_container.pack(fill="x", padx=0, pady=0)
             btn_container.pack_propagate(False)
 
@@ -169,7 +173,7 @@ class StatisticsHubWindow(BaseWindow):
             font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
             command=self.window.destroy,
         )
-        close_btn.pack(padx=0, pady=0, fill="x")
+        close_btn.pack(side="bottom", padx=0, pady=0, fill="x")
 
 
         self.content_container = Frame(main_paned, bg="white")
