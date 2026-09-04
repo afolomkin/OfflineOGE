@@ -58,8 +58,13 @@ class MainPanel:
                 pass
 
         today = datetime.now().date()
-        period_30_days_ago = today - timedelta(days=30)
-        period_60_days_ago = today - timedelta(days=60)
+        if filter_start and filter_end:
+            mid = filter_start + (filter_end - filter_start) / 2
+            period_60_days_ago = filter_start
+            period_30_days_ago = mid
+        else:
+            period_30_days_ago = today - timedelta(days=30)
+            period_60_days_ago = today - timedelta(days=60)
 
         def gather_solutions_statistics(db_path, date_from=None, date_to=None):
             """Gather solutions statistics."""
@@ -419,7 +424,12 @@ class MainPanel:
             try:
 
                 today = datetime.now().date()
-                month_ago = today - timedelta(days=29)
+                if filter_start and filter_end:
+                    dyn_start = filter_start
+                    dyn_end = filter_end
+                else:
+                    dyn_start = today - timedelta(days=29)
+                    dyn_end = today
 
                 for line in test_history_repo.iter_legacy_lines(_stats_db_path):
                     parts = line.strip().split("|")
@@ -429,12 +439,12 @@ class MainPanel:
                             class_name = parts[3].strip()
 
 
-                            if month_ago <= test_date <= today:
+                            if dyn_start <= test_date <= dyn_end:
                                 date_str = test_date.strftime("%d.%m")
                                 daily_tests[date_str] = daily_tests.get(date_str, 0) + 1
 
 
-                            if month_ago <= test_date <= today:
+                            if dyn_start <= test_date <= dyn_end:
                                 try:
                                     theory_count = int(parts[50].strip()) if parts[50].strip().isdigit() else 0
                                     if class_name not in class_theory:
@@ -447,8 +457,10 @@ class MainPanel:
 
 
                 all_dates = []
-                for i in range(0, 30, 3):
-                    date = month_ago + timedelta(days=i)
+                total_days = (dyn_end - dyn_start).days + 1
+                step = max(1, total_days // 10)
+                for i in range(0, total_days, step):
+                    date = dyn_start + timedelta(days=i)
                     date_str = date.strftime("%d.%m")
                     all_dates.append((date_str, daily_tests.get(date_str, 0)))
 

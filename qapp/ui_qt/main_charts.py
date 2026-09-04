@@ -106,8 +106,6 @@ class _ChartData:
     def collect(self):
         self.stats_db = os.path.join(_state.filepath, "database.db") if _state.filepath else ""
         self.today = datetime.now().date()
-        self.period_30 = self.today - timedelta(days=30)
-        self.period_60 = self.today - timedelta(days=60)
 
         fs, fe = None, None
         if _state.GRAPH_START_DATE:
@@ -117,6 +115,14 @@ class _ChartData:
             try: fe = datetime.strptime(_state.GRAPH_END_DATE, "%Y-%m-%d").date()
             except: pass
         self.filter_start, self.filter_end = fs, fe
+
+        if fs and fe:
+            mid = fs + (fe - fs) / 2
+            self.period_60 = fs
+            self.period_30 = mid
+        else:
+            self.period_60 = self.today - timedelta(days=60)
+            self.period_30 = self.today - timedelta(days=30)
 
         self.sol_left, self.pct_left, self.pct_right = [], [], []
         self.students = []
@@ -243,22 +249,25 @@ class _ChartData:
         try:
             daily = {}
             theory = {}
-            mo = self.today - timedelta(days=29)
+            dyn_start = self.filter_start or (self.today - timedelta(days=29))
+            dyn_end = self.filter_end or self.today
             for line in test_history_repo.iter_legacy_lines(self.stats_db):
                 parts = line.strip().split("|")
                 if len(parts) > 50 and not parts[0].startswith("#"):
                     try:
                         d = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
                         cn = parts[3].strip()
-                        if mo <= d <= self.today:
+                        if dyn_start <= d <= dyn_end:
                             ds = d.strftime("%d.%m")
                             daily[ds] = daily.get(ds, 0) + 1
                             tc = int(parts[50].strip()) if parts[50].strip().isdigit() else 0
                             theory[cn] = theory.get(cn, 0) + tc
                     except: pass
+            total_days = (dyn_end - dyn_start).days + 1
+            step = max(1, total_days // 10)
             dates, cnts = [], []
-            for i in range(0, 30, 3):
-                d = mo + timedelta(days=i)
+            for i in range(0, total_days, step):
+                d = dyn_start + timedelta(days=i)
                 dates.append(d.strftime("%d.%m"))
                 cnts.append(daily.get(d.strftime("%d.%m"), 0))
             self.dyn_dates, self.dyn_counts = dates, cnts
@@ -279,22 +288,22 @@ class _ChartData:
         if not self.stats_db: return
         try:
             counts = {}
-            total = 0
+            total_all = 0
             for line in test_history_repo.iter_legacy_lines(self.stats_db):
                 s = line.strip()
                 if s and not s.startswith("#"):
                     parts = s.split("|")
                     if len(parts) > 6:
+                        total_all += 1
                         if self.filter_start or self.filter_end:
                             try:
                                 d = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
                                 if self.filter_start and d < self.filter_start: continue
                                 if self.filter_end and d > self.filter_end: continue
                             except: continue
-                        total += 1
                         key = f"{parts[4].strip()} {parts[5].strip()} {parts[6].strip()}".strip()
                         if key: counts[key] = counts.get(key, 0) + 1
-            self.total_tests = total
+            self.total_tests = total_all
             if counts:
                 top = max(counts.items(), key=lambda x: x[1])
                 self.top_student, self.top_tests = top

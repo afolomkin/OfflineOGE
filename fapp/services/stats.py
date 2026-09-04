@@ -110,7 +110,13 @@ def gather_solutions_statistics(
 
 
 def gather_default_periods() -> tuple[date, date, date, date]:
+    from fapp.state import state
     today = datetime.now().date()
+    fs = _parse_date(state.graph_start_date)
+    fe = _parse_date(state.graph_end_date)
+    if fs and fe:
+        mid = fs + (fe - fs) / 2
+        return fs, mid, mid, fe
     start_60 = today - timedelta(days=60)
     start_30 = today - timedelta(days=30)
     return start_60, start_30, start_30, today
@@ -147,12 +153,12 @@ def compute_top_bar_stats(filepath: str) -> TopBarStats:
             conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
         ))
 
+        total_tests = int(
+            conn.execute("SELECT COUNT(*) FROM test_history").fetchone()[0]
+        )
+
         date_clauses, date_params = _date_filter_clause("th.test_date", graph_start, graph_end)
         where_sql = f"WHERE {' AND '.join(date_clauses)}" if date_clauses else ""
-
-        total_tests = int(
-            conn.execute(f"SELECT COUNT(*) FROM test_history th {where_sql}", date_params).fetchone()[0]
-        )
 
         row = conn.execute(f"""
             SELECT TRIM(COALESCE(s.lname,'') || ' ' || COALESCE(s.fname,'')),
@@ -329,7 +335,7 @@ def compute_main_dashboard_stats(filepath: str) -> MainDashboardStats:
     class_theory_usage: dict[str, int] = {}
 
     today = datetime.now().date()
-    dynamics_start = today - timedelta(days=30 - 1)
+    dynamics_start = graph_start if graph_start else (today - timedelta(days=29))
     db = _db_path(filepath)
     if db and os.path.exists(db):
         try:
@@ -577,9 +583,13 @@ def gather_testing_dynamics(
     days: int = 30,
     step: int = 3,
 ) -> list[tuple[str, int]]:
-    """Кол-во тестов по датам за последние ``days`` дней через SQL."""
+    """Кол-во тестов по датам за период графиков через SQL."""
+    from fapp.state import state
     today = datetime.now().date()
-    month_ago = today - timedelta(days=days - 1)
+    dyn_start = _parse_date(state.graph_start_date) or (today - timedelta(days=days - 1))
+    dyn_end = _parse_date(state.graph_end_date) or today
+    total_days = (dyn_end - dyn_start).days + 1
+    step = max(1, total_days // 10)
 
     db = _db_path(filepath)
     daily: dict[str, int] = {}
@@ -590,7 +600,7 @@ def gather_testing_dynamics(
                 "SELECT test_date, COUNT(*) FROM test_history "
                 "WHERE test_date >= ? AND test_date <= ? "
                 "GROUP BY test_date ORDER BY test_date",
-                (_fmt_date(month_ago), _fmt_date(today)),
+                (_fmt_date(dyn_start), _fmt_date(dyn_end)),
             ).fetchall()
             for date_str, cnt in rows:
                 daily[date_str] = int(cnt)
@@ -599,8 +609,8 @@ def gather_testing_dynamics(
             pass
 
     out = []
-    for i in range(0, days, step):
-        d = month_ago + timedelta(days=i)
+    for i in range(0, total_days, step):
+        d = dyn_start + timedelta(days=i)
         label = d.strftime("%d.%m")
         date_key = _fmt_date(d)
         out.append((label, daily.get(date_key, 0)))

@@ -2592,23 +2592,58 @@ class AdminPanelWindow:
                     academic_year_combo.set(ay_options[0])
                 academic_year_combo.pack(side="left", padx=(0, 10))
 
-                _ay_dates_label = tk.Label(
-                    ay_frame,
-                    text="",
+                _ay_dates_frame = tk.Frame(ay_frame)
+                _ay_dates_frame.pack(side="left", padx=(10, 0))
+
+                tk.Label(
+                    _ay_dates_frame,
+                    text="с",
                     font=(Theme.FONT_FAMILY_UI, 11),
                     fg=Theme.TEXT_SECONDARY,
+                ).pack(side="left")
+
+                _date_start_var = tk.StringVar(master=settings_window)
+                _date_start_entry = ttk.Entry(
+                    _ay_dates_frame,
+                    textvariable=_date_start_var,
+                    width=12,
+                    font=(Theme.FONT_FAMILY_UI, 11),
                 )
-                _ay_dates_label.pack(side="left", padx=(5, 0))
+                _date_start_entry.pack(side="left", padx=(2, 5))
 
-                def _update_ay_dates_label(*_args):
+                tk.Label(
+                    _ay_dates_frame,
+                    text="по",
+                    font=(Theme.FONT_FAMILY_UI, 11),
+                    fg=Theme.TEXT_SECONDARY,
+                ).pack(side="left")
+
+                _date_end_var = tk.StringVar(master=settings_window)
+                _date_end_entry = ttk.Entry(
+                    _ay_dates_frame,
+                    textvariable=_date_end_var,
+                    width=12,
+                    font=(Theme.FONT_FAMILY_UI, 11),
+                )
+                _date_end_entry.pack(side="left", padx=(2, 0))
+
+                try:
+                    _ld_start, _ld_end = self._load_date_interval()
+                    _date_start_var.set(_ld_start.strftime("%Y-%m-%d"))
+                    _date_end_var.set(_ld_end.strftime("%Y-%m-%d"))
+                except Exception:
+                    pass
+
+                def _update_dates_from_year(*_args):
                     try:
-                        from app.core.settings_repo import format_academic_year_dates
-                        _ay_dates_label.config(text=format_academic_year_dates(academic_year_var.get()))
+                        from app.core.settings_repo import academic_year_to_date_range
+                        s, e = academic_year_to_date_range(academic_year_var.get())
+                        _date_start_var.set(s)
+                        _date_end_var.set(e)
                     except Exception:
-                        _ay_dates_label.config(text="")
+                        pass
 
-                academic_year_var.trace_add("write", _update_ay_dates_label)
-                _update_ay_dates_label()
+                academic_year_var.trace_add("write", _update_dates_from_year)
 
                 tk.Label(
                     tab6,
@@ -3038,12 +3073,16 @@ class AdminPanelWindow:
                         ay = academic_year_var.get().strip()
                         self._save_current_academic_year(ay)
                         _state.current_academic_year = ay
+
+                    if _date_start_var is not None and _date_end_var is not None:
+                        _ds = _date_start_var.get().strip()
+                        _de = _date_end_var.get().strip()
                         try:
-                            from app.core.settings_repo import academic_year_to_date_range
-                            _start, _end = academic_year_to_date_range(ay)
-                            self._save_date_interval(_start, _end)
-                            _state.GRAPH_START_DATE = _start
-                            _state.GRAPH_END_DATE = _end
+                            datetime.strptime(_ds, "%Y-%m-%d")
+                            datetime.strptime(_de, "%Y-%m-%d")
+                            self._save_date_interval(_ds, _de)
+                            _state.GRAPH_START_DATE = _ds
+                            _state.GRAPH_END_DATE = _de
                         except Exception:
                             pass
 
