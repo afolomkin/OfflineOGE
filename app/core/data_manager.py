@@ -38,8 +38,10 @@ def read_students_from_db(db_path, academic_year=None):
             )
             params = []
             if academic_year:
-                base_sql += " WHERE academic_year = ?"
+                base_sql += " WHERE academic_year = ? AND COALESCE(klass, '') <> ''"
                 params.append(academic_year)
+            else:
+                base_sql += " WHERE COALESCE(klass, '') <> ''"
             base_sql += " ORDER BY klass, lname, fname"
             c.execute(base_sql, params)
         except sqlite3.OperationalError:
@@ -47,7 +49,7 @@ def read_students_from_db(db_path, academic_year=None):
             base_sql = (
                 "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
                 "COALESCE(avg, 0.0), COALESCE(level, 0), id "
-                "FROM students ORDER BY klass, lname, fname"
+                "FROM students WHERE COALESCE(klass, '') <> '' ORDER BY klass, lname, fname"
             )
             c.execute(base_sql)
         rows = c.fetchall()

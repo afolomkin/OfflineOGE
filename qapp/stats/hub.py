@@ -8,18 +8,20 @@ from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.data_manager import DataManager
 from app.core import settings_repo
-from app.stats.class_summary import ClassSummaryPanel
-from app.stats.student_summary import StudentSummaryPanel
-from app.stats.task_summary import TaskSummaryPanel
-from app.stats.class_dynamics import ClassDynamicsPanel
-from app.stats.theory import TheoryAnalysisPanel
-from app.stats.theory import TheoryGraphPanel
-from app.skills.class_panel import ClassSkillsPanel
+from qapp.stats.class_summary import ClassSummaryPanel
+from qapp.stats.student_summary import StudentSummaryPanel
+from qapp.stats.task_summary import TaskSummaryPanel
+from qapp.stats.class_dynamics import ClassDynamicsPanel
+from qapp.stats.theory import TheoryAnalysisPanel
+from qapp.stats.theory import TheoryGraphPanel
+from qapp.skills.class_panel import ClassSkillsPanel
 from qapp.skills.student_panel import StudentSkillsPanel
-from app.chat.teacher_messages import TeacherMessagesPanel
-from app.editors.time_check import TimeCheckWindow
+from qapp.chat.teacher_messages import TeacherMessagesPanel
+from qapp.editors.time_check import TimeCheckWindow
 from qapp.stats.teacher_report import ClassProgressPanel
 from qapp.stats.error_analysis import ErrorClusterPanel
+from qapp.stats.fatigue_analysis import FatigueAnalysisPanel
+from qapp.stats.pattern_analysis import PatternAnalysisPanel
 
 
 class StatisticsHubWindow(BaseWindow):
@@ -134,7 +136,9 @@ class StatisticsHubWindow(BaseWindow):
         section_label.pack(fill="x", padx=20, pady=(10, 0))
 
         for btn_text, btn_cmd in [("Прогресс класса", self._show_teacher_report),
-                                   ("Анализ ошибок", self._show_error_analysis)]:
+                                   ("Анализ ошибок", self._show_error_analysis),
+                                   ("Анализ утомляемости", self._show_fatigue_analysis),
+                                   ("Паттерны решений", self._show_pattern_analysis)]:
             btn_container = tk.Frame(scroll_frame, bg="white", height=button_height)
             btn_container.pack(fill="x", padx=0, pady=0)
             btn_container.pack_propagate(False)
@@ -297,6 +301,22 @@ class StatisticsHubWindow(BaseWindow):
 
 
         ErrorClusterPanel(self.current_content_frame)
+
+    def _show_fatigue_analysis(self):
+        """Показать анализ утомляемости — динамика времени и ошибок."""
+        self._clear_content()
+        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame.pack(fill=BOTH, expand=True)
+
+        FatigueAnalysisPanel(self.current_content_frame)
+
+    def _show_pattern_analysis(self):
+        """Показать анализ паттернов решений — повторяющиеся ошибки и аномалии времени."""
+        self._clear_content()
+        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame.pack(fill=BOTH, expand=True)
+
+        PatternAnalysisPanel(self.current_content_frame)
 
     def _show_time_check(self):
         """Открыть окно «Проверка времени» поверх центра статистики."""

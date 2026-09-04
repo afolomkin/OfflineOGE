@@ -9,18 +9,20 @@ from app.ui.icons import chart_bar, chart_line, person, users, star, clock, book
 from app.core.utils import Utils
 from app.core.data_manager import DataManager
 from app.core import settings_repo
-from app.stats.class_summary import ClassSummaryPanel
-from app.stats.student_summary import StudentSummaryPanel
-from app.stats.task_summary import TaskSummaryPanel
-from app.stats.class_dynamics import ClassDynamicsPanel
-from app.stats.theory import TheoryAnalysisPanel
-from app.stats.theory import TheoryGraphPanel
-from app.skills.class_panel import ClassSkillsPanel
-from app.skills.student_panel import StudentSkillsPanel
-from app.chat.teacher_messages import TeacherMessagesPanel
-from app.editors.time_check import TimeCheckWindow
-from app.stats.teacher_report import ClassProgressPanel
-from app.stats.error_analysis import ErrorClusterPanel
+from qapp.stats.class_summary import ClassSummaryPanel
+from qapp.stats.student_summary import StudentSummaryPanel
+from qapp.stats.task_summary import TaskSummaryPanel
+from qapp.stats.class_dynamics import ClassDynamicsPanel
+from qapp.stats.theory import TheoryAnalysisPanel
+from qapp.stats.theory import TheoryGraphPanel
+from qapp.skills.class_panel import ClassSkillsPanel
+from qapp.skills.student_panel import StudentSkillsPanel
+from qapp.chat.teacher_messages import TeacherMessagesPanel
+from qapp.editors.time_check import TimeCheckWindow
+from qapp.stats.teacher_report import ClassProgressPanel
+from qapp.stats.error_analysis import ErrorClusterPanel
+from qapp.stats.fatigue_analysis import FatigueAnalysisPanel
+from qapp.stats.pattern_analysis import PatternAnalysisPanel
 
 
 class StatisticsHubWindow(BaseWindow):
@@ -168,6 +170,14 @@ class StatisticsHubWindow(BaseWindow):
         self.menu_buttons.append(btn)
         self.menu_indicators.append(ind)
 
+        btn, ind = add_nav_button(chart_line(), "Анализ утомляемости", self._show_fatigue_analysis)
+        self.menu_buttons.append(btn)
+        self.menu_indicators.append(ind)
+
+        btn, ind = add_nav_button(dynamics(), "Паттерны решений", self._show_pattern_analysis)
+        self.menu_buttons.append(btn)
+        self.menu_indicators.append(ind)
+
         add_divider()
         _exit_icon = exit_icon()
         self._icon_refs.append(_exit_icon)
@@ -310,6 +320,22 @@ class StatisticsHubWindow(BaseWindow):
 
 
         ErrorClusterPanel(self.current_content_frame)
+
+    def _show_fatigue_analysis(self):
+        """Показать анализ утомляемости — динамика времени и ошибок."""
+        self._clear_content()
+        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame.pack(fill=BOTH, expand=True)
+
+        FatigueAnalysisPanel(self.current_content_frame)
+
+    def _show_pattern_analysis(self):
+        """Показать анализ паттернов решений — повторяющиеся ошибки и аномалии времени."""
+        self._clear_content()
+        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame.pack(fill=BOTH, expand=True)
+
+        PatternAnalysisPanel(self.current_content_frame)
 
     def _show_analytics(self):
         """Показать аналитику."""

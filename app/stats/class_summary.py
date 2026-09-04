@@ -20,7 +20,6 @@ class ClassSummaryPanel:
         self.current_students_data = []
         self._setup_style()
         self._create_widgets()
-        self._load_initial_data()
 
     def _setup_style(self):
         """Настройка стилей."""

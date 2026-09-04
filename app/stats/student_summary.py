@@ -29,7 +29,6 @@ class StudentSummaryPanel:
         self.students_data = _state.utils.load_student_data()
         self._create_widgets()
         self._set_default_dates()
-        self._load_and_display_data()
 
     def _setup_style(self):
         """Настройка стилей."""

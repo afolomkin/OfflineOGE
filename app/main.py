@@ -30,14 +30,19 @@ _splash.show(_state.vers)
 
 _splash.update_progress(5, "Чтение настроек...")
 if getattr(_sys, "frozen", False):
-    _set_txt = _os.path.join(_os.path.dirname(_sys.executable), "set.txt")
+    _exe_dir = _os.path.dirname(_sys.executable)
+    _set_txt = _os.path.join(_exe_dir, "set.txt")
     try:
         _state.filepath = open(_set_txt).read().strip()
+        if not _os.path.isabs(_state.filepath):
+            _state.filepath = _os.path.normpath(_os.path.join(_exe_dir, _state.filepath))
     except FileNotFoundError:
-        _state.filepath = _os.path.dirname(_sys.executable)
+        _state.filepath = _exe_dir
 else:
     try:
         _state.filepath = open("set.txt").read().strip()
+        if not _os.path.isabs(_state.filepath):
+            _state.filepath = _os.path.normpath(_os.path.join(_os.getcwd(), _state.filepath))
     except FileNotFoundError:
         _state.filepath = ""
 _state.GRAPH_START_DATE, _state.GRAPH_END_DATE = _settings_repo.get_date_range(

@@ -23,7 +23,7 @@ class ClassSkillsPanel:
         self.graph_frame = None
         self.tree_frame = None
         self._create_widgets()
-        self._load_data()
+        self._load_classes_only()
 
     def _create_widgets(self):
         """Создание элементов интерфейса."""
@@ -107,12 +107,11 @@ class ClassSkillsPanel:
             fg="#475569",
         ).pack(pady=5)
 
-    def _load_data(self):
-        """Загрузка данных учеников из таблицы students в database.db."""
+    def _load_classes_only(self):
+        """Ленивая загрузка только списка классов (без навыков)."""
         try:
             classes = set()
             self.all_students = {}
-
             for s in read_students_from_db(self.db_path):
                 class_name = s["klass"]
                 if not class_name:
@@ -126,16 +125,19 @@ class ClassSkillsPanel:
                         "middle_name": s["och"],
                     }
                 )
-
             self.class_cb["values"] = sorted(classes)
             if classes:
                 self.class_cb.set(sorted(classes)[0])
-                self._on_class_selected()
-
         except Exception as e:
             messagebox.showerror("Ошибка", f"Ошибка загрузки данных: {e}")
             import traceback
             traceback.print_exc()
+
+    def _load_data(self):
+        """Загрузка данных учеников из таблицы students в database.db."""
+        self._load_classes_only()
+        if self.all_students:
+            self._on_class_selected()
 
     def _on_class_selected(self, event=None):
         """Обработка выбора класса."""

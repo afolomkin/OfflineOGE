@@ -33,12 +33,18 @@ def _read_filepath() -> str:
         st = os.path.join(os.path.dirname(sys.executable), "set.txt")
         try:
             with open(st, "r", encoding="utf-8") as fp:
-                return fp.read().strip()
+                raw = fp.read().strip()
+            if raw and not os.path.isabs(raw):
+                raw = os.path.normpath(os.path.join(os.path.dirname(st), raw))
+            return raw or ""
         except FileNotFoundError:
             return ""
     try:
         with open("set.txt", "r", encoding="utf-8") as fp:
-            return fp.read().strip()
+            raw = fp.read().strip()
+        if raw and not os.path.isabs(raw):
+            raw = os.path.normpath(os.path.join(os.getcwd(), raw))
+        return raw or ""
     except FileNotFoundError:
         return ""
 

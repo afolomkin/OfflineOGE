@@ -26,20 +26,26 @@ def _read_set_txt():
         st = os.path.join(os.path.dirname(sys.executable), "set.txt")
         try:
             with open(st, "r", encoding="utf-8") as f:
-                return f.read().strip()
+                raw = f.read().strip()
+            if raw:
+                return raw if os.path.isabs(raw) else os.path.normpath(os.path.join(os.path.dirname(st), raw))
         except: pass
     try:
         st = os.path.join(os.path.dirname(__file__), "..", "set.txt")
         st = os.path.normpath(st)
         if os.path.exists(st):
             with open(st, "r", encoding="utf-8") as f:
-                return f.read().strip()
+                raw = f.read().strip()
+            if raw:
+                return raw if os.path.isabs(raw) else os.path.normpath(os.path.join(os.path.dirname(st), raw))
     except: pass
     try:
         st = os.path.join(os.path.dirname(__file__), "set.txt")
         if os.path.exists(st):
             with open(st, "r", encoding="utf-8") as f:
-                return f.read().strip()
+                raw = f.read().strip()
+            if raw:
+                return raw if os.path.isabs(raw) else os.path.normpath(os.path.join(os.path.dirname(st), raw))
     except: pass
     if getattr(sys, "frozen", False):
         return os.path.dirname(sys.executable)

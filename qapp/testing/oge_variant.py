@@ -487,20 +487,27 @@ class OgeVariantWindow:
                     return
 
                 try:
-                    # Сохраняем рисунки перед перерисовкой
                     _save_drawings(_state.active_task)
                     image_canvas.delete("drawing")
 
                     img_w, img_h = state["current_pil_image"].size
                     img_ratio = img_w / img_h
-                    canvas_ratio = canvas_w / canvas_h
                     padding = 40
-                    if canvas_ratio > img_ratio:
-                        new_h = canvas_h - padding
+                    x_pos = canvas_w // 2
+                    y_pos = 10
+
+                    plant_h = 0
+                    try:
+                        plant_h = _plant_label.winfo_height() or 175
+                    except Exception:
+                        plant_h = 175
+                    max_h = canvas_h - y_pos - plant_h - 5
+
+                    new_w = canvas_w - padding
+                    new_h = int(new_w / img_ratio)
+                    if new_h > max_h:
+                        new_h = max_h
                         new_w = int(new_h * img_ratio)
-                    else:
-                        new_w = canvas_w - padding
-                        new_h = int(new_w / img_ratio)
 
                     if new_w < 50 or new_h < 50:
                         return
@@ -509,14 +516,11 @@ class OgeVariantWindow:
                         (new_w, new_h), Image.Resampling.LANCZOS
                     )
                     state["current_photo_image"] = ImageTk.PhotoImage(resized)
-                    x_pos = canvas_w // 2
-                    y_pos = 10
                     if state["canvas_image_id"]:
                         image_canvas.delete(state["canvas_image_id"])
                     state["canvas_image_id"] = image_canvas.create_image(
                         x_pos, y_pos, anchor="n", image=state["current_photo_image"]
                     )
-                    # Восстанавливаем рисунки
                     _restore_drawings(_state.active_task)
                 except Exception as e:
                     print(f"Ошибка ресайза: {e}")
