@@ -1572,7 +1572,7 @@ class AdminPanelWindow:
                 class_combo = ttk.Combobox(
                     class_selector,
                     textvariable=class_var,
-                    values=_state.utils.load_class_list(),
+                    values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None),
                     state="readonly",
                     width=30,
                 )
@@ -2722,7 +2722,7 @@ class AdminPanelWindow:
                         settings_window, org_name_entry, path_entry,
                         start_date_var, end_date_var, theory_level_var,
                         internet_var, voice_input_var, academic_year_var,
-                        school_entry
+                        school_entry, _date_start_var, _date_end_var
                     )
                 )
                 save_btn.pack(side="left", padx=5)
@@ -3037,7 +3037,7 @@ class AdminPanelWindow:
                         f"Не удалось импортировать учеников:\n{e}",
                     )
 
-            def _save_settings(self, window, org_entry, path_entry, start_date_var, end_date_var, theory_level_var, internet_var, academic_year_var=None, school_entry=None):
+            def _save_settings(self, window, org_entry, path_entry, start_date_var, end_date_var, theory_level_var, internet_var, voice_input_var=None, academic_year_var=None, school_entry=None, date_start_var=None, date_end_var=None):
                 """Сохранение настроек."""
                 try:
                     org_name = org_entry.get()
@@ -3074,9 +3074,9 @@ class AdminPanelWindow:
                         self._save_current_academic_year(ay)
                         _state.current_academic_year = ay
 
-                    if _date_start_var is not None and _date_end_var is not None:
-                        _ds = _date_start_var.get().strip()
-                        _de = _date_end_var.get().strip()
+                    if date_start_var is not None and date_end_var is not None:
+                        _ds = date_start_var.get().strip()
+                        _de = date_end_var.get().strip()
                         try:
                             datetime.strptime(_ds, "%Y-%m-%d")
                             datetime.strptime(_de, "%Y-%m-%d")

@@ -21,7 +21,7 @@ _fix_ssl_for_pyinstaller()
 from qapp.main_qt import main
 
 
-ver = "3.7.1-280526ai"
+ver = "3.7.2-040926ai"
 
 if __name__ == "__main__":
     main(ver)

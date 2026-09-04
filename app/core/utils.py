@@ -740,7 +740,7 @@ class Utils:
             print(f"Ошибка обновления навыков ученика: {ex}")
 
     @staticmethod
-    def collect_class_averages(db_path):
+    def collect_class_averages(db_path, academic_year=None):
         """Возвращает (class_names, class_averages) — средние баллы по классам.
 
         Источник данных — таблица ``students`` из ``database.db``. Аргумент
@@ -754,10 +754,15 @@ class Utils:
         try:
             conn = sqlite3.connect(db_path)
             c = conn.cursor()
-            c.execute(
+            sql = (
                 "SELECT COALESCE(klass, ''), COALESCE(avg, 0.0) FROM students "
                 "WHERE klass IS NOT NULL AND TRIM(klass) <> ''"
             )
+            params: list = []
+            if academic_year:
+                sql += " AND academic_year = ?"
+                params.append(academic_year)
+            c.execute(sql, params)
             for class_name, avg in c.fetchall():
                 class_scores[class_name].append(float(avg))
             conn.close()
@@ -837,7 +842,7 @@ class Utils:
         return spec
 
     @staticmethod
-    def collect_class_test_counts(db_path, date_from=None, date_to=None):
+    def collect_class_test_counts(db_path, date_from=None, date_to=None, academic_year=None):
         """Собирает количество пройденных тестов по классам с учётом фильтрации по датам и только для учеников из БД."""
         class_counts = {}
 
@@ -846,7 +851,12 @@ class Utils:
         try:
             conn = sqlite3.connect(db_path)
             cursor = conn.cursor()
-            cursor.execute("SELECT id FROM students")
+            sql = "SELECT id FROM students"
+            params: list = []
+            if academic_year:
+                sql += " WHERE academic_year = ?"
+                params.append(academic_year)
+            cursor.execute(sql, params)
             valid_student_ids = {row[0] for row in cursor.fetchall()}
             conn.close()
         except Exception as e:
@@ -861,10 +871,15 @@ class Utils:
         try:
             conn = sqlite3.connect(db_path)
             cursor = conn.cursor()
-            cursor.execute(
+            sql = (
                 "SELECT id, COALESCE(klass, ''), lname, fname, COALESCE(och, '') "
                 "FROM students"
             )
+            params: list = []
+            if academic_year:
+                sql += " WHERE academic_year = ?"
+                params.append(academic_year)
+            cursor.execute(sql, params)
             for sid, class_name, lname, fname, och in cursor.fetchall():
                 key = f"{class_name}|{lname}|{fname}|{och}"
                 student_id_map[key] = int(sid)

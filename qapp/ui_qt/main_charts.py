@@ -217,7 +217,7 @@ class _ChartData:
                         tc[key] += 1
             for s in read_students_from_db(self.stats_db):
                 sid = int(s["id"])
-                if self._active_student_ids and sid not in self._active_student_ids:
+                if (self.filter_start or self.filter_end) and sid not in self._active_student_ids:
                     continue
                 key = f"{s['lname']} {s['fname']}".strip()
                 students.append({
@@ -244,7 +244,7 @@ class _ChartData:
             cur = conn.cursor()
             cur.execute("SELECT id, COALESCE(klass, ''), COALESCE(avg, 0.0) FROM students WHERE klass IS NOT NULL AND TRIM(klass) <> ''")
             for sid, klass, avg in cur.fetchall():
-                if self._active_student_ids and int(sid) not in self._active_student_ids:
+                if (self.filter_start or self.filter_end) and int(sid) not in self._active_student_ids:
                     continue
                 class_scores[klass].append(float(avg))
             conn.close()
@@ -269,7 +269,7 @@ class _ChartData:
             as_ = {}
             for s in read_students_from_db(self.stats_db):
                 sid = int(s["id"])
-                if self._active_student_ids and sid not in self._active_student_ids:
+                if (self.filter_start or self.filter_end) and sid not in self._active_student_ids:
                     continue
                 cn = s["klass"]
                 if cn: as_.setdefault(cn, []).append(sid)
@@ -375,13 +375,14 @@ class ChartPanel(QWidget):
         self.data.collect()
         layout = self.layout()
         if layout is None:
+            self._setup_ui()
             return
         while layout.count():
             item = layout.takeAt(0)
             w = item.widget()
             if w:
                 w.deleteLater()
-        self._setup_ui()
+        self._rebuild_cards(layout)
 
     def _make_header(self, title: str, icon_name: str) -> QWidget:
         w = QWidget()
@@ -420,7 +421,9 @@ class ChartPanel(QWidget):
         grid = QGridLayout(self)
         grid.setContentsMargins(20, 0, 20, 20)
         grid.setSpacing(16)
+        self._rebuild_cards(grid)
 
+    def _rebuild_cards(self, grid):
         cards = [
             self._build_solutions(),
             self._build_top_rating(),

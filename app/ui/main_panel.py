@@ -197,7 +197,7 @@ class MainPanel:
         try:
             for s in read_students_from_db(os.path.join(_state.filepath, "database.db")):
                 sid = int(s["id"])
-                if active_ids and sid not in active_ids:
+                if (filter_start or filter_end) and sid not in active_ids:
                     continue
                 full_name_key = f"{s['lname']} {s['fname']} {s['och']}".strip()
                 short_name = f"{s['lname']} {s['fname']}".strip()
@@ -318,9 +318,15 @@ class MainPanel:
             class_scores = defaultdict(list)
             conn = sqlite3.connect(os.path.join(_state.filepath, "database.db"))
             cur = conn.cursor()
-            cur.execute("SELECT id, COALESCE(klass, ''), COALESCE(avg, 0.0) FROM students WHERE klass IS NOT NULL AND TRIM(klass) <> ''")
+            _ay = _state.current_academic_year or None
+            _sql = "SELECT id, COALESCE(klass, ''), COALESCE(avg, 0.0) FROM students WHERE klass IS NOT NULL AND TRIM(klass) <> ''"
+            _params: list = []
+            if _ay:
+                _sql += " AND academic_year = ?"
+                _params.append(_ay)
+            cur.execute(_sql, _params)
             for sid, klass, avg in cur.fetchall():
-                if active_ids and int(sid) not in active_ids:
+                if (filter_start or filter_end) and int(sid) not in active_ids:
                     continue
                 class_scores[klass].append(float(avg))
             conn.close()
@@ -353,7 +359,7 @@ class MainPanel:
 
 
         db_path = os.path.join(_state.filepath, "database.db")
-        class_test_counts = Utils.collect_class_test_counts(db_path, filter_start, filter_end)
+        class_test_counts = Utils.collect_class_test_counts(db_path, filter_start, filter_end, academic_year=_state.current_academic_year or None)
         if class_test_counts:
             sorted_classes = sorted(class_test_counts.items(), key=lambda x: x[0])
             class_names_tests = [x[0] for x in sorted_classes]
@@ -391,7 +397,7 @@ class MainPanel:
                 all_students = {}
                 for s in read_students_from_db(db_path):
                     sid = int(s["id"])
-                    if active_ids and sid not in active_ids:
+                    if (filter_start or filter_end) and sid not in active_ids:
                         continue
                     class_name = s["klass"]
                     if not class_name:

@@ -37,7 +37,8 @@ class StudentPickerWindow(SafeCTkToplevelMixin):
     def _load_students(self):
         """Загрузка списка учеников из таблицы students в database.db."""
         try:
-            for s in read_students_from_db(os.path.join(self.filepath, "database.db")):
+            ay = _state.current_academic_year or None
+            for s in read_students_from_db(os.path.join(self.filepath, "database.db"), academic_year=ay):
                 self.students_data.append({
                     'id': int(s['id']),
                     'class': s['klass'],

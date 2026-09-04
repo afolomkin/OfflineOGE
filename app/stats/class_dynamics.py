@@ -29,7 +29,7 @@ class ClassDynamicsPanel:
             row=0, column=0, sticky=tk.W, padx=5
         )
         self.class_combobox = ttk.Combobox(
-            filter_frame, values=_state.utils.load_class_list(), width=10, state="readonly",
+            filter_frame, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None), width=10, state="readonly",
             font=(Theme.FONT_FAMILY_UI, 11)
         )
         self.class_combobox.grid(row=0, column=1, padx=5)

@@ -411,9 +411,9 @@ def compute_main_dashboard_stats(filepath: str) -> MainDashboardStats:
                                 solution_totals_30[i - 1] += 1
                                 if is_solved:
                                     solution_solved_30[i - 1] += 1
-            if student_total_counts:
+            if graph_student_counts:
                 top_student_id, top_student_tests = max(
-                    student_total_counts.items(),
+                    graph_student_counts.items(),
                     key=lambda item: item[1],
                 )
                 top_student_name = student_names.get(top_student_id) or "Нет данных"
@@ -505,7 +505,7 @@ def gather_class_averages(filepath: str, active_ids: set[int] | None = None) -> 
     class_scores: dict[str, list[float]] = defaultdict(list)
     try:
         for s in data_cache.get_students(filepath):
-            if active_ids and s.id not in active_ids:
+            if active_ids is not None and s.id not in active_ids:
                 continue
             if s.klass:
                 class_scores[s.klass].append(s.avg)
@@ -558,7 +558,7 @@ def gather_class_skills(filepath: str, active_ids: set[int] | None = None) -> li
     class_totals: dict[str, list[float]] = defaultdict(list)
     try:
         for s in data_cache.get_students(filepath):
-            if active_ids and s.id not in active_ids:
+            if active_ids is not None and s.id not in active_ids:
                 continue
             if not s.klass or not s.skills_raw:
                 continue

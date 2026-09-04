@@ -150,7 +150,13 @@ class SkillAnalyticsWindow:
         try:
             with sqlite3.connect(self.db_path) as conn:
                 c = conn.cursor()
-                c.execute("SELECT id, lname, fname, COALESCE(och, '') FROM students")
+                ay = _state.current_academic_year or None
+                sql = "SELECT id, lname, fname, COALESCE(och, '') FROM students"
+                params: list = []
+                if ay:
+                    sql += " WHERE academic_year = ?"
+                    params.append(ay)
+                c.execute(sql, params)
                 for sid, lname, fname, och in c.fetchall():
                     try:
                         students_by_id[int(sid)] = (

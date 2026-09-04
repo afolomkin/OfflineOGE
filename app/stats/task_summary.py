@@ -99,10 +99,10 @@ class TaskSummaryPanel:
 
         ctk.CTkLabel(ctrl_frame, text="Класс:").pack(side="left", padx=5)
         self.cb_class_heatmap = ctk.CTkComboBox(
-            ctrl_frame, values=_state.utils.load_class_list()
+            ctrl_frame, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None)
         )
         self.cb_class_heatmap.pack(side="left", padx=5)
-        heatmap_classes = _state.utils.load_class_list()
+        heatmap_classes = _state.utils.load_class_list(academic_year=_state.current_academic_year or None)
         if heatmap_classes:
             self.cb_class_heatmap.set(heatmap_classes[0])
 
@@ -193,10 +193,10 @@ class TaskSummaryPanel:
             filter_panel, text="1. Выберите класс:", font=(Theme.FONT_FAMILY_UI, 12, "bold")
         ).pack(anchor="w", padx=10, pady=(10, 0))
         self.cb_class_student = ctk.CTkComboBox(
-            filter_panel, values=_state.utils.load_class_list()
+            filter_panel, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None)
         )
         self.cb_class_student.pack(fill="x", padx=10, pady=5)
-        student_classes = _state.utils.load_class_list()
+        student_classes = _state.utils.load_class_list(academic_year=_state.current_academic_year or None)
         if student_classes:
             self.cb_class_student.set(student_classes[0])
 
@@ -398,10 +398,10 @@ class TaskSummaryPanel:
 
         ctk.CTkLabel(ctrl_frame, text="Класс:").pack(side="left", padx=5)
         self.cb_class_growth = ctk.CTkComboBox(
-            ctrl_frame, values=_state.utils.load_class_list()
+            ctrl_frame, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None)
         )
         self.cb_class_growth.pack(side="left", padx=5)
-        growth_classes = _state.utils.load_class_list()
+        growth_classes = _state.utils.load_class_list(academic_year=_state.current_academic_year or None)
         if growth_classes:
             self.cb_class_growth.set(growth_classes[0])
 

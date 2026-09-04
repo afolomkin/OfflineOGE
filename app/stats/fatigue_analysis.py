@@ -28,11 +28,11 @@ class FatigueAnalysisPanel:
 
         ttk.Label(filter_frame, text="Класс:").pack(side="left", padx=(0, 5))
         self.cb_class = ttk.Combobox(
-            filter_frame, values=_state.utils.load_class_list(), width=14,
+            filter_frame, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None), width=14,
             state="readonly", font=(Theme.FONT_FAMILY_UI, 11)
         )
         self.cb_class.pack(side="left", padx=5)
-        classes = _state.utils.load_class_list()
+        classes = _state.utils.load_class_list(academic_year=_state.current_academic_year or None)
         if classes:
             self.cb_class.set(classes[0])
 

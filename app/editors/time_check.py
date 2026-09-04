@@ -189,7 +189,7 @@ class TimeCheckWindow:
             ctrl, text="КЛАСС:", bg=Theme.PRIMARY, fg=Theme.TEXT_ON_PRIMARY, font=(Theme.FONT_FAMILY_UI, 10, "bold")
         ).pack(side=tk.LEFT, padx=(20, 5))
         class_combobox = ttk.Combobox(
-            ctrl, values=_state.utils.load_class_list(), width=12, state="readonly"
+            ctrl, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None), width=12, state="readonly"
         )
         class_combobox.pack(side=tk.LEFT, padx=5)
 
