@@ -53,6 +53,14 @@ _state.GRAPH_START_DATE, _state.GRAPH_END_DATE = _settings_repo.get_date_range(
 _state.current_academic_year = _settings_repo.get_current_academic_year(_state.filepath)
 _state.current_school = _settings_repo.get_current_school(_state.filepath)
 
+if _state.current_academic_year:
+    try:
+        _ay_start, _ay_end = _settings_repo.academic_year_to_date_range(_state.current_academic_year)
+        _state.GRAPH_START_DATE = _ay_start
+        _state.GRAPH_END_DATE = _ay_end
+    except Exception:
+        pass
+
 # Миграция схемы БД — добавляет колонки academic_year, school
 try:
     import sqlite3

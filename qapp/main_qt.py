@@ -114,6 +114,12 @@ def _bootstrap_state():
             _state.filepath
         )
         _state.current_school = settings_repo.get_current_school(_state.filepath)
+        if _state.current_academic_year:
+            _ay_start, _ay_end = settings_repo.academic_year_to_date_range(
+                _state.current_academic_year
+            )
+            _state.GRAPH_START_DATE = _ay_start
+            _state.GRAPH_END_DATE = _ay_end
     except:
         pass
 

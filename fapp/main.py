@@ -87,6 +87,15 @@ def _bootstrap_state() -> None:
             get_setting(state.filepath, "current_school", "") or ""
         ).strip()
 
+        if state.current_academic_year:
+            try:
+                from app.core.settings_repo import academic_year_to_date_range
+                _ay_start, _ay_end = academic_year_to_date_range(state.current_academic_year)
+                state.graph_start_date = _ay_start
+                state.graph_end_date = _ay_end
+            except Exception:
+                pass
+
 
 def _flet_target(page: ft.Page) -> None:
     """Корневая функция Flet-приложения. Конфигурирует страницу,

@@ -138,23 +138,33 @@ def compute_top_bar_stats(filepath: str) -> TopBarStats:
         return TopBarStats(0, "Нет данных", 0, 0)
 
     try:
+        from fapp.state import state
+        graph_start = _parse_date(state.graph_start_date)
+        graph_end = _parse_date(state.graph_end_date)
+
         conn = get_connection(db)
         task_count = max(0, int(
             conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
         ))
+
+        date_clauses, date_params = _date_filter_clause("th.test_date", graph_start, graph_end)
+        where_sql = f"WHERE {' AND '.join(date_clauses)}" if date_clauses else ""
+
         total_tests = int(
-            conn.execute("SELECT COUNT(*) FROM test_history").fetchone()[0]
+            conn.execute(f"SELECT COUNT(*) FROM test_history th {where_sql}", date_params).fetchone()[0]
         )
-        row = conn.execute("""
+
+        row = conn.execute(f"""
             SELECT TRIM(COALESCE(s.lname,'') || ' ' || COALESCE(s.fname,'')),
                    COUNT(*) as cnt
             FROM test_history th
             LEFT JOIN students s ON s.id = th.student_id
-            WHERE s.lname IS NOT NULL AND s.lname != ''
+            {where_sql}
+            {"AND" if where_sql else "WHERE"} s.lname IS NOT NULL AND s.lname != ''
             GROUP BY th.student_id
             ORDER BY cnt DESC
             LIMIT 1
-        """).fetchone()
+        """, date_params).fetchone()
         if row and row[0]:
             top_student_name = row[0]
             top_student_tests = int(row[1])

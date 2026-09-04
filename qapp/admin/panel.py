@@ -2704,6 +2704,24 @@ class AdminPanelWindow:
                     academic_year_combo.set(ay_options[0])
                 academic_year_combo.pack(side="left", padx=(0, 10))
 
+                _ay_dates_label = tk.Label(
+                    ay_frame,
+                    text="",
+                    font=(Theme.FONT_FAMILY_UI, 11),
+                    fg=Theme.TEXT_SECONDARY,
+                )
+                _ay_dates_label.pack(side="left", padx=(5, 0))
+
+                def _update_ay_dates_label(*_args):
+                    try:
+                        from app.core.settings_repo import format_academic_year_dates
+                        _ay_dates_label.config(text=format_academic_year_dates(academic_year_var.get()))
+                    except Exception:
+                        _ay_dates_label.config(text="")
+
+                academic_year_var.trace_add("write", _update_ay_dates_label)
+                _update_ay_dates_label()
+
                 tk.Label(
                     tab6,
                     text="Школа:",
@@ -3138,6 +3156,14 @@ class AdminPanelWindow:
                         ay = academic_year_var.get().strip()
                         self._save_current_academic_year(ay)
                         _state.current_academic_year = ay
+                        try:
+                            from app.core.settings_repo import academic_year_to_date_range
+                            _start, _end = academic_year_to_date_range(ay)
+                            self._save_date_interval(_start, _end)
+                            _state.GRAPH_START_DATE = _start
+                            _state.GRAPH_END_DATE = _end
+                        except Exception:
+                            pass
 
                     if school_entry is not None:
                         school = school_entry.get().strip()

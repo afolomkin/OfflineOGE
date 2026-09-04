@@ -128,6 +128,27 @@ def set_current_academic_year(base_path: str, year: str) -> None:
     set_setting(base_path, "current_academic_year", year)
 
 
+def academic_year_to_date_range(year: str) -> tuple[str, str]:
+    """Преобразует учебный год в диапазон дат.
+
+    ``'2026-2027'`` → ``('2026-09-01', '2027-08-31')``.
+    """
+    start_year = int(year.split("-")[0])
+    return f"{start_year}-09-01", f"{start_year + 1}-08-31"
+
+
+def format_academic_year_dates(year: str) -> str:
+    """Возвращает строку с датами для отображения в UI.
+
+    ``'2026-2027'`` → ``'с 01.09.2026 по 31.08.2027'``.
+    """
+    start, end = academic_year_to_date_range(year)
+    from datetime import datetime
+    s = datetime.strptime(start, "%Y-%m-%d").strftime("%d.%m.%Y")
+    e = datetime.strptime(end, "%Y-%m-%d").strftime("%d.%m.%Y")
+    return f"с {s} по {e}"
+
+
 def get_current_school(base_path: str) -> str:
     """Название текущей школы."""
     return get_setting(base_path, "current_school", "")

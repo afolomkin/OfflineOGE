@@ -283,9 +283,15 @@ class _ChartData:
             for line in test_history_repo.iter_legacy_lines(self.stats_db):
                 s = line.strip()
                 if s and not s.startswith("#"):
-                    total += 1
                     parts = s.split("|")
                     if len(parts) > 6:
+                        if self.filter_start or self.filter_end:
+                            try:
+                                d = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
+                                if self.filter_start and d < self.filter_start: continue
+                                if self.filter_end and d > self.filter_end: continue
+                            except: continue
+                        total += 1
                         key = f"{parts[4].strip()} {parts[5].strip()} {parts[6].strip()}".strip()
                         if key: counts[key] = counts.get(key, 0) + 1
             self.total_tests = total

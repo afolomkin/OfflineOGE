@@ -527,7 +527,7 @@ class MainPanel:
         student_name_stat = "Нет данных"
         test_count_stat = 0
         try:
-            filtered_counts = {k: v for k, v in test_counts_all.items() if k.strip()}
+            filtered_counts = {k: v for k, v in test_counts.items() if k.strip()}
             if filtered_counts:
                 most_common = max(filtered_counts.items(), key=lambda x: x[1])
                 parts = most_common[0].split()
