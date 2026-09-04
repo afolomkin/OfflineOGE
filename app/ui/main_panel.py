@@ -168,21 +168,30 @@ class MainPanel:
         except Exception:
             pass
 
-        active_ids = set()
+        active_names = set()
         try:
             for line in test_history_repo.iter_legacy_lines(_stats_db_path):
                 parts = line.strip().split("|")
-                if len(parts) > 1 and not parts[0].startswith("#"):
+                if len(parts) > 6 and not parts[0].startswith("#"):
                     if filter_start or filter_end:
                         try:
                             d = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
                             if filter_start and d < filter_start: continue
                             if filter_end and d > filter_end: continue
                         except: continue
-                    sid = parts[1].strip()
-                    if sid and sid.isdigit():
-                        active_ids.add(int(sid))
+                    name = f"{parts[4].strip()} {parts[5].strip()} {parts[6].strip()}".strip()
+                    if name:
+                        active_names.add(name)
         except: pass
+
+        active_ids = set()
+        if active_names:
+            try:
+                for s in read_students_from_db(os.path.join(_state.filepath, "database.db")):
+                    full = f"{s['lname']} {s['fname']} {s['och']}".strip()
+                    if full in active_names:
+                        active_ids.add(int(s["id"]))
+            except: pass
 
         students = []
         try:

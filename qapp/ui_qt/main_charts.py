@@ -144,7 +144,7 @@ class _ChartData:
     def _gather_active_ids(self):
         if not self.stats_db or not os.path.exists(self.stats_db):
             return set()
-        ids = set()
+        active_names = set()
         try:
             for line in test_history_repo.iter_legacy_lines(self.stats_db):
                 parts = line.strip().split("|")
@@ -155,9 +155,22 @@ class _ChartData:
                             if self.filter_start and d < self.filter_start: continue
                             if self.filter_end and d > self.filter_end: continue
                         except: continue
-                    sid = parts[1].strip() if len(parts) > 1 else ""
-                    if sid and sid.isdigit():
-                        ids.add(int(sid))
+                    name = f"{parts[4].strip()} {parts[5].strip()} {parts[6].strip()}".strip()
+                    if name:
+                        active_names.add(name)
+        except: pass
+        if not active_names:
+            return set()
+        ids = set()
+        try:
+            import sqlite3
+            conn = sqlite3.connect(self.stats_db)
+            cur = conn.cursor()
+            for s in read_students_from_db(self.stats_db):
+                full = f"{s['lname']} {s['fname']} {s['och']}".strip()
+                if full in active_names:
+                    ids.add(int(s["id"]))
+            conn.close()
         except: pass
         return ids
 
