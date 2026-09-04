@@ -3093,6 +3093,12 @@ class AdminPanelWindow:
 
                     _state.utils.filelog(f"Сохранены настройки: {org_name}, {path}, даты: {start_date} - {end_date}, теория: {theory_level}, интернет: {internet_control}, голосовой ввод: {voice_input_var.get() if voice_input_var is not None else '—'}")
 
+                    try:
+                        from qapp.ui_qt.bridge import app_bridge
+                        app_bridge.charts_refresh.emit()
+                    except Exception:
+                        pass
+
                 except Exception as e:
                     messagebox.showerror("Ошибка сохранения", f"Не удалось сохранить настройки:\n{e}")
                     _state.utils.filelog(f"Ошибка сохранения настроек: {e}")

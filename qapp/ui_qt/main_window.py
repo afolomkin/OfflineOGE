@@ -399,6 +399,13 @@ class MainWindow(QMainWindow):
 
         self._update_top_bar_stats()
 
+        from qapp.ui_qt.bridge import app_bridge
+        app_bridge.charts_refresh.connect(self._on_charts_refresh)
+
+    def _on_charts_refresh(self):
+        self.chart_panel.refresh()
+        self._update_top_bar_stats()
+
     def _build_sidebar(self):
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")

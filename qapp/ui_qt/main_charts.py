@@ -318,6 +318,19 @@ class ChartPanel(QWidget):
         self.data.collect()
         self._setup_ui()
 
+    def refresh(self):
+        self.data = _ChartData()
+        self.data.collect()
+        layout = self.layout()
+        if layout is None:
+            return
+        while layout.count():
+            item = layout.takeAt(0)
+            w = item.widget()
+            if w:
+                w.deleteLater()
+        self._setup_ui()
+
     def _make_header(self, title: str, icon_name: str) -> QWidget:
         w = QWidget()
         w.setFixedHeight(32)
