@@ -168,9 +168,28 @@ class MainPanel:
         except Exception:
             pass
 
+        active_ids = set()
+        try:
+            for line in test_history_repo.iter_legacy_lines(_stats_db_path):
+                parts = line.strip().split("|")
+                if len(parts) > 1 and not parts[0].startswith("#"):
+                    if filter_start or filter_end:
+                        try:
+                            d = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
+                            if filter_start and d < filter_start: continue
+                            if filter_end and d > filter_end: continue
+                        except: continue
+                    sid = parts[1].strip()
+                    if sid and sid.isdigit():
+                        active_ids.add(int(sid))
+        except: pass
+
         students = []
         try:
             for s in read_students_from_db(os.path.join(_state.filepath, "database.db")):
+                sid = int(s["id"])
+                if active_ids and sid not in active_ids:
+                    continue
                 full_name_key = f"{s['lname']} {s['fname']} {s['och']}".strip()
                 short_name = f"{s['lname']} {s['fname']}".strip()
                 cnt = test_counts.get(full_name_key, 0)
@@ -284,7 +303,24 @@ class MainPanel:
         ax5.tick_params(axis='both', labelsize=Theme.scale_font_size(9))
         ax5.set_facecolor(bg_color)
 
-        class_names, class_averages = Utils.collect_class_averages(_state.filepath)
+        class_names, class_averages = [], []
+        try:
+            from collections import defaultdict
+            class_scores = defaultdict(list)
+            conn = sqlite3.connect(os.path.join(_state.filepath, "database.db"))
+            cur = conn.cursor()
+            cur.execute("SELECT id, COALESCE(klass, ''), COALESCE(avg, 0.0) FROM students WHERE klass IS NOT NULL AND TRIM(klass) <> ''")
+            for sid, klass, avg in cur.fetchall():
+                if active_ids and int(sid) not in active_ids:
+                    continue
+                class_scores[klass].append(float(avg))
+            conn.close()
+            if class_scores:
+                avgs = {cls: round(sum(s)/len(s), 2) for cls, s in class_scores.items()}
+                keys = sorted(avgs.keys())
+                class_names = keys
+                class_averages = [avgs[k] for k in keys]
+        except: pass
 
 
         pos3 = ax3.get_position()
@@ -345,10 +381,13 @@ class MainPanel:
 
                 all_students = {}
                 for s in read_students_from_db(db_path):
+                    sid = int(s["id"])
+                    if active_ids and sid not in active_ids:
+                        continue
                     class_name = s["klass"]
                     if not class_name:
                         continue
-                    all_students.setdefault(class_name, []).append(int(s["id"]))
+                    all_students.setdefault(class_name, []).append(sid)
 
                 conn = sqlite3.connect(db_path)
                 cursor = conn.cursor()

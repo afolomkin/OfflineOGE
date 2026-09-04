@@ -421,6 +421,7 @@ def compute_main_dashboard_stats(filepath: str) -> MainDashboardStats:
             close_connection(db)
 
     students = data_cache.get_students(filepath)
+    active_ids = set(graph_student_counts.keys())
     snapshots = _student_snapshots_from_counts(students, graph_student_counts)
     top_rating = sorted(snapshots, key=lambda s: s.score, reverse=True)[:5]
     top_avg = sorted(snapshots, key=lambda s: s.avg, reverse=True)[:5]
@@ -442,9 +443,9 @@ def compute_main_dashboard_stats(filepath: str) -> MainDashboardStats:
         top_bar=TopBarStats(task_count, top_student_name, top_student_tests, total_tests),
         solutions=(list(range(1, 11)), percent_left, percent_right, start_60, end_60, start_30, end_30),
         top_rating=top_rating,
-        class_averages=gather_class_averages(filepath),
+        class_averages=gather_class_averages(filepath, active_ids),
         class_test_counts=[(cls, class_test_counts[cls]) for cls in sorted(class_test_counts)],
-        class_skills=gather_class_skills(filepath),
+        class_skills=gather_class_skills(filepath, active_ids),
         top_avg=top_avg,
         testing_dynamics=dynamics,
         class_theory_usage=[
@@ -499,11 +500,13 @@ def invalidate_main_dashboard_cache() -> None:
 
 # ax3 ----------------------------------------------------- class averages
 
-def gather_class_averages(filepath: str) -> list[tuple[str, float]]:
+def gather_class_averages(filepath: str, active_ids: set[int] | None = None) -> list[tuple[str, float]]:
     """Средний балл по каждому классу (из students)."""
     class_scores: dict[str, list[float]] = defaultdict(list)
     try:
         for s in data_cache.get_students(filepath):
+            if active_ids and s.id not in active_ids:
+                continue
             if s.klass:
                 class_scores[s.klass].append(s.avg)
     except Exception:
@@ -550,11 +553,13 @@ def gather_class_test_counts(
 
 # ax4 -------------------------------------------------------- class skills
 
-def gather_class_skills(filepath: str) -> list[tuple[str, float]]:
+def gather_class_skills(filepath: str, active_ids: set[int] | None = None) -> list[tuple[str, float]]:
     """Средний % прогресса по навыкам в каждом классе (из students)."""
     class_totals: dict[str, list[float]] = defaultdict(list)
     try:
         for s in data_cache.get_students(filepath):
+            if active_ids and s.id not in active_ids:
+                continue
             if not s.klass or not s.skills_raw:
                 continue
             try:

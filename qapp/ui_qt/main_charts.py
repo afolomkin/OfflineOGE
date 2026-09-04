@@ -124,6 +124,8 @@ class _ChartData:
             self.period_60 = self.today - timedelta(days=60)
             self.period_30 = self.today - timedelta(days=30)
 
+        self._active_student_ids = self._gather_active_ids()
+
         self.sol_left, self.pct_left, self.pct_right = [], [], []
         self.students = []
         self.class_names, self.class_avgs = [], []
@@ -138,6 +140,26 @@ class _ChartData:
         self._class_skills()
         self._dynamics()
         self._top_bar_stats()
+
+    def _gather_active_ids(self):
+        if not self.stats_db or not os.path.exists(self.stats_db):
+            return set()
+        ids = set()
+        try:
+            for line in test_history_repo.iter_legacy_lines(self.stats_db):
+                parts = line.strip().split("|")
+                if len(parts) > 6 and not parts[0].startswith("#"):
+                    if self.filter_start or self.filter_end:
+                        try:
+                            d = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
+                            if self.filter_start and d < self.filter_start: continue
+                            if self.filter_end and d > self.filter_end: continue
+                        except: continue
+                    sid = parts[1].strip() if len(parts) > 1 else ""
+                    if sid and sid.isdigit():
+                        ids.add(int(sid))
+        except: pass
+        return ids
 
     def _gather_solutions(self, date_from, date_to):
         solved, total = [0]*10, [0]*10
@@ -167,22 +189,23 @@ class _ChartData:
         students = []
         if not self.stats_db: return
         try:
-            tc_all = Counter()
             tc = Counter()
             for line in test_history_repo.iter_legacy_lines(self.stats_db):
                 parts = line.strip().split("|")
                 if len(parts) > 6 and not parts[0].startswith("#"):
-                        key = f"{parts[4].strip()} {parts[5].strip()} {parts[6].strip()}".strip()
-                        if not key: continue
-                        tc_all[key] += 1
                         if self.filter_start or self.filter_end:
                             try:
                                 d = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
                                 if self.filter_start and d < self.filter_start: continue
                                 if self.filter_end and d > self.filter_end: continue
                             except: continue
+                        key = f"{parts[4].strip()} {parts[5].strip()} {parts[6].strip()}".strip()
+                        if not key: continue
                         tc[key] += 1
             for s in read_students_from_db(self.stats_db):
+                sid = int(s["id"])
+                if self._active_student_ids and sid not in self._active_student_ids:
+                    continue
                 key = f"{s['lname']} {s['fname']}".strip()
                 students.append({
                     "name": key, "class": s["klass"],
@@ -200,18 +223,31 @@ class _ChartData:
         self.students = students
 
     def _class_averages(self):
+        if not self.stats_db: return
         try:
-            n, v = Utils.collect_class_averages(_state.filepath)
-            self.class_names, self.class_avgs = n, v
+            from collections import defaultdict
+            class_scores = defaultdict(list)
+            conn = sqlite3.connect(self.stats_db)
+            cur = conn.cursor()
+            cur.execute("SELECT id, COALESCE(klass, ''), COALESCE(avg, 0.0) FROM students WHERE klass IS NOT NULL AND TRIM(klass) <> ''")
+            for sid, klass, avg in cur.fetchall():
+                if self._active_student_ids and int(sid) not in self._active_student_ids:
+                    continue
+                class_scores[klass].append(float(avg))
+            conn.close()
+            if class_scores:
+                avgs = {cls: round(sum(s)/len(s), 2) for cls, s in class_scores.items()}
+                keys = sorted(avgs.keys())
+                self.class_names = keys
+                self.class_avgs = [avgs[k] for k in keys]
         except: pass
-        if self.stats_db:
-            try:
-                tc = Utils.collect_class_test_counts(self.stats_db, self.filter_start, self.filter_end)
-                if tc:
-                    pairs = sorted(tc.items())
-                    self.class_test_names = [x[0] for x in pairs]
-                    self.class_test_counts = [x[1] for x in pairs]
-            except: pass
+        try:
+            tc = Utils.collect_class_test_counts(self.stats_db, self.filter_start, self.filter_end)
+            if tc:
+                pairs = sorted(tc.items())
+                self.class_test_names = [x[0] for x in pairs]
+                self.class_test_counts = [x[1] for x in pairs]
+        except: pass
 
     def _class_skills(self):
         if not self.stats_db: return
@@ -219,8 +255,11 @@ class _ChartData:
             cs = {}
             as_ = {}
             for s in read_students_from_db(self.stats_db):
+                sid = int(s["id"])
+                if self._active_student_ids and sid not in self._active_student_ids:
+                    continue
                 cn = s["klass"]
-                if cn: as_.setdefault(cn, []).append(int(s["id"]))
+                if cn: as_.setdefault(cn, []).append(sid)
             conn = sqlite3.connect(self.stats_db)
             cur = conn.cursor()
             for cn, ids in as_.items():
