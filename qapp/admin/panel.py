@@ -18,7 +18,7 @@ from app.skills.analytics import SkillAnalyticsWindow
 from app.chat.student_picker import StudentPickerWindow
 from app.chat.teacher_messages import TeacherMessagesPanel
 from app.chat.student_chat import StudentChatWindow
-from app.editors.students_editor import StudentsEditorWindow
+from qapp.editors.students_editor import StudentsEditorWindow
 from app.editors.time_check import TimeCheckWindow
 from app.editors.answers_editor import AnswersEditorDialog
 from qapp.skills.usage_report import SkillsUsageReportPanel

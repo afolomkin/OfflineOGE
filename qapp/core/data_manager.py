@@ -15,22 +15,40 @@ STUDENTS_DF_COLUMNS = [
 ]
 
 
-def read_students_from_db(db_path):
+def read_students_from_db(db_path, academic_year=None):
     """Возвращает список словарей с данными учеников из таблицы students.
 
     Каждый словарь содержит ключи: ``klass``, ``lname``, ``fname``, ``och``,
-    ``avg``, ``level``, ``id``.
+    ``avg``, ``level``, ``id``, ``academic_year``, ``school``.
     """
     if not os.path.exists(db_path):
         return []
     try:
         conn = sqlite3.connect(db_path)
         c = conn.cursor()
-        c.execute(
-            "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
-            "COALESCE(avg, 0.0), COALESCE(level, 0), id "
-            "FROM students ORDER BY klass, lname, fname"
-        )
+        try:
+            base_sql = (
+                "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
+                "COALESCE(avg, 0.0), COALESCE(level, 0), id, "
+                "COALESCE(academic_year, ''), COALESCE(school, '') "
+                "FROM students"
+            )
+            params = []
+            if academic_year:
+                base_sql += " WHERE academic_year = ? AND COALESCE(klass, '') <> ''"
+                params.append(academic_year)
+            else:
+                base_sql += " WHERE COALESCE(klass, '') <> ''"
+            base_sql += " ORDER BY klass, lname, fname"
+            c.execute(base_sql, params)
+        except sqlite3.OperationalError:
+            # fallback — старый формат (без колонок academic_year, school)
+            base_sql = (
+                "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
+                "COALESCE(avg, 0.0), COALESCE(level, 0), id "
+                "FROM students WHERE COALESCE(klass, '') <> '' ORDER BY klass, lname, fname"
+            )
+            c.execute(base_sql)
         rows = c.fetchall()
         conn.close()
     except Exception as e:
@@ -46,6 +64,8 @@ def read_students_from_db(db_path):
             "avg": float(row[4]) if row[4] is not None else 0.0,
             "level": int(row[5]) if row[5] is not None else 0,
             "id": int(row[6]),
+            "academic_year": row[7] if len(row) > 7 else "",
+            "school": row[8] if len(row) > 8 else "",
         }
         for row in rows
     ]
