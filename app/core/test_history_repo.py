@@ -48,7 +48,7 @@ from app.core.db_pool import close_connection, get_connection
 
 VARIANT_ID_MIN = 100_000
 VARIANT_ID_MAX = 99_999_999
-LEGACY_FIELD_COUNT = 52
+LEGACY_FIELD_COUNT = 53
 
 
 def _connect(db_path: str) -> sqlite3.Connection:
@@ -65,7 +65,25 @@ def _table_exists(conn: sqlite3.Connection) -> bool:
     c.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='test_history'"
     )
-    return c.fetchone() is not None
+    exists = c.fetchone() is not None
+    if exists:
+        try:
+            c.execute("PRAGMA table_info(test_history)")
+            cols = {row[1] for row in c.fetchall()}
+            if "academic_year" not in cols:
+                c.execute("ALTER TABLE test_history ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''")
+                c.execute("""
+                    UPDATE test_history 
+                    SET academic_year = COALESCE(
+                        (SELECT students.academic_year FROM students WHERE students.id = test_history.student_id),
+                        ''
+                    )
+                    WHERE academic_year = '' OR academic_year IS NULL
+                """)
+                conn.commit()
+        except sqlite3.Error:
+            pass
+    return exists
 
 
 def _resolve_student_id(conn: sqlite3.Connection, klass: str, lname: str,
@@ -93,6 +111,7 @@ def insert_test_record(
     computer_name: str,
     tasks: dict,
     explicit_id: int | None = None,
+    academic_year: str = "",
     connection: sqlite3.Connection | None = None,
 ) -> int:
     """Вставляет запись о тесте.
@@ -118,6 +137,16 @@ def insert_test_record(
                 ".any_files/add_scripts/migrate_statistic_to_db.py для её создания."
             )
         c = conn.cursor()
+
+        if not academic_year and student_id:
+            try:
+                c.execute("SELECT academic_year FROM students WHERE id = ?", (int(student_id),))
+                srow = c.fetchone()
+                if srow and srow[0]:
+                    academic_year = str(srow[0])
+            except sqlite3.Error:
+                pass
+
         candidate = explicit_id if explicit_id else random.randint(
             VARIANT_ID_MIN, VARIANT_ID_MAX
         )
@@ -126,7 +155,7 @@ def insert_test_record(
                 c.execute(
                     "INSERT INTO test_history (id, student_id, test_date, "
                     "duration, total_score, grade, theory_total, "
-                    "computer_name, tasks) VALUES (?,?,?,?,?,?,?,?,?)",
+                    "computer_name, tasks, academic_year) VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (
                         candidate,
                         int(student_id or 0),
@@ -137,6 +166,7 @@ def insert_test_record(
                         int(theory_total or 0),
                         computer_name or "",
                         payload,
+                        str(academic_year or ""),
                     ),
                 )
                 if should_commit:
@@ -166,6 +196,7 @@ def _row_to_record(row: tuple) -> dict:
         lname,
         fname,
         och,
+        academic_year,
     ) = row
     try:
         tasks = json.loads(tasks_json) if tasks_json else {}
@@ -185,6 +216,7 @@ def _row_to_record(row: tuple) -> dict:
         "theory_total": int(theory_total) if theory_total is not None else 0,
         "computer_name": computer_name or "",
         "tasks": tasks if isinstance(tasks, dict) else {},
+        "academic_year": academic_year or "",
     }
 
 
@@ -194,6 +226,7 @@ def iter_records(
     klass: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
+    academic_year: str | None = None,
 ) -> Iterator[dict]:
     """Итерирует записи как словари (с подстановкой ФИО/класса из ``students``).
 
@@ -218,7 +251,8 @@ def iter_records(
             "SELECT th.id, th.student_id, th.test_date, th.duration, "
             "th.total_score, th.grade, th.theory_total, th.computer_name, "
             "th.tasks, COALESCE(s.klass,''), COALESCE(s.lname,''), "
-            "COALESCE(s.fname,''), COALESCE(s.och,'') "
+            "COALESCE(s.fname,''), COALESCE(s.och,''), "
+            "COALESCE(NULLIF(th.academic_year, ''), s.academic_year, '') "
             "FROM test_history th "
             "LEFT JOIN students s ON s.id = th.student_id"
         )
@@ -233,6 +267,9 @@ def iter_records(
         if date_to is not None:
             where.append("th.test_date <= ?")
             params.append(date_to)
+        if academic_year is not None:
+            where.append("COALESCE(NULLIF(th.academic_year, ''), s.academic_year, '') = ?")
+            params.append(academic_year)
         if where:
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY th.test_date, th.id"
@@ -248,7 +285,7 @@ def iter_records(
 
 def _format_legacy_line(record: dict) -> str:
     """Преобразует словарь записи в строку формата
-    ``variant/statistic.txt``: 52 поля, разделённых ``|``.
+    ``variant/statistic.txt``: 53 поля, разделённых ``|``.
 
     Сохраняется обратная совместимость со всеми существующими парсерами,
     которые читают строки по индексам полей.
@@ -298,22 +335,23 @@ def _format_legacy_line(record: dict) -> str:
         str(record.get("computer_name", "")),
         str(record.get("theory_total", 0) or 0),
         ",".join(theory_used_tasks),
+        str(record.get("academic_year", "")),
     ]
     assert len(parts) == LEGACY_FIELD_COUNT, len(parts)
     return "|".join(parts)
 
 
-def iter_legacy_lines(db_path: str) -> Iterator[str]:
+def iter_legacy_lines(db_path: str, academic_year: str | None = None) -> Iterator[str]:
     """Слой совместимости: возвращает строки в формате старого
     ``variant/statistic.txt`` — для парсеров, которые ещё не переведены
     на работу со словарями."""
-    for record in iter_records(db_path):
+    for record in iter_records(db_path, academic_year=academic_year):
         yield _format_legacy_line(record)
 
 
-def read_legacy_lines(db_path: str) -> list:
+def read_legacy_lines(db_path: str, academic_year: str | None = None) -> list:
     """Удобная обёртка над :func:`iter_legacy_lines`, возвращающая список."""
-    return list(iter_legacy_lines(db_path))
+    return list(iter_legacy_lines(db_path, academic_year=academic_year))
 
 
 def _parse_legacy_line(parts: list) -> dict | None:
@@ -389,6 +427,8 @@ def _parse_legacy_line(parts: list) -> dict | None:
                             prev = 0
                         slot["theory_used"] = prev + 1
 
+    academic_year = parts[52].strip() if len(parts) > 52 else ""
+
     return {
         "id": variant_id,
         "klass": klass,
@@ -402,6 +442,7 @@ def _parse_legacy_line(parts: list) -> dict | None:
         "theory_total": theory_total,
         "computer_name": computer_name,
         "tasks": tasks,
+        "academic_year": academic_year,
     }
 
 
@@ -439,7 +480,7 @@ def get_max_rowid(db_path: str) -> int:
         raise
 
 
-def existing_classes(db_path: str) -> list:
+def existing_classes(db_path: str, academic_year: str | None = None) -> list:
     """Список классов, для которых есть записи в test_history.
 
     Если таблицы нет — возвращает пустой список (без создания схемы).
@@ -451,11 +492,17 @@ def existing_classes(db_path: str) -> list:
         if not _table_exists(conn):
             return []
         c = conn.cursor()
-        c.execute(
+        sql = (
             "SELECT DISTINCT COALESCE(s.klass,'') AS kl "
             "FROM test_history th LEFT JOIN students s ON s.id=th.student_id "
-            "WHERE COALESCE(s.klass,'') <> '' ORDER BY kl"
+            "WHERE COALESCE(s.klass,'') <> ''"
         )
+        params: list = []
+        if academic_year is not None:
+            sql += " AND COALESCE(NULLIF(th.academic_year, ''), s.academic_year, '') = ?"
+            params.append(academic_year)
+        sql += " ORDER BY kl"
+        c.execute(sql, params)
         return [row[0] for row in c.fetchall() if row[0]]
     except sqlite3.Error:
         _reset_connection(db_path)
@@ -488,11 +535,11 @@ def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
             )
         c = conn.cursor()
 
-        old_records: dict[int, tuple[int, str]] = {}
+        old_records: dict[int, tuple[int, str, str]] = {}
         try:
-            c.execute("SELECT id, student_id, tasks FROM test_history")
+            c.execute("SELECT id, student_id, tasks, academic_year FROM test_history")
             for r in c.fetchall():
-                old_records[int(r[0])] = (int(r[1]) if r[1] else 0, r[2] or "{}")
+                old_records[int(r[0])] = (int(r[1]) if r[1] else 0, r[2] or "{}", r[3] or "")
         except sqlite3.Error:
             old_records = {}
 
@@ -516,10 +563,23 @@ def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
                 conn, parsed["klass"], parsed["lname"],
                 parsed["fname"], parsed["och"],
             )
+
+            ay = parsed.get("academic_year", "")
+            if not ay and new_id in old_records:
+                ay = old_records[new_id][2]
+            if not ay and student_id:
+                try:
+                    c.execute("SELECT academic_year FROM students WHERE id = ?", (student_id,))
+                    srow = c.fetchone()
+                    if srow and srow[0]:
+                        ay = srow[0]
+                except sqlite3.Error:
+                    pass
+
             c.execute(
                 "INSERT INTO test_history (id, student_id, test_date, "
                 "duration, total_score, grade, theory_total, "
-                "computer_name, tasks) VALUES (?,?,?,?,?,?,?,?,?)",
+                "computer_name, tasks, academic_year) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (
                     new_id,
                     student_id,
@@ -530,12 +590,13 @@ def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
                     parsed["theory_total"],
                     parsed["computer_name"],
                     json.dumps(parsed["tasks"], ensure_ascii=False),
+                    ay or "",
                 ),
             )
             inserted += 1
         deleted_ids = set(old_records.keys()) - seen_ids
         for vid in deleted_ids:
-            student_id, tasks_json = old_records[vid]
+            student_id, tasks_json, _ = old_records[vid]
             if student_id and tasks_json:
                 try:
                     tasks = json.loads(tasks_json)
@@ -543,6 +604,13 @@ def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
                     tasks = {}
                 _decrease_skills_for_tasks(conn, student_id, tasks)
         conn.commit()
+
+        # Удаляем черновики для удалённых вариантов
+        try:
+            from app.core import drafts_repo
+            drafts_repo.cleanup_orphan_drafts(os.path.dirname(db_path))
+        except Exception as ex:
+            print(f"[test_history_repo] Error cleaning up orphan drafts: {ex}")
     except sqlite3.Error:
         _reset_connection(db_path)
         raise
@@ -631,6 +699,14 @@ def delete_record(db_path: str, variant_id: int) -> bool:
                 _decrease_skills_for_tasks(conn, student_id, tasks)
         c.execute("DELETE FROM test_history WHERE id = ?", (variant_id,))
         conn.commit()
+
+        # Удаляем черновики для удалённого варианта
+        try:
+            from app.core import drafts_repo
+            drafts_repo.delete_drafts_for_test(os.path.dirname(db_path), variant_id)
+        except Exception as ex:
+            print(f"[test_history_repo] Error deleting drafts for test {variant_id}: {ex}")
+
         return c.rowcount > 0
     except sqlite3.Error:
         _reset_connection(db_path)

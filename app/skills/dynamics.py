@@ -23,7 +23,7 @@ class SkillDynamicsWindow:
         if self._embedded:
             self.window = parent_frame
         else:
-            self.window = tk.Toplevel(parent) if parent else tk.Tk()
+            self.window = tk.Toplevel(parent) if parent else tk.Toplevel(_state.nachalo)
             self.window.title("Динамика навыков ученика")
             self.window.geometry("1400x900")
             Utils.maximize_window(self.window)
@@ -122,7 +122,8 @@ class SkillDynamicsWindow:
         """Чтение учеников из таблицы students в database.db."""
         classes = {}
         try:
-            for s in read_students_from_db(self.db_path):
+            ay = getattr(_state, "current_academic_year", None) or None
+            for s in read_students_from_db(self.db_path, academic_year=ay):
                 kl = s["klass"]
                 if not kl:
                     continue

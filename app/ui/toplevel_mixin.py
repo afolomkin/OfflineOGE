@@ -62,9 +62,9 @@ class BaseWindow:
         self.filepath = _state.filepath
         self.utils = _state.utils
         if toplevel:
-            self.window = Toplevel(parent) if parent else Tk()
+            self.window = Toplevel(parent) if parent else Toplevel(_state.nachalo)
         else:
-            self.window = Tk()
+            self.window = Toplevel(_state.nachalo)
         self.window.title(title)
         if geometry:
             self.window.geometry(geometry)

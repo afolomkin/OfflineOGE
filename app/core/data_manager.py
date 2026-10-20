@@ -33,7 +33,8 @@ def read_students_from_db(db_path, academic_year=None):
             base_sql = (
                 "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
                 "COALESCE(avg, 0.0), COALESCE(level, 0), id, "
-                "COALESCE(academic_year, ''), COALESCE(school, '') "
+                "COALESCE(academic_year, ''), COALESCE(school, ''), "
+                "COALESCE(is_exam, 0) "
                 "FROM students"
             )
             params = []
@@ -45,13 +46,29 @@ def read_students_from_db(db_path, academic_year=None):
             base_sql += " ORDER BY klass, lname, fname"
             c.execute(base_sql, params)
         except sqlite3.OperationalError:
-            # fallback — старый формат (без колонок academic_year, school)
-            base_sql = (
-                "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
-                "COALESCE(avg, 0.0), COALESCE(level, 0), id "
-                "FROM students WHERE COALESCE(klass, '') <> '' ORDER BY klass, lname, fname"
-            )
-            c.execute(base_sql)
+            try:
+                base_sql = (
+                    "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
+                    "COALESCE(avg, 0.0), COALESCE(level, 0), id, "
+                    "COALESCE(academic_year, ''), COALESCE(school, '') "
+                    "FROM students"
+                )
+                params = []
+                if academic_year:
+                    base_sql += " WHERE academic_year = ? AND COALESCE(klass, '') <> ''"
+                    params.append(academic_year)
+                else:
+                    base_sql += " WHERE COALESCE(klass, '') <> ''"
+                base_sql += " ORDER BY klass, lname, fname"
+                c.execute(base_sql, params)
+            except sqlite3.OperationalError:
+                # fallback — старый формат (без колонок academic_year, school, is_exam)
+                base_sql = (
+                    "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
+                    "COALESCE(avg, 0.0), COALESCE(level, 0), id "
+                    "FROM students WHERE COALESCE(klass, '') <> '' ORDER BY klass, lname, fname"
+                )
+                c.execute(base_sql)
         rows = c.fetchall()
         conn.close()
     except Exception as e:
@@ -69,6 +86,7 @@ def read_students_from_db(db_path, academic_year=None):
             "id": int(row[6]),
             "academic_year": row[7] if len(row) > 7 else "",
             "school": row[8] if len(row) > 8 else "",
+            "is_exam": int(row[9]) if len(row) > 9 and row[9] is not None else 0,
         }
         for row in rows
     ]

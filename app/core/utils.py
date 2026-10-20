@@ -120,21 +120,51 @@ class Utils:
             return ["Нет данных"]
 
     @staticmethod
-    def calculate_grade(total_score):
-        """Расчёт оценки по баллам."""
-        if total_score >= 9:
+    def calculate_grade(total_score, thresholds=None):
+        """Расчёт оценки по баллам с учётом настраиваемой шкалы."""
+        if total_score is None:
+            return 2
+        try:
+            if isinstance(total_score, str):
+                total_score = total_score.strip().replace(",", ".")
+            score = float(total_score)
+        except (ValueError, TypeError):
+            return 2
+
+        if thresholds is None:
+            cached = getattr(_state, "grade_thresholds", None)
+            if cached and isinstance(cached, dict):
+                thresholds = cached
+            else:
+                try:
+                    from app.core import settings_repo
+                    fp = getattr(_state, "filepath", "")
+                    thresholds = settings_repo.get_grade_thresholds(fp)
+                    if hasattr(_state, "grade_thresholds"):
+                        _state.grade_thresholds = thresholds
+                except Exception:
+                    thresholds = {"grade_2_min": 0, "grade_3_min": 4, "grade_4_min": 6, "grade_5_min": 9}
+
+        min_5 = thresholds.get("grade_5_min", 9)
+        min_4 = thresholds.get("grade_4_min", 6)
+        min_3 = thresholds.get("grade_3_min", 4)
+
+        if score >= min_5:
             return 5
-        elif total_score >= 6:
+        elif score >= min_4:
             return 4
-        elif total_score >= 4:
+        elif score >= min_3:
             return 3
         else:
             return 2
 
-    def load_student_data(self):
-        """Загрузка данных об учениках из таблицы students в database.db."""
+    def load_student_data(self, academic_year=None):
+        """Загрузка данных об учениках из таблицы students в database.db.
+
+        Если ``academic_year`` задан — только ученики этого учебного года.
+        """
         db_path = self.filepath + "/database.db"
-        students = read_students_from_db(db_path)
+        students = read_students_from_db(db_path, academic_year=academic_year)
         return [
             [
                 s["klass"],
@@ -144,6 +174,7 @@ class Utils:
                 f"{s['avg']:g}",
                 str(s["level"]),
                 str(s["id"]),
+                int(s.get("is_exam", 0) or 0),
             ]
             for s in students
         ]
@@ -538,18 +569,28 @@ class Utils:
     def update_surname_list(*args):
         """Обновляет surname list."""
         selected_class = _state.class_var.get()
-        surnames = sorted(
-            set(student[1] for student in _state.students_data if student[0] == selected_class)
-        )
-        _state.surname_combobox["values"] = surnames if surnames else ["Нет данных"]
+        surnames_map = {}
+        for student in _state.students_data:
+            if student[0] == selected_class:
+                sn = student[1]
+                is_ex = int(student[7]) if len(student) > 7 else 0
+                if sn not in surnames_map:
+                    surnames_map[sn] = False
+                if is_ex:
+                    surnames_map[sn] = True
+
+        display_surnames = []
+        for sn in sorted(surnames_map.keys()):
+            display_surnames.append(f"{sn} *" if surnames_map[sn] else sn)
+
+        _state.surname_combobox["values"] = display_surnames if display_surnames else ["Нет данных"]
         _state.surname_var.set("")
 
     @staticmethod
     def update_name_patronymic_list(*args):
         """Обновляет name patronymic list."""
         selected_class = _state.class_var.get()
-        selected_surname = _state.surname_var.get()
-
+        selected_surname = _state.surname_var.get().rstrip(" *").strip()
 
         names = sorted(
             set(
@@ -565,7 +606,6 @@ class Utils:
                 if student[0] == selected_class and student[1] == selected_surname
             )
         )
-
 
         if len(names) == 1:
             _state.name_var.set(names[0])
@@ -740,7 +780,7 @@ class Utils:
             print(f"Ошибка обновления навыков ученика: {ex}")
 
     @staticmethod
-    def collect_class_averages(db_path, academic_year=None):
+    def collect_class_averages(db_path):
         """Возвращает (class_names, class_averages) — средние баллы по классам.
 
         Источник данных — таблица ``students`` из ``database.db``. Аргумент
@@ -754,15 +794,10 @@ class Utils:
         try:
             conn = sqlite3.connect(db_path)
             c = conn.cursor()
-            sql = (
+            c.execute(
                 "SELECT COALESCE(klass, ''), COALESCE(avg, 0.0) FROM students "
                 "WHERE klass IS NOT NULL AND TRIM(klass) <> ''"
             )
-            params: list = []
-            if academic_year:
-                sql += " AND academic_year = ?"
-                params.append(academic_year)
-            c.execute(sql, params)
             for class_name, avg in c.fetchall():
                 class_scores[class_name].append(float(avg))
             conn.close()
@@ -778,85 +813,18 @@ class Utils:
         return keys, [average_scores[k] for k in keys]
 
     @staticmethod
-    def get_draw_cursor() -> str:
-        """Возвращает spec для курсора-карандаша (остриё вверху).
-
-        Создаёт .cur файл в ``fle/`` при первом вызове. Карандаш нарисован
-        остриём вверх — горячая точка на острие, чтобы рисование шло
-        кончиком, а не ластиком.
-        """
-        attr = "_pencil_cursor_spec"
-        cached = getattr(_state, attr, None)
-        if cached is not None:
-            return cached
-
-        path = os.path.join(_state.filepath, "pencil_cursor.cur")
-        try:
-            from PIL import Image, ImageDraw
-            import struct
-
-            img = Image.new("RGBA", (32, 32), (0, 0, 0, 0))
-            d = ImageDraw.Draw(img)
-            d.polygon([13, 0, 19, 0, 16, 6],
-                      fill=(80, 80, 80), outline=(40, 40, 40))
-            d.polygon([9, 6, 23, 6, 26, 22, 6, 22],
-                      fill=(255, 215, 80), outline=(200, 160, 40))
-            d.rectangle([6, 22, 26, 24], fill=(180, 180, 180), outline=(140, 140, 140))
-            d.rectangle([5, 24, 27, 32], fill=(240, 160, 180), outline=(180, 100, 120))
-
-            w = h = 32
-            pixels = bytearray()
-            for y in range(h):
-                for x in range(w):
-                    r, g, b, a = img.getpixel((x, y))
-                    pixels.extend([b, g, r, a])
-
-            row_size = w * 4
-            and_row_size = ((w + 31) // 32) * 4
-            bih = struct.pack("<IiiHHIIiiII",
-                              40, w, h * 2, 1, 32, 0, 0, 0, 0, 0, 0)
-            xor_mem = bytearray()
-            for y in range(h - 1, -1, -1):
-                xor_mem.extend(pixels[y * row_size:(y + 1) * row_size])
-            and_mem = bytearray()
-            for y in range(h - 1, -1, -1):
-                row = bytearray(and_row_size)
-                for x in range(w):
-                    if pixels[(y * w + x) * 4 + 3] < 128:
-                        row[x // 8] |= 1 << (7 - x % 8)
-                and_mem.extend(row)
-
-            data = bih + xor_mem + and_mem
-            with open(path, "wb") as f:
-                f.write(struct.pack("<HHH", 0, 2, 1))
-                f.write(struct.pack("<BBBBHHII",
-                                    w, h, 0, 0, 16, 0, len(data), 22))
-                f.write(data)
-        except Exception as exc:
-            print(f"Не удалось создать курсор: {exc}")
-            setattr(_state, attr, "pencil")
-            return "pencil"
-
-        spec = "@" + path.replace("\\", "/")
-        setattr(_state, attr, spec)
-        return spec
-
-    @staticmethod
     def collect_class_test_counts(db_path, date_from=None, date_to=None, academic_year=None):
-        """Собирает количество пройденных тестов по классам с учётом фильтрации по датам и только для учеников из БД."""
+        """Собирает количество пройденных тестов по классам с учётом фильтрации по датам и учебному году и только для учеников из БД."""
         class_counts = {}
-
 
         valid_student_ids = set()
         try:
             conn = sqlite3.connect(db_path)
             cursor = conn.cursor()
-            sql = "SELECT id FROM students"
-            params: list = []
             if academic_year:
-                sql += " WHERE academic_year = ?"
-                params.append(academic_year)
-            cursor.execute(sql, params)
+                cursor.execute("SELECT id FROM students WHERE academic_year = ?", (academic_year,))
+            else:
+                cursor.execute("SELECT id FROM students")
             valid_student_ids = {row[0] for row in cursor.fetchall()}
             conn.close()
         except Exception as e:
@@ -866,20 +834,21 @@ class Utils:
         if not valid_student_ids:
             return class_counts
 
-
         student_id_map = {}
         try:
             conn = sqlite3.connect(db_path)
             cursor = conn.cursor()
-            sql = (
-                "SELECT id, COALESCE(klass, ''), lname, fname, COALESCE(och, '') "
-                "FROM students"
-            )
-            params: list = []
             if academic_year:
-                sql += " WHERE academic_year = ?"
-                params.append(academic_year)
-            cursor.execute(sql, params)
+                cursor.execute(
+                    "SELECT id, COALESCE(klass, ''), lname, fname, COALESCE(och, '') "
+                    "FROM students WHERE academic_year = ?",
+                    (academic_year,),
+                )
+            else:
+                cursor.execute(
+                    "SELECT id, COALESCE(klass, ''), lname, fname, COALESCE(och, '') "
+                    "FROM students"
+                )
             for sid, class_name, lname, fname, och in cursor.fetchall():
                 key = f"{class_name}|{lname}|{fname}|{och}"
                 student_id_map[key] = int(sid)
@@ -889,7 +858,7 @@ class Utils:
             return class_counts
 
         try:
-            for line in test_history_repo.iter_legacy_lines(db_path):
+            for line in test_history_repo.iter_legacy_lines(db_path, academic_year=academic_year):
                 parts = line.strip().split("|")
                 if len(parts) > 6:
                     if parts[0].startswith("#"):

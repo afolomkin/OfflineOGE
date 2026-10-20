@@ -15,15 +15,14 @@ from tkinter import (
 )
 
 import pandas as pd
-from pandastable import Table
 
 from app import _state
 from app._deps import *  # noqa: F401,F403
 from app.core.data_manager import read_students_from_db
 from app.core.utils import Utils
 from app.ui.theme import Theme
-from qapp.editors.import_preview import ImportPreviewWindow
-from qapp.editors.student_import import ImportStudent, parse_file
+from app.editors.import_preview import ImportPreviewWindow
+from app.editors.student_import import ImportStudent, bulk_insert, parse_file
 
 STUDENT_COLUMNS = [
     "Класс",
@@ -34,6 +33,7 @@ STUDENT_COLUMNS = [
     "Уровень",
     "Уч. год",
     "Школа",
+    "Сдаёт ОГЭ",
     "ID",
 ]
 
@@ -48,7 +48,7 @@ class StudentsEditorWindow:
         self.utils = getattr(_state, "utils", None)
         self.db_path = os.path.join(self.filepath, "database.db")
         self.df = None
-        self.table = None
+        self.tree = None
         self.root = None
         self.stats_badge = None
         self._show_table()
@@ -66,6 +66,7 @@ class StudentsEditorWindow:
                 s.get("level", 0),
                 s.get("academic_year", ""),
                 s.get("school", ""),
+                int(s.get("is_exam", 0) or 0),
                 s.get("id", ""),
             ]
             for s in students
@@ -87,6 +88,8 @@ class StudentsEditorWindow:
                 c.execute("ALTER TABLE students ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''")
             if "school" not in existing_cols:
                 c.execute("ALTER TABLE students ADD COLUMN school TEXT NOT NULL DEFAULT ''")
+            if "is_exam" not in existing_cols:
+                c.execute("ALTER TABLE students ADD COLUMN is_exam INTEGER NOT NULL DEFAULT 0")
 
             existing_ids = {
                 int(r[0]) for r in c.execute("SELECT id FROM students").fetchall()
@@ -100,6 +103,10 @@ class StudentsEditorWindow:
                 academic_year = str(row.get("Уч. год", "") or "").strip()
                 school = str(row.get("Школа", "") or "").strip()
                 try:
+                    is_exam = int(row.get("Сдаёт ОГЭ", 0) or 0)
+                except (ValueError, TypeError):
+                    is_exam = 0
+                try:
                     avg = float(str(row.get("Средний балл", 0) or 0).replace(",", "."))
                 except ValueError:
                     avg = 0.0
@@ -110,9 +117,9 @@ class StudentsEditorWindow:
                 raw_id = row.get("ID")
                 if raw_id is None or str(raw_id).strip() == "":
                     c.execute(
-                        "INSERT INTO students (klass, lname, fname, och, avg, level, skills, academic_year, school) "
-                        "VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?)",
-                        (klass, lname, fname, och, avg, level, academic_year, school),
+                        "INSERT INTO students (klass, lname, fname, och, avg, level, skills, academic_year, school, is_exam) "
+                        "VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?, ?)",
+                        (klass, lname, fname, och, avg, level, academic_year, school, is_exam),
                     )
                     seen_ids.add(int(c.lastrowid))
                 else:
@@ -121,16 +128,16 @@ class StudentsEditorWindow:
                     if sid in existing_ids:
                         c.execute(
                             "UPDATE students "
-                            "SET klass=?, lname=?, fname=?, och=?, avg=?, level=?, academic_year=?, school=? "
+                            "SET klass=?, lname=?, fname=?, och=?, avg=?, level=?, academic_year=?, school=?, is_exam=? "
                             "WHERE id=?",
-                            (klass, lname, fname, och, avg, level, academic_year, school, sid),
+                            (klass, lname, fname, och, avg, level, academic_year, school, is_exam, sid),
                         )
                     else:
                         c.execute(
                             "INSERT INTO students "
-                            "(id, klass, lname, fname, och, avg, level, skills, academic_year, school) "
-                            "VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?)",
-                            (sid, klass, lname, fname, och, avg, level, academic_year, school),
+                            "(id, klass, lname, fname, och, avg, level, skills, academic_year, school, is_exam) "
+                            "VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?, ?)",
+                            (sid, klass, lname, fname, och, avg, level, academic_year, school, is_exam),
                         )
 
             removed_ids = existing_ids - seen_ids
@@ -140,23 +147,135 @@ class StudentsEditorWindow:
             conn.commit()
             conn.close()
             messagebox.showinfo("Сохранено", "Данные учеников сохранены в database.db.", parent=self.root)
-            self._update_badge()
+            self._load_data()
+            self._update_table()
         except Exception as e:
             messagebox.showerror("Ошибка сохранения", str(e), parent=self.root)
 
     def _update_table(self):
-        """Обновление таблицы."""
-        self.table.model.df = self.df
-        self.table.redraw()
+        """Перезаполняет Treeview из self.df."""
+        if self.tree is None or self.df is None:
+            return
+        self.tree.delete(*self.tree.get_children())
+        for _, row in self.df.iterrows():
+            tag = "odd" if (_ % 2 == 0) else "even"
+            is_exam_val = int(row.get("Сдаёт ОГЭ", 0) or 0)
+            self.tree.insert(
+                "",
+                tk.END,
+                iid=str(row.get("ID", "")),
+                values=(
+                    str(row.get("ID", "") or ""),
+                    str(row.get("Класс", "") or ""),
+                    str(row.get("Фамилия", "") or ""),
+                    str(row.get("Имя", "") or ""),
+                    str(row.get("Отчество", "") or ""),
+                    f"{float(row.get('Средний балл', 3.0) or 3.0):.2f}",
+                    str(row.get("Уровень", 0) or 0),
+                    str(row.get("Уч. год", "") or ""),
+                    str(row.get("Школа", "") or ""),
+                    "✔ Да" if is_exam_val else "—",
+                ),
+                tags=(tag,),
+            )
         self._update_badge()
 
     def _update_badge(self):
         """Обновляет счетчик учеников в шапке."""
         if self.stats_badge and self.df is not None:
-            self.stats_badge.config(text=f"Всего учеников: {len(self.df)}")
+            total = len(self.df)
+            exam_count = int((self.df["Сдаёт ОГЭ"] == 1).sum()) if "Сдаёт ОГЭ" in self.df.columns else 0
+            self.stats_badge.config(text=f"Всего: {total} | Сдают ОГЭ: {exam_count}")
+
+    def _on_tree_double_click(self, event):
+        """Двойной клик по строке переключает статус сдачи ОГЭ."""
+        item = self.tree.identify_row(event.y)
+        if item:
+            self._toggle_exam_status()
+
+    def _toggle_exam_status(self, set_val=None):
+        """Переключает или устанавливает статус сдачи ОГЭ для выбранных строк."""
+        selection = self.tree.selection()
+        if not selection or self.df is None:
+            return
+
+        try:
+            conn = sqlite3.connect(self.db_path)
+            c = conn.cursor()
+            for iid in selection:
+                mask = self.df["ID"].astype(str) == str(iid)
+                if not mask.any():
+                    continue
+                curr = int(self.df.loc[mask, "Сдаёт ОГЭ"].iloc[0] or 0)
+                new_val = (1 - curr) if set_val is None else int(set_val)
+                self.df.loc[mask, "Сдаёт ОГЭ"] = new_val
+
+                try:
+                    sid = int(iid)
+                    c.execute("UPDATE students SET is_exam=? WHERE id=?", (new_val, sid))
+                except ValueError:
+                    pass
+
+                if self.tree.exists(iid):
+                    self.tree.set(iid, "exam", "✔ Да" if new_val else "—")
+            conn.commit()
+            conn.close()
+            self._update_badge()
+        except Exception as e:
+            messagebox.showerror("Ошибка", f"Не удалось обновить статус: {e}", parent=self.root)
 
     def _on_import_success(self):
         """Перезагрузка данных в таблице после импорта."""
+        self._load_data()
+        self._update_table()
+
+    def _delete_selected(self):
+        """Удаляет выбранных в Treeview учеников из БД и таблицы."""
+        selection = self.tree.selection()
+        if not selection:
+            messagebox.showwarning(
+                "Не выбрано",
+                "Выберите одного или нескольких учеников в таблице для удаления.",
+                parent=self.root,
+            )
+            return
+
+        # Собираем имена для подтверждения
+        names = []
+        for iid in selection:
+            vals = self.tree.item(iid, "values")
+            if vals:
+                names.append(f"{vals[2]} {vals[3]}")  # Фамилия Имя
+
+        preview = "\n".join(names[:10])
+        if len(names) > 10:
+            preview += f"\n... и ещё {len(names) - 10}"
+
+        if not messagebox.askyesno(
+            "Подтверждение удаления",
+            f"Удалить {len(names)} уч. из базы данных?\n\n{preview}",
+            parent=self.root,
+        ):
+            return
+
+        try:
+            conn = sqlite3.connect(self.db_path)
+            c = conn.cursor()
+            ids_to_delete = []
+            for iid in selection:
+                try:
+                    ids_to_delete.append(int(iid))
+                except ValueError:
+                    pass
+            if ids_to_delete:
+                placeholders = ",".join("?" * len(ids_to_delete))
+                c.execute(f"DELETE FROM students WHERE id IN ({placeholders})", ids_to_delete)
+            conn.commit()
+            conn.close()
+        except Exception as e:
+            messagebox.showerror("Ошибка", str(e), parent=self.root)
+            return
+
         self._load_data()
         self._update_table()
 
@@ -175,14 +294,19 @@ class StudentsEditorWindow:
         dialog = Toplevel(self.root)
         dialog.title("Добавление учеников")
         dialog.configure(bg=Theme.BG_BASE)
+        dialog.transient(self.root)
+        dialog.grab_set()
 
-        w, h = 980, 580
-        dialog.geometry(f"{w}x{h}")
+        w, h = 1280, 780
+        dialog.resizable(True, True)
+        dialog.minsize(980, 620)
         self.root.update_idletasks()
-        rx, ry = self.root.winfo_rootx(), self.root.winfo_rooty()
-        rw, rh = self.root.winfo_width(), self.root.winfo_height()
-        if rw > 100 and rh > 100:
-            dialog.geometry(f"{w}x{h}+{rx + (rw - w) // 2}+{ry + (rh - h) // 2}")
+        # Центрируем по экрану
+        sw = dialog.winfo_screenwidth()
+        sh = dialog.winfo_screenheight()
+        x = max(0, (sw - w) // 2)
+        y = max(0, (sh - h) // 2)
+        dialog.geometry(f"{w}x{h}+{x}+{y}")
 
         pending_records = []
 
@@ -232,7 +356,7 @@ class StudentsEditorWindow:
         main_content.pack(fill=tk.BOTH, expand=True, padx=14, pady=4)
 
         # --- Левая колонка: Анкета ученика ---
-        form_card = Frame(main_content, bg=Theme.BG_PANEL, bd=1, relief=tk.SOLID, width=380)
+        form_card = Frame(main_content, bg=Theme.BG_PANEL, bd=1, relief=tk.SOLID, width=420)
         form_card.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 6))
         form_card.pack_propagate(False)
 
@@ -514,7 +638,7 @@ class StudentsEditorWindow:
                 "Фамилия": l,
                 "Имя": fn,
                 "Отчество": o,
-                "Средний балл": 0.0,
+                "Средний балл": 3.0,
                 "Уровень": 0,
                 "Уч. год": ay,
                 "Школа": sch,
@@ -553,7 +677,10 @@ class StudentsEditorWindow:
             item = sel[0]
             values = tree.item(item, "values")
             if values:
-                idx = int(values[0]) - 1
+                try:
+                    idx = int(values[0]) - 1
+                except (ValueError, TypeError):
+                    return
                 if 0 <= idx < len(pending_records):
                     pending_records.pop(idx)
                     _refresh_tree_view()
@@ -562,8 +689,8 @@ class StudentsEditorWindow:
             filepath = filedialog.askopenfilename(
                 title="Выберите файл с учениками для импорта",
                 filetypes=[
-                    ("Все поддерживаемые форматы", "*.xlsx *.xls *.csv *.txt *.tsv"),
-                    ("Книги Excel (*.xlsx)", "*.xlsx *.xls"),
+                    ("Все поддерживаемые форматы", "*.xlsx *.csv *.txt *.tsv"),
+                    ("Книги Excel (*.xlsx)", "*.xlsx"),
                     ("Файлы CSV (*.csv)", "*.csv"),
                     ("Текстовые файлы (*.txt, *.tsv)", "*.txt *.tsv"),
                 ],
@@ -607,7 +734,7 @@ class StudentsEditorWindow:
                     "Фамилия": l,
                     "Имя": fn,
                     "Отчество": o,
-                    "Средний балл": 0.0,
+                    "Средний балл": 3.0,
                     "Уровень": 0,
                     "Уч. год": ay,
                     "Школа": sch,
@@ -664,10 +791,39 @@ class StudentsEditorWindow:
                 )
                 return
 
-            new_df = pd.DataFrame(pending_records, columns=self.df.columns)
-            self.df = pd.concat([self.df, new_df], ignore_index=True)
+            # Преобразуем в ImportStudent и вставляем напрямую в БД
+            # (SQLite выдаст ID сразу — после перечитывания они появятся в таблице)
+            students_to_insert = [
+                ImportStudent(
+                    klass=r["Класс"],
+                    lname=r["Фамилия"],
+                    fname=r["Имя"],
+                    och=r["Отчество"],
+                    academic_year=r["Уч. год"],
+                    school=r["Школа"],
+                )
+                for r in pending_records
+            ]
+
+            try:
+                inserted = bulk_insert(self.db_path, students_to_insert)
+            except Exception as exc:
+                messagebox.showerror(
+                    "Ошибка записи",
+                    f"Не удалось сохранить учеников в базу данных:\n{exc}",
+                    parent=dialog,
+                )
+                return
+
+            # Перечитываем таблицу из БД — ID теперь заполнены
+            self._load_data()
             self._update_table()
             dialog.destroy()
+            messagebox.showinfo(
+                "Готово",
+                f"Добавлено и сохранено: {inserted} уч.",
+                parent=self.root,
+            )
 
         btn_add_to_list.config(command=on_add_to_list)
         btn_import_file.config(command=on_import_file)
@@ -679,7 +835,7 @@ class StudentsEditorWindow:
         surname_entry.focus()
 
     def _show_table(self):
-        """Отображение таблицы со стильным верхним тулбаром."""
+        """Отображение таблицы учеников с тулбаром и Treeview."""
         self.root = Toplevel(_state.nachalo)
         self.root.title("Редактор таблицы учеников")
         self.root.configure(bg=Theme.BG_BASE)
@@ -688,7 +844,7 @@ class StudentsEditorWindow:
         self._load_data()
 
         # =========================================================================
-        # 1. Верхний кард: Заголовок и Кнопки действий (Toolbar)
+        # 1. Шапка: заголовок + бейдж
         # =========================================================================
         header_card = Frame(self.root, bg=Theme.BG_PANEL, bd=1, relief=tk.SOLID)
         header_card.pack(fill=tk.X, padx=14, pady=(10, 6))
@@ -696,23 +852,21 @@ class StudentsEditorWindow:
         header_inner = Frame(header_card, bg=Theme.BG_PANEL, padx=14, pady=10)
         header_inner.pack(fill=tk.X)
 
-        # Верхний ряд: Название раздела + Бейдж со счетчиком
         top_row = Frame(header_inner, bg=Theme.BG_PANEL)
         top_row.pack(fill=tk.X, pady=(0, 8))
 
-        title_label = Label(
+        Label(
             top_row,
             text="База данных учащихся",
             font=Theme.FONT_XLARGE,
             bg=Theme.BG_PANEL,
             fg=Theme.TEXT_PRIMARY,
-        )
-        title_label.pack(side=tk.LEFT)
+        ).pack(side=tk.LEFT)
 
-        count_text = f"Всего учеников: {len(self.df) if self.df is not None else 0}"
+        count = len(self.df) if self.df is not None else 0
         self.stats_badge = Label(
             top_row,
-            text=count_text,
+            text=f"Всего учеников: {count}",
             font=Theme.FONT_NORMAL_BOLD,
             bg=Theme.PRIMARY_LIGHT,
             fg=Theme.PRIMARY,
@@ -721,74 +875,289 @@ class StudentsEditorWindow:
         )
         self.stats_badge.pack(side=tk.RIGHT)
 
-        # Нижний ряд: Кнопки действий
+        # =========================================================================
+        # 2. Тулбар: кнопки действий
+        # =========================================================================
         action_row = Frame(header_inner, bg=Theme.BG_PANEL)
         action_row.pack(fill=tk.X)
 
-        # Кнопка добавления учеников (включает ввод и импорт)
-        btn_add = ttk.Button(
+        ttk.Button(
             action_row,
             text="Добавить учеников",
             style="Accent.TButton",
             command=self._add_entry,
-        )
-        btn_add.pack(side=tk.LEFT, padx=(0, 12))
+        ).pack(side=tk.LEFT, padx=(0, 6))
 
-        # Разделитель
-        sep1 = Frame(action_row, bg=Theme.BORDER, width=2, height=26)
-        sep1.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 12))
-
-        # Кнопки сохранения и пересчета
-        btn_save = ttk.Button(
+        ttk.Button(
             action_row,
-            text="Сохранить в базу",
+            text="Удалить выбранных",
+            style="Danger.TButton",
+            command=self._delete_selected,
+        ).pack(side=tk.LEFT, padx=(0, 12))
+
+        Frame(action_row, bg=Theme.BORDER, width=2, height=26).pack(
+            side=tk.LEFT, fill=tk.Y, padx=(0, 12)
+        )
+
+        ttk.Button(
+            action_row,
+            text="⭐ Сдаёт ОГЭ",
+            style="Accent.TButton",
+            command=lambda: self._toggle_exam_status(1),
+        ).pack(side=tk.LEFT, padx=(0, 6))
+
+        ttk.Button(
+            action_row,
+            text="Снять отметку",
+            style="TButton",
+            command=lambda: self._toggle_exam_status(0),
+        ).pack(side=tk.LEFT, padx=(0, 12))
+
+        Frame(action_row, bg=Theme.BORDER, width=2, height=26).pack(
+            side=tk.LEFT, fill=tk.Y, padx=(0, 12)
+        )
+
+        ttk.Button(
+            action_row,
+            text="Сохранить изменения",
             style="Success.TButton",
             command=self._save_data,
-        )
-        btn_save.pack(side=tk.LEFT, padx=(0, 6))
+        ).pack(side=tk.LEFT, padx=(0, 6))
 
         if self.utils and hasattr(self.utils, "pere_stat"):
-            btn_recalc = ttk.Button(
+            ttk.Button(
                 action_row,
                 text="Пересчитать ср. балл",
                 style="TButton",
                 command=self.utils.pere_stat,
-            )
-            btn_recalc.pack(side=tk.LEFT, padx=(0, 6))
+            ).pack(side=tk.LEFT, padx=(0, 6))
 
-        # Кнопка закрытия справа
-        btn_close = ttk.Button(
+        ttk.Button(
             action_row,
             text="Закрыть",
             style="TButton",
             command=self.root.destroy,
+        ).pack(side=tk.RIGHT)
+
+        # =========================================================================
+        # 3. Строка поиска
+        # =========================================================================
+        search_card = Frame(self.root, bg=Theme.BG_PANEL, bd=1, relief=tk.SOLID)
+        search_card.pack(fill=tk.X, padx=14, pady=(0, 6))
+
+        search_inner = Frame(search_card, bg=Theme.BG_PANEL, padx=14, pady=8)
+        search_inner.pack(fill=tk.X)
+
+        Label(
+            search_inner,
+            text="Поиск:",
+            font=Theme.FONT_NORMAL_BOLD,
+            bg=Theme.BG_PANEL,
+            fg=Theme.TEXT_PRIMARY,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+
+        self._search_var = tk.StringVar()
+        search_entry = Entry(
+            search_inner,
+            textvariable=self._search_var,
+            font=Theme.FONT_NORMAL,
+            width=30,
         )
-        btn_close.pack(side=tk.RIGHT)
+        search_entry.pack(side=tk.LEFT, padx=(0, 8))
+        Theme.fix_cyrillic_input(search_entry)
 
-        # =========================================================================
-        # 2. Центральная область: Таблица учеников (pandastable)
-        # =========================================================================
-        table_container = Frame(self.root, bg=Theme.BG_PANEL, bd=1, relief=tk.SOLID)
-        table_container.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 6))
+        Label(
+            search_inner,
+            text="Класс:",
+            font=Theme.FONT_NORMAL_BOLD,
+            bg=Theme.BG_PANEL,
+            fg=Theme.TEXT_PRIMARY,
+        ).pack(side=tk.LEFT, padx=(0, 4))
 
-        self.table = Table(
-            table_container,
-            dataframe=self.df,
-            showtoolbar=False,
-            showstatusbar=True,
+        self._filter_class_var = tk.StringVar(value="Все")
+        classes = ["Все"]
+        if self.df is not None and "Класс" in self.df.columns:
+            classes += sorted({str(c).strip() for c in self.df["Класс"] if str(c).strip()})
+        class_combo = ttk.Combobox(
+            search_inner,
+            textvariable=self._filter_class_var,
+            values=classes,
+            font=Theme.FONT_NORMAL,
+            width=8,
+            state="readonly",
         )
-        self.table.show()
+        class_combo.pack(side=tk.LEFT, padx=(0, 8))
+
+        Label(
+            search_inner,
+            text="Экзамен:",
+            font=Theme.FONT_NORMAL_BOLD,
+            bg=Theme.BG_PANEL,
+            fg=Theme.TEXT_PRIMARY,
+        ).pack(side=tk.LEFT, padx=(6, 4))
+
+        self._filter_exam_var = tk.StringVar(value="Все")
+        exam_combo = ttk.Combobox(
+            search_inner,
+            textvariable=self._filter_exam_var,
+            values=["Все", "Сдающие ОГЭ", "Не сдающие"],
+            font=Theme.FONT_NORMAL,
+            width=13,
+            state="readonly",
+        )
+        exam_combo.pack(side=tk.LEFT, padx=(0, 8))
+
+        self._selected_label = Label(
+            search_inner,
+            text="",
+            font=Theme.FONT_SMALL,
+            bg=Theme.BG_PANEL,
+            fg=Theme.TEXT_TERTIARY,
+        )
+        self._selected_label.pack(side=tk.RIGHT)
 
         # =========================================================================
-        # 3. Нижняя строка подсказки
+        # 4. Центральная таблица — Treeview
+        # =========================================================================
+        table_card = Frame(self.root, bg=Theme.BG_PANEL, bd=1, relief=tk.SOLID)
+        table_card.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 6))
+
+        table_inner = Frame(table_card, bg=Theme.BG_PANEL, padx=6, pady=6)
+        table_inner.pack(fill=tk.BOTH, expand=True)
+
+        tree_cols = ("id", "klass", "lname", "fname", "och", "avg", "level", "year", "school", "exam")
+        self.tree = ttk.Treeview(
+            table_inner,
+            columns=tree_cols,
+            show="headings",
+            selectmode="extended",
+        )
+
+        headings = {
+            "id":     ("ID",          50,  "center"),
+            "klass":  ("Класс",       75,  "center"),
+            "lname":  ("Фамилия",     170, "w"),
+            "fname":  ("Имя",         150, "w"),
+            "och":    ("Отчество",    170, "w"),
+            "avg":    ("Ср. балл",    90,  "center"),
+            "level":  ("Уровень",     75,  "center"),
+            "year":   ("Уч. год",     95,  "center"),
+            "school": ("Школа",       180, "w"),
+            "exam":   ("Сдаёт ОГЭ",   95,  "center"),
+        }
+        for col, (title, width, anchor) in headings.items():
+            self.tree.heading(col, text=title, anchor=anchor,
+                              command=lambda c=col: self._sort_tree(c))
+            self.tree.column(col, width=width, anchor=anchor, minwidth=40)
+
+        # Цветовое чередование строк
+        self.tree.tag_configure("odd",  background="#FFFFFF")
+        self.tree.tag_configure("even", background="#F5F7FA")
+
+        vsb = ttk.Scrollbar(table_inner, orient=tk.VERTICAL,   command=self.tree.yview)
+        hsb = ttk.Scrollbar(table_inner, orient=tk.HORIZONTAL, command=self.tree.xview)
+        self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        vsb.grid(row=0, column=1, sticky="ns")
+        hsb.grid(row=1, column=0, sticky="ew")
+        table_inner.rowconfigure(0, weight=1)
+        table_inner.columnconfigure(0, weight=1)
+
+        # Обработчики событий таблицы
+        self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
+        self.tree.bind("<Double-1>", self._on_tree_double_click)
+        self.tree.bind("<space>", lambda e: (self._toggle_exam_status(), "break")[1])
+
+        # =========================================================================
+        # 5. Подсказка внизу
         # =========================================================================
         footer = Frame(self.root, bg=Theme.BG_BASE)
         footer.pack(fill=tk.X, padx=18, pady=(0, 8))
-
         Label(
             footer,
-            text="Вы можете редактировать любые ячейки прямо в таблице. После внесения правок нажмите «Сохранить в базу».",
+            text="Двойной клик или Пробел — переключить статус «Сдаёт ОГЭ». Кнопки «⭐ Сдаёт ОГЭ» / «Снять отметку» для выбранных строк. "
+                 "Ctrl+A — выделить всех, «Удалить выбранных» для удаления.",
             font=Theme.FONT_SMALL,
             bg=Theme.BG_BASE,
             fg=Theme.TEXT_TERTIARY,
+            wraplength=950,
+            justify=tk.LEFT,
         ).pack(side=tk.LEFT)
+
+        # Заполняем таблицу данными
+        self._update_table()
+
+        # Фильтрация по поиску, классу и экзамену
+        self._search_var.trace_add("write", lambda *_: self._apply_filter())
+        self._filter_class_var.trace_add("write", lambda *_: self._apply_filter())
+        self._filter_exam_var.trace_add("write", lambda *_: self._apply_filter())
+
+        # Сортировка
+        self._sort_col = None
+        self._sort_reverse = False
+
+    def _on_tree_select(self, _event=None):
+        """Обновляет метку «выбрано N» при изменении выделения."""
+        n = len(self.tree.selection())
+        if n:
+            self._selected_label.config(text=f"Выбрано: {n}")
+        else:
+            self._selected_label.config(text="")
+
+    def _sort_tree(self, col: str):
+        """Сортирует Treeview по нажатой колонке."""
+        if self._sort_col == col:
+            self._sort_reverse = not self._sort_reverse
+        else:
+            self._sort_col = col
+            self._sort_reverse = False
+        items = [(self.tree.set(k, col), k) for k in self.tree.get_children("")]
+        try:
+            items.sort(key=lambda t: float(t[0]) if t[0].replace(".", "", 1).isdigit() else t[0].lower(),
+                       reverse=self._sort_reverse)
+        except Exception:
+            items.sort(key=lambda t: t[0].lower(), reverse=self._sort_reverse)
+        for idx, (_, k) in enumerate(items):
+            self.tree.move(k, "", idx)
+            self.tree.item(k, tags=("odd" if idx % 2 == 0 else "even",))
+
+    def _apply_filter(self):
+        """Фильтрует строки Treeview по тексту поиска, классу и статусу экзамена."""
+        query = self._search_var.get().strip().lower()
+        klass_filter = self._filter_class_var.get()
+        exam_filter = self._filter_exam_var.get()
+
+        if self.df is None:
+            return
+
+        for child in self.tree.get_children():
+            self.tree.detach(child)
+
+        shown = 0
+        all_items = list(self.df.iterrows())
+        for idx, (_, row) in enumerate(all_items):
+            klass = str(row.get("Класс", "") or "")
+            if klass_filter != "Все" and klass != klass_filter:
+                continue
+            is_exam_val = int(row.get("Сдаёт ОГЭ", 0) or 0)
+            if exam_filter == "Сдающие ОГЭ" and is_exam_val != 1:
+                continue
+            if exam_filter == "Не сдающие" and is_exam_val != 0:
+                continue
+            if query:
+                searchable = " ".join([
+                    klass,
+                    str(row.get("Фамилия", "") or ""),
+                    str(row.get("Имя", "") or ""),
+                    str(row.get("Отчество", "") or ""),
+                    str(row.get("Школа", "") or ""),
+                ]).lower()
+                if query not in searchable:
+                    continue
+            iid = str(row.get("ID", "") or "")
+            tag = "odd" if shown % 2 == 0 else "even"
+            if self.tree.exists(iid):
+                self.tree.reattach(iid, "", tk.END)
+                self.tree.item(iid, tags=(tag,))
+                shown += 1

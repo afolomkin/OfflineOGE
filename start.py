@@ -18,10 +18,11 @@ def _fix_ssl_for_pyinstaller() -> None:
 
 _fix_ssl_for_pyinstaller()
 
-from qapp.main_qt import main
+from app.main_qt import main
 
 
-ver = "3.7.2-140926s"
+ver = "3.9.4-131026ai"
+
 
 if __name__ == "__main__":
     main(ver)

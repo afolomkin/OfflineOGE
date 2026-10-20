@@ -166,7 +166,7 @@ def list_tasks(base_path):
         conn = get_connection(db_path)
         rows = conn.execute(
             """
-            SELECT image_path, answer, level, reference_level
+            SELECT id, image_path, answer, level, reference_level
             FROM tasks
             ORDER BY id
             """
@@ -176,12 +176,13 @@ def list_tasks(base_path):
         raise
     return [
         {
+            "id": int(task_id),
             "image_path": normalize_image_path(image_path),
             "answer": answer,
             "level": int(level),
             "reference_level": int(reference_level),
         }
-        for image_path, answer, level, reference_level in rows
+        for task_id, image_path, answer, level, reference_level in rows
     ]
 
 

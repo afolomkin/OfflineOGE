@@ -34,7 +34,12 @@ class TheoryUsageReportPanel:
 
     def _load_data(self):
         """Загрузить записи и построить карту классов/учеников."""
-        self._records = list(test_history_repo.iter_records(self.db_path))
+        self._records = list(
+            test_history_repo.iter_records(
+                self.db_path,
+                academic_year=_state.current_academic_year or None,
+            )
+        )
         classes_set: dict[str, set[str]] = {}
         for rec in self._records:
             klass = rec.get("klass", "").strip()

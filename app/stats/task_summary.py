@@ -209,6 +209,8 @@ class TaskSummaryPanel:
         self.cb_student.pack(fill="x", padx=10, pady=5)
 
         self.cb_class_student.configure(command=self._update_students_list)
+        if student_classes:
+            self._update_students_list(student_classes[0])
 
         ctk.CTkLabel(
             filter_panel, text="3. Задания (через запятую):", font=(Theme.FONT_FAMILY_UI, 12, "bold")
@@ -237,12 +239,15 @@ class TaskSummaryPanel:
             filter_panel, text="Построить графики", command=self._draw_student_chart
         ).pack(fill="x", padx=10, pady=10)
 
-    def _update_students_list(self, choice):
+    def _update_students_list(self, choice=None):
         """Обновить список учеников из таблицы students."""
         cls = self.cb_class_student.get()
         s_list = []
         try:
-            for s in read_students_from_db(self.filepath + "/database.db"):
+            for s in read_students_from_db(
+                self.filepath + "/database.db",
+                academic_year=_state.current_academic_year or None,
+            ):
                 if s["klass"] == cls:
                     s_list.append(
                         f"{s['lname']} {s['fname']} {s['och']}".strip()
@@ -250,9 +255,13 @@ class TaskSummaryPanel:
         except Exception:
             pass
 
-        self.cb_student.configure(values=sorted(s_list))
-        if s_list:
-            self.cb_student.set(s_list[0])
+        sorted_list = sorted(s_list)
+        if sorted_list:
+            self.cb_student.configure(values=sorted_list)
+            self.cb_student.set(sorted_list[0])
+        else:
+            self.cb_student.configure(values=["Нет учеников"])
+            self.cb_student.set("Нет учеников")
 
     def _draw_student_chart(self):
         """Построить графики по ученику."""

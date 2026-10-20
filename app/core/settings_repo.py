@@ -167,3 +167,45 @@ def set_voice_input_enabled(base_path: str, enabled: bool) -> None:
 def set_current_school(base_path: str, school: str) -> None:
     """Сохраняет название школы."""
     set_setting(base_path, "current_school", school)
+
+
+DEFAULT_GRADE_THRESHOLDS: dict[str, int] = {
+    "grade_2_min": 0,
+    "grade_3_min": 4,
+    "grade_4_min": 6,
+    "grade_5_min": 9,
+}
+
+
+def get_grade_thresholds(base_path: str = "") -> dict[str, int]:
+    """Возвращает минимальные пороги первичных баллов для оценок 2, 3, 4, 5.
+
+    По умолчанию для ОГЭ: 2 -> 0, 3 -> 4, 4 -> 6, 5 -> 9.
+    """
+    if not base_path:
+        try:
+            from app import _state
+            base_path = getattr(_state, "filepath", "")
+        except Exception:
+            base_path = ""
+    return {
+        "grade_2_min": get_int_setting(base_path, "grade_2_min", DEFAULT_GRADE_THRESHOLDS["grade_2_min"]),
+        "grade_3_min": get_int_setting(base_path, "grade_3_min", DEFAULT_GRADE_THRESHOLDS["grade_3_min"]),
+        "grade_4_min": get_int_setting(base_path, "grade_4_min", DEFAULT_GRADE_THRESHOLDS["grade_4_min"]),
+        "grade_5_min": get_int_setting(base_path, "grade_5_min", DEFAULT_GRADE_THRESHOLDS["grade_5_min"]),
+    }
+
+
+def set_grade_thresholds(
+    base_path: str,
+    grade_3_min: int,
+    grade_4_min: int,
+    grade_5_min: int,
+    grade_2_min: int = 0,
+) -> None:
+    """Сохраняет минимальные пороги первичных баллов для оценок в таблицу settings."""
+    set_setting(base_path, "grade_2_min", int(grade_2_min))
+    set_setting(base_path, "grade_3_min", int(grade_3_min))
+    set_setting(base_path, "grade_4_min", int(grade_4_min))
+    set_setting(base_path, "grade_5_min", int(grade_5_min))
+

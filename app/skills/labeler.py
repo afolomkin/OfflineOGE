@@ -72,8 +72,8 @@ class SkillLabeler:
             self.root = tk.Toplevel(parent)
             self.is_standalone = False
         else:
-            self.root = tk.Tk()
-            self.is_standalone = True
+            self.root = tk.Toplevel(_state.nachalo)
+            self.is_standalone = False
 
         self.root.title("Редактор навыков заданий v.4.0")
         self.root.geometry("1200x850")
@@ -121,6 +121,28 @@ class SkillLabeler:
 			)
 		""")
         self.conn.commit()
+        self.ensure_reference_priority()
+
+    def ensure_reference_priority(self):
+        """Программно проверяет наличие колонки reference_priority у микронавыков.
+
+        Если колонки нет — добавляет её и заполняет значением из текущего priority.
+        Это гарантирует, что у каждого навыка всегда есть «эталонный» приоритет,
+        даже если база создавалась старой версией приложения.
+        """
+        existing = {
+            row[1]
+            for row in self.c.execute("PRAGMA table_info(skills)").fetchall()
+        }
+        if "reference_priority" not in existing:
+            self.c.execute(
+                "ALTER TABLE skills ADD COLUMN reference_priority TEXT DEFAULT 'средний'"
+            )
+            # Заполняем эталон из текущего priority для уже существующих навыков
+            self.c.execute(
+                "UPDATE skills SET reference_priority = priority WHERE reference_priority IS NULL"
+            )
+            self.conn.commit()
 
     def create_widgets(self):
         """Создание интерфейса приложения."""
@@ -2111,8 +2133,8 @@ class SkillLabeler:
                 messagebox.showerror("Ошибка", "Уже существует", parent=parent)
                 return False
             self.c.execute(
-                "INSERT INTO skills (task_type, skill_name, priority) VALUES (?, ?, ?)",
-                (task_type, name, priority),
+                "INSERT INTO skills (task_type, skill_name, priority, reference_priority) VALUES (?, ?, ?, ?)",
+                (task_type, name, priority, priority),
             )
             self.conn.commit()
             on_saved()
@@ -2124,6 +2146,7 @@ class SkillLabeler:
             button_text="Создать",
             on_submit=submit,
         )
+
 
     def copy_skills_from_previous(self, quiet=False):
         """Копирование навыков из предыдущего файла."""

@@ -19,14 +19,14 @@ class SkillReports:
         self.filepath = filepath
         self.db_path = os.path.join(filepath, "database.db")
 
-    def _read_students(self, db_path: str) -> list:
+    def _read_students(self, db_path: str, academic_year: str | None = None) -> list:
         """Чтение данных об учениках из таблицы students в database.db."""
-        return read_students_from_db(db_path)
+        return read_students_from_db(db_path, academic_year=academic_year)
 
-    def _read_classes(self, db_path: str) -> dict:
+    def _read_classes(self, db_path: str, academic_year: str | None = None) -> dict:
         """Группировка учеников по классам и фамилиям."""
         classes = {}
-        for s in self._read_students(db_path):
+        for s in self._read_students(db_path, academic_year=academic_year):
             kl = s["klass"]
             ln = s["lname"]
             if not kl or not ln:

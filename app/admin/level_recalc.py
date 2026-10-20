@@ -25,7 +25,7 @@ class RecalcPasswordWindow:
                 )
 
 
-        root = tk.Tk()
+        root = tk.Toplevel(_state.nachalo)
         root.title("Проверка пароля")
 
 
@@ -39,9 +39,6 @@ class RecalcPasswordWindow:
 
         submit_button = tk.Button(root, text="Отправить", command=check_password)
         submit_button.pack()
-
-
-        root.mainloop()
 
 
 class LevelRecalcWindow:
@@ -127,7 +124,7 @@ class LevelRecalcWindow:
             _state.utils.filelog("Выход из меню пересчета.")
             root.destroy()
 
-        root = tk.Tk()
+        root = tk.Toplevel(_state.nachalo)
         root.title("Выбор периода для пересчета")
         root.geometry("300x250")
 
@@ -160,5 +157,3 @@ class LevelRecalcWindow:
 
         exit_button = tk.Button(root, text="Закрыть", command=exit_app)
         exit_button.pack()
-
-        root.mainloop()

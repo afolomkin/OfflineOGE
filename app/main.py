@@ -52,6 +52,7 @@ _state.GRAPH_START_DATE, _state.GRAPH_END_DATE = _settings_repo.get_date_range(
 )
 _state.current_academic_year = _settings_repo.get_current_academic_year(_state.filepath)
 _state.current_school = _settings_repo.get_current_school(_state.filepath)
+_state.grade_thresholds = _settings_repo.get_grade_thresholds(_state.filepath)
 
 if _state.current_academic_year:
     try:
@@ -83,6 +84,21 @@ try:
                     WHERE test_history.student_id = students.id
                     AND test_history.grade > 2
                 )
+            """)
+        if "is_exam" not in _existing_cols:
+            _c.execute("ALTER TABLE students ADD COLUMN is_exam INTEGER NOT NULL DEFAULT 0")
+
+        _c.execute("PRAGMA table_info(test_history)")
+        _th_cols = {_row[1] for _row in _c.fetchall()}
+        if "academic_year" not in _th_cols:
+            _c.execute("ALTER TABLE test_history ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''")
+            _c.execute("""
+                UPDATE test_history 
+                SET academic_year = COALESCE(
+                    (SELECT students.academic_year FROM students WHERE students.id = test_history.student_id),
+                    ''
+                )
+                WHERE academic_year = '' OR academic_year IS NULL
             """)
         _conn.commit()
         _conn.close()

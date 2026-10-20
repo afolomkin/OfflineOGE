@@ -27,6 +27,12 @@ GRAPH_START_DATE: str = ""
 GRAPH_END_DATE: str = ""
 current_academic_year: str = ""
 current_school: str = ""
+grade_thresholds: dict[str, int] = {
+    "grade_2_min": 0,
+    "grade_3_min": 4,
+    "grade_4_min": 6,
+    "grade_5_min": 9,
+}
 
 
 key: bytes = b""

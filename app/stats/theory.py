@@ -310,7 +310,10 @@ class TheoryGraphPanel:
         """Получение списка классов из истории тестов."""
         db_path = os.path.join(self.filepath, "database.db")
         try:
-            return test_history_repo.existing_classes(db_path)
+            return test_history_repo.existing_classes(
+                db_path,
+                academic_year=_state.current_academic_year or None,
+            )
         except Exception:
             return []
 

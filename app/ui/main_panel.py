@@ -71,7 +71,7 @@ class MainPanel:
             solved_count = [0] * 10
             total_count = [0] * 10
             try:
-                for line in test_history_repo.iter_legacy_lines(db_path):
+                for line in test_history_repo.iter_legacy_lines(db_path, academic_year=_state.current_academic_year or None):
                     parts = line.strip().split("|")
                     if len(parts) > 37:
                         if parts[0].startswith("#"):
@@ -141,7 +141,7 @@ class MainPanel:
         test_counts = Counter()
         test_counts_all = Counter()
         try:
-            for line in test_history_repo.iter_legacy_lines(_stats_db_path):
+            for line in test_history_repo.iter_legacy_lines(_stats_db_path, academic_year=_state.current_academic_year or None):
                 parts = line.strip().split("|")
                 if len(parts) > 6:
                     if parts[0].startswith("#"):
@@ -170,7 +170,7 @@ class MainPanel:
 
         active_names = set()
         try:
-            for line in test_history_repo.iter_legacy_lines(_stats_db_path):
+            for line in test_history_repo.iter_legacy_lines(_stats_db_path, academic_year=_state.current_academic_year or None):
                 parts = line.strip().split("|")
                 if len(parts) > 6 and not parts[0].startswith("#"):
                     if filter_start or filter_end:
@@ -187,7 +187,7 @@ class MainPanel:
         active_ids = set()
         if active_names:
             try:
-                for s in read_students_from_db(os.path.join(_state.filepath, "database.db")):
+                for s in read_students_from_db(os.path.join(_state.filepath, "database.db"), academic_year=_state.current_academic_year or None):
                     full = f"{s['lname']} {s['fname']} {s['och']}".strip()
                     if full in active_names:
                         active_ids.add(int(s["id"]))
@@ -195,7 +195,7 @@ class MainPanel:
 
         students = []
         try:
-            for s in read_students_from_db(os.path.join(_state.filepath, "database.db")):
+            for s in read_students_from_db(os.path.join(_state.filepath, "database.db"), academic_year=_state.current_academic_year or None):
                 sid = int(s["id"])
                 if (filter_start or filter_end) and sid not in active_ids:
                     continue
@@ -395,7 +395,7 @@ class MainPanel:
                 db_path = os.path.join(_state.filepath, "database.db")
 
                 all_students = {}
-                for s in read_students_from_db(db_path):
+                for s in read_students_from_db(db_path, academic_year=_state.current_academic_year or None):
                     sid = int(s["id"])
                     if (filter_start or filter_end) and sid not in active_ids:
                         continue
@@ -485,7 +485,7 @@ class MainPanel:
                     dyn_start = today - timedelta(days=29)
                     dyn_end = today
 
-                for line in test_history_repo.iter_legacy_lines(_stats_db_path):
+                for line in test_history_repo.iter_legacy_lines(_stats_db_path, academic_year=_state.current_academic_year or None):
                     parts = line.strip().split("|")
                     if len(parts) > 50 and not parts[0].startswith("#"):
                         try:

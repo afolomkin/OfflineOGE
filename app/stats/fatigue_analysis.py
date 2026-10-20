@@ -125,7 +125,10 @@ class FatigueAnalysisPanel:
         if not sel_class:
             return
 
-        students = read_students_from_db(self.db_path)
+        students = read_students_from_db(
+            self.db_path,
+            academic_year=_state.current_academic_year or None,
+        )
         class_students = [s for s in students if s["klass"] == sel_class]
         class_students.sort(key=lambda s: (s["lname"], s["fname"]))
 

@@ -20,6 +20,7 @@ class ClassSummaryPanel:
         self.current_students_data = []
         self._setup_style()
         self._create_widgets()
+        self._load_initial_data()
 
     def _setup_style(self):
         """Настройка стилей."""
@@ -89,6 +90,15 @@ class ClassSummaryPanel:
             padx=10,
         )
         self.journal_btn.grid(row=0, column=7, padx=15)
+
+        self.only_exam_var = tk.BooleanVar(value=False)
+        self.only_exam_chk = ttk.Checkbutton(
+            filter_frame,
+            text="Только сдающие (*)",
+            variable=self.only_exam_var,
+            command=self._refresh_data,
+        )
+        self.only_exam_chk.grid(row=0, column=8, padx=10)
 
         self.count_label = ttk.Label(
             filter_frame,
@@ -204,6 +214,30 @@ class ClassSummaryPanel:
         db_path = os.path.join(self.filepath, "database.db")
         raw_data_list = []
 
+        exam_students = set()
+        try:
+            for s in read_students_from_db(db_path):
+                if int(s.get("is_exam", 0) or 0) == 1:
+                    kl = str(s.get("klass", "") or "").strip().lower()
+                    ln = str(s.get("lname", "") or "").strip().lower()
+                    fn = str(s.get("fname", "") or "").strip().lower()
+                    oc = str(s.get("och", "") or "").strip().lower()
+                    exam_students.add(f"{ln} {fn} {oc}".strip())
+                    exam_students.add(f"{ln} {fn}".strip())
+                    exam_students.add((kl, ln, fn))
+        except Exception as e:
+            print(f"Error loading students: {e}")
+
+        def is_student_taking_exam(st_fio, st_class=""):
+            parts = [p.strip().lower() for p in st_fio.split()]
+            if len(parts) >= 2:
+                if (st_class.strip().lower(), parts[0], parts[1]) in exam_students:
+                    return True
+                if f"{parts[0]} {parts[1]}" in exam_students:
+                    return True
+            full_clean = " ".join(parts)
+            return full_clean in exam_students
+
         try:
             for line in test_history_repo.iter_legacy_lines(db_path):
                 line = line.strip()
@@ -226,14 +260,21 @@ class ClassSummaryPanel:
                     class_name == selected_class
                     and start_date <= student_date <= end_date
                 ):
-                    fio = f"{data[4].strip()} {data[5].strip()} {data[6].strip()}"
+                    fio = f"{data[4].strip()} {data[5].strip()} {data[6].strip()}".strip()
+                    is_exam = is_student_taking_exam(fio, class_name)
+                    if getattr(self, "only_exam_var", None) and self.only_exam_var.get() and not is_exam:
+                        continue
+
+                    display_fio = f"{fio} *" if is_exam else fio
                     grade = data[48].strip()
                     if not grade.isdigit():
                         grade = "0"
 
                     raw_data_list.append(
                         {
-                            "fio": fio,
+                            "fio": display_fio,
+                            "clean_fio": fio,
+                            "klass": class_name,
                             "date": student_date,
                             "grade": int(grade),
                             "variant": data[0].strip(),
@@ -253,6 +294,7 @@ class ClassSummaryPanel:
                             "theory_total": int(data[50].strip())
                             if len(data) > 50 and data[50].strip().isdigit()
                             else 0,
+                            "is_exam": is_exam,
                         }
                     )
         except Exception as e:
@@ -264,7 +306,10 @@ class ClassSummaryPanel:
             self.tree.delete(item)
 
         if not raw_data_list:
-            self.count_label.configure(text="Учеников: 0")
+            if getattr(self, "only_exam_var", None) and self.only_exam_var.get():
+                self.count_label.configure(text="Сдают ОГЭ: 0")
+            else:
+                self.count_label.configure(text="Учеников: 0")
             return
 
 
@@ -302,13 +347,16 @@ class ClassSummaryPanel:
         self.tree.tag_configure("evenrow", background="#f4f4f4")
         self.tree.tag_configure("has_zero", background="#fff0f0")
 
-        self.count_label.configure(text=f"Учеников: {len(raw_data_list)}")
+        if getattr(self, "only_exam_var", None) and self.only_exam_var.get():
+            self.count_label.configure(text=f"Сдают ОГЭ: {len(raw_data_list)}")
+        else:
+            self.count_label.configure(text=f"Учеников: {len(raw_data_list)}")
 
 
         self._update_chart()
 
     def _on_tree_double_click(self, event):
-        """Обработка двойного клика - просмотр деталей."""
+        """Обработка двойного клика - просмотр решений и черновиков ученика."""
         selected_item = self.tree.selection()
         if not selected_item:
             return
@@ -320,64 +368,89 @@ class ClassSummaryPanel:
         except Exception:
             return
 
+        from app.testing.draft_review import DraftReviewWindow
 
-        d_win = tk.Toplevel(self.parent)
-        d_win.title(f"Работа: {student_info['fio']}")
-        d_win.geometry("900x800")
+        test_id = None
+        try:
+            test_id = int(student_info.get("variant", 0))
+        except (ValueError, TypeError):
+            pass
 
-        tk.Label(
-            d_win,
-            text=f"{student_info['fio']} | Вариант: {student_info['variant']} | Оценка: {student_info['grade']} | Теория: {student_info.get('theory_total', 0)}",
-            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-            bg="#4a90e2",
-            fg="white",
-            pady=10,
-        ).pack(fill=tk.X)
+        # Подгружаем детализированные ответы и баллы из test_history если test_id известен
+        tasks_dict = {}
+        total_score = student_info.get("total", 0)
+        grade = student_info.get("grade", 0)
+        student_id = None
 
-        canvas = tk.Canvas(d_win)
-        sb = ttk.Scrollbar(d_win, orient="vertical", command=canvas.yview)
-        fr = ttk.Frame(canvas)
+        if test_id:
+            try:
+                db_path = os.path.join(self.filepath, "database.db")
+                conn = sqlite3.connect(db_path)
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT tasks, total_score, grade, student_id FROM test_history WHERE id = ?",
+                    (test_id,),
+                )
+                row = cur.fetchone()
+                conn.close()
+                if row:
+                    if row[0]:
+                        try:
+                            tasks_dict = json.loads(row[0])
+                        except Exception:
+                            tasks_dict = {}
+                    if row[1] is not None:
+                        total_score = row[1]
+                    if row[2] is not None:
+                        grade = row[2]
+                    student_id = row[3]
+            except Exception as ex:
+                print(f"[ClassSummaryPanel] error loading tasks details: {ex}")
 
-        fr.bind(
-            "<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
-        )
-        canvas.create_window((0, 0), window=fr, anchor="nw")
-        canvas.configure(yscrollcommand=sb.set)
-        canvas.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
-
-        d_win.refs = []
-        for i in range(10):
-            f = ttk.LabelFrame(fr, text=f"Задание {i + 1}", padding=5)
-            f.pack(fill=tk.X, padx=10, pady=5)
-
-            img_name = student_info["images"][i]
-            path = os.path.join(self.filepath, str(i + 1), img_name)
-
-            if os.path.exists(path):
+        # Если в test_history нет данных tasks, строим из student_info
+        if not tasks_dict:
+            tasks_dict = {}
+            images = student_info.get("images", [])
+            answers = student_info.get("answers", [])
+            scores = student_info.get("scores", [])
+            for i in range(10):
+                img = images[i] if i < len(images) else ""
+                ans = answers[i] if i < len(answers) else ""
+                sc = scores[i] if i < len(scores) else "0"
                 try:
-                    im = Image.open(path)
-                    im.thumbnail((600, 400))
-                    tk_im = ImageTk.PhotoImage(im)
-                    d_win.refs.append(tk_im)
-                    tk.Label(f, image=tk_im).pack()
+                    is_solved = int(sc)
                 except Exception:
-                    pass
+                    is_solved = 0
+                tasks_dict[str(i + 1)] = {
+                    "image": img,
+                    "answer": ans,
+                    "is_solved": is_solved,
+                }
 
-            ans = student_info["answers"][i]
-            score = student_info["scores"][i]
-            col = "green" if score == "1" else "red"
-            tk.Label(
-                f,
-                text=f"Ответ: {ans} | Балл: {score}",
-                fg=col,
-                font=(Theme.FONT_FAMILY_UI, 10, "bold"),
-            ).pack()
+        date_val = student_info.get("date")
+        if hasattr(date_val, "strftime"):
+            date_str = date_val.strftime("%Y-%m-%d")
+        elif date_val:
+            date_str = str(date_val)
+        else:
+            date_str = ""
 
-        d_win.bind_all(
-            "<MouseWheel>",
-            lambda e: canvas.yview_scroll(int(-1 * (e.delta / 120)), "units"),
-        )
+        clean_fio = student_info.get("clean_fio") or student_info.get("fio", "").rstrip(" *").strip()
+        klass = student_info.get("klass") or self.class_combobox.get().strip()
+
+        session_info = {
+            "test_id": test_id,
+            "variant_num": str(student_info.get("variant", "")),
+            "student_name": clean_fio,
+            "klass": klass,
+            "test_date": date_str,
+            "total_score": total_score,
+            "grade": grade,
+            "student_id": student_id,
+            "tasks": tasks_dict,
+        }
+
+        DraftReviewWindow(self.parent, session_info)
 
     def _update_chart(self):
         """Обновление графика сумм баллов по заданиям."""
@@ -493,6 +566,7 @@ class ClassSummaryPanel:
             curr_date += timedelta(days=1)
 
 
+        exam_students = set()
         try:
             db_path = os.path.join(self.filepath, "database.db")
             all_classes = {}
@@ -500,7 +574,13 @@ class ClassSummaryPanel:
                 kl, ln, fn, oc = s["klass"], s["lname"], s["fname"], s["och"]
                 if not kl:
                     continue
-                all_classes.setdefault(kl, {}).setdefault(ln, []).append((fn, oc))
+                is_ex = int(s.get("is_exam", 0) or 0)
+                full_raw = f"{ln} {fn} {oc}".strip()
+                if is_ex:
+                    exam_students.add(full_raw)
+                    exam_students.add(f"{ln} {fn}".strip())
+                    exam_students.add((kl.strip().lower(), ln.strip().lower(), fn.strip().lower()))
+                all_classes.setdefault(kl, {}).setdefault(ln, []).append((fn, oc, is_ex))
 
             target_students = None
             if selected_class in all_classes:
@@ -514,12 +594,28 @@ class ClassSummaryPanel:
 
             if target_students:
                 for surname, details_list in target_students.items():
-                    for name, patronymic in details_list:
+                    for item_det in details_list:
+                        name, patronymic = item_det[0], item_det[1]
+                        is_ex = item_det[2] if len(item_det) > 2 else 0
                         full_name = f"{surname} {name} {patronymic}".strip()
                         journal_data[full_name] = {}
+                        if is_ex:
+                            exam_students.add(full_name)
+                            exam_students.add(f"{surname} {name}".strip())
         except Exception as e:
             print(f"Ошибка чтения учеников из database.db: {e}")
 
+        def is_exam_student(st_name):
+            if st_name in exam_students:
+                return True
+            parts = [p.strip().lower() for p in st_name.split()]
+            if len(parts) >= 2:
+                if (selected_class.strip().lower(), parts[0], parts[1]) in exam_students:
+                    return True
+                if f"{parts[0]} {parts[1]}" in [x.lower() if isinstance(x, str) else x for x in exam_students]:
+                    return True
+            full_clean = " ".join(parts)
+            return full_clean in [x.lower() if isinstance(x, str) else x for x in exam_students]
 
         for item in raw_data_list:
             fio = item["fio"]
@@ -543,6 +639,17 @@ class ClassSummaryPanel:
 
         toolbar = tk.Frame(j_win, bg="#e1e1e1", height=40)
         toolbar.pack(fill=tk.X)
+
+        only_exam_var = tk.BooleanVar(value=False)
+        chk_only_exam = tk.Checkbutton(
+            toolbar,
+            text="Только сдающие экзамен (*)",
+            variable=only_exam_var,
+            bg="#e1e1e1",
+            font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+            command=lambda: populate_journal_tree(),
+        )
+        chk_only_exam.pack(side=tk.LEFT, padx=15, pady=5)
 
         tree_cont = tk.Frame(j_win)
         tree_cont.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
@@ -586,28 +693,41 @@ class ClassSummaryPanel:
         j_tree.tag_configure("few_grades", background="#ffcccb")
 
         sorted_students = sorted(journal_data.keys())
-        for idx, student in enumerate(sorted_students):
-            row_vals = [student]
-            sum_grades = 0
-            count_grades = 0
-            for d_obj in all_dates_objs:
-                grades = journal_data[student].get(d_obj, [])
-                if grades:
-                    row_vals.append(", ".join(map(str, grades)))
-                    for g in grades:
-                        try:
-                            sum_grades += int(g)
-                            count_grades += 1
-                        except Exception:
-                            pass
+
+        def populate_journal_tree():
+            for item in j_tree.get_children():
+                j_tree.delete(item)
+            only_exam = only_exam_var.get()
+            shown_idx = 0
+            for student in sorted_students:
+                is_ex = is_exam_student(student)
+                if only_exam and not is_ex:
+                    continue
+                display_name = f"{student} *" if is_ex else student
+                row_vals = [display_name]
+                sum_grades = 0
+                count_grades = 0
+                for d_obj in all_dates_objs:
+                    grades = journal_data[student].get(d_obj, [])
+                    if grades:
+                        row_vals.append(", ".join(map(str, grades)))
+                        for g in grades:
+                            try:
+                                sum_grades += int(g)
+                                count_grades += 1
+                            except Exception:
+                                pass
+                    else:
+                        row_vals.append("")
+                if count_grades > 0:
+                    row_vals.append(f"{sum_grades / count_grades:.2f}")
                 else:
-                    row_vals.append("")
-            if count_grades > 0:
-                row_vals.append(f"{sum_grades / count_grades:.2f}")
-            else:
-                row_vals.append("-")
-            row_tag = "evenrow" if idx % 2 == 0 else "oddrow"
-            j_tree.insert("", "end", values=row_vals, tags=(row_tag,))
+                    row_vals.append("-")
+                row_tag = "evenrow" if shown_idx % 2 == 0 else "oddrow"
+                j_tree.insert("", "end", values=row_vals, tags=(row_tag,))
+                shown_idx += 1
+
+        populate_journal_tree()
 
         def save_journal_excel():
             """Сохраняет journal excel."""
@@ -623,7 +743,11 @@ class ClassSummaryPanel:
                 excel_data = []
                 date_headers = [d.strftime("%d.%m") for d in all_dates_objs]
                 for student in sorted_students:
-                    row_dict = {"ФИО": student}
+                    is_ex = is_exam_student(student)
+                    if only_exam_var.get() and not is_ex:
+                        continue
+                    display_name = f"{student} *" if is_ex else student
+                    row_dict = {"ФИО": display_name}
                     sum_grades, count_grades = 0, 0
                     for d_obj in all_dates_objs:
                         d_header = d_obj.strftime("%d.%m")

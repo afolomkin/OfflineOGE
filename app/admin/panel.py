@@ -12,25 +12,28 @@ from app.core.tasks_repository import list_tasks
 from app.core.messaging import MessageManager
 from app.skills.labeler import SkillLabeler
 from app.skills.reports import SkillReports
-from app.skills.student_panel import StudentSkillsPanel
-from app.skills.usage_report import SkillsUsageReportPanel
-from app.skills.low_coverage import LowCoverageSkillsReportPanel
 from app.skills.class_panel import ClassSkillsPanel
 from app.skills.dynamics import SkillDynamicsWindow
 from app.skills.analytics import SkillAnalyticsWindow
-from app.skills.task_list import TaskListWindow
 from app.chat.student_picker import StudentPickerWindow
 from app.chat.teacher_messages import TeacherMessagesPanel
 from app.chat.student_chat import StudentChatWindow
 from app.editors.students_editor import StudentsEditorWindow
 from app.editors.time_check import TimeCheckWindow
 from app.editors.answers_editor import AnswersEditorDialog
+from app.skills.usage_report import SkillsUsageReportPanel
+from app.skills.low_coverage import LowCoverageSkillsReportPanel
+from app.skills.priority_panel import SkillPriorityPanel
+from app.skills.task_list import TaskListWindow
+from app.skills.student_panel import StudentSkillsPanel
 from app.admin.level_recalc import LevelRecalcWindow
 from app.admin.level_reset import LevelResetWindow
 from app.testing.oge_variant import OgeVariantWindow
 from app.testing.training import TrainingWindow
 from app.stats.hub import StatisticsHubWindow
 from app.stats.theory_report import TheoryUsageReportPanel
+from app.admin.drafts_panel import DraftsListPanel
+from app.testing.draft_review import DraftReviewWindow
 
 
 class AdminPanelWindow:
@@ -46,64 +49,115 @@ class AdminPanelWindow:
                 self.result = None
 
                 self.top = tk.Toplevel(parent)
-                self.top.title("Введите пароль")
-                self.top.geometry("300x150")
+                self.top.title("")
+                self.top.overrideredirect(True)
                 self.top.resizable(False, False)
+                self.top.attributes("-topmost", True)
+                self.top.attributes("-alpha", 0.0)
+
+                w, h = 380, 220
+                sw = parent.winfo_screenwidth()
+                sh = parent.winfo_screenheight()
+                self.top.geometry(f"{w}x{h}+{sw//2-w//2}+{sh//2-h//2}")
+
                 self.top.protocol("WM_DELETE_WINDOW", self.cancel)
 
+                # ---- outer frame (acts as shadow border) ----
+                outer = tk.Frame(self.top, bg=Theme.BORDER, bd=0)
+                outer.pack(fill=tk.BOTH, expand=True)
 
-                self.top.geometry(
-                    f"+{parent.winfo_screenwidth() // 2 - 150}+{parent.winfo_screenheight() // 2 - 75}"
+                inner = tk.Frame(outer, bg=Theme.BG_PANEL, bd=0)
+                inner.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
+
+                # ---- draggable header ----
+                header = tk.Frame(inner, bg=Theme.PRIMARY, height=52)
+                header.pack(fill=tk.X)
+                header.pack_propagate(False)
+
+                self._drag_data = {"x": 0, "y": 0}
+                header.bind("<Button-1>", self._drag_start)
+                header.bind("<B1-Motion>", self._drag_move)
+
+                tk.Label(
+                    header,
+                    text="🔐  Панель администратора",
+                    font=(Theme.FONT_FAMILY_UI, 13, "bold"),
+                    bg=Theme.PRIMARY, fg=Theme.TEXT_ON_PRIMARY,
+                ).place(relx=0.5, rely=0.5, anchor=tk.CENTER)
+
+                # ---- body ----
+                body = tk.Frame(inner, bg=Theme.BG_PANEL)
+                body.pack(fill=tk.BOTH, expand=True, padx=28, pady=(20, 14))
+
+                tk.Label(
+                    body,
+                    text="Введите пароль для доступа:",
+                    font=(Theme.FONT_FAMILY_UI, 10),
+                    bg=Theme.BG_PANEL, fg=Theme.TEXT_SECONDARY,
+                ).pack(anchor=tk.W)
+
+                self.password_entry = ttk.Entry(
+                    body, font=(Theme.FONT_FAMILY_UI, 12), show="*"
                 )
-
-
-                self.top.update_idletasks()
-                self.top.lift()
-                self.top.attributes('-topmost', True)
-                self.top.focus_force()
-                self.top.after(100, lambda: self.top.attributes('-topmost', False))
-                Utils.safe_grab_set(self.top)
-                self.top.focus_set()
-
-
-                ttk.Label(self.top, text="Введите пароль для доступа:").pack(pady=10)
-
-                self.password_entry = ttk.Entry(self.top, show="*")
-                self.password_entry.pack(pady=5, padx=20, fill=tk.X)
+                self.password_entry.pack(fill=tk.X, pady=(6, 18))
                 self.password_entry.bind("<Return>", self.check_password)
 
-
+                # Linux Cyrillic workaround
                 if Theme.IS_LINUX:
-
                     def _on_key_press(event):
                         _state.utils.filelog(
                             f"Key press char (PasswordDialog): {event.char!r} | Keycode: {event.keycode} | Keysym: {event.keysym!r}"
                         )
                         char_to_insert = None
-
                         if event.char and event.char.isprintable():
                             char_to_insert = event.char
                         elif event.keysym in _state.CYRILLIC_KEYSYM_TO_CHAR:
                             char_to_insert = _state.CYRILLIC_KEYSYM_TO_CHAR[event.keysym]
-
                         if char_to_insert:
                             event.widget.insert(tk.INSERT, char_to_insert)
                             return "break"
-
                     self.password_entry.bind("<KeyPress>", _on_key_press)
 
-                btn_frame = ttk.Frame(self.top)
-                btn_frame.pack(pady=10)
+                # ---- buttons ----
+                btn_fr = tk.Frame(body, bg=Theme.BG_PANEL)
+                btn_fr.pack(fill=tk.X)
 
-                ttk.Button(btn_frame, text="Войти", command=self.check_password).pack(
-                    side=tk.LEFT, padx=5
-                )
-                ttk.Button(btn_frame, text="Отмена", command=self.cancel).pack(
-                    side=tk.LEFT, padx=5
-                )
+                ttk.Button(
+                    btn_fr, text="Отмена", command=self.cancel, style="TButton"
+                ).pack(side=tk.RIGHT, padx=(6, 0))
 
+                ttk.Button(
+                    btn_fr, text="Войти", command=self.check_password, style="Accent.TButton"
+                ).pack(side=tk.RIGHT)
+
+                # ---- focus + grab ----
+                self.top.update_idletasks()
+                Utils.safe_grab_set(self.top)
+                self.top.focus_set()
+                self.password_entry.focus()
+
+                # ---- fade-in ----
+                self._fade_in()
 
                 self.parent.wait_window(self.top)
+
+            def _fade_in(self):
+                alpha = self.top.attributes("-alpha")
+                if alpha < 1.0:
+                    alpha = min(alpha + 0.1, 1.0)
+                    self.top.attributes("-alpha", alpha)
+                    self.top.after(25, self._fade_in)
+
+            def _drag_start(self, event):
+                self._drag_data["x"] = event.x
+                self._drag_data["y"] = event.y
+
+            def _drag_move(self, event):
+                dx = event.x - self._drag_data["x"]
+                dy = event.y - self._drag_data["y"]
+                x = self.top.winfo_x() + dx
+                y = self.top.winfo_y() + dy
+                self.top.geometry(f"+{x}+{y}")
 
             def check_password(self, event=None):
                 """Проверяет password."""
@@ -113,7 +167,7 @@ class AdminPanelWindow:
                 else:
                     messagebox.showerror("Ошибка", "Неверный пароль")
                     self.password_entry.delete(0, tk.END)
-                    self.password_entry.focus_set()
+                    self.password_entry.focus()
 
             def cancel(self):
                 """Cancel."""
@@ -135,6 +189,7 @@ class AdminPanelWindow:
                 self.current_record_index = -1
                 self.edited = False
                 self.delimiter = "|"
+                self.current_academic_year = getattr(_state, "current_academic_year", "") or ""
 
                 self.computer_colors = [
                     "#FFE6E6",
@@ -155,7 +210,10 @@ class AdminPanelWindow:
                 self.create_widgets()
                 self.load_records()
                 self.configure_computer_tags()
-                self.update_display()
+                if self.current_academic_year:
+                    self.apply_filter()
+                else:
+                    self.update_display()
 
             def detect_encoding(self, filename):
                 """Detect encoding."""
@@ -235,12 +293,18 @@ class AdminPanelWindow:
                     text="Администратор",
                     bg_color=Theme.SIDEBAR,
                     text_color=Theme.BG_PANEL,
-                    height=60,
+                    height=52,
                     font=ctk.CTkFont(
                         family=Theme.FONT_FAMILY_UI, size=20, weight="bold"
                     ),
-                ).pack(side="top", fill="x", pady=(20, 10))
+                ).pack(side="top", fill="x", pady=(14, 6))
 
+                nav_scroll = ctk.CTkScrollableFrame(
+                    sidebar, fg_color=Theme.SIDEBAR, corner_radius=0
+                )
+                nav_scroll.pack(fill="both", expand=True)
+
+                sidebar = nav_scroll
 
                 self._nav_indicators = {}
                 self._nav_buttons = {}
@@ -248,16 +312,22 @@ class AdminPanelWindow:
                 self._other_view = None
 
 
+                _divider_color = "#2E2E2E"
+
                 def add_section_label(text):
                     """Добавляет section label."""
                     tk.Label(
                         sidebar,
                         text=text.upper(),
                         bg=Theme.SIDEBAR,
-                        fg=Theme.TEXT_MUTED,
+                        fg="#9CA3AF",
                         font=(Theme.FONT_FAMILY_UI, 9, "bold"),
                         anchor="w",
-                    ).pack(fill="x", padx=18, pady=(15, 5))
+                    ).pack(fill="x", padx=18, pady=(14, 2))
+
+                def add_divider():
+                    div = tk.Frame(sidebar, bg=_divider_color, height=1)
+                    div.pack(fill="x", padx=14, pady=4)
 
                 def add_nav_button(name, text, command, opens_window=False):
                     """Добавляет nav button."""
@@ -277,14 +347,11 @@ class AdminPanelWindow:
                         height=46,
                         corner_radius=0,
                         anchor="w",
-                        font=ctk.CTkFont(
-                            family=Theme.FONT_FAMILY_UI, size=15
-                        ),
+                        font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14),
                         command=command,
                     )
                     btn.pack(side="left", fill="both", expand=True, padx=(8, 0))
                     self._nav_buttons[name] = btn
-
 
                 add_section_label("Основные")
                 add_nav_button("records", "Записи", self._show_records_view)
@@ -294,8 +361,13 @@ class AdminPanelWindow:
                     lambda: StudentsEditorWindow(),
                     opens_window=True,
                 )
+                add_nav_button(
+                    "drafts",
+                    "Черновики решений",
+                    self._show_drafts_view,
+                )
 
-
+                add_divider()
                 add_section_label("Навыки")
                 add_nav_button(
                     "skills", "Навыки ученика", self._show_skills_panel_view
@@ -308,8 +380,13 @@ class AdminPanelWindow:
                     "Проблемные навыки",
                     self._show_low_coverage_view,
                 )
+                add_nav_button(
+                    "priority_skills",
+                    "Приоритеты навыков",
+                    self._show_priority_panel_view,
+                )
 
-
+                add_divider()
                 add_section_label("Аналитика")
                 add_nav_button("dynamics", "Динамика", self._show_dynamics_view)
                 add_nav_button(
@@ -320,19 +397,28 @@ class AdminPanelWindow:
                     "Отчёт по теории",
                     self._show_theory_report_view,
                 )
+
+                add_divider()
                 add_section_label("Прочее")
                 add_nav_button(
                     "messages", "Переписка", self._show_correspondence_view
                 )
+                def _open_skills_editor():
+                    try:
+                        from app.ui_qt.bridge import app_bridge
+                        app_bridge.open_skills_editor.emit()
+                    except Exception:
+                        SkillLabeler(parent=_state.nachalo, base_path=_state.filepath).run()
+
                 add_nav_button(
                     "skill_labeler",
                     "Редактор навыков",
-                    lambda: SkillLabeler(parent=_state.nachalo, base_path=_state.filepath).run(),
+                    _open_skills_editor,
                     opens_window=True,
                 )
                 def _open_tasks_editor():
                     try:
-                        from qapp.ui_qt.bridge import app_bridge
+                        from app.ui_qt.bridge import app_bridge
                         app_bridge.open_tasks_editor.emit()
                     except Exception:
                         AnswersEditorDialog()
@@ -362,7 +448,7 @@ class AdminPanelWindow:
                     opens_window=True,
                 )
 
-
+                add_divider()
                 add_nav_button("exit", "Выход", self.exit_app)
                 self.exit_btn = self._nav_buttons["exit"]
 
@@ -455,6 +541,24 @@ class AdminPanelWindow:
                 )
                 self.cancel_btn.pack(side="left", padx=4, pady=4)
 
+                self.recalc_btn = tk.Button(
+                    action_bar,
+                    text="🔄 Пересчёт ср.балла",
+                    command=self._recalculate_averages,
+                    bg=Theme.WARNING,
+                    fg="white",
+                    activebackground="#D97706",
+                    activeforeground="white",
+                    disabledforeground=Theme.TEXT_DISABLED,
+                    relief="flat",
+                    bd=0,
+                    cursor="hand2",
+                    padx=12,
+                    pady=6,
+                    font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+                )
+                self.recalc_btn.pack(side="left", padx=4, pady=4)
+
 
                 tk.Label(
                     action_bar,
@@ -484,15 +588,32 @@ class AdminPanelWindow:
                 self.class_filter = ttk.Entry(filter_frame)
                 self.class_filter.grid(row=0, column=5, padx=5, pady=2)
 
+                ttk.Label(filter_frame, text="Учебный год:").grid(row=0, column=6, padx=5, pady=2)
+                self.year_filter = ttk.Combobox(filter_frame, state="readonly", width=12)
+                _ay_vals = ["Все"]
+                _curr_ay = self.current_academic_year
+                if _curr_ay:
+                    _ay_vals.append(_curr_ay)
+                import datetime as _dt
+                _cur_y = _dt.date.today().year
+                for _y in range(_cur_y - 2, _cur_y + 4):
+                    _yr_str = f"{_y}-{_y+1}"
+                    if _yr_str not in _ay_vals:
+                        _ay_vals.append(_yr_str)
+                self.year_filter["values"] = _ay_vals
+                self.year_filter.set(_curr_ay if _curr_ay else "Все")
+                self.year_filter.grid(row=0, column=7, padx=5, pady=2)
+                self.year_filter.bind("<<ComboboxSelected>>", lambda e: self.apply_filter())
+
                 filter_btn = ttk.Button(
                     filter_frame, text="Применить фильтр", command=self.apply_filter
                 )
-                filter_btn.grid(row=0, column=6, padx=5, pady=2)
+                filter_btn.grid(row=0, column=8, padx=5, pady=2)
 
                 clear_filter_btn = ttk.Button(
                     filter_frame, text="Сбросить фильтр", command=self.clear_filter
                 )
-                clear_filter_btn.grid(row=0, column=7, padx=5, pady=2)
+                clear_filter_btn.grid(row=0, column=9, padx=5, pady=2)
 
 
                 list_frame = ttk.Frame(self.records_workspace)
@@ -548,6 +669,7 @@ class AdminPanelWindow:
                 list_frame.grid_columnconfigure(0, weight=1)
 
                 self.tree.bind("<<TreeviewSelect>>", self.on_record_select)
+                self.tree.bind("<Double-Button-1>", self._on_record_double_click)
 
 
                 edit_frame = ttk.LabelFrame(
@@ -637,7 +759,7 @@ class AdminPanelWindow:
                     "50. Имя компьютера",
                     "51. Подсказки",
                     "52. Пустое поле 3",
-                    "53. Пустое поле 4",
+                    "53. Учебный год",
                     "54. Пустое поле 5",
                     "55. Пустое поле 6",
                     "56. Пустое поле 7",
@@ -739,6 +861,17 @@ class AdminPanelWindow:
 
                 self.image_label.bind("<Configure>", configure_image_scroll)
 
+                self.notif_label = tk.Label(
+                    self.records_workspace,
+                    text="",
+                    bg=Theme.SUCCESS,
+                    fg="white",
+                    font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+                    anchor="center",
+                    padx=10,
+                    pady=8,
+                )
+
 
                 def _hk_save(event=None):
                     if str(self.save_btn.cget("state")) == tk.NORMAL:
@@ -820,6 +953,14 @@ class AdminPanelWindow:
                     pass
                 self._set_active_section("records")
 
+            def _show_drafts_view(self):
+                container = self._make_other_view_container()
+                try:
+                    DraftsListPanel(container)
+                except Exception as e:
+                    self._show_view_error(container, "Черновики решений", e)
+                self._set_active_section("drafts")
+
             def _show_skills_panel_view(self):
                 container = self._make_other_view_container()
                 try:
@@ -843,6 +984,14 @@ class AdminPanelWindow:
                 except Exception as e:
                     self._show_view_error(container, "Проблемные навыки", e)
                 self._set_active_section("problem_skills")
+
+            def _show_priority_panel_view(self):
+                container = self._make_other_view_container()
+                try:
+                    SkillPriorityPanel(container)
+                except Exception as e:
+                    self._show_view_error(container, "Приоритеты навыков", e)
+                self._set_active_section("priority_skills")
 
             def _show_dynamics_view(self):
                 container = self._make_other_view_container()
@@ -1030,6 +1179,110 @@ class AdminPanelWindow:
                 self.block_btn.config(state=tk.NORMAL)
                 self.cancel_btn.config(state=tk.NORMAL)
 
+            def _on_record_double_click(self, event=None):
+                """Открытие формы решений и черновиков при двойном клике на запись варианта."""
+                selected_item = self.tree.focus()
+                if not selected_item:
+                    return
+
+                all_items = self.tree.get_children()
+                if not all_items:
+                    return
+
+                try:
+                    selected_index = all_items.index(selected_item)
+                except ValueError:
+                    return
+
+                if hasattr(self, "current_display_records"):
+                    if selected_index < len(self.current_display_records):
+                        original_idx = self.current_display_records[selected_index][0]
+                    else:
+                        return
+                else:
+                    original_idx = selected_index
+
+                if original_idx < 0 or original_idx >= len(self.records):
+                    return
+
+                record = self.records[original_idx]
+                variant_str = record[0].strip() if len(record) > 0 else ""
+                test_date = record[2].strip() if len(record) > 2 else ""
+                klass = record[3].strip() if len(record) > 3 else ""
+                lname = record[4].strip() if len(record) > 4 else ""
+                fname = record[5].strip() if len(record) > 5 else ""
+                och = record[6].strip() if len(record) > 6 else ""
+                fio = f"{lname} {fname} {och}".strip()
+
+                test_id = None
+                try:
+                    test_id = int(variant_str)
+                except (ValueError, TypeError):
+                    pass
+
+                tasks_dict = {}
+                total_score = record[37].strip() if len(record) > 37 else 0
+                grade = record[48].strip() if len(record) > 48 else 0
+                student_id = None
+
+                if test_id:
+                    try:
+                        db_path = os.path.join(self.filepath, "database.db")
+                        conn = sqlite3.connect(db_path)
+                        cur = conn.cursor()
+                        cur.execute(
+                            "SELECT tasks, total_score, grade, student_id FROM test_history WHERE id = ?",
+                            (test_id,),
+                        )
+                        row = cur.fetchone()
+                        conn.close()
+                        if row:
+                            if row[0]:
+                                try:
+                                    tasks_dict = json.loads(row[0])
+                                except Exception:
+                                    tasks_dict = {}
+                            if row[1] is not None:
+                                total_score = row[1]
+                            if row[2] is not None:
+                                grade = row[2]
+                            student_id = row[3]
+                    except Exception as ex:
+                        print(f"[AdminPanel] error loading tasks details: {ex}")
+
+                if not tasks_dict:
+                    tasks_dict = {}
+                    for i in range(10):
+                        img_idx = 7 + i
+                        ans_idx = 17 + i
+                        score_idx = 27 + i
+                        img = record[img_idx].strip() if img_idx < len(record) else ""
+                        ans = record[ans_idx].strip() if ans_idx < len(record) else ""
+                        sc = record[score_idx].strip() if score_idx < len(record) else "0"
+                        try:
+                            is_solved = int(sc)
+                        except Exception:
+                            is_solved = 0
+                        tasks_dict[str(i + 1)] = {
+                            "image": img,
+                            "answer": ans,
+                            "is_solved": is_solved,
+                        }
+
+                session_info = {
+                    "test_id": test_id,
+                    "variant_num": variant_str,
+                    "student_name": fio,
+                    "klass": klass,
+                    "test_date": test_date,
+                    "total_score": total_score,
+                    "grade": grade,
+                    "student_id": student_id,
+                    "tasks": tasks_dict,
+                }
+
+                DraftReviewWindow(self.root, session_info)
+
             def display_record(self, record_index):
                 """Display record."""
                 if record_index < 0 or record_index >= len(self.records):
@@ -1067,18 +1320,41 @@ class AdminPanelWindow:
                             print(f"Ошибка обработки задания {task_num + 1}: {e}, значение='{record[score_idx] if score_idx < len(record) else 'N/A'}'")
                             pass
 
+            def _get_record_academic_year(self, record):
+                """Определяет учебный год для записи."""
+                if len(record) > 52 and record[52].strip():
+                    return record[52].strip()
+                if len(record) > 2 and record[2].strip():
+                    d_str = record[2].strip()
+                    for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d-%m-%Y", "%Y.%m.%d"):
+                        try:
+                            dt = datetime.strptime(d_str, fmt)
+                            if dt.month >= 9:
+                                return f"{dt.year}-{dt.year + 1}"
+                            else:
+                                return f"{dt.year - 1}-{dt.year}"
+                        except ValueError:
+                            pass
+                return ""
+
             def apply_filter(self):
                 """Применяет filter."""
                 last_name = self.last_name_filter.get().strip().lower()
                 first_name = self.first_name_filter.get().strip().lower()
                 class_name = self.class_filter.get().strip().lower()
+                selected_year = self.year_filter.get().strip() if hasattr(self, "year_filter") else "Все"
 
                 filtered_indices = []
 
                 for idx, record in enumerate(self.records):
                     match = True
 
-                    if last_name:
+                    if selected_year and selected_year != "Все":
+                        rec_year = self._get_record_academic_year(record)
+                        if rec_year != selected_year:
+                            match = False
+
+                    if match and last_name:
                         if len(record) <= 4 or last_name not in record[4].lower():
                             match = False
 
@@ -1104,6 +1380,8 @@ class AdminPanelWindow:
                 self.last_name_filter.delete(0, tk.END)
                 self.first_name_filter.delete(0, tk.END)
                 self.class_filter.delete(0, tk.END)
+                if hasattr(self, "year_filter"):
+                    self.year_filter.set(self.current_academic_year if self.current_academic_year else "Все")
 
                 if hasattr(self, "filtered_indices"):
                     del self.filtered_indices
@@ -1349,6 +1627,29 @@ class AdminPanelWindow:
                 self.block_btn.config(state=tk.DISABLED)
                 self.cancel_btn.config(state=tk.DISABLED)
 
+            def _recalculate_averages(self):
+                """Пересчёт среднего балла учеников."""
+                try:
+                    utils = Utils(_state.filepath)
+                    utils.pere_stat()
+                except Exception as e:
+                    utils = getattr(_state, "utils", None)
+                    if utils:
+                        try:
+                            utils.pere_stat()
+                        except Exception as e2:
+                            self._show_notification(f"Ошибка: {e2}", is_error=True)
+                            return
+                    else:
+                        self._show_notification(f"Ошибка: {e}", is_error=True)
+                        return
+                self._show_notification("Пересчёт среднего балла выполнен")
+
+            def _show_notification(self, msg, is_error=False):
+                self.notif_label.config(text=msg, bg=Theme.DANGER if is_error else Theme.SUCCESS)
+                self.notif_label.pack(side=tk.BOTTOM, fill=tk.X, padx=5, pady=(0, 5))
+                self.root.after(3000, lambda: self.notif_label.pack_forget())
+
             def show_image_for_task(self, field_index):
                 """Отображает изображение для выбранного поля задания"""
                 if self.current_record_index == -1:
@@ -1572,7 +1873,7 @@ class AdminPanelWindow:
                 class_combo = ttk.Combobox(
                     class_selector,
                     textvariable=class_var,
-                    values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None),
+                    values=_state.utils.load_class_list(),
                     state="readonly",
                     width=30,
                 )
@@ -2146,11 +2447,13 @@ class AdminPanelWindow:
                 """Открыть окно настроек."""
                 settings_window = tk.Toplevel(self.root)
                 settings_window.title("Настройки программы")
-                settings_window.geometry("900x700")
+                settings_window.geometry("900x750")
+                settings_window.resizable(True, True)
+                settings_window.configure(bg=Theme.BG_BASE)
 
                 settings_window.update_idletasks()
                 width = 900
-                height = 700
+                height = 750
                 x = (settings_window.winfo_screenwidth() // 2) - (width // 2)
                 y = (settings_window.winfo_screenheight() // 2) - (height // 2)
                 settings_window.geometry(f"{width}x{height}+{x}+{y}")
@@ -2560,6 +2863,7 @@ class AdminPanelWindow:
                     fg=Theme.TEXT_PRIMARY
                 ).pack(pady=20, padx=20, anchor="w")
 
+                # Учебный год
                 tk.Label(
                     tab6,
                     text="Текущий учебный год:",
@@ -2568,7 +2872,7 @@ class AdminPanelWindow:
                 ).pack(pady=(10, 5), padx=20, anchor="w")
 
                 academic_year_var = tk.StringVar(master=settings_window)
-                current_year = _state.current_academic_year
+                current_year = self._load_current_academic_year()
 
                 ay_frame = tk.Frame(tab6)
                 ay_frame.pack(pady=5, padx=20, anchor="w", fill="x")
@@ -2580,6 +2884,7 @@ class AdminPanelWindow:
                     font=(Theme.FONT_FAMILY_UI, 14),
                     state="normal"
                 )
+                # Предустановленные варианты учебных годов (с запасом на 30 лет)
                 import datetime as _dt
                 _y = _dt.date.today().year
                 ay_options = [f"{y}-{y+1}" for y in range(_y-1, _y+30)]
@@ -2658,8 +2963,10 @@ class AdminPanelWindow:
                     font=(Theme.FONT_FAMILY_UI, 14)
                 )
                 school_entry.pack(pady=5, padx=20, anchor="w")
-                if _state.current_school:
-                    school_entry.insert(0, _state.current_school)
+
+                current_school = self._load_current_school()
+                if current_school:
+                    school_entry.insert(0, current_school)
 
                 tk.Label(
                     tab6,
@@ -2700,6 +3007,164 @@ class AdminPanelWindow:
                 ).pack(side="left", padx=10)
 
 
+                # ---- Tab 7: Критерии оценок ----
+                tab7 = ttk.Frame(notebook)
+                notebook.add(tab7, text="Критерии оценок")
+
+                tk.Label(
+                    tab7,
+                    text="Критерии оценивания (шкала перевода баллов)",
+                    font=(Theme.FONT_FAMILY_UI, 16, "bold"),
+                    fg=Theme.TEXT_PRIMARY,
+                ).pack(pady=20, padx=20, anchor="w")
+
+                tk.Label(
+                    tab7,
+                    text="Укажите минимальное количество первичных баллов для каждой оценки.\n"
+                         "Шкала используется при завершении тестирования и отображении успеваемости.",
+                    font=(Theme.FONT_FAMILY_UI, 11),
+                    fg=Theme.TEXT_TERTIARY,
+                    justify="left",
+                ).pack(pady=(0, 15), padx=20, anchor="w")
+
+                current_thresholds = self._load_grade_thresholds()
+                grade_5_var = tk.IntVar(master=settings_window, value=current_thresholds.get("grade_5_min", 9))
+                grade_4_var = tk.IntVar(master=settings_window, value=current_thresholds.get("grade_4_min", 6))
+                grade_3_var = tk.IntVar(master=settings_window, value=current_thresholds.get("grade_3_min", 4))
+                grade_2_var = tk.IntVar(master=settings_window, value=current_thresholds.get("grade_2_min", 0))
+
+                grades_card = tk.Frame(tab7, bg=Theme.BG_PANEL, bd=1, relief=tk.SOLID)
+                grades_card.pack(fill="x", padx=20, pady=10)
+
+                # 5 (Отлично)
+                row5 = tk.Frame(grades_card, bg=Theme.BG_PANEL)
+                row5.pack(fill="x", padx=15, pady=8)
+                tk.Label(
+                    row5, text="5", font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                    bg=Theme.SUCCESS, fg="white", width=3
+                ).pack(side="left", padx=(0, 10))
+                tk.Label(
+                    row5, text="Оценка «5» (отлично) — от скольких баллов:",
+                    font=(Theme.FONT_FAMILY_UI, 12), bg=Theme.BG_PANEL, fg=Theme.TEXT_PRIMARY
+                ).pack(side="left")
+                spin_5 = ttk.Spinbox(
+                    row5, from_=1, to=100, textvariable=grade_5_var, width=6,
+                    font=(Theme.FONT_FAMILY_UI, 12)
+                )
+                spin_5.pack(side="right", padx=10)
+
+                # 4 (Хорошо)
+                row4 = tk.Frame(grades_card, bg=Theme.BG_PANEL)
+                row4.pack(fill="x", padx=15, pady=8)
+                tk.Label(
+                    row4, text="4", font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                    bg=Theme.PRIMARY, fg="white", width=3
+                ).pack(side="left", padx=(0, 10))
+                tk.Label(
+                    row4, text="Оценка «4» (хорошо) — от скольких баллов:",
+                    font=(Theme.FONT_FAMILY_UI, 12), bg=Theme.BG_PANEL, fg=Theme.TEXT_PRIMARY
+                ).pack(side="left")
+                spin_4 = ttk.Spinbox(
+                    row4, from_=1, to=100, textvariable=grade_4_var, width=6,
+                    font=(Theme.FONT_FAMILY_UI, 12)
+                )
+                spin_4.pack(side="right", padx=10)
+
+                # 3 (Удовлетворительно)
+                row3 = tk.Frame(grades_card, bg=Theme.BG_PANEL)
+                row3.pack(fill="x", padx=15, pady=8)
+                tk.Label(
+                    row3, text="3", font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                    bg="#F59E0B", fg="white", width=3
+                ).pack(side="left", padx=(0, 10))
+                tk.Label(
+                    row3, text="Оценка «3» (удовлетворительно) — от скольких баллов:",
+                    font=(Theme.FONT_FAMILY_UI, 12), bg=Theme.BG_PANEL, fg=Theme.TEXT_PRIMARY
+                ).pack(side="left")
+                spin_3 = ttk.Spinbox(
+                    row3, from_=1, to=100, textvariable=grade_3_var, width=6,
+                    font=(Theme.FONT_FAMILY_UI, 12)
+                )
+                spin_3.pack(side="right", padx=10)
+
+                # 2 (Неудовлетворительно)
+                row2 = tk.Frame(grades_card, bg=Theme.BG_PANEL)
+                row2.pack(fill="x", padx=15, pady=8)
+                tk.Label(
+                    row2, text="2", font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                    bg=Theme.DANGER, fg="white", width=3
+                ).pack(side="left", padx=(0, 10))
+                tk.Label(
+                    row2, text="Оценка «2» (неудовлетворительно) — минимальный балл (обычно 0):",
+                    font=(Theme.FONT_FAMILY_UI, 12), bg=Theme.BG_PANEL, fg=Theme.TEXT_PRIMARY
+                ).pack(side="left")
+                spin_2 = ttk.Spinbox(
+                    row2, from_=0, to=100, textvariable=grade_2_var, width=6,
+                    font=(Theme.FONT_FAMILY_UI, 12)
+                )
+                spin_2.pack(side="right", padx=10)
+
+                # Информационный блок с автообновлением шкалы
+                info_scale_frame = tk.Frame(tab7, bg=Theme.PRIMARY_LIGHT, bd=1, relief=tk.SOLID)
+                info_scale_frame.pack(fill="x", padx=20, pady=(15, 10))
+
+                tk.Label(
+                    info_scale_frame,
+                    text="📊 Результирующие диапазоны баллов:",
+                    font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                    bg=Theme.PRIMARY_LIGHT,
+                    fg=Theme.PRIMARY,
+                ).pack(pady=(10, 5), padx=15, anchor="w")
+
+                scale_preview_lbl = tk.Label(
+                    info_scale_frame,
+                    text="",
+                    font=(Theme.FONT_FAMILY_UI, 11),
+                    bg=Theme.PRIMARY_LIGHT,
+                    fg=Theme.TEXT_PRIMARY,
+                    justify="left",
+                )
+                scale_preview_lbl.pack(pady=(0, 10), padx=15, anchor="w")
+
+                def update_scale_preview(*_):
+                    try:
+                        g2 = int(grade_2_var.get())
+                        g3 = int(grade_3_var.get())
+                        g4 = int(grade_4_var.get())
+                        g5 = int(grade_5_var.get())
+
+                        txt = (
+                            f"• Оценка «2»: от {g2} до {g3 - 1} баллов\n"
+                            f"• Оценка «3»: от {g3} до {g4 - 1} баллов\n"
+                            f"• Оценка «4»: от {g4} до {g5 - 1} баллов\n"
+                            f"• Оценка «5»: от {g5} баллов и выше"
+                        )
+                        if not (g2 <= g3 - 1 and g3 < g4 and g4 < g5):
+                            txt += "\n⚠️ Внимание: пороги баллов должны строго возрастать (2 < 3 < 4 < 5)!"
+                        scale_preview_lbl.config(text=txt)
+                    except Exception:
+                        scale_preview_lbl.config(text="Введите корректные числовые значения баллов.")
+
+                grade_2_var.trace_add("write", update_scale_preview)
+                grade_3_var.trace_add("write", update_scale_preview)
+                grade_4_var.trace_add("write", update_scale_preview)
+                grade_5_var.trace_add("write", update_scale_preview)
+                update_scale_preview()
+
+                def reset_default_grades():
+                    grade_2_var.set(0)
+                    grade_3_var.set(4)
+                    grade_4_var.set(6)
+                    grade_5_var.set(9)
+
+                reset_btn = ttk.Button(
+                    tab7,
+                    text="🔄 Сбросить шкалу по умолчанию (ОГЭ: 4 / 6 / 9)",
+                    command=reset_default_grades,
+                )
+                reset_btn.pack(padx=20, pady=10, anchor="w")
+
+
                 bottom_frame = tk.Frame(settings_window, bg=Theme.BG_HOVER, height=80)
                 bottom_frame.pack(fill="x", side="bottom")
                 bottom_frame.pack_propagate(False)
@@ -2722,7 +3187,8 @@ class AdminPanelWindow:
                         settings_window, org_name_entry, path_entry,
                         start_date_var, end_date_var, theory_level_var,
                         internet_var, voice_input_var, academic_year_var,
-                        school_entry, _date_start_var, _date_end_var
+                        school_entry, _date_start_var, _date_end_var,
+                        (grade_2_var, grade_3_var, grade_4_var, grade_5_var),
                     )
                 )
                 save_btn.pack(side="left", padx=5)
@@ -2849,6 +3315,29 @@ class AdminPanelWindow:
                 except Exception as e:
                     raise Exception(f"Не удалось сохранить интервал дат: {e}")
 
+            def _load_grade_thresholds(self):
+                """Загрузка порогов оценок из таблицы ``settings``."""
+                try:
+                    return settings_repo.get_grade_thresholds(self.filepath)
+                except Exception as e:
+                    print(f"Ошибка загрузки критериев оценок: {e}")
+                    return {"grade_2_min": 0, "grade_3_min": 4, "grade_4_min": 6, "grade_5_min": 9}
+
+            def _save_grade_thresholds(self, grade_3_min, grade_4_min, grade_5_min, grade_2_min=0):
+                """Сохранение порогов оценок в таблицу ``settings``."""
+                try:
+                    settings_repo.set_grade_thresholds(
+                        self.filepath, grade_3_min, grade_4_min, grade_5_min, grade_2_min
+                    )
+                    _state.grade_thresholds = {
+                        "grade_2_min": int(grade_2_min),
+                        "grade_3_min": int(grade_3_min),
+                        "grade_4_min": int(grade_4_min),
+                        "grade_5_min": int(grade_5_min),
+                    }
+                except Exception as e:
+                    raise Exception(f"Не удалось сохранить критерии оценок: {e}")
+
             def _init_settings_table(self):
                 """Создание таблицы настроек в БД, если её нет."""
                 try:
@@ -2954,6 +3443,7 @@ class AdminPanelWindow:
                 school = school_entry.get().strip() if school_entry else ""
 
                 try:
+                    # Читаем файл с автоопределением кодировки
                     encodings = ("cp1251", "utf-8", "utf-8-sig")
                     lines = None
                     for enc in encodings:
@@ -2967,6 +3457,7 @@ class AdminPanelWindow:
                     if not lines:
                         raise Exception("Не удалось прочитать файл")
 
+                    # Парсим строки
                     students = []
                     for line in lines:
                         line = line.strip()
@@ -2996,11 +3487,13 @@ class AdminPanelWindow:
                     if not students:
                         raise Exception("Нет данных для импорта")
 
+                    # Сохраняем в БД
                     db_path = os.path.join(self.filepath, "database.db")
                     conn = sqlite3.connect(db_path)
                     c = conn.cursor()
                     imported = 0
                     for s in students:
+                        # Проверяем, есть ли уже такой ученик (по ФИО)
                         c.execute(
                             "SELECT id FROM students WHERE lname=? AND fname=? AND COALESCE(och,'')=?",
                             (s["lname"], s["fname"], s["och"]),
@@ -3037,7 +3530,7 @@ class AdminPanelWindow:
                         f"Не удалось импортировать учеников:\n{e}",
                     )
 
-            def _save_settings(self, window, org_entry, path_entry, start_date_var, end_date_var, theory_level_var, internet_var, voice_input_var=None, academic_year_var=None, school_entry=None, date_start_var=None, date_end_var=None):
+            def _save_settings(self, window, org_entry, path_entry, start_date_var, end_date_var, theory_level_var, internet_var, voice_input_var=None, academic_year_var=None, school_entry=None, date_start_var=None, date_end_var=None, grade_vars=None):
                 """Сохранение настроек."""
                 try:
                     org_name = org_entry.get()
@@ -3091,13 +3584,38 @@ class AdminPanelWindow:
                         self._save_current_school(school)
                         _state.current_school = school
 
-                    _state.utils.filelog(f"Сохранены настройки: {org_name}, {path}, даты: {start_date} - {end_date}, теория: {theory_level}, интернет: {internet_control}, голосовой ввод: {voice_input_var.get() if voice_input_var is not None else '—'}")
+                    grade_log_info = ""
+                    if grade_vars is not None:
+                        g2_v, g3_v, g4_v, g5_v = grade_vars
+                        try:
+                            g2 = int(g2_v.get())
+                            g3 = int(g3_v.get())
+                            g4 = int(g4_v.get())
+                            g5 = int(g5_v.get())
+                        except (ValueError, TypeError):
+                            raise Exception("Критерии оценок должны быть целыми числами!")
+
+                        if g2 < 0:
+                            raise Exception("Балл для оценки «2» не может быть отрицательным!")
+                        if g3 <= g2:
+                            raise Exception(f"Порог для оценки «3» ({g3}) должен быть больше балла для оценки «2» ({g2})!")
+                        if g4 <= g3:
+                            raise Exception(f"Порог для оценки «4» ({g4}) должен быть больше порога для оценки «3» ({g3})!")
+                        if g5 <= g4:
+                            raise Exception(f"Порог для оценки «5» ({g5}) должен быть больше порога для оценки «4» ({g4})!")
+
+                        self._save_grade_thresholds(g3, g4, g5, g2)
+                        grade_log_info = f", шкала оценок: 2 (от {g2}), 3 (от {g3}), 4 (от {g4}), 5 (от {g5})"
+
+                    _state.utils.filelog(f"Сохранены настройки: {org_name}, {path}, даты: {start_date} - {end_date}, теория: {theory_level}, интернет: {internet_control}, голосовой ввод: {voice_input_var.get() if voice_input_var is not None else '—'}{grade_log_info}")
 
                     try:
-                        from qapp.ui_qt.bridge import app_bridge
+                        from app.ui_qt.bridge import app_bridge
                         app_bridge.charts_refresh.emit()
                     except Exception:
                         pass
+
+                    messagebox.showinfo("Сохранено", "Настройки успешно сохранены!", parent=window)
 
                 except Exception as e:
                     messagebox.showerror("Ошибка сохранения", f"Не удалось сохранить настройки:\n{e}")
@@ -3122,6 +3640,11 @@ class AdminPanelWindow:
                     test_history_repo.replace_all_from_legacy_lines(
                         self.db_path, self.records
                     )
+                    try:
+                        from app.core import drafts_repo
+                        drafts_repo.cleanup_orphan_drafts(self.filepath)
+                    except Exception:
+                        pass
                     self.edited = False
                     messagebox.showinfo("Сохранение", "Записи успешно сохранены")
                 except Exception as e:
@@ -3192,7 +3715,7 @@ class AdminPanelWindow:
                 return self.cascade_res
 
 
-        root = tk.Tk()
+        root = ctk.CTkToplevel(_state.nachalo)
         root.withdraw()
 
 
@@ -3200,6 +3723,5 @@ class AdminPanelWindow:
         if dialog.result:
             root.deiconify()
             app = RecordEditor(root)
-            root.mainloop()
         else:
             root.destroy()

@@ -26,9 +26,14 @@ class StudentSummaryPanel:
         self.fig = None
         self.canvas = None
         self._setup_style()
-        self.students_data = _state.utils.load_student_data()
+        self.students_data = _state.utils.load_student_data(
+            academic_year=_state.current_academic_year or None
+        )
         self._create_widgets()
         self._set_default_dates()
+        if self.class_var.get():
+            self._update_surname_list()
+        self._load_and_display_data()
 
     def _setup_style(self):
         """Настройка стилей."""
@@ -63,20 +68,24 @@ class StudentSummaryPanel:
 
     def _get_surnames_for_class(self, class_name):
         """Получить список фамилий для класса."""
-        return sorted(
-            set(
-                student[1]
-                for student in self.students_data
-                if len(student) > 1 and student[0] == class_name
-            )
-        )
+        surnames_map = {}
+        for student in self.students_data:
+            if len(student) > 1 and student[0] == class_name:
+                sn = student[1]
+                is_ex = int(student[7]) if len(student) > 7 else 0
+                if sn not in surnames_map:
+                    surnames_map[sn] = False
+                if is_ex:
+                    surnames_map[sn] = True
+        return [f"{sn} *" if surnames_map[sn] else sn for sn in sorted(surnames_map.keys())]
 
     def _get_names_patronymics(self, class_name, surname):
         """Получить имена и отчества для класса+фамилии."""
+        clean_sn = surname.rstrip(" *").strip()
         matching = [
             student
             for student in self.students_data
-            if len(student) > 3 and student[0] == class_name and student[1] == surname
+            if len(student) > 3 and student[0] == class_name and student[1] == clean_sn
         ]
         names = sorted(set(s[2] for s in matching if len(s) > 2))
         patronymics = sorted(set(s[3] for s in matching if len(s) > 3))
@@ -359,13 +368,7 @@ class StudentSummaryPanel:
     def _update_surname_list(self, event=None):
         """Обновить список фамилий при выборе класса."""
         selected_class = self.class_var.get()
-        surnames = sorted(
-            set(
-                student[1]
-                for student in self.students_data
-                if student[0] == selected_class
-            )
-        )
+        surnames = self._get_surnames_for_class(selected_class)
         self.surname_combobox["values"] = surnames
         self.surname_var.set("")
         self.name_var.set("")
@@ -375,7 +378,7 @@ class StudentSummaryPanel:
     def _update_name_patronymic_list(self, event=None):
         """Обновить список имен и отчеств."""
         selected_class = self.class_var.get()
-        selected_surname = self.surname_var.get()
+        selected_surname = self.surname_var.get().rstrip(" *").strip()
 
         matching_students = [
             student
@@ -432,7 +435,7 @@ class StudentSummaryPanel:
 
         db_path = os.path.join(self.filepath, "database.db")
         selected_class = self.class_var.get()
-        selected_student_fio = f"{self.surname_var.get()} {self.name_var.get()} {self.patronymic_var.get()} ".strip()
+        selected_student_fio = f"{self.surname_var.get().rstrip(' *').strip()} {self.name_var.get()} {self.patronymic_var.get()} ".strip()
 
         try:
             start1 = datetime.strptime(self.start_date1_entry.get(), "%Y-%m-%d").date()

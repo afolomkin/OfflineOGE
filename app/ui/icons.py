@@ -20,7 +20,10 @@ def _img(draw_fn):
 
 
 def _ctk(pil_img):
-    return CTkImage(light_image=pil_img, dark_image=pil_img, size=(_SZ, _SZ))
+    try:
+        return CTkImage(light_image=pil_img, dark_image=pil_img, size=(_SZ, _SZ))
+    except Exception:
+        return None
 
 
 def _r(draw, x1, y1, x2, y2, color="#FFFFFF"):

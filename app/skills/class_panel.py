@@ -112,7 +112,8 @@ class ClassSkillsPanel:
         try:
             classes = set()
             self.all_students = {}
-            for s in read_students_from_db(self.db_path):
+            ay = getattr(_state, "current_academic_year", None) or None
+            for s in read_students_from_db(self.db_path, academic_year=ay):
                 class_name = s["klass"]
                 if not class_name:
                     continue
