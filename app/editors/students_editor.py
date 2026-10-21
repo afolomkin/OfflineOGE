@@ -20,6 +20,7 @@ from app import _state
 from app._deps import *  # noqa: F401,F403
 from app.core.data_manager import read_students_from_db
 from app.core.utils import Utils
+from app.ui import icons as ui_icons
 from app.ui.theme import Theme
 from app.editors.import_preview import ImportPreviewWindow
 from app.editors.student_import import ImportStudent, bulk_insert, parse_file
@@ -41,9 +42,11 @@ STUDENT_COLUMNS = [
 class StudentsEditorWindow:
     """Окно редактирования таблицы учеников."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, embedded=False, container=None):
         """Инициализирует виджет и раскладывает UI."""
         self.parent = parent
+        self.embedded = bool(embedded)
+        self.container = container
         self.filepath = getattr(_state, "filepath", "") or ""
         self.utils = getattr(_state, "utils", None)
         self.db_path = os.path.join(self.filepath, "database.db")
@@ -51,7 +54,14 @@ class StudentsEditorWindow:
         self.tree = None
         self.root = None
         self.stats_badge = None
-        self._show_table()
+        self._show_table(embedded=self.embedded)
+
+    def _msg_parent(self):
+        """Возвращает окно для модальных сообщений (Frame → Toplevel)."""
+        try:
+            return self.root.winfo_toplevel()
+        except Exception:
+            return self.root
 
     def _load_data(self):
         """Загрузка данных из таблицы students в database.db."""
@@ -146,11 +156,11 @@ class StudentsEditorWindow:
 
             conn.commit()
             conn.close()
-            messagebox.showinfo("Сохранено", "Данные учеников сохранены в database.db.", parent=self.root)
+            messagebox.showinfo("Сохранено", "Данные учеников сохранены в database.db.", parent=self._msg_parent())
             self._load_data()
             self._update_table()
         except Exception as e:
-            messagebox.showerror("Ошибка сохранения", str(e), parent=self.root)
+            messagebox.showerror("Ошибка сохранения", str(e), parent=self._msg_parent())
 
     def _update_table(self):
         """Перезаполняет Treeview из self.df."""
@@ -179,13 +189,54 @@ class StudentsEditorWindow:
                 tags=(tag,),
             )
         self._update_badge()
+        try:
+            if len(self.df):
+                self._students_empty_label.place_forget()
+            else:
+                self._students_empty_label.place(
+                    relx=0.5, rely=0.5, anchor="center"
+                )
+        except Exception:
+            pass
+        self._draw_students_header()
 
     def _update_badge(self):
-        """Обновляет счетчик учеников в шапке."""
+        """Обновляет сводные показатели в шапке."""
+        if self.df is None:
+            return
+        total = len(self.df)
+        exam_count = 0
+        if "Сдаёт ОГЭ" in self.df.columns:
+            exam_count = int((self.df["Сдаёт ОГЭ"] == 1).sum())
+
+        average = 0.0
+        if "Средний балл" in self.df.columns:
+            values = []
+            for value in self.df["Средний балл"]:
+                try:
+                    values.append(float(str(value).replace(",", ".")))
+                except (TypeError, ValueError):
+                    pass
+            if values:
+                average = sum(values) / len(values)
+
+        try:
+            self._summary_total_label.config(text=str(total))
+            self._summary_exam_label.config(text=str(exam_count))
+            self._summary_avg_label.config(text=f"{average:.2f}")
+            visible = (
+                len(self.tree.get_children())
+                if self.tree is not None
+                else total
+            )
+            self._summary_visible_label.config(text=str(visible))
+        except Exception:
+            pass
+
         if self.stats_badge and self.df is not None:
-            total = len(self.df)
-            exam_count = int((self.df["Сдаёт ОГЭ"] == 1).sum()) if "Сдаёт ОГЭ" in self.df.columns else 0
-            self.stats_badge.config(text=f"Всего: {total} | Сдают ОГЭ: {exam_count}")
+            self.stats_badge.config(
+                text=f"Всего: {total} | Сдают ОГЭ: {exam_count}"
+            )
 
     def _on_tree_double_click(self, event):
         """Двойной клик по строке переключает статус сдачи ОГЭ."""
@@ -222,7 +273,7 @@ class StudentsEditorWindow:
             conn.close()
             self._update_badge()
         except Exception as e:
-            messagebox.showerror("Ошибка", f"Не удалось обновить статус: {e}", parent=self.root)
+            messagebox.showerror("Ошибка", f"Не удалось обновить статус: {e}", parent=self._msg_parent())
 
     def _on_import_success(self):
         """Перезагрузка данных в таблице после импорта."""
@@ -236,7 +287,7 @@ class StudentsEditorWindow:
             messagebox.showwarning(
                 "Не выбрано",
                 "Выберите одного или нескольких учеников в таблице для удаления.",
-                parent=self.root,
+                parent=self._msg_parent(),
             )
             return
 
@@ -254,7 +305,7 @@ class StudentsEditorWindow:
         if not messagebox.askyesno(
             "Подтверждение удаления",
             f"Удалить {len(names)} уч. из базы данных?\n\n{preview}",
-            parent=self.root,
+            parent=self._msg_parent(),
         ):
             return
 
@@ -273,7 +324,7 @@ class StudentsEditorWindow:
             conn.commit()
             conn.close()
         except Exception as e:
-            messagebox.showerror("Ошибка", str(e), parent=self.root)
+            messagebox.showerror("Ошибка", str(e), parent=self._msg_parent())
             return
 
         self._load_data()
@@ -285,7 +336,7 @@ class StudentsEditorWindow:
         ImportPreviewWindow(
             students=initial_students,
             source_title="Массовое добавление / Импорт",
-            parent=self.root,
+            parent=self._msg_parent(),
             on_success=self._on_import_success,
         )
 
@@ -294,7 +345,7 @@ class StudentsEditorWindow:
         dialog = Toplevel(self.root)
         dialog.title("Добавление учеников")
         dialog.configure(bg=Theme.BG_BASE)
-        dialog.transient(self.root)
+        dialog.transient(self.root.winfo_toplevel())
         dialog.grab_set()
 
         w, h = 1280, 780
@@ -822,7 +873,7 @@ class StudentsEditorWindow:
             messagebox.showinfo(
                 "Готово",
                 f"Добавлено и сохранено: {inserted} уч.",
-                parent=self.root,
+                parent=self._msg_parent(),
             )
 
         btn_add_to_list.config(command=on_add_to_list)
@@ -834,268 +885,598 @@ class StudentsEditorWindow:
         _refresh_tree_view()
         surname_entry.focus()
 
-    def _show_table(self):
-        """Отображение таблицы учеников с тулбаром и Treeview."""
-        self.root = Toplevel(_state.nachalo)
-        self.root.title("Редактор таблицы учеников")
-        self.root.configure(bg=Theme.BG_BASE)
-        Utils.maximize_window(self.root)
+    def _show_table(self, embedded=False):
+        """Современная таблица учеников в отдельном окне или внутри админки."""
+        students_bg = "#EEF2FF"
+        students_surface = "#FFFFFF"
+        students_border = "#E2E8F0"
+        students_text = "#0F172A"
+        students_muted = "#64748B"
+        students_primary = "#2563EB"
+        students_primary_hover = "#1D4ED8"
+        students_primary_soft = "#DBEAFE"
+        students_pale = "#EFF6FF"
+        students_danger = "#E11D48"
+
+        if embedded:
+            self.root = self.container
+            try:
+                self.root.configure(bg=students_bg)
+            except Exception:
+                pass
+        else:
+            self.root = Toplevel(_state.nachalo)
+            self.root.title("Пользователи")
+            self.root.configure(bg=students_bg)
+            Utils.maximize_window(self.root)
 
         self._load_data()
 
-        # =========================================================================
-        # 1. Шапка: заголовок + бейдж
-        # =========================================================================
-        header_card = Frame(self.root, bg=Theme.BG_PANEL, bd=1, relief=tk.SOLID)
-        header_card.pack(fill=tk.X, padx=14, pady=(10, 6))
+        def students_button(
+            parent,
+            text,
+            command,
+            primary=False,
+            danger=False,
+            compact=False,
+        ):
+            """Единый стиль кнопок раздела «Пользователи»."""
+            bg = students_primary if primary else students_surface
+            fg = "white" if primary else (
+                students_danger if danger else students_text
+            )
+            active_bg = (
+                students_primary_hover if primary else students_pale
+            )
+            active_fg = "white" if primary else (
+                students_danger if danger else students_primary
+            )
+            return tk.Button(
+                parent,
+                text=text,
+                command=command,
+                bg=bg,
+                fg=fg,
+                activebackground=active_bg,
+                activeforeground=active_fg,
+                disabledforeground="#94A3B8",
+                relief="flat",
+                bd=0,
+                cursor="hand2",
+                padx=10 if compact else 14,
+                pady=5 if compact else 7,
+                font=(
+                    Theme.FONT_FAMILY_UI,
+                    9 if compact else 10,
+                    "bold" if primary else "normal",
+                ),
+            )
 
-        header_inner = Frame(header_card, bg=Theme.BG_PANEL, padx=14, pady=10)
-        header_inner.pack(fill=tk.X)
+        # ---- Шапка раздела ----
+        header_card = Frame(
+            self.root,
+            bg=students_surface,
+            highlightbackground=students_border,
+            highlightthickness=1,
+        )
+        header_card.pack(fill=tk.X, padx=12, pady=(12, 8))
 
-        top_row = Frame(header_inner, bg=Theme.BG_PANEL)
-        top_row.pack(fill=tk.X, pady=(0, 8))
+        header_inner = Frame(header_card, bg=students_surface)
+        header_inner.pack(fill=tk.X, padx=16, pady=12)
+
+        header_icon = ctk.CTkFrame(
+            header_inner,
+            width=44,
+            height=44,
+            corner_radius=12,
+            fg_color=students_primary_soft,
+        )
+        header_icon.pack(side=tk.LEFT, padx=(0, 12))
+        header_icon.pack_propagate(False)
+        self._students_icon_ref = ui_icons.users(color=students_primary)
+        ctk.CTkLabel(
+            header_icon,
+            text="",
+            image=self._students_icon_ref,
+        ).pack(expand=True)
+
+        header_title = Frame(header_inner, bg=students_surface)
+        header_title.pack(side=tk.LEFT, fill=tk.Y)
+        Label(
+            header_title,
+            text="Пользователи",
+            bg=students_surface,
+            fg=students_text,
+            font=(Theme.FONT_FAMILY_UI, 17, "bold"),
+            anchor="w",
+        ).pack(anchor="w")
+        Label(
+            header_title,
+            text="База учащихся: классы, учебный год, школа и статус ОГЭ",
+            bg=students_surface,
+            fg=students_muted,
+            font=(Theme.FONT_FAMILY_UI, 9),
+            anchor="w",
+        ).pack(anchor="w", pady=(2, 0))
+
+        header_summary = Frame(header_inner, bg=students_surface)
+        header_summary.pack(side=tk.RIGHT, fill=tk.Y)
+
+        def add_summary_chip(title):
+            chip = Frame(
+                header_summary,
+                bg=students_pale,
+                highlightbackground=students_primary_soft,
+                highlightthickness=1,
+            )
+            chip.pack(side=tk.LEFT, padx=(0, 6))
+            value = Label(
+                chip,
+                text="0",
+                bg=students_pale,
+                fg=students_primary,
+                font=(Theme.FONT_FAMILY_UI, 14, "bold"),
+            )
+            value.pack(anchor="w", padx=10, pady=(5, 0))
+            Label(
+                chip,
+                text=title,
+                bg=students_pale,
+                fg=students_muted,
+                font=(Theme.FONT_FAMILY_UI, 8),
+            ).pack(anchor="w", padx=10, pady=(0, 5))
+            return value
+
+        self._summary_total_label = add_summary_chip("Всего")
+        self._summary_visible_label = add_summary_chip("Показано")
+        self._summary_exam_label = add_summary_chip("Сдают ОГЭ")
+        self._summary_avg_label = add_summary_chip("Средний балл")
+
+        self._save_btn = students_button(
+            header_summary,
+            "💾 Сохранить изменения",
+            self._save_data,
+            primary=True,
+        )
+        self._save_btn.pack(side=tk.LEFT, padx=(8, 0))
+
+        # ---- Фильтры и действия ----
+        toolbar_card = Frame(
+            self.root,
+            bg=students_surface,
+            highlightbackground=students_border,
+            highlightthickness=1,
+        )
+        toolbar_card.pack(fill=tk.X, padx=12, pady=(0, 8))
+
+        filters = Frame(toolbar_card, bg=students_surface)
+        filters.pack(fill=tk.X, padx=12, pady=(9, 4))
 
         Label(
-            top_row,
-            text="База данных учащихся",
-            font=Theme.FONT_XLARGE,
-            bg=Theme.BG_PANEL,
-            fg=Theme.TEXT_PRIMARY,
-        ).pack(side=tk.LEFT)
-
-        count = len(self.df) if self.df is not None else 0
-        self.stats_badge = Label(
-            top_row,
-            text=f"Всего учеников: {count}",
-            font=Theme.FONT_NORMAL_BOLD,
-            bg=Theme.PRIMARY_LIGHT,
-            fg=Theme.PRIMARY,
-            padx=12,
-            pady=4,
-        )
-        self.stats_badge.pack(side=tk.RIGHT)
-
-        # =========================================================================
-        # 2. Тулбар: кнопки действий
-        # =========================================================================
-        action_row = Frame(header_inner, bg=Theme.BG_PANEL)
-        action_row.pack(fill=tk.X)
-
-        ttk.Button(
-            action_row,
-            text="Добавить учеников",
-            style="Accent.TButton",
-            command=self._add_entry,
-        ).pack(side=tk.LEFT, padx=(0, 6))
-
-        ttk.Button(
-            action_row,
-            text="Удалить выбранных",
-            style="Danger.TButton",
-            command=self._delete_selected,
-        ).pack(side=tk.LEFT, padx=(0, 12))
-
-        Frame(action_row, bg=Theme.BORDER, width=2, height=26).pack(
-            side=tk.LEFT, fill=tk.Y, padx=(0, 12)
-        )
-
-        ttk.Button(
-            action_row,
-            text="⭐ Сдаёт ОГЭ",
-            style="Accent.TButton",
-            command=lambda: self._toggle_exam_status(1),
-        ).pack(side=tk.LEFT, padx=(0, 6))
-
-        ttk.Button(
-            action_row,
-            text="Снять отметку",
-            style="TButton",
-            command=lambda: self._toggle_exam_status(0),
-        ).pack(side=tk.LEFT, padx=(0, 12))
-
-        Frame(action_row, bg=Theme.BORDER, width=2, height=26).pack(
-            side=tk.LEFT, fill=tk.Y, padx=(0, 12)
-        )
-
-        ttk.Button(
-            action_row,
-            text="Сохранить изменения",
-            style="Success.TButton",
-            command=self._save_data,
-        ).pack(side=tk.LEFT, padx=(0, 6))
-
-        if self.utils and hasattr(self.utils, "pere_stat"):
-            ttk.Button(
-                action_row,
-                text="Пересчитать ср. балл",
-                style="TButton",
-                command=self.utils.pere_stat,
-            ).pack(side=tk.LEFT, padx=(0, 6))
-
-        ttk.Button(
-            action_row,
-            text="Закрыть",
-            style="TButton",
-            command=self.root.destroy,
-        ).pack(side=tk.RIGHT)
-
-        # =========================================================================
-        # 3. Строка поиска
-        # =========================================================================
-        search_card = Frame(self.root, bg=Theme.BG_PANEL, bd=1, relief=tk.SOLID)
-        search_card.pack(fill=tk.X, padx=14, pady=(0, 6))
-
-        search_inner = Frame(search_card, bg=Theme.BG_PANEL, padx=14, pady=8)
-        search_inner.pack(fill=tk.X)
-
-        Label(
-            search_inner,
+            filters,
             text="Поиск:",
-            font=Theme.FONT_NORMAL_BOLD,
-            bg=Theme.BG_PANEL,
-            fg=Theme.TEXT_PRIMARY,
-        ).pack(side=tk.LEFT, padx=(0, 6))
+            bg=students_surface,
+            fg=students_muted,
+            font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+        ).pack(side=tk.LEFT, padx=(0, 5))
 
         self._search_var = tk.StringVar()
-        search_entry = Entry(
-            search_inner,
-            textvariable=self._search_var,
-            font=Theme.FONT_NORMAL,
-            width=30,
+        search_entry = ttk.Entry(
+            filters, textvariable=self._search_var, width=30
         )
-        search_entry.pack(side=tk.LEFT, padx=(0, 8))
+        search_entry.pack(side=tk.LEFT, padx=(0, 12))
         Theme.fix_cyrillic_input(search_entry)
 
         Label(
-            search_inner,
+            filters,
             text="Класс:",
-            font=Theme.FONT_NORMAL_BOLD,
-            bg=Theme.BG_PANEL,
-            fg=Theme.TEXT_PRIMARY,
-        ).pack(side=tk.LEFT, padx=(0, 4))
+            bg=students_surface,
+            fg=students_muted,
+            font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+        ).pack(side=tk.LEFT, padx=(0, 5))
 
-        self._filter_class_var = tk.StringVar(value="Все")
         classes = ["Все"]
         if self.df is not None and "Класс" in self.df.columns:
-            classes += sorted({str(c).strip() for c in self.df["Класс"] if str(c).strip()})
+            classes += sorted(
+                {
+                    str(value).strip()
+                    for value in self.df["Класс"]
+                    if str(value).strip()
+                }
+            )
+        self._filter_class_var = tk.StringVar(value="Все")
         class_combo = ttk.Combobox(
-            search_inner,
+            filters,
             textvariable=self._filter_class_var,
             values=classes,
-            font=Theme.FONT_NORMAL,
-            width=8,
+            font=(Theme.FONT_FAMILY_UI, 9),
+            width=10,
             state="readonly",
         )
-        class_combo.pack(side=tk.LEFT, padx=(0, 8))
+        class_combo.pack(side=tk.LEFT, padx=(0, 12))
 
         Label(
-            search_inner,
+            filters,
             text="Экзамен:",
-            font=Theme.FONT_NORMAL_BOLD,
-            bg=Theme.BG_PANEL,
-            fg=Theme.TEXT_PRIMARY,
-        ).pack(side=tk.LEFT, padx=(6, 4))
+            bg=students_surface,
+            fg=students_muted,
+            font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+        ).pack(side=tk.LEFT, padx=(0, 5))
 
         self._filter_exam_var = tk.StringVar(value="Все")
         exam_combo = ttk.Combobox(
-            search_inner,
+            filters,
             textvariable=self._filter_exam_var,
             values=["Все", "Сдающие ОГЭ", "Не сдающие"],
-            font=Theme.FONT_NORMAL,
+            font=(Theme.FONT_FAMILY_UI, 9),
             width=13,
             state="readonly",
         )
-        exam_combo.pack(side=tk.LEFT, padx=(0, 8))
+        exam_combo.pack(side=tk.LEFT, padx=(0, 12))
+
+        clear_btn = students_button(
+            filters, "↺ Сбросить", self._clear_filters, compact=True
+        )
+        clear_btn.pack(side=tk.RIGHT)
 
         self._selected_label = Label(
-            search_inner,
+            filters,
             text="",
-            font=Theme.FONT_SMALL,
-            bg=Theme.BG_PANEL,
-            fg=Theme.TEXT_TERTIARY,
+            bg=students_surface,
+            fg=students_muted,
+            font=(Theme.FONT_FAMILY_UI, 9),
         )
-        self._selected_label.pack(side=tk.RIGHT)
+        self._selected_label.pack(side=tk.RIGHT, padx=(0, 10))
 
-        # =========================================================================
-        # 4. Центральная таблица — Treeview
-        # =========================================================================
-        table_card = Frame(self.root, bg=Theme.BG_PANEL, bd=1, relief=tk.SOLID)
-        table_card.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 6))
+        actions = Frame(toolbar_card, bg=students_surface)
+        actions.pack(fill=tk.X, padx=12, pady=(0, 9))
 
-        table_inner = Frame(table_card, bg=Theme.BG_PANEL, padx=6, pady=6)
-        table_inner.pack(fill=tk.BOTH, expand=True)
+        students_button(
+            actions,
+            "➕ Добавить учеников",
+            self._add_entry,
+            primary=True,
+        ).pack(side=tk.LEFT, padx=(0, 6))
 
-        tree_cols = ("id", "klass", "lname", "fname", "och", "avg", "level", "year", "school", "exam")
+        students_button(
+            actions,
+            "🗑 Удалить выбранных",
+            self._delete_selected,
+            danger=True,
+        ).pack(side=tk.LEFT, padx=(0, 12))
+
+        Frame(actions, bg=students_border, width=1, height=24).pack(
+            side=tk.LEFT, fill=tk.Y, padx=(0, 12)
+        )
+
+        students_button(
+            actions,
+            "⭐ Сдаёт ОГЭ",
+            lambda: self._toggle_exam_status(1),
+            compact=True,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+
+        students_button(
+            actions,
+            "Снять отметку",
+            lambda: self._toggle_exam_status(0),
+            compact=True,
+        ).pack(side=tk.LEFT, padx=(0, 12))
+
+        Frame(actions, bg=students_border, width=1, height=24).pack(
+            side=tk.LEFT, fill=tk.Y, padx=(0, 12)
+        )
+
+        if self.utils and hasattr(self.utils, "pere_stat"):
+            students_button(
+                actions,
+                "🔄 Пересчитать ср. балл",
+                self._recalc_averages,
+                compact=True,
+            ).pack(side=tk.LEFT, padx=(0, 6))
+
+        students_button(
+            actions,
+            "↻ Обновить",
+            self._refresh_data,
+            compact=True,
+        ).pack(side=tk.LEFT)
+
+        if not embedded:
+            students_button(
+                actions,
+                "Закрыть",
+                self.root.destroy,
+                compact=True,
+            ).pack(side=tk.RIGHT)
+
+        # ---- Таблица ----
+        table_card = Frame(
+            self.root,
+            bg=students_surface,
+            highlightbackground=students_border,
+            highlightthickness=1,
+        )
+        table_card.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 8))
+
+        table_inner = Frame(table_card, bg=students_surface)
+        table_inner.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+
+        students_style = ttk.Style()
+        try:
+            students_style.configure(
+                "Students.Treeview",
+                rowheight=30,
+                font=(Theme.FONT_FAMILY_UI, 9),
+                background=students_surface,
+                fieldbackground=students_surface,
+                foreground=students_text,
+                borderwidth=0,
+            )
+            students_style.map(
+                "Students.Treeview",
+                background=[("selected", students_primary_soft)],
+                foreground=[("selected", students_primary_hover)],
+            )
+        except Exception:
+            pass
+
+        tree_cols = (
+            "id",
+            "klass",
+            "lname",
+            "fname",
+            "och",
+            "avg",
+            "level",
+            "year",
+            "school",
+            "exam",
+        )
+        headings = {
+            "id": ("ID", 55, "center"),
+            "klass": ("Класс", 60, "center"),
+            "lname": ("Фамилия", 180, "w"),
+            "fname": ("Имя", 150, "w"),
+            "och": ("Отчество", 170, "w"),
+            "avg": ("Ср. балл", 80, "center"),
+            "level": ("Уровень", 65, "center"),
+            "year": ("Уч. год", 95, "center"),
+            "school": ("Школа", 220, "w"),
+            "exam": ("Сдаёт ОГЭ", 90, "center"),
+        }
+        self._students_tree_columns = tree_cols
+        self._students_headers = headings
+
+        # Собственная шапка таблицы: на Windows нативная шапка Treeview
+        # игнорирует цвет фона, поэтому рисуем её на Canvas.
+        self._students_header_canvas = tk.Canvas(
+            table_inner,
+            height=32,
+            bg=students_primary,
+            highlightthickness=0,
+            bd=0,
+        )
+        self._students_header_canvas.grid(
+            row=0, column=0, sticky="ew"
+        )
+        header_spacer = Frame(
+            table_inner, bg=students_primary, height=32
+        )
+        header_spacer.grid(row=0, column=1, sticky="nsew")
+
         self.tree = ttk.Treeview(
             table_inner,
             columns=tree_cols,
-            show="headings",
+            show="",
             selectmode="extended",
+            style="Students.Treeview",
         )
 
-        headings = {
-            "id":     ("ID",          50,  "center"),
-            "klass":  ("Класс",       75,  "center"),
-            "lname":  ("Фамилия",     170, "w"),
-            "fname":  ("Имя",         150, "w"),
-            "och":    ("Отчество",    170, "w"),
-            "avg":    ("Ср. балл",    90,  "center"),
-            "level":  ("Уровень",     75,  "center"),
-            "year":   ("Уч. год",     95,  "center"),
-            "school": ("Школа",       180, "w"),
-            "exam":   ("Сдаёт ОГЭ",   95,  "center"),
-        }
         for col, (title, width, anchor) in headings.items():
-            self.tree.heading(col, text=title, anchor=anchor,
-                              command=lambda c=col: self._sort_tree(c))
-            self.tree.column(col, width=width, anchor=anchor, minwidth=40)
+            self.tree.column(
+                col,
+                width=width,
+                anchor=anchor,
+                minwidth=40,
+                stretch=col in ("lname", "school"),
+            )
 
-        # Цветовое чередование строк
-        self.tree.tag_configure("odd",  background="#FFFFFF")
-        self.tree.tag_configure("even", background="#F5F7FA")
+        self.tree.tag_configure("odd", background="#F8FAFC")
+        self.tree.tag_configure("even", background=students_surface)
 
-        vsb = ttk.Scrollbar(table_inner, orient=tk.VERTICAL,   command=self.tree.yview)
-        hsb = ttk.Scrollbar(table_inner, orient=tk.HORIZONTAL, command=self.tree.xview)
-        self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+        vsb = ttk.Scrollbar(
+            table_inner, orient=tk.VERTICAL, command=self.tree.yview
+        )
+        hsb = ttk.Scrollbar(
+            table_inner, orient=tk.HORIZONTAL, command=self.tree.xview
+        )
 
-        self.tree.grid(row=0, column=0, sticky="nsew")
-        vsb.grid(row=0, column=1, sticky="ns")
-        hsb.grid(row=1, column=0, sticky="ew")
-        table_inner.rowconfigure(0, weight=1)
+        def on_xscroll(first, last):
+            hsb.set(first, last)
+            self._draw_students_header()
+
+        self.tree.configure(
+            yscrollcommand=vsb.set, xscrollcommand=on_xscroll
+        )
+
+        self.tree.grid(row=1, column=0, sticky="nsew")
+        vsb.grid(row=1, column=1, sticky="ns")
+        hsb.grid(row=2, column=0, sticky="ew")
+        table_inner.rowconfigure(1, weight=1)
         table_inner.columnconfigure(0, weight=1)
 
-        # Обработчики событий таблицы
+        self._students_empty_label = Label(
+            table_inner,
+            text="Ученики не найдены\nИзмените фильтры или добавьте учеников",
+            bg=students_surface,
+            fg=students_muted,
+            font=(Theme.FONT_FAMILY_UI, 10),
+            justify="center",
+        )
+
+        self._students_header_canvas.bind(
+            "<Button-1>", self._on_students_header_click
+        )
+        self.tree.bind(
+            "<Configure>", lambda _e: self._draw_students_header()
+        )
+
         self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
         self.tree.bind("<Double-1>", self._on_tree_double_click)
-        self.tree.bind("<space>", lambda e: (self._toggle_exam_status(), "break")[1])
+        self.tree.bind(
+            "<space>", lambda e: (self._toggle_exam_status(), "break")[1]
+        )
+        self.tree.bind(
+            "<Control-a>",
+            lambda e: (
+                self.tree.selection_set(self.tree.get_children()),
+                "break",
+            )[1],
+        )
+        self.tree.bind(
+            "<Control-s>", lambda e: (self._save_data(), "break")[1]
+        )
 
-        # =========================================================================
-        # 5. Подсказка внизу
-        # =========================================================================
-        footer = Frame(self.root, bg=Theme.BG_BASE)
-        footer.pack(fill=tk.X, padx=18, pady=(0, 8))
+        # ---- Подсказка ----
+        footer = Frame(self.root, bg=students_bg)
+        footer.pack(fill=tk.X, padx=16, pady=(0, 8))
         Label(
             footer,
-            text="Двойной клик или Пробел — переключить статус «Сдаёт ОГЭ». Кнопки «⭐ Сдаёт ОГЭ» / «Снять отметку» для выбранных строк. "
-                 "Ctrl+A — выделить всех, «Удалить выбранных» для удаления.",
-            font=Theme.FONT_SMALL,
-            bg=Theme.BG_BASE,
-            fg=Theme.TEXT_TERTIARY,
-            wraplength=950,
+            text=(
+                "Двойной клик или Пробел — переключить статус «Сдаёт ОГЭ». "
+                "Ctrl+A — выделить всех, Ctrl+S — сохранить. "
+                "Изменения применяются кнопкой «Сохранить изменения»."
+            ),
+            font=(Theme.FONT_FAMILY_UI, 8),
+            bg=students_bg,
+            fg=students_muted,
+            wraplength=1100,
             justify=tk.LEFT,
         ).pack(side=tk.LEFT)
 
-        # Заполняем таблицу данными
-        self._update_table()
-
-        # Фильтрация по поиску, классу и экзамену
-        self._search_var.trace_add("write", lambda *_: self._apply_filter())
-        self._filter_class_var.trace_add("write", lambda *_: self._apply_filter())
-        self._filter_exam_var.trace_add("write", lambda *_: self._apply_filter())
-
-        # Сортировка
+        # Заполняем таблицу и подключаем фильтры.
         self._sort_col = None
         self._sort_reverse = False
+        self._update_table()
+        self.root.after_idle(self._draw_students_header)
+        self._search_var.trace_add("write", lambda *_: self._apply_filter())
+        self._filter_class_var.trace_add(
+            "write", lambda *_: self._apply_filter()
+        )
+        self._filter_exam_var.trace_add(
+            "write", lambda *_: self._apply_filter()
+        )
+
+    def _clear_filters(self):
+        """Сбрасывает фильтры раздела «Пользователи»."""
+        self._search_var.set("")
+        self._filter_class_var.set("Все")
+        self._filter_exam_var.set("Все")
+
+    def _refresh_data(self):
+        """Перезагружает таблицу учеников из БД."""
+        self._load_data()
+        self._update_table()
+
+    def _recalc_averages(self):
+        """Пересчитывает средние баллы и обновляет таблицу."""
+        if not self.utils or not hasattr(self.utils, "pere_stat"):
+            return
+        try:
+            self.utils.pere_stat()
+            self._refresh_data()
+        except Exception as exc:
+            messagebox.showerror(
+                "Ошибка", f"Не удалось пересчитать средний балл:\n{exc}",
+                parent=self._msg_parent(),
+            )
+
+    def _draw_students_header(self):
+        """Рисует синюю шапку таблицы с учётом прокрутки и ширины колонок."""
+        canvas = getattr(self, "_students_header_canvas", None)
+        tree = getattr(self, "tree", None)
+        if canvas is None or tree is None:
+            return
+        try:
+            canvas.delete("all")
+            columns = self._students_tree_columns
+            widths = [int(tree.column(col, "width")) for col in columns]
+            total = sum(widths)
+            if total <= 0:
+                return
+            view = tree.xview()
+            offset = int(view[0] * total)
+            canvas_width = max(canvas.winfo_width(), tree.winfo_width(), 1)
+            x = 0
+            for col, width in zip(columns, widths):
+                x0 = x - offset
+                x1 = x0 + width
+                if x1 > 0 and x0 < canvas_width:
+                    canvas.create_rectangle(
+                        x0,
+                        0,
+                        x1,
+                        32,
+                        fill="#2563EB",
+                        outline="#93C5FD",
+                    )
+                    title, _, anchor = self._students_headers[col]
+                    font = (Theme.FONT_FAMILY_UI, 9, "bold")
+                    if anchor == "center":
+                        canvas.create_text(
+                            (x0 + x1) / 2,
+                            16,
+                            text=title,
+                            fill="white",
+                            font=font,
+                            anchor="center",
+                        )
+                    else:
+                        canvas.create_text(
+                            x0 + 8,
+                            16,
+                            text=title,
+                            fill="white",
+                            font=font,
+                            anchor="w",
+                        )
+                    if getattr(self, "_sort_col", None) == col:
+                        arrow = (
+                            "▼"
+                            if getattr(self, "_sort_reverse", False)
+                            else "▲"
+                        )
+                        canvas.create_text(
+                            x1 - 8,
+                            16,
+                            text=arrow,
+                            fill="white",
+                            font=(Theme.FONT_FAMILY_UI, 7),
+                            anchor="e",
+                        )
+                x += width
+        except Exception:
+            pass
+
+    def _on_students_header_click(self, event):
+        """Сортирует таблицу по колонке, на которой кликнули в шапке."""
+        tree = getattr(self, "tree", None)
+        if tree is None:
+            return
+        columns = self._students_tree_columns
+        widths = [int(tree.column(col, "width")) for col in columns]
+        total = sum(widths)
+        if total <= 0:
+            return
+        offset = int(tree.xview()[0] * total)
+        x = event.x + offset
+        position = 0
+        for col, width in zip(columns, widths):
+            if position <= x <= position + width:
+                self._sort_tree(col)
+                return
+            position += width
 
     def _on_tree_select(self, _event=None):
         """Обновляет метку «выбрано N» при изменении выделения."""
@@ -1121,6 +1502,7 @@ class StudentsEditorWindow:
         for idx, (_, k) in enumerate(items):
             self.tree.move(k, "", idx)
             self.tree.item(k, tags=("odd" if idx % 2 == 0 else "even",))
+        self._draw_students_header()
 
     def _apply_filter(self):
         """Фильтрует строки Treeview по тексту поиска, классу и статусу экзамена."""
@@ -1161,3 +1543,15 @@ class StudentsEditorWindow:
                 self.tree.reattach(iid, "", tk.END)
                 self.tree.item(iid, tags=(tag,))
                 shown += 1
+
+        try:
+            self._summary_visible_label.config(text=str(shown))
+            if shown:
+                self._students_empty_label.place_forget()
+            else:
+                self._students_empty_label.place(
+                    relx=0.5, rely=0.5, anchor="center"
+                )
+        except Exception:
+            pass
+        self._draw_students_header()

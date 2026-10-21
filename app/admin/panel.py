@@ -396,6 +396,7 @@ class AdminPanelWindow:
                 self._nav_icon_refs = []
                 self._active_section = None
                 self._other_view = None
+                self._students_panel = None
 
                 def add_section_label(text):
                     """Добавляет заголовок группы пунктов."""
@@ -455,8 +456,7 @@ class AdminPanelWindow:
                 add_nav_button(
                     "students",
                     "Пользователи",
-                    lambda: StudentsEditorWindow(),
-                    opens_window=True,
+                    self._show_students_view,
                     icon=ui_icons.users(color="#0EA5E9"),
                 )
                 add_nav_button(
@@ -1606,6 +1606,7 @@ class AdminPanelWindow:
                     except Exception:
                         pass
                     self._other_view = None
+                    self._students_panel = None
 
             def _make_other_view_container(self):
                 """Создать чистый контейнер для встраивания раздела."""
@@ -1623,6 +1624,20 @@ class AdminPanelWindow:
                 except Exception:
                     pass
                 self._set_active_section("records")
+
+            def _show_students_view(self):
+                """Показать «Пользователи» внутри админ-панели."""
+                container = self._make_other_view_container()
+                try:
+                    container.configure(bg="#EEF2FF")
+                    self._students_panel = StudentsEditorWindow(
+                        parent=container,
+                        embedded=True,
+                        container=container,
+                    )
+                except Exception as e:
+                    self._show_view_error(container, "Пользователи", e)
+                self._set_active_section("students")
 
             def _show_drafts_view(self):
                 container = self._make_other_view_container()
