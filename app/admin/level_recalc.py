@@ -155,9 +155,9 @@ class LevelRecalcPanel:
             background=self.SURFACE,
             fieldbackground=self.SURFACE,
             foreground=self.TEXT,
-            rowheight=30,
+            rowheight=34,
             borderwidth=0,
-            font=(Theme.FONT_FAMILY_UI, 10),
+            font=(Theme.FONT_FAMILY_UI, 11),
         )
         style.map(
             "Recalc.Treeview",
@@ -168,7 +168,7 @@ class LevelRecalcPanel:
             "Recalc.Treeview.Heading",
             background=self.PALE,
             foreground=self.MUTED,
-            font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
             padding=(6, 8),
             relief="flat",
         )

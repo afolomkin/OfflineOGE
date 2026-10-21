@@ -1206,8 +1206,8 @@ class StudentsEditorWindow:
         try:
             students_style.configure(
                 "Students.Treeview",
-                rowheight=30,
-                font=(Theme.FONT_FAMILY_UI, 9),
+                rowheight=34,
+                font=(Theme.FONT_FAMILY_UI, 11),
                 background=students_surface,
                 fieldbackground=students_surface,
                 foreground=students_text,
@@ -1234,16 +1234,16 @@ class StudentsEditorWindow:
             "exam",
         )
         headings = {
-            "id": ("ID", 55, "center"),
-            "klass": ("Класс", 60, "center"),
-            "lname": ("Фамилия", 180, "w"),
-            "fname": ("Имя", 150, "w"),
-            "och": ("Отчество", 170, "w"),
-            "avg": ("Ср. балл", 80, "center"),
-            "level": ("Уровень", 65, "center"),
-            "year": ("Уч. год", 95, "center"),
-            "school": ("Школа", 220, "w"),
-            "exam": ("Сдаёт ОГЭ", 90, "center"),
+            "id": ("ID", 60, "center"),
+            "klass": ("Класс", 65, "center"),
+            "lname": ("Фамилия", 200, "w"),
+            "fname": ("Имя", 170, "w"),
+            "och": ("Отчество", 190, "w"),
+            "avg": ("Ср. балл", 90, "center"),
+            "level": ("Уровень", 80, "center"),
+            "year": ("Уч. год", 110, "center"),
+            "school": ("Школа", 250, "w"),
+            "exam": ("Сдаёт ОГЭ", 110, "center"),
         }
         self._students_tree_columns = tree_cols
         self._students_headers = headings
@@ -1252,7 +1252,7 @@ class StudentsEditorWindow:
         # игнорирует цвет фона, поэтому рисуем её на Canvas.
         self._students_header_canvas = tk.Canvas(
             table_inner,
-            height=32,
+            height=34,
             bg=students_primary,
             highlightthickness=0,
             bd=0,
@@ -1261,7 +1261,7 @@ class StudentsEditorWindow:
             row=0, column=0, sticky="ew"
         )
         header_spacer = Frame(
-            table_inner, bg=students_primary, height=32
+            table_inner, bg=students_primary, height=34
         )
         header_spacer.grid(row=0, column=1, sticky="nsew")
 
@@ -1417,16 +1417,16 @@ class StudentsEditorWindow:
                         x0,
                         0,
                         x1,
-                        32,
+                        34,
                         fill="#2563EB",
                         outline="#93C5FD",
                     )
                     title, _, anchor = self._students_headers[col]
-                    font = (Theme.FONT_FAMILY_UI, 9, "bold")
+                    font = (Theme.FONT_FAMILY_UI, 11, "bold")
                     if anchor == "center":
                         canvas.create_text(
                             (x0 + x1) / 2,
-                            16,
+                            17,
                             text=title,
                             fill="white",
                             font=font,
@@ -1435,7 +1435,7 @@ class StudentsEditorWindow:
                     else:
                         canvas.create_text(
                             x0 + 8,
-                            16,
+                            17,
                             text=title,
                             fill="white",
                             font=font,
@@ -1449,10 +1449,10 @@ class StudentsEditorWindow:
                         )
                         canvas.create_text(
                             x1 - 8,
-                            16,
+                            17,
                             text=arrow,
                             fill="white",
-                            font=(Theme.FONT_FAMILY_UI, 7),
+                            font=(Theme.FONT_FAMILY_UI, 8),
                             anchor="e",
                         )
                 x += width

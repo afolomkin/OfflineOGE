@@ -101,8 +101,8 @@ class DraftsListPanel:
         style = ttk.Style()
         style.configure(
             "Drafts.Treeview",
-            rowheight=32,
-            font=(Theme.FONT_FAMILY_UI, 10),
+            rowheight=34,
+            font=(Theme.FONT_FAMILY_UI, 11),
             background=Theme.BG_PANEL,
             fieldbackground=Theme.BG_PANEL,
             foreground=Theme.TEXT_PRIMARY,
@@ -110,7 +110,7 @@ class DraftsListPanel:
         )
         style.configure(
             "Drafts.Treeview.Heading",
-            font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
             background="#2563EB",
             foreground="white",
             relief="flat",

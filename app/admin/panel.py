@@ -910,8 +910,8 @@ class AdminPanelWindow:
                 try:
                     records_style.configure(
                         "Records.Treeview",
-                        rowheight=30,
-                        font=(Theme.FONT_FAMILY_UI, 9),
+                        rowheight=34,
+                        font=(Theme.FONT_FAMILY_UI, 11),
                         background=record_surface,
                         fieldbackground=record_surface,
                         foreground=record_text,
@@ -924,7 +924,7 @@ class AdminPanelWindow:
                     )
                     records_style.configure(
                         "Records.Treeview.Heading",
-                        font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+                        font=(Theme.FONT_FAMILY_UI, 11, "bold"),
                         background=record_primary,
                         foreground="white",
                         relief="flat",
@@ -978,14 +978,14 @@ class AdminPanelWindow:
                     selectmode="browse",
                 )
                 record_headers = {
-                    "date": ("Дата", 84, "center"),
+                    "date": ("Дата", 85, "center"),
                     "time": ("Время", 50, "center"),
-                    "class": ("Класс", 54, "center"),
-                    "student": ("Ученик", 200, "w"),
+                    "class": ("Класс", 55, "center"),
+                    "student": ("Ученик", 205, "w"),
                     "variant": ("Вариант", 80, "center"),
-                    "total": ("Баллы", 52, "center"),
-                    "grade": ("Оценка", 54, "center"),
-                    "status": ("Статус", 60, "center"),
+                    "total": ("Баллы", 55, "center"),
+                    "grade": ("Оценка", 55, "center"),
+                    "status": ("Статус", 65, "center"),
                 }
                 for col_id, (title, width, anchor) in record_headers.items():
                     self.tree.heading(col_id, text=title)
@@ -1188,13 +1188,13 @@ class AdminPanelWindow:
                     height=10,
                 )
                 task_headers = {
-                    "num": ("№", 34, "center"),
+                    "num": ("№", 40, "center"),
                     "file": ("Файл", 170, "w"),
-                    "student": ("Ответ", 70, "center"),
-                    "correct": ("Верно", 70, "center"),
-                    "score": ("Балл", 44, "center"),
-                    "time": ("Время", 60, "center"),
-                    "status": ("Итог", 54, "center"),
+                    "student": ("Ответ", 80, "center"),
+                    "correct": ("Верно", 80, "center"),
+                    "score": ("Балл", 50, "center"),
+                    "time": ("Время", 65, "center"),
+                    "status": ("Итог", 60, "center"),
                 }
                 for col_id, (title, width, anchor) in task_headers.items():
                     self.tasks_tree.heading(col_id, text=title)
