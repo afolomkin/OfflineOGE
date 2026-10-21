@@ -8,7 +8,11 @@ from app.core.utils import Utils
 from app.core.data_manager import DataManager
 from app.core import test_history_repo
 from app.core import settings_repo
-from app.core.tasks_repository import list_tasks
+from app.core.tasks_repository import (
+    get_answer_map,
+    resolve_existing_task_path,
+)
+from app.ui import icons as ui_icons
 from app.core.messaging import MessageManager
 from app.skills.labeler import SkillLabeler
 from app.skills.reports import SkillReports
@@ -182,7 +186,7 @@ class AdminPanelWindow:
             def __init__(self, root):
                 """Инициализирует виджет и раскладывает UI."""
                 self.root = root
-                self.root.title("Редактор записей")
+                self.root.title("Записи тестирований")
                 Utils.maximize_window(self.root)
 
                 self.filepath = _state.filepath
@@ -242,6 +246,12 @@ class AdminPanelWindow:
                     messagebox.showerror(
                         "Ошибка", f"Не удалось загрузить test_history: {str(e)}"
                     )
+                self._session_cache = {}
+                self._task_answer_map = None
+                try:
+                    self._refresh_filter_options()
+                except Exception:
+                    pass
 
             def configure_computer_tags(self):
                 """Настраивает теги для каждого уникального имени компьютера"""
@@ -276,7 +286,9 @@ class AdminPanelWindow:
 
                 self.edited = True
                 self.save_btn.config(state=tk.NORMAL)
+                self._session_cache.clear()
                 self.update_display()
+                self._reselect_current_record()
 
             def create_widgets(self):
                 """Создаёт widgets."""
@@ -286,16 +298,16 @@ class AdminPanelWindow:
                 )
                 main_paned.pack(fill=tk.BOTH, expand=True)
 
-                # Светлая панель в стиле остальных разделов администратора.
-                # Чуть темнее рабочей области, чтобы меню визуально отделялось.
-                sidebar_bg = "#E4EAF2"
-                sidebar_border = "#D2DBE7"
+                # Чистая белая панель в стиле раздела «Настройка»:
+                # белая поверхность, светло-синий hover и голубой активный пункт.
+                sidebar_bg = "#FFFFFF"
+                sidebar_border = "#E2E8F0"
                 sidebar_text = "#334155"
                 sidebar_muted = "#64748B"
                 sidebar_section = "#64748B"
-                sidebar_hover = "#D7E0EB"
-                sidebar_active = "#BFDBFE"
-                sidebar_active_hover = "#93C5FD"
+                sidebar_hover = "#F1F5F9"
+                sidebar_active = "#DBEAFE"
+                sidebar_active_hover = "#BFDBFE"
                 sidebar_active_text = "#1D4ED8"
                 sidebar_primary = "#2563EB"
 
@@ -381,6 +393,7 @@ class AdminPanelWindow:
                 sidebar = nav_scroll
 
                 self._nav_buttons = {}
+                self._nav_icon_refs = []
                 self._active_section = None
                 self._other_view = None
 
@@ -400,76 +413,114 @@ class AdminPanelWindow:
                         sidebar, bg=sidebar_border, height=1
                     ).pack(fill="x", padx=16, pady=(6, 2))
 
-                def add_nav_button(name, text, command, opens_window=False):
-                    """Добавляет пункт меню с закруглённым hover/active-фоном."""
+                def add_nav_button(
+                    name, text, command, opens_window=False, icon=None
+                ):
+                    """Добавляет пункт меню с иконкой и hover/active-фоном."""
+                    image = None
+                    if icon is not None:
+                        try:
+                            image = icon
+                            self._nav_icon_refs.append(image)
+                        except Exception:
+                            image = None
                     btn = ctk.CTkButton(
                         sidebar,
-                        text=text + ("   ↗" if opens_window else ""),
+                        text=f"  {text}" + ("   ↗" if opens_window else ""),
+                        image=image,
+                        compound="left" if image is not None else "text",
                         fg_color=sidebar_bg,
                         hover_color=sidebar_hover,
                         text_color=sidebar_text,
-                        height=40,
-                        corner_radius=8,
+                        height=42,
+                        corner_radius=10,
                         border_width=0,
                         border_spacing=0,
                         anchor="w",
                         font=ctk.CTkFont(
-                            family=Theme.FONT_FAMILY_UI, size=14
+                            family=Theme.FONT_FAMILY_UI, size=13
                         ),
                         command=command,
                     )
-                    btn.pack(fill="x", padx=10, pady=1)
+                    btn.pack(fill="x", padx=10, pady=2)
                     self._nav_buttons[name] = btn
 
                 add_section_label("Основные")
-                add_nav_button("records", "Записи", self._show_records_view)
+                add_nav_button(
+                    "records",
+                    "Записи",
+                    self._show_records_view,
+                    icon=ui_icons.task_list(color="#2563EB"),
+                )
                 add_nav_button(
                     "students",
                     "Пользователи",
                     lambda: StudentsEditorWindow(),
                     opens_window=True,
+                    icon=ui_icons.users(color="#0EA5E9"),
                 )
                 add_nav_button(
                     "drafts",
                     "Черновики решений",
                     self._show_drafts_view,
+                    icon=ui_icons.edit_icon(color="#8B5CF6"),
                 )
 
                 add_divider()
                 add_section_label("Навыки")
                 add_nav_button(
-                    "skills", "Навыки ученика", self._show_skills_panel_view
+                    "skills",
+                    "Навыки ученика",
+                    self._show_skills_panel_view,
+                    icon=ui_icons.star(color="#F59E0B"),
                 )
                 add_nav_button(
-                    "skills_report", "Отчёт навыков", self._show_skills_usage_view
+                    "skills_report",
+                    "Отчёт навыков",
+                    self._show_skills_usage_view,
+                    icon=ui_icons.report(color="#10B981"),
                 )
                 add_nav_button(
                     "problem_skills",
                     "Проблемные навыки",
                     self._show_low_coverage_view,
+                    icon=ui_icons.warning_icon(color="#F97316"),
                 )
                 add_nav_button(
                     "priority_skills",
                     "Приоритеты навыков",
                     self._show_priority_panel_view,
+                    icon=ui_icons.star(color="#F59E0B"),
                 )
 
                 add_divider()
                 add_section_label("Аналитика")
-                add_nav_button("dynamics", "Динамика", self._show_dynamics_view)
                 add_nav_button(
-                    "analytics", "Аналитика навыков", self._show_analytics_view
+                    "dynamics",
+                    "Динамика",
+                    self._show_dynamics_view,
+                    icon=ui_icons.dynamics(color="#0EA5E9"),
+                )
+                add_nav_button(
+                    "analytics",
+                    "Аналитика навыков",
+                    self._show_analytics_view,
+                    icon=ui_icons.chart_bar(color="#2563EB"),
                 )
                 add_nav_button(
                     "theory_report",
                     "Отчёт по теории",
                     self._show_theory_report_view,
+                    icon=ui_icons.theory(color="#8B5CF6"),
                 )
 
                 add_divider()
                 add_section_label("Прочее")
                 add_nav_button(
-                    "messages", "Переписка", self._show_correspondence_view
+                    "messages",
+                    "Переписка",
+                    self._show_correspondence_view,
+                    icon=ui_icons.message(color="#06B6D4"),
                 )
                 def _open_skills_editor():
                     try:
@@ -483,6 +534,7 @@ class AdminPanelWindow:
                     "Редактор навыков",
                     _open_skills_editor,
                     opens_window=True,
+                    icon=ui_icons.edit_icon(color="#8B5CF6"),
                 )
                 def _open_tasks_editor():
                     try:
@@ -496,25 +548,34 @@ class AdminPanelWindow:
                     "Задания для тестов",
                     _open_tasks_editor,
                     opens_window=True,
+                    icon=ui_icons.book(color="#0EA5E9"),
                 )
                 add_nav_button(
                     "level_recalc",
                     "Корректировка уровней",
                     self._show_level_recalc_view,
+                    icon=ui_icons.settings_icon(color="#2563EB"),
                 )
                 add_nav_button(
                     "level_reset",
                     "Сброс к эталону",
                     self._show_level_reset_view,
+                    icon=ui_icons.refresh(color="#64748B"),
                 )
                 add_nav_button(
                     "settings",
                     "Настройка",
                     self._show_settings_view,
+                    icon=ui_icons.settings_icon(color="#64748B"),
                 )
 
                 add_divider()
-                add_nav_button("exit", "Выход", self.exit_app)
+                add_nav_button(
+                    "exit",
+                    "Выход",
+                    self.exit_app,
+                    icon=ui_icons.exit_icon(color="#E11D48"),
+                )
                 self.exit_btn = self._nav_buttons["exit"]
 
 
@@ -526,250 +587,819 @@ class AdminPanelWindow:
                     self.content_container, bg=Theme.BG_BASE
                 )
 
+                # Палитра рабочей области «Записи» — как в разделе «Настройка»:
+                # светло-сиреневый фон, белые карточки, синий акцент.
+                record_bg = "#EEF2FF"
+                record_surface = "#FFFFFF"
+                record_border = "#E2E8F0"
+                record_text = "#0F172A"
+                record_muted = "#64748B"
+                record_primary = "#2563EB"
+                record_primary_hover = "#1D4ED8"
+                record_primary_soft = "#DBEAFE"
+                record_pale = "#EFF6FF"
+                record_danger = "#E11D48"
 
-                action_bar = tk.Frame(
-                    self.records_workspace, bg=Theme.BG_PANEL, bd=0, highlightthickness=0
+                def record_button(
+                    parent,
+                    text,
+                    command,
+                    primary=False,
+                    danger=False,
+                    compact=False,
+                ):
+                    """Единый стиль кнопок рабочей области «Записи»."""
+                    bg = record_primary if primary else record_surface
+                    fg = "white" if primary else (
+                        record_danger if danger else record_text
+                    )
+                    active_bg = (
+                        record_primary_hover if primary else record_pale
+                    )
+                    active_fg = "white" if primary else (
+                        record_danger if danger else record_primary
+                    )
+                    btn = tk.Button(
+                        parent,
+                        text=text,
+                        command=command,
+                        bg=bg,
+                        fg=fg,
+                        activebackground=active_bg,
+                        activeforeground=active_fg,
+                        disabledforeground="#94A3B8",
+                        relief="flat",
+                        bd=0,
+                        cursor="hand2",
+                        padx=10 if compact else 14,
+                        pady=5 if compact else 7,
+                        font=(
+                            Theme.FONT_FAMILY_UI,
+                            9 if compact else 10,
+                            "bold" if primary else "normal",
+                        ),
+                    )
+                    return btn
+
+                # ---- Шапка раздела ----
+                header_card = tk.Frame(
+                    self.records_workspace,
+                    bg=record_surface,
+                    highlightbackground=record_border,
+                    highlightthickness=1,
                 )
-                action_bar.pack(fill="x", padx=5, pady=(5, 0))
+                header_card.pack(fill="x", padx=12, pady=(12, 8))
 
+                header_inner = tk.Frame(header_card, bg=record_surface)
+                header_inner.pack(fill="x", padx=16, pady=12)
 
-                self.save_btn = tk.Button(
-                    action_bar,
-                    text="💾 Сохранить  (Ctrl+S)",
-                    command=self.save_to_file,
-                    state=tk.DISABLED,
-                    bg=Theme.PRIMARY,
-                    fg="white",
-                    activebackground=Theme.PRIMARY_PRESSED,
-                    activeforeground="white",
-                    disabledforeground=Theme.TEXT_DISABLED,
-                    relief="flat",
-                    bd=0,
-                    cursor="hand2",
-                    padx=14,
-                    pady=6,
-                    font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+                header_icon = ctk.CTkFrame(
+                    header_inner,
+                    width=44,
+                    height=44,
+                    corner_radius=12,
+                    fg_color=record_primary_soft,
                 )
-                self.save_btn.pack(side="left", padx=(2, 6), pady=4)
-
-                self.delete_btn = tk.Button(
-                    action_bar,
-                    text="🗑 Удалить",
-                    command=self.delete_record,
-                    state=tk.DISABLED,
-                    bg=Theme.BG_HOVER,
-                    fg=Theme.TEXT_SECONDARY,
-                    activebackground=Theme.BG_ACTIVE,
-                    disabledforeground=Theme.TEXT_MUTED,
-                    relief="flat",
-                    bd=0,
-                    cursor="hand2",
-                    padx=12,
-                    pady=6,
-                    font=(Theme.FONT_FAMILY_UI, 10),
+                header_icon.pack(side="left", padx=(0, 12))
+                header_icon.pack_propagate(False)
+                self._records_icon_ref = ui_icons.task_list(
+                    color=record_primary
                 )
-                self.delete_btn.pack(side="left", padx=4, pady=4)
+                ctk.CTkLabel(
+                    header_icon,
+                    text="",
+                    image=self._records_icon_ref,
+                ).pack(expand=True)
 
-                self.block_btn = tk.Button(
-                    action_bar,
-                    text="⚠ Подозрительная",
-                    command=self.toggle_block,
-                    state=tk.DISABLED,
-                    bg=Theme.BG_HOVER,
-                    fg=Theme.TEXT_SECONDARY,
-                    activebackground=Theme.BG_ACTIVE,
-                    disabledforeground=Theme.TEXT_MUTED,
-                    relief="flat",
-                    bd=0,
-                    cursor="hand2",
-                    padx=12,
-                    pady=6,
-                    font=(Theme.FONT_FAMILY_UI, 10),
+                header_title = tk.Frame(header_inner, bg=record_surface)
+                header_title.pack(side="left", fill="y")
+                tk.Label(
+                    header_title,
+                    text="Записи тестирований",
+                    bg=record_surface,
+                    fg=record_text,
+                    font=(Theme.FONT_FAMILY_UI, 17, "bold"),
+                    anchor="w",
+                ).pack(anchor="w")
+                tk.Label(
+                    header_title,
+                    text="Попытки учеников, задания, ответы и черновики",
+                    bg=record_surface,
+                    fg=record_muted,
+                    font=(Theme.FONT_FAMILY_UI, 9),
+                    anchor="w",
+                ).pack(anchor="w", pady=(2, 0))
+
+                header_summary = tk.Frame(header_inner, bg=record_surface)
+                header_summary.pack(side="right", fill="y")
+
+                def add_summary_chip(title):
+                    chip = tk.Frame(
+                        header_summary,
+                        bg=record_pale,
+                        highlightbackground=record_primary_soft,
+                        highlightthickness=1,
+                    )
+                    chip.pack(side="left", padx=(0, 6))
+                    value = tk.Label(
+                        chip,
+                        text="0",
+                        bg=record_pale,
+                        fg=record_primary,
+                        font=(Theme.FONT_FAMILY_UI, 14, "bold"),
+                    )
+                    value.pack(anchor="w", padx=10, pady=(5, 0))
+                    tk.Label(
+                        chip,
+                        text=title,
+                        bg=record_pale,
+                        fg=record_muted,
+                        font=(Theme.FONT_FAMILY_UI, 8),
+                    ).pack(anchor="w", padx=10, pady=(0, 5))
+                    return value
+
+                self.summary_total_label = add_summary_chip("Всего")
+                self.summary_visible_label = add_summary_chip("Показано")
+                self.summary_avg_label = add_summary_chip("Средний балл")
+                self.summary_problem_label = add_summary_chip("Проблемные")
+
+                self.save_btn = record_button(
+                    header_summary,
+                    "💾 Сохранить",
+                    self.save_to_file,
+                    primary=True,
                 )
-                self.block_btn.pack(side="left", padx=4, pady=4)
+                self.save_btn.pack(side="left", padx=(8, 0))
+                self.save_btn.config(state=tk.DISABLED)
 
-                self.cancel_btn = tk.Button(
-                    action_bar,
-                    text="↶ Отмена",
-                    command=self.cancel_changes,
-                    state=tk.DISABLED,
-                    bg=Theme.BG_HOVER,
-                    fg=Theme.TEXT_SECONDARY,
-                    activebackground=Theme.BG_ACTIVE,
-                    disabledforeground=Theme.TEXT_MUTED,
-                    relief="flat",
-                    bd=0,
-                    cursor="hand2",
-                    padx=12,
-                    pady=6,
-                    font=(Theme.FONT_FAMILY_UI, 10),
+                # ---- Фильтры и действия ----
+                toolbar_card = tk.Frame(
+                    self.records_workspace,
+                    bg=record_surface,
+                    highlightbackground=record_border,
+                    highlightthickness=1,
                 )
-                self.cancel_btn.pack(side="left", padx=4, pady=4)
+                toolbar_card.pack(fill="x", padx=12, pady=(0, 8))
 
-                self.recalc_btn = tk.Button(
-                    action_bar,
-                    text="🔄 Пересчёт ср.балла",
-                    command=self._recalculate_averages,
-                    bg=Theme.WARNING,
-                    fg="white",
-                    activebackground="#D97706",
-                    activeforeground="white",
-                    disabledforeground=Theme.TEXT_DISABLED,
-                    relief="flat",
-                    bd=0,
-                    cursor="hand2",
-                    padx=12,
-                    pady=6,
-                    font=(Theme.FONT_FAMILY_UI, 10, "bold"),
-                )
-                self.recalc_btn.pack(side="left", padx=4, pady=4)
-
+                filters = tk.Frame(toolbar_card, bg=record_surface)
+                filters.pack(fill="x", padx=12, pady=(9, 4))
 
                 tk.Label(
-                    action_bar,
-                    text="Ctrl+S — сохранить · Ctrl+F — фильтр · F5 — обновить",
-                    bg=Theme.BG_PANEL,
-                    fg=Theme.TEXT_MUTED,
+                    filters,
+                    text="Поиск:",
+                    bg=record_surface,
+                    fg=record_muted,
+                    font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+                ).pack(side="left", padx=(0, 5))
+                self.search_var = tk.StringVar()
+                self.search_entry = ttk.Entry(
+                    filters, textvariable=self.search_var, width=30
+                )
+                self.search_entry.pack(side="left", padx=(0, 12))
+                self.search_entry.bind(
+                    "<KeyRelease>", self._schedule_filter
+                )
+
+                tk.Label(
+                    filters,
+                    text="Класс:",
+                    bg=record_surface,
+                    fg=record_muted,
+                    font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+                ).pack(side="left", padx=(0, 5))
+                self.class_filter = ttk.Combobox(
+                    filters, state="readonly", width=10
+                )
+                self.class_filter.set("Все")
+                self.class_filter.pack(side="left", padx=(0, 12))
+                self.class_filter.bind(
+                    "<<ComboboxSelected>>", lambda e: self.apply_filter()
+                )
+
+                tk.Label(
+                    filters,
+                    text="Учебный год:",
+                    bg=record_surface,
+                    fg=record_muted,
+                    font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+                ).pack(side="left", padx=(0, 5))
+                self.year_filter = ttk.Combobox(
+                    filters, state="readonly", width=12
+                )
+                self.year_filter.set("Все")
+                self.year_filter.pack(side="left", padx=(0, 12))
+                self.year_filter.bind(
+                    "<<ComboboxSelected>>", lambda e: self.apply_filter()
+                )
+
+                self.problem_var = tk.BooleanVar(value=False)
+                self.problem_check = tk.Checkbutton(
+                    filters,
+                    text="Только проблемные",
+                    variable=self.problem_var,
+                    command=self.apply_filter,
+                    bg=record_surface,
+                    fg=record_text,
+                    activebackground=record_surface,
+                    activeforeground=record_primary,
+                    selectcolor=record_surface,
                     font=(Theme.FONT_FAMILY_UI, 9),
-                ).pack(side="right", padx=8)
-
-
-                filter_frame = ttk.LabelFrame(
-                    self.records_workspace, text="Фильтр по ученику"
+                    bd=0,
+                    highlightthickness=0,
                 )
-                filter_frame.pack(fill=tk.X, padx=5, pady=5)
+                self.problem_check.pack(side="left", padx=(0, 12))
 
-                ttk.Label(filter_frame, text="Фамилия:").grid(
-                    row=0, column=0, padx=5, pady=2
+                clear_btn = record_button(
+                    filters, "↺ Сбросить", self.clear_filter, compact=True
                 )
-                self.last_name_filter = ttk.Entry(filter_frame)
-                self.last_name_filter.grid(row=0, column=1, padx=5, pady=2)
+                clear_btn.pack(side="right")
 
-                ttk.Label(filter_frame, text="Имя:").grid(row=0, column=2, padx=5, pady=2)
-                self.first_name_filter = ttk.Entry(filter_frame)
-                self.first_name_filter.grid(row=0, column=3, padx=5, pady=2)
+                actions = tk.Frame(toolbar_card, bg=record_surface)
+                actions.pack(fill="x", padx=12, pady=(0, 9))
 
-                ttk.Label(filter_frame, text="Класс:").grid(row=0, column=4, padx=5, pady=2)
-                self.class_filter = ttk.Entry(filter_frame)
-                self.class_filter.grid(row=0, column=5, padx=5, pady=2)
+                tk.Label(
+                    actions,
+                    text="Ctrl+S — сохранить · Ctrl+F — поиск · F5 — обновить",
+                    bg=record_surface,
+                    fg=record_muted,
+                    font=(Theme.FONT_FAMILY_UI, 8),
+                ).pack(side="left")
 
-                ttk.Label(filter_frame, text="Учебный год:").grid(row=0, column=6, padx=5, pady=2)
-                self.year_filter = ttk.Combobox(filter_frame, state="readonly", width=12)
-                _ay_vals = ["Все"]
-                _curr_ay = self.current_academic_year
-                if _curr_ay:
-                    _ay_vals.append(_curr_ay)
-                import datetime as _dt
-                _cur_y = _dt.date.today().year
-                for _y in range(_cur_y - 2, _cur_y + 4):
-                    _yr_str = f"{_y}-{_y+1}"
-                    if _yr_str not in _ay_vals:
-                        _ay_vals.append(_yr_str)
-                self.year_filter["values"] = _ay_vals
-                self.year_filter.set(_curr_ay if _curr_ay else "Все")
-                self.year_filter.grid(row=0, column=7, padx=5, pady=2)
-                self.year_filter.bind("<<ComboboxSelected>>", lambda e: self.apply_filter())
-
-                filter_btn = ttk.Button(
-                    filter_frame, text="Применить фильтр", command=self.apply_filter
+                self.recalc_btn = record_button(
+                    actions,
+                    "🔄 Пересчитать ср. балл",
+                    self._recalculate_averages,
+                    compact=True,
                 )
-                filter_btn.grid(row=0, column=8, padx=5, pady=2)
+                self.recalc_btn.pack(side="right", padx=(4, 0))
 
-                clear_filter_btn = ttk.Button(
-                    filter_frame, text="Сбросить фильтр", command=self.clear_filter
+                self.cancel_btn = record_button(
+                    actions, "↶ Отмена", self.cancel_changes, compact=True
                 )
-                clear_filter_btn.grid(row=0, column=9, padx=5, pady=2)
+                self.cancel_btn.pack(side="right", padx=(4, 0))
+                self.cancel_btn.config(state=tk.DISABLED)
 
+                self.block_btn = record_button(
+                    actions,
+                    "⚠ Подозрительная",
+                    self.toggle_block,
+                    compact=True,
+                )
+                self.block_btn.pack(side="right", padx=(4, 0))
+                self.block_btn.config(state=tk.DISABLED)
 
-                list_frame = ttk.Frame(self.records_workspace)
-                list_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+                self.delete_btn = record_button(
+                    actions,
+                    "🗑 Удалить",
+                    self.delete_record,
+                    danger=True,
+                    compact=True,
+                )
+                self.delete_btn.pack(side="right", padx=(4, 0))
+                self.delete_btn.config(state=tk.DISABLED)
 
+                # ---- Основная рабочая область: список слева, детали справа ----
+                records_pane = tk.PanedWindow(
+                    self.records_workspace,
+                    orient=tk.HORIZONTAL,
+                    sashwidth=6,
+                    bg=record_bg,
+                    bd=0,
+                    relief=tk.FLAT,
+                    opaqueresize=True,
+                )
+                records_pane.pack(
+                    fill=tk.BOTH, expand=True, padx=12, pady=(0, 10)
+                )
+                self.records_pane = records_pane
 
+                left_card = tk.Frame(
+                    records_pane,
+                    bg=record_surface,
+                    highlightbackground=record_border,
+                    highlightthickness=1,
+                )
+                right_card = tk.Frame(
+                    records_pane,
+                    bg=record_surface,
+                    highlightbackground=record_border,
+                    highlightthickness=1,
+                )
+                records_pane.add(left_card, minsize=430, width=690)
+                records_pane.add(right_card, minsize=620)
+
+                left_head = tk.Frame(left_card, bg=record_surface)
+                left_head.pack(fill="x", padx=14, pady=(12, 6))
+                tk.Label(
+                    left_head,
+                    text="Ученики и попытки",
+                    bg=record_surface,
+                    fg=record_text,
+                    font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                ).pack(side="left")
+                self.records_count_label = tk.Label(
+                    left_head,
+                    text="0 записей",
+                    bg=record_surface,
+                    fg=record_muted,
+                    font=(Theme.FONT_FAMILY_UI, 9),
+                )
+                self.records_count_label.pack(side="right")
+
+                records_style = ttk.Style()
+                try:
+                    records_style.configure(
+                        "Records.Treeview",
+                        rowheight=30,
+                        font=(Theme.FONT_FAMILY_UI, 9),
+                        background=record_surface,
+                        fieldbackground=record_surface,
+                        foreground=record_text,
+                        borderwidth=0,
+                    )
+                    records_style.map(
+                        "Records.Treeview",
+                        background=[("selected", record_primary_soft)],
+                        foreground=[("selected", record_primary_hover)],
+                    )
+                    records_style.configure(
+                        "Records.Treeview.Heading",
+                        font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+                        background=record_primary,
+                        foreground="white",
+                        relief="flat",
+                        borderwidth=0,
+                        padding=(5, 6),
+                    )
+                    records_style.map(
+                        "Records.Treeview.Heading",
+                        background=[("active", record_primary_hover)],
+                    )
+                    records_style.configure(
+                        "Records.TNotebook",
+                        background=record_surface,
+                        borderwidth=0,
+                    )
+                    records_style.configure(
+                        "Records.TNotebook.Tab",
+                        font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+                        padding=(16, 7),
+                        background="#F1F5F9",
+                        foreground=record_muted,
+                    )
+                    records_style.map(
+                        "Records.TNotebook.Tab",
+                        background=[("selected", record_surface)],
+                        foreground=[("selected", record_primary)],
+                    )
+                except Exception:
+                    pass
+
+                tree_frame = tk.Frame(left_card, bg=record_surface)
+                tree_frame.pack(
+                    fill=tk.BOTH, expand=True, padx=10, pady=(0, 10)
+                )
+
+                record_columns = (
+                    "date",
+                    "time",
+                    "class",
+                    "student",
+                    "variant",
+                    "total",
+                    "grade",
+                    "status",
+                )
                 self.tree = ttk.Treeview(
-                    list_frame,
-                    columns=(
-                        "variant",
-                        "time",
-                        "date",
-                        "class",
-                        "last_name",
-                        "first_name",
-                        "total",
-                        "grade",
-                    ),
+                    tree_frame,
+                    columns=record_columns,
+                    show="headings",
+                    style="Records.Treeview",
                     selectmode="browse",
                 )
+                record_headers = {
+                    "date": ("Дата", 84, "center"),
+                    "time": ("Время", 50, "center"),
+                    "class": ("Класс", 54, "center"),
+                    "student": ("Ученик", 200, "w"),
+                    "variant": ("Вариант", 80, "center"),
+                    "total": ("Баллы", 52, "center"),
+                    "grade": ("Оценка", 54, "center"),
+                    "status": ("Статус", 60, "center"),
+                }
+                for col_id, (title, width, anchor) in record_headers.items():
+                    self.tree.heading(col_id, text=title)
+                    self.tree.column(
+                        col_id,
+                        width=width,
+                        minwidth=44,
+                        anchor=anchor,
+                        stretch=col_id == "student",
+                    )
 
-
-                columns_info = [
-                    ("variant", "Вариант", 80),
-                    ("time", "Время", 80),
-                    ("date", "Дата", 100),
-                    ("class", "Класс", 80),
-                    ("last_name", "Фамилия", 120),
-                    ("first_name", "Имя", 120),
-                    ("total", "Баллы", 60),
-                    ("grade", "Оценка", 60),
-                ]
-
-                for col_id, col_text, width in columns_info:
-                    self.tree.heading(col_id, text=col_text)
-                    self.tree.column(col_id, width=width, anchor=tk.CENTER)
-
-                self.tree.heading("#0", text="№")
-                self.tree.column("#0", width=50, anchor=tk.CENTER)
-
-
-                vsb = ttk.Scrollbar(list_frame, orient="vertical", command=self.tree.yview)
-                hsb = ttk.Scrollbar(
-                    list_frame, orient="horizontal", command=self.tree.xview
+                self.tree.tag_configure("odd", background="#F8FAFC")
+                self.tree.tag_configure(
+                    "blocked", background="#FEF2F2", foreground="#B91C1C"
                 )
-                self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+                self.tree.tag_configure(
+                    "problem", background="#FFF7ED", foreground="#9A3412"
+                )
 
-                self.tree.grid(row=0, column=0, sticky="nsew")
-                vsb.grid(row=0, column=1, sticky="ns")
-                hsb.grid(row=1, column=0, sticky="ew")
-
-                list_frame.grid_rowconfigure(0, weight=1)
-                list_frame.grid_columnconfigure(0, weight=1)
-
+                tree_vsb = ttk.Scrollbar(
+                    tree_frame, orient="vertical", command=self.tree.yview
+                )
+                self.tree.configure(yscrollcommand=tree_vsb.set)
+                tree_vsb.pack(side="right", fill="y")
+                self.tree.pack(side="left", fill="both", expand=True)
                 self.tree.bind("<<TreeviewSelect>>", self.on_record_select)
-                self.tree.bind("<Double-Button-1>", self._on_record_double_click)
-
-
-                edit_frame = ttk.LabelFrame(
-                    self.records_workspace,
-                    text="Редактирование записи (все 58 полей)",
+                self.tree.bind(
+                    "<Double-Button-1>", self._on_record_double_click
                 )
-                edit_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
 
-
-                canvas = tk.Canvas(edit_frame, borderwidth=0)
-                v_scroll = ttk.Scrollbar(
-                    edit_frame, orient="vertical", command=canvas.yview
+                self.records_empty_label = tk.Label(
+                    tree_frame,
+                    text="Записи не найдены\nИзмените фильтры или обновите данные",
+                    bg=record_surface,
+                    fg=record_muted,
+                    font=(Theme.FONT_FAMILY_UI, 10),
+                    justify="center",
                 )
-                h_scroll = ttk.Scrollbar(
-                    edit_frame, orient="horizontal", command=canvas.xview
+
+                # ---- Правая карточка: информация о записи ----
+                right_head = tk.Frame(right_card, bg=record_surface)
+                right_head.pack(fill="x", padx=16, pady=(12, 6))
+
+                detail_info = tk.Frame(right_head, bg=record_surface)
+                detail_info.pack(side="left", fill="x", expand=True)
+                self.detail_name_label = tk.Label(
+                    detail_info,
+                    text="Выберите запись",
+                    bg=record_surface,
+                    fg=record_text,
+                    font=(Theme.FONT_FAMILY_UI, 15, "bold"),
+                    anchor="w",
                 )
-                canvas.configure(yscrollcommand=v_scroll.set, xscrollcommand=h_scroll.set)
+                self.detail_name_label.pack(anchor="w")
+                self.detail_meta_label = tk.Label(
+                    detail_info,
+                    text="Слева выберите попытку ученика",
+                    bg=record_surface,
+                    fg=record_muted,
+                    font=(Theme.FONT_FAMILY_UI, 9),
+                    anchor="w",
+                )
+                self.detail_meta_label.pack(anchor="w", pady=(2, 0))
+                self.detail_status_label = tk.Label(
+                    detail_info,
+                    text="",
+                    bg=record_surface,
+                    fg=record_muted,
+                    font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+                    anchor="w",
+                )
+                self.detail_status_label.pack(anchor="w", pady=(4, 0))
 
-                v_scroll.pack(side="right", fill="y")
-                h_scroll.pack(side="bottom", fill="x")
-                canvas.pack(side="left", fill="both", expand=True)
+                detail_score = tk.Frame(right_head, bg=record_surface)
+                detail_score.pack(side="right", padx=(12, 0))
+                self.detail_score_label = tk.Label(
+                    detail_score,
+                    text="—",
+                    bg=record_surface,
+                    fg=record_primary,
+                    font=(Theme.FONT_FAMILY_UI, 22, "bold"),
+                )
+                self.detail_score_label.pack(anchor="e")
+                self.detail_grade_label = tk.Label(
+                    detail_score,
+                    text="",
+                    bg=record_surface,
+                    fg=record_muted,
+                    font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+                )
+                self.detail_grade_label.pack(anchor="e")
 
+                self.records_notebook = ttk.Notebook(
+                    right_card, style="Records.TNotebook"
+                )
+                self.records_notebook.pack(
+                    fill=tk.BOTH, expand=True, padx=10, pady=(0, 10)
+                )
 
-                self.inner_edit_frame = ttk.Frame(canvas)
-                canvas.create_window((0, 0), window=self.inner_edit_frame, anchor="nw")
+                tasks_tab = tk.Frame(self.records_notebook, bg=record_surface)
+                fields_tab = tk.Frame(self.records_notebook, bg=record_surface)
+                self.records_notebook.add(tasks_tab, text="  Задания  ")
+                self.records_notebook.add(fields_tab, text="  Все поля  ")
 
+                # ---- Вкладка «Задания» ----
+                tasks_toolbar = tk.Frame(tasks_tab, bg=record_surface)
+                tasks_toolbar.pack(fill="x", padx=12, pady=(9, 6))
+                self.task_count_label = tk.Label(
+                    tasks_toolbar,
+                    text="Выберите запись, чтобы увидеть задания",
+                    bg=record_surface,
+                    fg=record_muted,
+                    font=(Theme.FONT_FAMILY_UI, 9),
+                )
+                self.task_count_label.pack(side="left")
 
+                self.open_draft_btn = record_button(
+                    tasks_toolbar,
+                    "📝 Открыть черновик",
+                    self._open_selected_draft,
+                    primary=True,
+                    compact=True,
+                )
+                self.open_draft_btn.pack(side="right", padx=(6, 0))
+                self.open_draft_btn.config(state=tk.DISABLED)
+
+                self.view_task_btn = record_button(
+                    tasks_toolbar,
+                    "🖼 Показать задание",
+                    self._preview_selected_task,
+                    compact=True,
+                )
+                self.view_task_btn.pack(side="right", padx=(6, 0))
+                self.view_task_btn.config(state=tk.DISABLED)
+
+                task_pane = tk.PanedWindow(
+                    tasks_tab,
+                    orient=tk.HORIZONTAL,
+                    sashwidth=6,
+                    bg=record_bg,
+                    bd=0,
+                    relief=tk.FLAT,
+                    opaqueresize=True,
+                )
+                task_pane.pack(
+                    fill=tk.BOTH, expand=True, padx=10, pady=(0, 10)
+                )
+
+                tasks_card = tk.Frame(
+                    task_pane,
+                    bg=record_surface,
+                    highlightbackground=record_border,
+                    highlightthickness=1,
+                )
+                image_card = tk.Frame(
+                    task_pane,
+                    bg=record_surface,
+                    highlightbackground=record_border,
+                    highlightthickness=1,
+                )
+                task_pane.add(tasks_card, minsize=300, width=500)
+                task_pane.add(image_card, minsize=300)
+
+                tasks_head = tk.Frame(tasks_card, bg=record_surface)
+                tasks_head.pack(fill="x", padx=10, pady=(8, 4))
+                tk.Label(
+                    tasks_head,
+                    text="Задания варианта",
+                    bg=record_surface,
+                    fg=record_text,
+                    font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+                ).pack(side="left")
+                tk.Label(
+                    tasks_head,
+                    text="двойной клик — черновик",
+                    bg=record_surface,
+                    fg=record_muted,
+                    font=(Theme.FONT_FAMILY_UI, 8),
+                ).pack(side="right")
+
+                tasks_tree_frame = tk.Frame(tasks_card, bg=record_surface)
+                tasks_tree_frame.pack(
+                    fill=tk.BOTH, expand=True, padx=8, pady=(0, 8)
+                )
+                task_columns = (
+                    "num",
+                    "file",
+                    "student",
+                    "correct",
+                    "score",
+                    "time",
+                    "status",
+                )
+                self.tasks_tree = ttk.Treeview(
+                    tasks_tree_frame,
+                    columns=task_columns,
+                    show="headings",
+                    style="Records.Treeview",
+                    selectmode="browse",
+                    height=10,
+                )
+                task_headers = {
+                    "num": ("№", 34, "center"),
+                    "file": ("Файл", 170, "w"),
+                    "student": ("Ответ", 70, "center"),
+                    "correct": ("Верно", 70, "center"),
+                    "score": ("Балл", 44, "center"),
+                    "time": ("Время", 60, "center"),
+                    "status": ("Итог", 54, "center"),
+                }
+                for col_id, (title, width, anchor) in task_headers.items():
+                    self.tasks_tree.heading(col_id, text=title)
+                    self.tasks_tree.column(
+                        col_id,
+                        width=width,
+                        minwidth=34,
+                        anchor=anchor,
+                        stretch=col_id == "file",
+                    )
+
+                self.tasks_tree.tag_configure(
+                    "solved", background="#F0FDF4", foreground="#166534"
+                )
+                self.tasks_tree.tag_configure(
+                    "unsolved", background="#FFF7ED", foreground="#9A3412"
+                )
+
+                task_vsb = ttk.Scrollbar(
+                    tasks_tree_frame,
+                    orient="vertical",
+                    command=self.tasks_tree.yview,
+                )
+                self.tasks_tree.configure(yscrollcommand=task_vsb.set)
+                task_vsb.pack(side="right", fill="y")
+                self.tasks_tree.pack(side="left", fill="both", expand=True)
+                self.tasks_tree.bind(
+                    "<<TreeviewSelect>>", self._on_task_select
+                )
+                self.tasks_tree.bind(
+                    "<Double-Button-1>", lambda e: self._open_selected_draft()
+                )
+
+                image_head = tk.Frame(image_card, bg=record_surface)
+                image_head.pack(fill="x", padx=10, pady=(8, 4))
+                self.image_title_label = tk.Label(
+                    image_head,
+                    text="Просмотр задания",
+                    bg=record_surface,
+                    fg=record_text,
+                    font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+                )
+                self.image_title_label.pack(side="left")
+                self.image_status_label = tk.Label(
+                    image_head,
+                    text="",
+                    bg=record_surface,
+                    fg=record_muted,
+                    font=(Theme.FONT_FAMILY_UI, 8, "bold"),
+                )
+                self.image_status_label.pack(side="right")
+
+                image_info = tk.Frame(
+                    image_card,
+                    bg=record_pale,
+                    highlightbackground=record_primary_soft,
+                    highlightthickness=1,
+                )
+                image_info.pack(fill="x", padx=10, pady=(0, 6))
+                for index in range(3):
+                    image_info.grid_columnconfigure(index, weight=1)
+
+                def add_image_info_cell(column, title):
+                    cell = tk.Frame(image_info, bg=record_pale)
+                    cell.grid(
+                        row=0,
+                        column=column,
+                        sticky="nsew",
+                        padx=7,
+                        pady=5,
+                    )
+                    tk.Label(
+                        cell,
+                        text=title,
+                        bg=record_pale,
+                        fg=record_muted,
+                        font=(Theme.FONT_FAMILY_UI, 8),
+                        anchor="w",
+                    ).pack(anchor="w")
+                    value = tk.Label(
+                        cell,
+                        text="—",
+                        bg=record_pale,
+                        fg=record_text,
+                        font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+                        anchor="w",
+                    )
+                    value.pack(anchor="w")
+                    return value
+
+                self.correct_answer_label = add_image_info_cell(
+                    0, "Верный ответ"
+                )
+                self.student_answer_label = add_image_info_cell(
+                    1, "Ответ ученика"
+                )
+                self.score_label = add_image_info_cell(2, "Балл")
+
+                send_frame = tk.Frame(image_card, bg=record_surface)
+                send_frame.pack(
+                    side=tk.BOTTOM, fill=tk.X, padx=10, pady=(6, 8)
+                )
+                self.send_image_btn = record_button(
+                    send_frame,
+                    "📤 Отправить изображение ученику",
+                    self._send_current_image_to_student,
+                    compact=True,
+                )
+                self.send_image_btn.pack(fill=tk.X)
+                self.send_image_btn.config(state=tk.DISABLED)
+
+                self.image_canvas = tk.Canvas(
+                    image_card, bg="#F8FAFC", highlightthickness=0
+                )
+                image_scrollbar_v = ttk.Scrollbar(
+                    image_card,
+                    orient=tk.VERTICAL,
+                    command=self.image_canvas.yview,
+                )
+                image_scrollbar_h = ttk.Scrollbar(
+                    image_card,
+                    orient=tk.HORIZONTAL,
+                    command=self.image_canvas.xview,
+                )
+                self.image_canvas.configure(
+                    yscrollcommand=image_scrollbar_v.set,
+                    xscrollcommand=image_scrollbar_h.set,
+                )
+                image_scrollbar_v.pack(side=tk.RIGHT, fill=tk.Y)
+                image_scrollbar_h.pack(side=tk.BOTTOM, fill=tk.X)
+                self.image_canvas.pack(
+                    side=tk.LEFT,
+                    fill=tk.BOTH,
+                    expand=True,
+                    padx=(10, 0),
+                    pady=(0, 0),
+                )
+
+                self.image_label = tk.Label(
+                    self.image_canvas,
+                    bg="#F8FAFC",
+                    text="Выберите задание — изображение появится здесь",
+                    fg=record_muted,
+                    font=(Theme.FONT_FAMILY_UI, 10),
+                )
+                self.image_label_window = self.image_canvas.create_window(
+                    0, 0, window=self.image_label, anchor="nw"
+                )
+                self.image_label.bind(
+                    "<Configure>",
+                    lambda e: self.image_canvas.configure(
+                        scrollregion=self.image_canvas.bbox("all")
+                    ),
+                )
+
+                # ---- Вкладка «Все поля» ----
+                fields_top = tk.Frame(fields_tab, bg=record_surface)
+                fields_top.pack(fill="x", padx=12, pady=(9, 4))
+                tk.Label(
+                    fields_top,
+                    text="Все поля записи",
+                    bg=record_surface,
+                    fg=record_text,
+                    font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+                ).pack(side="left")
+                self.fields_changed_label = tk.Label(
+                    fields_top,
+                    text="Изменения применяются кнопкой «Сохранить»",
+                    bg=record_surface,
+                    fg=record_muted,
+                    font=(Theme.FONT_FAMILY_UI, 8),
+                )
+                self.fields_changed_label.pack(side="right")
+
+                fields_canvas = tk.Canvas(
+                    fields_tab, bg=record_surface, highlightthickness=0
+                )
+                fields_vsb = ttk.Scrollbar(
+                    fields_tab,
+                    orient="vertical",
+                    command=fields_canvas.yview,
+                )
+                fields_canvas.configure(yscrollcommand=fields_vsb.set)
+                fields_vsb.pack(side="right", fill="y")
+                fields_canvas.pack(
+                    side="left",
+                    fill="both",
+                    expand=True,
+                    padx=(10, 0),
+                    pady=(0, 10),
+                )
+                self.fields_canvas = fields_canvas
+
+                self.inner_edit_frame = tk.Frame(
+                    fields_canvas, bg=record_surface
+                )
+                fields_canvas.create_window(
+                    (0, 0), window=self.inner_edit_frame, anchor="nw"
+                )
                 self.inner_edit_frame.bind(
                     "<Configure>",
-                    lambda e: canvas.configure(scrollregion=canvas.bbox("all")),
+                    lambda e: fields_canvas.configure(
+                        scrollregion=fields_canvas.bbox("all")
+                    ),
                 )
-
-                self.field_labels = []
-                self.field_entries = []
-
 
                 field_descriptions = [
                     "1. Номер варианта",
@@ -832,99 +1462,61 @@ class AdminPanelWindow:
                     "58. Пустое поле 9",
                 ]
 
-
+                self.field_labels = []
+                self.field_entries = []
                 for i in range(58):
-
-                    field_frame = ttk.Frame(self.inner_edit_frame)
-                    field_frame.grid(row=i // 3, column=i % 3, padx=5, pady=2, sticky="we")
-
-                    lbl = ttk.Label(field_frame, text=field_descriptions[i], width=25)
-                    lbl.pack(side=tk.LEFT, padx=2)
-
+                    field_frame = tk.Frame(
+                        self.inner_edit_frame, bg=record_surface
+                    )
+                    field_frame.grid(
+                        row=i // 2,
+                        column=i % 2,
+                        sticky="we",
+                        padx=8,
+                        pady=3,
+                    )
+                    lbl = tk.Label(
+                        field_frame,
+                        text=field_descriptions[i],
+                        width=25,
+                        anchor="w",
+                        bg=record_surface,
+                        fg=record_muted,
+                        font=(Theme.FONT_FAMILY_UI, 9),
+                    )
+                    lbl.pack(side=tk.LEFT)
                     ent = ttk.Entry(field_frame, width=30)
                     ent.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-
+                    ent.bind("<KeyRelease>", self._mark_edited)
                     if 7 <= i <= 16:
                         ent.bind(
                             "<Double-Button-1>",
                             lambda e, idx=i: self.show_image_for_task(idx),
                         )
-
                     self.field_labels.append(lbl)
                     self.field_entries.append(ent)
 
+                self.inner_edit_frame.grid_columnconfigure(0, weight=1)
+                self.inner_edit_frame.grid_columnconfigure(1, weight=1)
+
+                def _fields_wheel(event):
+                    try:
+                        fields_canvas.yview_scroll(
+                            int(-event.delta / 120), "units"
+                        )
+                    except Exception:
+                        pass
+
+                fields_canvas.bind("<MouseWheel>", _fields_wheel)
+                self.inner_edit_frame.bind("<MouseWheel>", _fields_wheel)
 
                 self.current_image = None
                 self.current_image_path = None
-
-                image_frame = ttk.LabelFrame(
-                    self.records_workspace,
-                    text="🖼 Просмотр задания",
-                    height=300,
-                )
-                image_frame.pack(fill=tk.BOTH, expand=True, padx=5, pady=3)
-                image_frame.pack_propagate(False)
-
-
-                left_toolbar = ttk.Frame(image_frame, width=200)
-                left_toolbar.pack(side=tk.LEFT, fill=tk.Y, padx=5, pady=5)
-                left_toolbar.pack_propagate(False)
-
-                self.send_image_btn = ttk.Button(
-                    left_toolbar,
-                    text="📤 Отправить\nизображение\nученику",
-                    command=self._send_current_image_to_student,
-                    state=tk.DISABLED
-                )
-                self.send_image_btn.pack(side=tk.TOP, padx=5, pady=5, fill=tk.X)
-
-                ttk.Label(left_toolbar, text="Верный ответ:", font=(Theme.FONT_FAMILY_UI, 9, "bold")).pack(side=tk.TOP, padx=5, pady=(20, 0), fill=tk.X)
-                self.correct_answer_label = ttk.Label(left_toolbar, text="-", foreground="green", font=(Theme.FONT_FAMILY_UI, 10), wraplength=180)
-                self.correct_answer_label.pack(side=tk.TOP, padx=5, pady=2, fill=tk.X)
-
-                ttk.Label(left_toolbar, text="Ответ ученика:", font=(Theme.FONT_FAMILY_UI, 9, "bold")).pack(side=tk.TOP, padx=5, pady=(10, 0), fill=tk.X)
-                self.student_answer_label = ttk.Label(left_toolbar, text="-", foreground="blue", font=(Theme.FONT_FAMILY_UI, 10), wraplength=180)
-                self.student_answer_label.pack(side=tk.TOP, padx=5, pady=2, fill=tk.X)
-
-                ttk.Label(left_toolbar, text="Балл:", font=(Theme.FONT_FAMILY_UI, 9, "bold")).pack(side=tk.TOP, padx=5, pady=(10, 0), fill=tk.X)
-                self.score_label = ttk.Label(left_toolbar, text="-", foreground="purple", font=(Theme.FONT_FAMILY_UI, 10))
-                self.score_label.pack(side=tk.TOP, padx=5, pady=2, fill=tk.X)
-
-
-                self.image_canvas = tk.Canvas(image_frame, bg="gray95")
-                image_scrollbar_v = ttk.Scrollbar(
-                    image_frame, orient=tk.VERTICAL, command=self.image_canvas.yview
-                )
-                image_scrollbar_h = ttk.Scrollbar(
-                    image_frame, orient=tk.HORIZONTAL, command=self.image_canvas.xview
-                )
-
-                self.image_canvas.configure(
-                    yscrollcommand=image_scrollbar_v.set,
-                    xscrollcommand=image_scrollbar_h.set,
-                )
-                image_scrollbar_v.pack(side=tk.RIGHT, fill=tk.Y)
-                image_scrollbar_h.pack(side=tk.BOTTOM, fill=tk.X)
-                self.image_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-
-                self.image_label = tk.Label(
-                    self.image_canvas,
-                    bg="gray95",
-                    text="Двойной клик на поле задания → просмотр изображения",
-                    fg="gray60",
-                    font=(Theme.FONT_FAMILY_UI, 10),
-                )
-                self.image_label_window = self.image_canvas.create_window(
-                    0, 0, window=self.image_label, anchor="nw"
-                )
-
-                def configure_image_scroll(event):
-                    """Настраивает image scroll."""
-                    self.image_canvas.configure(scrollregion=self.image_canvas.bbox("all"))
-
-                self.image_label.bind("<Configure>", configure_image_scroll)
+                self.current_task_number = None
+                self._task_answer_map = None
+                self._session_cache = {}
+                self._current_tasks = []
+                self._filter_after_id = None
 
                 self.notif_label = tk.Label(
                     self.records_workspace,
@@ -937,7 +1529,6 @@ class AdminPanelWindow:
                     pady=8,
                 )
 
-
                 def _hk_save(event=None):
                     if str(self.save_btn.cget("state")) == tk.NORMAL:
                         self.save_to_file()
@@ -945,7 +1536,8 @@ class AdminPanelWindow:
 
                 def _hk_focus_filter(event=None):
                     try:
-                        self.last_name_filter.focus_set()
+                        self.search_entry.focus_set()
+                        self.search_entry.selection_range(0, tk.END)
                     except Exception:
                         pass
                     return "break"
@@ -953,7 +1545,8 @@ class AdminPanelWindow:
                 def _hk_refresh(event=None):
                     try:
                         self.load_records()
-                        self.update_display()
+                        self._refresh_filter_options()
+                        self.apply_filter()
                     except Exception as e:
                         _state.utils.filelog(f"F5 refresh error: {e}")
                     return "break"
@@ -1177,146 +1770,219 @@ class AdminPanelWindow:
             def _open_correspondence(self):
                 self._show_correspondence_view()
 
+            def _mark_edited(self, event=None):
+                """Помечает запись изменённой и включает сохранение."""
+                self.edited = True
+                try:
+                    self.save_btn.config(state=tk.NORMAL)
+                    self.fields_changed_label.config(
+                        text="Есть несохранённые изменения",
+                        fg="#EA580C",
+                    )
+                except Exception:
+                    pass
+
+            def _reset_edited_marker(self):
+                """Сбрасывает подпись о несохранённых изменениях."""
+                try:
+                    self.fields_changed_label.config(
+                        text="Изменения применяются кнопкой «Сохранить»",
+                        fg="#64748B",
+                    )
+                except Exception:
+                    pass
+
+            def _reselect_current_record(self):
+                """Возвращает выделение на текущую запись после перерисовки."""
+                index = self.current_record_index
+                if index is None or index < 0 or index >= len(self.records):
+                    return
+                iid = str(index)
+                try:
+                    if self.tree.exists(iid):
+                        self.tree.selection_set(iid)
+                        self.tree.focus(iid)
+                        self.tree.see(iid)
+                        self.on_record_select()
+                except Exception:
+                    pass
+
+            def _record_total(self, record):
+                """Сумма баллов за задания (с учётом старых и новых записей)."""
+                if len(record) > 37:
+                    value = str(record[37]).strip()
+                    if value:
+                        try:
+                            return int(value)
+                        except (TypeError, ValueError):
+                            pass
+                total = 0
+                for index in range(27, min(37, len(record))):
+                    try:
+                        total += int(record[index])
+                    except (TypeError, ValueError):
+                        pass
+                return total
+
+            def _record_grade(self, record):
+                """Оценка записи: из БД, иначе по сумме баллов."""
+                if len(record) > 48 and str(record[48]).strip():
+                    return str(record[48]).strip()
+                total = self._record_total(record)
+                if total >= 9:
+                    return "5"
+                if total >= 6:
+                    return "4"
+                if total >= 4:
+                    return "3"
+                return "2"
+
+            def _is_problem_record(self, record):
+                """Проблемная запись: заблокирована или оценка 2."""
+                variant = str(record[0]).strip() if record else ""
+                if variant.startswith("#"):
+                    return True
+                return self._record_grade(record) == "2"
+
+            def _update_summary(self, visible_count, total_sum, problem_count):
+                """Обновляет сводные показатели в шапке."""
+                try:
+                    average = total_sum / visible_count if visible_count else 0
+                    self.summary_total_label.config(text=str(len(self.records)))
+                    self.summary_visible_label.config(text=str(visible_count))
+                    self.summary_avg_label.config(text=f"{average:.1f}")
+                    self.summary_problem_label.config(text=str(problem_count))
+                    self.records_count_label.config(
+                        text=f"{visible_count} из {len(self.records)}"
+                    )
+                except Exception:
+                    pass
+
             def update_display(self, filtered_indices=None):
-                """Обновляет display."""
+                """Перерисовывает список записей и сводку."""
                 self.tree.delete(*self.tree.get_children())
 
-
-                self.tree.tag_configure(
-                    "blocked", background="#e0e0e0", foreground=Theme.TEXT_MUTED
-                )
-
-
                 if filtered_indices is not None:
-
-                    display_records = [(i, self.records[i]) for i in filtered_indices]
-                    display_records.reverse()
+                    display_records = [
+                        (index, self.records[index]) for index in filtered_indices
+                    ]
                 else:
-
                     display_records = list(enumerate(self.records))
-                    display_records.reverse()
-
-
+                display_records.reverse()
                 self.current_display_records = display_records
+
+                total_sum = 0
+                problem_count = 0
 
                 for display_idx, (original_idx, record) in enumerate(display_records):
                     variant = record[0] if len(record) > 0 else ""
-
                     is_blocked = variant.startswith("#")
-
-                    time = record[1] if len(record) > 1 else ""
-                    date = record[2] if len(record) > 2 else ""
+                    time_value = record[1] if len(record) > 1 else ""
+                    date_value = record[2] if len(record) > 2 else ""
                     class_name = record[3] if len(record) > 3 else ""
                     last_name = record[4] if len(record) > 4 else ""
                     first_name = record[5] if len(record) > 5 else ""
+                    student = f"{last_name} {first_name}".strip() or "—"
 
-                    total = "0"
-                    if len(record) > 37:
-                        try:
-                            total = str(
-                                sum(
-                                    int(record[i])
-                                    for i in range(27, 37)
-                                    if record[i].isdigit()
-                                )
-                            )
-                        except Exception:
-                            total = "0"
+                    total = self._record_total(record)
+                    grade = self._record_grade(record)
+                    is_problem = self._is_problem_record(record)
+                    total_sum += total
+                    if is_problem:
+                        problem_count += 1
 
-                    grade = record[48] if len(record) > 48 else ""
-
-                    comp_tag = ""
-                    if len(record) > 49:
-                        comp_name = record[49].strip()
-                        if comp_name and comp_name in self.computer_tags:
-                            comp_tag = self.computer_tags[comp_name]
-
+                    if is_blocked:
+                        status = "⚠"
+                    elif is_problem:
+                        status = "!"
+                    else:
+                        status = "✓"
 
                     row_tags = []
                     if is_blocked:
                         row_tags.append("blocked")
-                    elif comp_tag:
-                        row_tags.append(comp_tag)
+                    elif is_problem:
+                        row_tags.append("problem")
+                    elif display_idx % 2:
+                        row_tags.append("odd")
 
                     self.tree.insert(
                         "",
                         "end",
-                        text=str(
-                            display_idx + 1
-                        ),
+                        iid=str(original_idx),
                         values=(
-                            variant,
-                            time,
-                            date,
+                            date_value,
+                            time_value,
                             class_name,
-                            last_name,
-                            first_name,
+                            student,
+                            variant.lstrip("#"),
                             total,
                             grade,
+                            status,
                         ),
                         tags=tuple(row_tags),
                     )
 
-            def on_record_select(self, event):
-                """Обрабатывает the record select event."""
+                self._update_summary(
+                    len(display_records), total_sum, problem_count
+                )
+                try:
+                    if display_records:
+                        self.records_empty_label.place_forget()
+                    else:
+                        self.records_empty_label.place(
+                            relx=0.5, rely=0.5, anchor="center"
+                        )
+                        self.current_record_index = -1
+                        self._clear_details()
+                except Exception:
+                    pass
+
+                # Для быстрого старта сразу показываем первую (свежую) запись.
+                if display_records:
+                    visible_indices = {index for index, _ in display_records}
+                    if self.current_record_index not in visible_indices:
+                        first_iid = str(display_records[0][0])
+                        try:
+                            self.tree.selection_set(first_iid)
+                            self.tree.focus(first_iid)
+                            self.tree.see(first_iid)
+                            self.on_record_select()
+                        except Exception:
+                            pass
+
+            def on_record_select(self, event=None):
+                """Показывает выбранную запись справа."""
                 selected_item = self.tree.focus()
                 if not selected_item:
                     return
-
-
-                all_items = self.tree.get_children()
-                if not all_items:
-                    return
-
-
                 try:
-                    selected_index = all_items.index(selected_item)
-                except ValueError:
+                    original_idx = int(selected_item)
+                except (TypeError, ValueError):
                     return
-
-
-                if hasattr(self, "current_display_records"):
-                    if selected_index < len(self.current_display_records):
-                        original_idx = self.current_display_records[selected_index][0]
-                        self.current_record_index = original_idx
-                    else:
-                        return
-                else:
-                    self.current_record_index = selected_index
-
-                self.display_record(self.current_record_index)
-                self.save_btn.config(state=tk.NORMAL)
-                self.delete_btn.config(state=tk.NORMAL)
-                self.block_btn.config(state=tk.NORMAL)
-                self.cancel_btn.config(state=tk.NORMAL)
-
-            def _on_record_double_click(self, event=None):
-                """Открытие формы решений и черновиков при двойном клике на запись варианта."""
-                selected_item = self.tree.focus()
-                if not selected_item:
-                    return
-
-                all_items = self.tree.get_children()
-                if not all_items:
-                    return
-
-                try:
-                    selected_index = all_items.index(selected_item)
-                except ValueError:
-                    return
-
-                if hasattr(self, "current_display_records"):
-                    if selected_index < len(self.current_display_records):
-                        original_idx = self.current_display_records[selected_index][0]
-                    else:
-                        return
-                else:
-                    original_idx = selected_index
-
                 if original_idx < 0 or original_idx >= len(self.records):
                     return
 
-                record = self.records[original_idx]
+                self.current_record_index = original_idx
+                self.display_record(original_idx)
+                for button in (
+                    self.save_btn,
+                    self.delete_btn,
+                    self.block_btn,
+                    self.cancel_btn,
+                    self.open_draft_btn,
+                ):
+                    try:
+                        button.config(state=tk.NORMAL)
+                    except Exception:
+                        pass
+
+            def _on_record_double_click(self, event=None):
+                """Двойной клик по записи открывает черновики решений."""
+                self._open_selected_draft()
+
+            def _build_session_info(self, record):
+                """Собирает данные сессии для окна черновиков и вкладки заданий."""
                 variant_str = record[0].strip() if len(record) > 0 else ""
                 test_date = record[2].strip() if len(record) > 2 else ""
                 klass = record[3].strip() if len(record) > 3 else ""
@@ -1327,13 +1993,18 @@ class AdminPanelWindow:
 
                 test_id = None
                 try:
-                    test_id = int(variant_str)
-                except (ValueError, TypeError):
+                    test_id = int(variant_str.lstrip("#"))
+                except (TypeError, ValueError):
                     pass
 
+                cache_key = f"test:{test_id}" if test_id else f"record:{id(record)}"
+                cached = self._session_cache.get(cache_key)
+                if cached is not None:
+                    return cached
+
                 tasks_dict = {}
-                total_score = record[37].strip() if len(record) > 37 else 0
-                grade = record[48].strip() if len(record) > 48 else 0
+                total_score = self._record_total(record)
+                grade = self._record_grade(record)
                 student_id = None
 
                 if test_id:
@@ -1342,7 +2013,8 @@ class AdminPanelWindow:
                         conn = sqlite3.connect(db_path)
                         cur = conn.cursor()
                         cur.execute(
-                            "SELECT tasks, total_score, grade, student_id FROM test_history WHERE id = ?",
+                            "SELECT tasks, total_score, grade, student_id "
+                            "FROM test_history WHERE id = ?",
                             (test_id,),
                         )
                         row = cur.fetchone()
@@ -1359,30 +2031,43 @@ class AdminPanelWindow:
                                 grade = row[2]
                             student_id = row[3]
                     except Exception as ex:
-                        print(f"[AdminPanel] error loading tasks details: {ex}")
+                        _state.utils.filelog(
+                            f"[AdminPanel] ошибка загрузки заданий: {ex}"
+                        )
 
                 if not tasks_dict:
-                    tasks_dict = {}
-                    for i in range(10):
-                        img_idx = 7 + i
-                        ans_idx = 17 + i
-                        score_idx = 27 + i
-                        img = record[img_idx].strip() if img_idx < len(record) else ""
-                        ans = record[ans_idx].strip() if ans_idx < len(record) else ""
-                        sc = record[score_idx].strip() if score_idx < len(record) else "0"
+                    for index in range(10):
+                        image_index = 7 + index
+                        answer_index = 17 + index
+                        score_index = 27 + index
+                        image = (
+                            record[image_index].strip()
+                            if image_index < len(record)
+                            else ""
+                        )
+                        answer = (
+                            record[answer_index].strip()
+                            if answer_index < len(record)
+                            else ""
+                        )
+                        score_value = (
+                            record[score_index].strip()
+                            if score_index < len(record)
+                            else "0"
+                        )
                         try:
-                            is_solved = int(sc)
-                        except Exception:
+                            is_solved = int(score_value)
+                        except (TypeError, ValueError):
                             is_solved = 0
-                        tasks_dict[str(i + 1)] = {
-                            "image": img,
-                            "answer": ans,
+                        tasks_dict[str(index + 1)] = {
+                            "image": image,
+                            "answer": answer,
                             "is_solved": is_solved,
                         }
 
                 session_info = {
                     "test_id": test_id,
-                    "variant_num": variant_str,
+                    "variant_num": variant_str.lstrip("#"),
                     "student_name": fio,
                     "klass": klass,
                     "test_date": test_date,
@@ -1391,45 +2076,421 @@ class AdminPanelWindow:
                     "student_id": student_id,
                     "tasks": tasks_dict,
                 }
+                self._session_cache[cache_key] = session_info
+                return session_info
 
-                DraftReviewWindow(self.root, session_info)
+            def _ensure_answer_map(self):
+                """Ленивая карта правильных ответов из банка заданий."""
+                if self._task_answer_map is None:
+                    try:
+                        self._task_answer_map = get_answer_map(self.filepath)
+                    except Exception:
+                        self._task_answer_map = {}
+                return self._task_answer_map
+
+            def _populate_tasks(self, record):
+                """Заполняет таблицу заданий выбранной записи."""
+                self.tasks_tree.delete(*self.tasks_tree.get_children())
+                self._current_tasks = []
+                info = self._build_session_info(record)
+                tasks_dict = info.get("tasks", {}) or {}
+                task_count = max(10, len(tasks_dict))
+                answer_map = self._ensure_answer_map()
+                solved_count = 0
+
+                for task_num in range(1, task_count + 1):
+                    data = tasks_dict.get(str(task_num), {}) or {}
+                    image = data.get("image_path") or data.get("image") or ""
+                    image_index = 7 + task_num - 1
+                    if not image and image_index < len(record):
+                        image = record[image_index].strip()
+
+                    student_answer = data.get("answer")
+                    answer_index = 17 + task_num - 1
+                    if student_answer is None:
+                        student_answer = (
+                            record[answer_index].strip()
+                            if answer_index < len(record)
+                            else ""
+                        )
+
+                    correct_answer = data.get("correct_answer") or ""
+                    if not correct_answer and image:
+                        correct_answer = answer_map.get(
+                            os.path.basename(image), ""
+                        )
+
+                    if "is_solved" in data:
+                        score_raw = data.get("is_solved")
+                    elif "score" in data:
+                        score_raw = data.get("score")
+                    else:
+                        score_index = 27 + task_num - 1
+                        score_raw = (
+                            record[score_index].strip()
+                            if score_index < len(record)
+                            else "0"
+                        )
+                    try:
+                        score = int(score_raw)
+                    except (TypeError, ValueError):
+                        score = 0
+
+                    time_index = 38 + task_num - 1
+                    time_value = data.get("time") or ""
+                    if not time_value and time_index < len(record):
+                        time_value = record[time_index].strip()
+
+                    if score > 0:
+                        solved_count += 1
+                    status = "✓" if score > 0 else "—"
+
+                    self.tasks_tree.insert(
+                        "",
+                        "end",
+                        iid=f"task_{task_num}",
+                        values=(
+                            task_num,
+                            image or "—",
+                            student_answer or "—",
+                            correct_answer or "—",
+                            score,
+                            time_value or "—",
+                            status,
+                        ),
+                        tags=("solved" if score > 0 else "unsolved",),
+                    )
+                    self._current_tasks.append(
+                        {
+                            "num": task_num,
+                            "image": image,
+                            "student_answer": student_answer,
+                            "correct_answer": correct_answer,
+                            "score": score,
+                            "time": time_value,
+                        }
+                    )
+
+                self.task_count_label.config(
+                    text=(
+                        f"Заданий: {task_count} · решено: {solved_count}"
+                        if record
+                        else "Выберите запись, чтобы увидеть задания"
+                    )
+                )
+
+                if self._current_tasks:
+                    first_iid = "task_1"
+                    self.tasks_tree.selection_set(first_iid)
+                    self.tasks_tree.focus(first_iid)
+                    self._preview_task(1)
+                else:
+                    self._show_image_placeholder(
+                        "В записи нет данных о заданиях"
+                    )
+
+            def _on_task_select(self, event=None):
+                """Показывает выбранное задание в просмотрщике."""
+                selected = self.tasks_tree.focus()
+                if not selected:
+                    return
+                try:
+                    task_num = int(selected.split("_", 1)[1])
+                except (IndexError, ValueError):
+                    return
+                self._preview_task(task_num)
+
+            def _preview_selected_task(self):
+                """Кнопка «Показать задание» для текущей строки."""
+                selected = self.tasks_tree.focus()
+                if not selected:
+                    messagebox.showinfo(
+                        "Задание", "Сначала выберите задание в таблице."
+                    )
+                    return
+                self._on_task_select()
+
+            def _show_image_placeholder(self, text):
+                """Показывает текстовую заглушку вместо изображения."""
+                self.current_image = None
+                self.current_image_path = None
+                self.current_task_number = None
+                try:
+                    self.image_label.config(image="", text=text)
+                    self.image_canvas.configure(
+                        scrollregion=self.image_canvas.bbox("all")
+                    )
+                except Exception:
+                    pass
+                try:
+                    self.send_image_btn.config(state=tk.DISABLED)
+                    self.view_task_btn.config(state=tk.DISABLED)
+                except Exception:
+                    pass
+
+            def _preview_task(self, task_num):
+                """Загружает изображение задания и его ответы."""
+                task = next(
+                    (
+                        item
+                        for item in self._current_tasks
+                        if item["num"] == task_num
+                    ),
+                    None,
+                )
+                if task is None:
+                    self._show_image_placeholder(
+                        "Задание не найдено в записи"
+                    )
+                    return
+
+                self.image_title_label.config(text=f"Задание {task_num}")
+                self.correct_answer_label.config(
+                    text=task.get("correct_answer") or "—"
+                )
+                self.student_answer_label.config(
+                    text=task.get("student_answer") or "—"
+                )
+                self.score_label.config(text=str(task.get("score", 0)))
+                if task.get("score", 0) > 0:
+                    self.image_status_label.config(
+                        text="Решено", fg="#16A34A"
+                    )
+                else:
+                    self.image_status_label.config(
+                        text="Не решено", fg="#F97316"
+                    )
+
+                image_name = task.get("image") or ""
+                if not image_name:
+                    self._show_image_placeholder("Файл задания не указан")
+                    return
+
+                relative_path = resolve_existing_task_path(
+                    self.filepath, image_name
+                )
+                if not relative_path:
+                    self._show_image_placeholder(
+                        f"Файл не найден:\n{image_name}"
+                    )
+                    return
+
+                image_path = os.path.join(
+                    self.filepath, relative_path.replace("/", os.sep)
+                )
+                try:
+                    image = Image.open(image_path)
+                    canvas_width = max(self.image_canvas.winfo_width(), 320)
+                    canvas_height = max(self.image_canvas.winfo_height(), 240)
+                    image_width, image_height = image.size
+                    image_ratio = image_width / image_height
+                    canvas_ratio = canvas_width / canvas_height
+
+                    if image_ratio > canvas_ratio:
+                        new_width = canvas_width - 30
+                        new_height = int(new_width / image_ratio)
+                    else:
+                        new_height = canvas_height - 30
+                        new_width = int(new_height * image_ratio)
+
+                    if new_width > 0 and new_height > 0:
+                        image = image.resize(
+                            (new_width, new_height),
+                            Image.Resampling.LANCZOS,
+                        )
+
+                    self.current_image = ImageTk.PhotoImage(
+                        image, master=self.image_canvas
+                    )
+                    self.current_image_path = image_path
+                    self.current_task_number = task_num
+                    self.image_label.config(
+                        image=self.current_image, text=""
+                    )
+                    self.image_canvas.configure(
+                        scrollregion=self.image_canvas.bbox("all")
+                    )
+                    self.send_image_btn.config(state=tk.NORMAL)
+                    self.view_task_btn.config(state=tk.NORMAL)
+                except Exception as exc:
+                    self._show_image_placeholder(
+                        f"Не удалось открыть изображение:\n{exc}"
+                    )
+
+            def _open_selected_draft(self):
+                """Открывает окно решений и черновиков для выбранной записи."""
+                if self.current_record_index < 0:
+                    messagebox.showinfo(
+                        "Черновик", "Сначала выберите запись ученика."
+                    )
+                    return
+                if self.current_record_index >= len(self.records):
+                    return
+
+                record = self.records[self.current_record_index]
+                session_info = self._build_session_info(record)
+                initial_task_idx = 0
+                selected = self.tasks_tree.focus()
+                if selected:
+                    try:
+                        initial_task_idx = max(
+                            0, int(selected.split("_", 1)[1]) - 1
+                        )
+                    except (IndexError, ValueError):
+                        initial_task_idx = 0
+                try:
+                    DraftReviewWindow(
+                        self.root,
+                        session_info,
+                        initial_task_idx=initial_task_idx,
+                    )
+                except Exception as exc:
+                    _state.utils.filelog(
+                        f"[AdminPanel] ошибка открытия черновика: {exc}"
+                    )
+                    messagebox.showerror(
+                        "Черновик",
+                        f"Не удалось открыть окно черновика:\n{exc}",
+                    )
 
             def display_record(self, record_index):
-                """Display record."""
+                """Показывает запись в правой карточке и заполняет поля."""
                 if record_index < 0 or record_index >= len(self.records):
+                    self._clear_details()
                     return
 
                 record = self.records[record_index]
 
                 for entry in self.field_entries:
                     entry.delete(0, tk.END)
+                    entry.config(
+                        background="white",
+                        foreground="#0F172A",
+                        font=(Theme.FONT_FAMILY_UI, 9),
+                    )
 
-                    entry.config(background="white", foreground="black", font=(Theme.FONT_FAMILY_UI, 10))
-
-                for idx in range(58):
-                    if idx < len(record):
-                        self.field_entries[idx].insert(0, record[idx])
-                    else:
-                        self.field_entries[idx].insert(0, "")
-
+                for index in range(58):
+                    value = record[index] if index < len(record) else ""
+                    self.field_entries[index].insert(0, value)
 
                 for task_num in range(10):
-                    image_idx = 7 + task_num
-                    score_idx = 27 + task_num
-
-
-                    if score_idx < len(record):
+                    image_index = 7 + task_num
+                    score_index = 27 + task_num
+                    if score_index < len(record):
                         try:
-                            score_str = record[score_idx].strip()
-                            score = int(score_str)
-                            if score == 0:
+                            score = int(record[score_index].strip())
+                        except (TypeError, ValueError):
+                            continue
+                        if score == 0:
+                            self.field_entries[image_index].config(
+                                foreground="#DC2626",
+                                font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+                            )
 
-                                self.field_entries[image_idx].config(foreground="red", font=(Theme.FONT_FAMILY_UI, 10, "bold"))
-                                print(f"Выделено задание {task_num + 1}: файл='{record[image_idx]}', балл={score}")
-                        except (ValueError, IndexError) as e:
+                variant = record[0].lstrip("#") if len(record) > 0 else ""
+                time_value = record[1] if len(record) > 1 else ""
+                date_value = record[2] if len(record) > 2 else ""
+                class_name = record[3] if len(record) > 3 else ""
+                last_name = record[4] if len(record) > 4 else ""
+                first_name = record[5] if len(record) > 5 else ""
+                och = record[6] if len(record) > 6 else ""
+                fio = f"{last_name} {first_name} {och}".strip() or "Без имени"
 
-                            print(f"Ошибка обработки задания {task_num + 1}: {e}, значение='{record[score_idx] if score_idx < len(record) else 'N/A'}'")
-                            pass
+                self.detail_name_label.config(text=fio)
+                self.detail_meta_label.config(
+                    text=(
+                        f"{class_name} класс · {date_value} {time_value} · "
+                        f"Вариант №{variant or '—'}"
+                    )
+                )
+
+                total = self._record_total(record)
+                grade = self._record_grade(record)
+                self.detail_score_label.config(text=f"{total} б.")
+                self.detail_grade_label.config(
+                    text=f"Оценка {grade}" if grade else ""
+                )
+
+                if record[0].startswith("#"):
+                    self.detail_status_label.config(
+                        text="⚠ Запись заблокирована",
+                        fg="#DC2626",
+                    )
+                elif self._is_problem_record(record):
+                    self.detail_status_label.config(
+                        text="! Проблемная запись",
+                        fg="#EA580C",
+                    )
+                else:
+                    self.detail_status_label.config(
+                        text="✓ Активная запись",
+                        fg="#16A34A",
+                    )
+
+                self._populate_tasks(record)
+
+            def _clear_details(self):
+                """Сбрасывает правую карточку, если запись не выбрана."""
+                self.detail_name_label.config(text="Выберите запись")
+                self.detail_meta_label.config(
+                    text="Слева выберите попытку ученика"
+                )
+                self.detail_status_label.config(text="", fg="#64748B")
+                self.detail_score_label.config(text="—")
+                self.detail_grade_label.config(text="")
+                self.tasks_tree.delete(*self.tasks_tree.get_children())
+                self._current_tasks = []
+                self.task_count_label.config(
+                    text="Выберите запись, чтобы увидеть задания"
+                )
+                self._show_image_placeholder(
+                    "Выберите задание — изображение появится здесь"
+                )
+                for entry in self.field_entries:
+                    entry.delete(0, tk.END)
+                for button in (
+                    self.save_btn,
+                    self.delete_btn,
+                    self.block_btn,
+                    self.cancel_btn,
+                    self.open_draft_btn,
+                ):
+                    try:
+                        button.config(state=tk.DISABLED)
+                    except Exception:
+                        pass
+
+            def _refresh_filter_options(self):
+                """Обновляет списки классов и учебных годов."""
+                classes = sorted(
+                    {
+                        record[3].strip()
+                        for record in self.records
+                        if len(record) > 3 and record[3].strip()
+                    }
+                )
+                years = sorted(
+                    {
+                        self._get_record_academic_year(record)
+                        for record in self.records
+                        if self._get_record_academic_year(record)
+                    },
+                    reverse=True,
+                )
+                current_class = self.class_filter.get()
+                current_year = self.year_filter.get()
+                self.class_filter["values"] = ["Все"] + classes
+                self.year_filter["values"] = ["Все"] + years
+                self.class_filter.set(
+                    current_class
+                    if current_class in self.class_filter["values"]
+                    else "Все"
+                )
+                self.year_filter.set(
+                    current_year
+                    if current_year in self.year_filter["values"]
+                    else "Все"
+                )
 
             def _get_record_academic_year(self, record):
                 """Определяет учебный год для записи."""
@@ -1448,55 +2509,61 @@ class AdminPanelWindow:
                             pass
                 return ""
 
+            def _schedule_filter(self, event=None):
+                """Откладывает фильтрацию, чтобы не грузить картинки на каждый символ."""
+                if self._filter_after_id is not None:
+                    try:
+                        self.root.after_cancel(self._filter_after_id)
+                    except Exception:
+                        pass
+                self._filter_after_id = self.root.after(220, self.apply_filter)
+
             def apply_filter(self):
-                """Применяет filter."""
-                last_name = self.last_name_filter.get().strip().lower()
-                first_name = self.first_name_filter.get().strip().lower()
-                class_name = self.class_filter.get().strip().lower()
-                selected_year = self.year_filter.get().strip() if hasattr(self, "year_filter") else "Все"
+                """Фильтрует записи по поиску, классу, году и проблемности."""
+                query = self.search_var.get().strip().lower()
+                selected_class = self.class_filter.get().strip()
+                selected_year = self.year_filter.get().strip()
+                only_problem = bool(self.problem_var.get())
 
                 filtered_indices = []
-
-                for idx, record in enumerate(self.records):
-                    match = True
-
+                for index, record in enumerate(self.records):
                     if selected_year and selected_year != "Все":
-                        rec_year = self._get_record_academic_year(record)
-                        if rec_year != selected_year:
-                            match = False
-
-                    if match and last_name:
-                        if len(record) <= 4 or last_name not in record[4].lower():
-                            match = False
-
-                    if match and first_name:
-                        if len(record) <= 5 or first_name not in record[5].lower():
-                            match = False
-
-                    if match and class_name:
-                        if len(record) <= 3 or class_name not in record[3].lower():
-                            match = False
-
-                    if match:
-                        filtered_indices.append(idx)
+                        if self._get_record_academic_year(record) != selected_year:
+                            continue
+                    if (
+                        selected_class
+                        and selected_class != "Все"
+                        and (
+                            len(record) <= 3
+                            or record[3].strip() != selected_class
+                        )
+                    ):
+                        continue
+                    if only_problem and not self._is_problem_record(record):
+                        continue
+                    if query:
+                        haystack = " ".join(
+                            str(value) for value in record[:7]
+                        ).lower()
+                        haystack += " " + " ".join(
+                            str(value) for value in record[48:53]
+                        ).lower()
+                        if query not in haystack:
+                            continue
+                    filtered_indices.append(index)
 
                 self.filtered_indices = filtered_indices
+                self._filter_after_id = None
                 self.update_display(filtered_indices)
 
-                if not filtered_indices:
-                    messagebox.showinfo("Фильтр", "Записи не найдены")
-
             def clear_filter(self):
-                """Очищает filter."""
-                self.last_name_filter.delete(0, tk.END)
-                self.first_name_filter.delete(0, tk.END)
-                self.class_filter.delete(0, tk.END)
-                if hasattr(self, "year_filter"):
-                    self.year_filter.set(self.current_academic_year if self.current_academic_year else "Все")
-
+                """Сбрасывает все фильтры и показывает все записи."""
+                self.search_var.set("")
+                self.class_filter.set("Все")
+                self.year_filter.set("Все")
+                self.problem_var.set(False)
                 if hasattr(self, "filtered_indices"):
                     del self.filtered_indices
-
                 self.update_display()
 
             def save_changes(self):
@@ -1581,7 +2648,9 @@ class AdminPanelWindow:
 
                 self.edited = True
                 self.save_btn.config(state=tk.NORMAL)
+                self._session_cache.clear()
                 self.update_display()
+                self._reselect_current_record()
 
             def _show_cascade_dialog(self, affected_data):
                 """Отрисовывает окно с таблицей кого затронут изменения и ждет решения пользователя"""
@@ -1718,9 +2787,7 @@ class AdminPanelWindow:
                 self.delete_btn.config(state=tk.DISABLED)
                 self.block_btn.config(state=tk.DISABLED)
                 self.cancel_btn.config(state=tk.DISABLED)
-
-                for entry in self.field_entries:
-                    entry.delete(0, tk.END)
+                self._clear_details()
 
                 if hasattr(self, "filtered_indices"):
                     self.apply_filter()
@@ -1732,11 +2799,12 @@ class AdminPanelWindow:
                 if self.current_record_index != -1:
                     self.display_record(self.current_record_index)
 
-
                 self.save_btn.config(state=tk.DISABLED)
                 self.delete_btn.config(state=tk.DISABLED)
                 self.block_btn.config(state=tk.DISABLED)
                 self.cancel_btn.config(state=tk.DISABLED)
+                self.edited = False
+                self._reset_edited_marker()
 
             def _recalculate_averages(self):
                 """Пересчёт среднего балла учеников."""
@@ -1762,94 +2830,27 @@ class AdminPanelWindow:
                 self.root.after(3000, lambda: self.notif_label.pack_forget())
 
             def show_image_for_task(self, field_index):
-                """Отображает изображение для выбранного поля задания"""
+                """Двойной клик по полю файла открывает это задание."""
                 if self.current_record_index == -1:
-                    messagebox.showwarning("Внимание", "Сначала выберите запись!")
-                    return
-
-
-                filename_val = self.field_entries[field_index].get().strip()
-                if not filename_val:
-                    messagebox.showinfo("Информация", "Поле файла задания пустое")
-                    return
-
-
-                task_number = field_index - 6
-
-                correct_answer = "?"
-                student_answer = self.field_entries[16 + task_number].get().strip() if 16 + task_number < len(self.field_entries) else ""
-                student_score = self.field_entries[26 + task_number].get().strip() if 26 + task_number < len(self.field_entries) else "-"
-
-                for task in list_tasks(_state.filepath):
-                    if os.path.basename(task["image_path"]) == filename_val:
-                        correct_answer = task["answer"]
-                        break
-
-                self.correct_answer_label.config(text=correct_answer if correct_answer else "-")
-                self.student_answer_label.config(text=student_answer if student_answer else "-")
-                self.score_label.config(text=student_score if student_score else "-")
-
-
-                image_path = os.path.join(_state.filepath, str(task_number), filename_val)
-
-                if not os.path.exists(image_path):
                     messagebox.showwarning(
-                        "Файл не найден", f"Файл не найден:\n{image_path}"
+                        "Внимание", "Сначала выберите запись!"
                     )
                     return
 
+                task_num = field_index - 6
+                if task_num < 1:
+                    return
                 try:
-                    img = Image.open(image_path)
-
-
-                    canvas_width = self.image_canvas.winfo_width()
-                    canvas_height = self.image_canvas.winfo_height()
-
-
-                    if canvas_width < 100:
-                        canvas_width = 1400
-                    if canvas_height < 100:
-                        canvas_height = 380
-
-
-                    img_width, img_height = img.size
-                    img_ratio = img_width / img_height
-                    canvas_ratio = canvas_width / canvas_height
-
-                    if img_ratio > canvas_ratio:
-
-                        new_width = canvas_width - 40
-                        new_height = int(new_width / img_ratio)
-                    else:
-
-                        new_height = canvas_height - 40
-                        new_width = int(new_height * img_ratio)
-
-
-                    if new_width > 0 and new_height > 0:
-                        img = img.resize((new_width, new_height), Image.Resampling.LANCZOS)
-
-
-                    self.current_image = ImageTk.PhotoImage(img, master=self.image_canvas)
-
-
-                    self.current_image_path = image_path
-                    self.current_task_number = task_number
-
-
-                    self.image_label.config(image=self.current_image, text="")
-
-
-                    self.send_image_btn.config(state=tk.NORMAL)
-
-
-                    self.image_canvas.configure(scrollregion=self.image_canvas.bbox("all"))
-
-                except Exception as e:
-                    messagebox.showerror(
-                        "Ошибка", f"Не удалось загрузить изображение:\n{e}"
-                    )
-                    self.image_label.config(image="", text=f"Ошибка загрузки:\n{e}")
+                    self.records_notebook.select(0)
+                except Exception:
+                    pass
+                self._preview_task(task_num)
+                try:
+                    self.tasks_tree.selection_set(f"task_{task_num}")
+                    self.tasks_tree.focus(f"task_{task_num}")
+                    self.tasks_tree.see(f"task_{task_num}")
+                except Exception:
+                    pass
 
             def _send_current_image_to_student(self):
                 """Отправляет текущее изображение ученику через систему сообщений."""
@@ -1892,10 +2893,21 @@ class AdminPanelWindow:
                             print(f"Ошибка поиска student_id: {ex}")
 
                     if student_id is None:
+                        messagebox.showwarning(
+                            "Отправка",
+                            "Ученик не найден в базе. Проверьте класс и ФИО.",
+                        )
                         return
 
-
-                    relative_path = f"{self.current_task_number}/{os.path.basename(self.current_image_path)}"
+                    try:
+                        relative_path = os.path.relpath(
+                            self.current_image_path, self.filepath
+                        ).replace("\\", "/")
+                    except ValueError:
+                        relative_path = (
+                            f"{self.current_task_number}/"
+                            f"{os.path.basename(self.current_image_path)}"
+                        )
 
 
                     db_path = os.path.join(self.filepath, "database.db")
@@ -1923,6 +2935,9 @@ class AdminPanelWindow:
 
 
                     self._flash_button_success()
+                    self._show_notification(
+                        f"Изображение отправлено: {lname} {fname}"
+                    )
 
                 except Exception as e:
                     print(f"Ошибка отправки изображения: {e}")
@@ -1933,39 +2948,47 @@ class AdminPanelWindow:
 
             def _flash_button_success(self):
                 """Мигание кнопки зеленым цветом при успешной отправке."""
-                original_color = self.send_image_btn.cget("style")
-
-
-                style = ttk.Style()
-                style.configure("Success.TButton", background=Theme.SUCCESS, foreground="white")
+                original_bg = self.send_image_btn.cget("bg")
+                original_fg = self.send_image_btn.cget("fg")
 
                 def flash(count=0):
-                    """Flash."""
                     if count < 6:
                         if count % 2 == 0:
-                            self.send_image_btn.configure(style="Success.TButton")
+                            self.send_image_btn.configure(
+                                bg=Theme.SUCCESS, fg="white"
+                            )
                         else:
-                            self.send_image_btn.configure(style="TButton")
+                            self.send_image_btn.configure(
+                                bg=original_bg, fg=original_fg
+                            )
                         self.root.after(200, lambda: flash(count + 1))
+                    else:
+                        self.send_image_btn.configure(
+                            bg=original_bg, fg=original_fg
+                        )
 
                 flash()
 
             def _flash_button_error(self):
                 """Мигание кнопки красным цветом при ошибке."""
-                original_color = self.send_image_btn.cget("style")
-
-
-                style = ttk.Style()
-                style.configure("Error.TButton", background=Theme.DANGER, foreground="white")
+                original_bg = self.send_image_btn.cget("bg")
+                original_fg = self.send_image_btn.cget("fg")
 
                 def flash(count=0):
-                    """Flash."""
                     if count < 6:
                         if count % 2 == 0:
-                            self.send_image_btn.configure(style="Error.TButton")
+                            self.send_image_btn.configure(
+                                bg=Theme.DANGER, fg="white"
+                            )
                         else:
-                            self.send_image_btn.configure(style="TButton")
+                            self.send_image_btn.configure(
+                                bg=original_bg, fg=original_fg
+                            )
                         self.root.after(200, lambda: flash(count + 1))
+                    else:
+                        self.send_image_btn.configure(
+                            bg=original_bg, fg=original_fg
+                        )
 
                 flash()
 
@@ -4587,6 +5610,8 @@ class AdminPanelWindow:
                     except Exception:
                         pass
                     self.edited = False
+                    self.save_btn.config(state=tk.DISABLED)
+                    self._reset_edited_marker()
                     messagebox.showinfo("Сохранение", "Записи успешно сохранены")
                 except Exception as e:
                     messagebox.showerror("Ошибка", f"Не удалось сохранить записи: {str(e)}")
