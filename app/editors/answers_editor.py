@@ -76,11 +76,16 @@ class AnswersEditorDialog:
             def save_text_area_changes():
                 """Сохраняет ручные правки таблицы tasks."""
                 try:
-                    replace_tasks_from_text(
+                    skipped = replace_tasks_from_text(
                         _state.filepath, text_area.get("1.0", tk.END)
                     )
                     refresh_text_area()
-                    messagebox.showinfo("Успех", "Изменения сохранены в database.db")
+                    message = "Изменения сохранены в database.db"
+                    if skipped:
+                        message += (
+                            f"\nПропущено строк без существующих файлов: {skipped}"
+                        )
+                    messagebox.showinfo("Успех", message)
                 except Exception as e:
                     messagebox.showerror("Ошибка", f"Не удалось сохранить:\n{e}")
 

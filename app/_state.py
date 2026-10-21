@@ -38,6 +38,8 @@ grade_thresholds: dict[str, int] = {
 key: bytes = b""
 filename: str = ""
 max_tasks: int = 10
+subject_name: str = "Информатике"
+oge_title: str = "ОГЭ по Информатике"
 
 
 CYRILLIC_KEYSYM_TO_CHAR: dict = {}

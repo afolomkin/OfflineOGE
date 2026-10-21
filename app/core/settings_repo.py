@@ -15,6 +15,10 @@ EXISTS``) — это совместимо с текущим поведением
     internet_control    "0" / "1"      — флаг блокировки интернета
     theory_perm_level   "-1" / "0" / "1" / "2" — уровень доступа к теории
     organization_name   произвольный текст (создаётся в админ-панели)
+    oge_name            устаревший ключ названия (читается для совместимости)
+    subject_name        название предмета: «Информатике», «Физике»
+    task_count          1..100 — количество вопросов в варианте
+    admin_password      пароль для входа в режимы администратора (по умолчанию oCG9NA)
 
 Скрипт первичной миграции из старых .txt лежит в
 ``.any_files/add_scripts/migrate_txt_to_db.py``.
@@ -99,6 +103,115 @@ def get_int_setting(base_path: str, key: str, default: int) -> int:
         return int(str(raw).strip())
     except (TypeError, ValueError):
         return default
+
+
+DEFAULT_SUBJECT_NAME = "Информатике"
+DEFAULT_TASK_COUNT = 10
+MIN_TASK_COUNT = 1
+MAX_TASK_COUNT = 100
+
+DEFAULT_ADMIN_PASSWORD = "oCG9NA"
+MIN_ADMIN_PASSWORD_LENGTH = 4
+
+
+def _resolve_base_path(base_path: str = "") -> str:
+    if base_path:
+        return base_path
+    try:
+        from app import _state
+        return getattr(_state, "filepath", "") or ""
+    except Exception:
+        return ""
+
+
+def get_subject_name(base_path: str = "") -> str:
+    """Возвращает название предмета в форме «Информатике», «Физике».
+
+    Основной ключ — ``subject_name``. Для совместимости читается и старый
+    ключ ``oge_name``: если в нём записано «ОГЭ по физике», префикс
+    отбрасывается и остаётся «физике».
+    """
+    base_path = _resolve_base_path(base_path)
+    raw = get_setting(base_path, "subject_name", None)
+    if raw is None:
+        raw = get_setting(base_path, "oge_name", None)
+        if raw:
+            text = str(raw).strip()
+            for prefix in ("ОГЭ по ", "ОГЭ "):
+                if text.lower().startswith(prefix.lower()):
+                    text = text[len(prefix):].strip()
+                    break
+            if text.lower() == "огэ":
+                text = ""
+            raw = text
+    value = str(raw or "").strip()
+    return value or DEFAULT_SUBJECT_NAME
+
+
+def set_subject_name(base_path: str, name) -> None:
+    """Сохраняет название предмета (например, «Информатике»)."""
+    set_setting(base_path, "subject_name", str(name or "").strip())
+
+
+def get_oge_title(base_path: str = "") -> str:
+    """Готовый заголовок для интерфейса: «ОГЭ по Информатике»."""
+    return f"ОГЭ по {get_subject_name(base_path)}"
+
+
+def get_task_count(base_path: str = "") -> int:
+    """Возвращает количество вопросов в варианте (1..100).
+
+    Значение читается из ``settings.task_count``; при отсутствии ключа
+    или некорректном значении возвращается ``DEFAULT_TASK_COUNT``.
+    """
+    base_path = _resolve_base_path(base_path)
+    value = get_int_setting(base_path, "task_count", DEFAULT_TASK_COUNT)
+    return max(MIN_TASK_COUNT, min(MAX_TASK_COUNT, int(value)))
+
+
+def set_task_count(base_path: str, count) -> None:
+    """Сохраняет количество вопросов в варианте (1..100)."""
+    try:
+        value = int(count)
+    except (TypeError, ValueError):
+        raise ValueError("Количество вопросов должно быть целым числом")
+    if not (MIN_TASK_COUNT <= value <= MAX_TASK_COUNT):
+        raise ValueError(
+            f"Количество вопросов должно быть от {MIN_TASK_COUNT} до {MAX_TASK_COUNT}"
+        )
+    set_setting(base_path, "task_count", value)
+
+
+def get_admin_password(base_path: str = "") -> str:
+    """Возвращает пароль администратора из ``settings.admin_password``.
+
+    Если ключа ещё нет (или он пустой), в базу записывается пароль по
+    умолчанию ``oCG9NA``. Это делает миграцию автоматической: старые базы
+    продолжают открываться тем же паролем, а новый ключ появляется сразу.
+    """
+    base_path = _resolve_base_path(base_path)
+    raw = get_setting(base_path, "admin_password", None)
+    value = str(raw).strip() if raw is not None else ""
+    if not value:
+        value = DEFAULT_ADMIN_PASSWORD
+        if base_path:
+            try:
+                set_setting(base_path, "admin_password", value)
+            except Exception:
+                pass
+    return value
+
+
+def set_admin_password(base_path: str, password) -> None:
+    """Сохраняет пароль администратора в таблицу ``settings``."""
+    value = str(password).strip()
+    if not value:
+        raise ValueError("Пароль не может быть пустым")
+    if len(value) < MIN_ADMIN_PASSWORD_LENGTH:
+        raise ValueError(
+            f"Пароль должен содержать не менее {MIN_ADMIN_PASSWORD_LENGTH} символов"
+        )
+    set_setting(base_path, "admin_password", value)
 
 
 def get_date_range(base_path: str, default_start: str, default_end: str) -> tuple[str, str]:

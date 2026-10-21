@@ -154,7 +154,7 @@ class _AboutDialog(QDialog):
         vlabel.setStyleSheet("color: rgba(255,255,255,0.85); font-size: 14px; background: transparent; letter-spacing: 0.5px;")
         tbl.addWidget(vlabel)
 
-        subtitle = QLabel("Персонализированная подготовка к ОГЭ")
+        subtitle = QLabel(f"Персонализированная подготовка к {_state.oge_title}")
         subtitle.setStyleSheet(f"color: {Theme.TEXT_PRIMARY}; font-size: 11px; background: transparent;")
         tbl.addWidget(subtitle)
 
@@ -166,7 +166,7 @@ class _AboutDialog(QDialog):
         body.setContentsMargins(32, 24, 32, 24)
         body.setSpacing(20)
 
-        desc_bg = QLabel("Адаптивная система персонализированной\nподготовки к ОГЭ по информатике")
+        desc_bg = QLabel(f"Адаптивная система персонализированной\nподготовки к {_state.oge_title}")
         desc_bg.setAlignment(Qt.AlignCenter)
         desc_bg.setStyleSheet(f"font-size: 14px; color: {Theme.TEXT_SECONDARY}; font-weight: 500; padding: 8px 0;")
         body.addWidget(desc_bg)
@@ -381,7 +381,10 @@ class _SidebarBtn(QPushButton):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"OfflineOGE {_state.vers}" if _state.vers else "OfflineOGE")
+        win_title = f"OfflineOGE — {_state.oge_title}" if _state.oge_title else "OfflineOGE"
+        if _state.vers:
+            win_title += f" {_state.vers}"
+        self.setWindowTitle(win_title)
         self.setWindowFlags(Qt.FramelessWindowHint)
 
         screen = QApplication.primaryScreen().geometry()

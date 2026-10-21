@@ -685,7 +685,7 @@ class ManageSkillsDialog(QDialog):
         self.current_task_type = current_task_type
         self.db_file = db_file
 
-        self.setWindowTitle("Справочник микронавыков ОГЭ")
+        self.setWindowTitle(f"Справочник микронавыков {_state.oge_title}")
         self.resize(900, 620)
         self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
 
@@ -1988,7 +1988,7 @@ class SkillsEditorQt(QMainWindow):
         title_row.addStretch()
         title_col.addLayout(title_row)
 
-        sub_label = QLabel("Маркировка микронавыков заданий ОГЭ, весовые коэффициенты и визуальная аналитика")
+        sub_label = QLabel(f"Маркировка микронавыков заданий {_state.oge_title}, весовые коэффициенты и визуальная аналитика")
         sub_label.setStyleSheet(f"font-size: 12px; color: {Theme.TEXT_TERTIARY}; border: none;")
         title_col.addWidget(sub_label)
 

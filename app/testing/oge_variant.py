@@ -88,7 +88,7 @@ class OgeVariantWindow:
         _state.nachalo.withdraw()
 
         glavnoe = ctk.CTkToplevel()
-        glavnoe.title(f"ОГЭ Информатика | Вариант №{nvar}")
+        glavnoe.title(f"{_state.oge_title} | Вариант №{nvar}")
         Utils.maximize_window(glavnoe)
         glavnoe.minsize(1000, 600)
 

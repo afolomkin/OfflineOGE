@@ -107,7 +107,7 @@ def main():
 
     def show_about():
         about_win = tk.Toplevel(_state.nachalo)
-        about_win.title("Оффлайн ОГЭ")
+        about_win.title(f"Оффлайн {_state.oge_title}")
         about_win.geometry("600x360")
         about_win.resizable(False, False)
         about_win.configure(bg=Theme.BG_PANEL)
@@ -122,7 +122,7 @@ def main():
         header.pack_propagate(False)
         tk.Label(
             header,
-            text="Оффлайн ОГЭ",
+            text=f"Оффлайн {_state.oge_title}",
             font=(Theme.FONT_FAMILY_UI, 18, "bold"),
             bg=Theme.PRIMARY,
             fg=Theme.TEXT_ON_PRIMARY,
@@ -130,7 +130,7 @@ def main():
 
         desc_label = tk.Label(
             about_win,
-            text="Адаптивная система персонализированной\nподготовки к ОГЭ по информатике",
+            text=f"Адаптивная система персонализированной\nподготовки к {_state.oge_title}",
             font=(Theme.FONT_FAMILY_UI, 11),
             bg=Theme.BG_PANEL,
             fg=Theme.TEXT_SECONDARY,
@@ -218,7 +218,7 @@ def main():
 
             label_text = ctk.CTkLabel(
                 logo_container,
-                text="Оффлайн ОГЭ",
+                text=f"Оффлайн {_state.oge_title}",
                 bg_color=left_panel_color,
                 text_color=Theme.SIDEBAR_TEXT,
                 font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=Theme.scale_font_size(15), weight="bold"),
@@ -235,7 +235,7 @@ def main():
     if not logo_loaded:
         label_title = ctk.CTkLabel(
             left_frame,
-            text="Оффлайн ОГЭ",
+            text=f"Оффлайн {_state.oge_title}",
             bg_color=left_panel_color,
             text_color=Theme.SIDEBAR_TEXT,
             height=60,

@@ -14,7 +14,16 @@ from PySide6.QtCore import Qt, QTimer, QSize, QRect
 from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QPen, QBrush
 
 from app import _state
-from app.core.tasks_repository import format_tasks_text, list_tasks, replace_tasks_from_text, upsert_task
+from app.core.tasks_repository import (
+    delete_tasks_without_files,
+    format_tasks_text,
+    get_task_file_mtime,
+    list_tasks,
+    replace_tasks_from_text,
+    resolve_existing_task_path,
+    scan_task_files,
+    upsert_task,
+)
 from app.ui_qt.theme import Theme
 from app.ui_qt.bridge import app_bridge
 from app.editors.old_tk_dialogs import show_add_task_dialog, show_error_management_dialog
@@ -252,6 +261,8 @@ class TasksEditorQt(QMainWindow):
 
         self._build_text_tab()
         self._build_image_tab()
+        # По умолчанию открываем просмотр задания, а не текстовый редактор.
+        self.tabs.setCurrentIndex(self._image_tab_index)
 
         splitter.addWidget(self.tabs)
         splitter.setSizes([360, 840])
@@ -298,6 +309,10 @@ class TasksEditorQt(QMainWindow):
         refresh_btn = self._make_btn("🔄 Обновить")
         refresh_btn.clicked.connect(self._refresh_text)
         btn_bar.addWidget(refresh_btn)
+
+        self.cleanup_btn = self._make_btn("🧹 Удалить без файлов")
+        self.cleanup_btn.clicked.connect(self._delete_tasks_without_files)
+        btn_bar.addWidget(self.cleanup_btn)
 
         btn_bar.addStretch()
 
@@ -400,7 +415,7 @@ class TasksEditorQt(QMainWindow):
         info_layout.addLayout(move_row)
 
         image_layout.addWidget(info_card, 1)
-        self.tabs.addTab(image_tab, "🖼 Просмотр")
+        self._image_tab_index = self.tabs.addTab(image_tab, "🖼 Просмотр")
 
     def _make_btn(self, text, accent=False):
         btn = QPushButton(text)
@@ -421,6 +436,10 @@ class TasksEditorQt(QMainWindow):
                     padding: 10px 20px; font-size: 13px;
                 }}
                 QPushButton:hover {{ border-color: {Theme.PRIMARY}; color: {Theme.PRIMARY}; }}
+                QPushButton:disabled {{
+                    background-color: {Theme.BG_CARD}; color: {Theme.TEXT_TERTIARY};
+                    border-color: {Theme.BORDER};
+                }}
             """)
         return btn
 
@@ -476,14 +495,12 @@ class TasksEditorQt(QMainWindow):
 
     def _load_tasks(self, selected_path=None):
         all_tasks = list_tasks(_state.filepath)
+        task_files = scan_task_files(_state.filepath)
         for t in all_tasks:
             path = t.get("image_path", "")
-            full_path = os.path.join(_state.filepath, path) if (_state.filepath and path) else ""
-            if full_path and os.path.exists(full_path):
-                try:
-                    mtime = os.path.getmtime(full_path)
-                except OSError:
-                    mtime = 0.0
+            file_mtime = get_task_file_mtime(task_files, path)
+            if file_mtime is not None:
+                mtime = file_mtime
                 exists = True
             else:
                 mtime = 0.0
@@ -499,7 +516,26 @@ class TasksEditorQt(QMainWindow):
             t["filename"] = os.path.basename(path) if path else ""
 
         self.all_tasks = all_tasks
+        self._update_cleanup_button()
         self._apply_filter_and_sort(selected_path=selected_path)
+
+    def _update_cleanup_button(self):
+        """Обновляет счётчик заданий, для которых нет файла."""
+        if not hasattr(self, "cleanup_btn"):
+            return
+        missing_count = sum(
+            1 for task in self.all_tasks if not task.get("file_exists", True)
+        )
+        if missing_count:
+            self.cleanup_btn.setText(f"🧹 Удалить без файлов ({missing_count})")
+            self.cleanup_btn.setToolTip(
+                f"В базе есть задания без файлов: {missing_count}. Нажмите, чтобы удалить."
+            )
+            self.cleanup_btn.setEnabled(True)
+        else:
+            self.cleanup_btn.setText("🧹 Удалить без файлов")
+            self.cleanup_btn.setToolTip("Заданий без файлов нет")
+            self.cleanup_btn.setEnabled(False)
 
     def _apply_filter_and_sort(self, selected_path=None, preserve_selection=True):
         current_path = selected_path
@@ -573,7 +609,16 @@ class TasksEditorQt(QMainWindow):
         self.current_idx = idx
         task = self.tasks[idx]
         path = task.get("image_path", "")
-        full_path = os.path.join(_state.filepath, path) if path else ""
+        resolved_path = (
+            resolve_existing_task_path(_state.filepath, path)
+            if _state.filepath and path
+            else None
+        )
+        full_path = (
+            os.path.join(_state.filepath, resolved_path.replace("/", os.sep))
+            if resolved_path
+            else ""
+        )
 
         if full_path and os.path.exists(full_path):
             pix = QPixmap(full_path)
@@ -727,12 +772,52 @@ class TasksEditorQt(QMainWindow):
 
     def _save_text_changes(self):
         try:
-            replace_tasks_from_text(_state.filepath, self.text_edit.toPlainText())
+            skipped = replace_tasks_from_text(
+                _state.filepath, self.text_edit.toPlainText()
+            )
             self._refresh_text()
             self._load_tasks()
-            self._show_toast("Изменения сохранены в database.db")
+            if skipped:
+                self._show_toast(
+                    f"Сохранено. Пропущено строк без файлов: {skipped}"
+                )
+            else:
+                self._show_toast("Изменения сохранены в database.db")
         except Exception as e:
             self._show_toast(f"Ошибка сохранения: {e}", error=True)
+
+    def _delete_tasks_without_files(self):
+        missing = [
+            task for task in self.all_tasks if not task.get("file_exists", True)
+        ]
+        if not missing:
+            self._show_toast("Заданий без файлов нет")
+            return
+
+        preview = "\n".join(task.get("image_path", "") for task in missing[:10])
+        if len(missing) > 10:
+            preview += f"\n… и ещё {len(missing) - 10}"
+
+        reply = QMessageBox.question(
+            self,
+            "Удалить задания без файлов",
+            (
+                f"Найдено заданий без файлов: {len(missing)}.\n\n"
+                f"{preview}\n\nУдалить их из базы?"
+            ),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        try:
+            deleted = delete_tasks_without_files(_state.filepath)
+            self._refresh_text()
+            self._load_tasks()
+            self._show_toast(f"Удалено заданий без файлов: {len(deleted)}")
+        except Exception as e:
+            self._show_toast(f"Ошибка удаления: {e}", error=True)
 
     def _add_task_dialog(self):
         show_add_task_dialog()

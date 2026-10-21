@@ -70,6 +70,156 @@ def find_image_path(base_path, image_name):
     return image_name
 
 
+def _task_file_key(image_path):
+    """Ключ файла задания для быстрого поиска в индексе."""
+    return os.path.normcase(normalize_image_path(image_path).replace("/", os.sep))
+
+
+def scan_task_files(base_path):
+    """Строит индекс файлов заданий: ``ключ -> время изменения``.
+
+    Вместо отдельных ``isfile()``/``getmtime()`` для каждого задания
+    читает папки 1–10 один раз. Это особенно важно для сетевых папок.
+    """
+    files = {}
+    if not base_path:
+        return files
+
+    directories = [(base_path, "")]
+    directories.extend(
+        (os.path.join(base_path, str(task_number)), f"{task_number}/")
+        for task_number in range(1, 11)
+    )
+
+    for directory, prefix in directories:
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    try:
+                        if not entry.is_file():
+                            continue
+                        mtime = entry.stat().st_mtime
+                    except OSError:
+                        continue
+                    files[_task_file_key(f"{prefix}{entry.name}")] = mtime
+        except OSError:
+            continue
+    return files
+
+
+def resolve_task_path_from_files(image_path, files):
+    """Находит путь задания в готовом индексе файлов."""
+    image_name = normalize_image_path(image_path)
+    if not image_name:
+        return None
+
+    if _task_file_key(image_name) in files:
+        return image_name
+
+    if "/" in image_name:
+        return None
+
+    for task_number in range(1, 11):
+        candidate = f"{task_number}/{image_name}"
+        if _task_file_key(candidate) in files:
+            return candidate
+    return None
+
+
+def get_task_file_mtime(files, image_path):
+    """Возвращает mtime задания из индекса или ``None``."""
+    task_path = resolve_task_path_from_files(image_path, files)
+    if not task_path:
+        return None
+    return files.get(_task_file_key(task_path))
+
+
+def resolve_existing_task_path(base_path, image_path):
+    """Возвращает путь к существующему файлу задания или ``None``.
+
+    Для пути без папки дополнительно ищет файл в папках заданий 1–10.
+    """
+    image_name = normalize_image_path(image_path)
+    if not image_name:
+        return None
+
+    candidate = os.path.join(base_path, image_name.replace("/", os.sep))
+    if os.path.isfile(candidate):
+        return image_name
+
+    if "/" in image_name:
+        return None
+
+    found = find_image_path(base_path, image_name)
+    if found == image_name:
+        return None
+
+    found_candidate = os.path.join(base_path, found.replace("/", os.sep))
+    if os.path.isfile(found_candidate):
+        return found
+    return None
+
+
+def list_tasks_without_files(base_path):
+    """Возвращает задания, для которых в папке данных нет файла."""
+    files = scan_task_files(base_path)
+    return [
+        task
+        for task in list_tasks(base_path)
+        if resolve_task_path_from_files(task["image_path"], files) is None
+    ]
+
+
+def delete_tasks_without_files(base_path):
+    """Удаляет задания без файлов и связанные с ними навыки/ошибки.
+
+    Возвращает список путей удалённых заданий.
+    """
+    missing = list_tasks_without_files(base_path)
+    if not missing:
+        return []
+
+    db_path = get_database_path(base_path)
+    ensure_tasks_table(db_path)
+
+    ids = [int(task["id"]) for task in missing]
+    paths = [task["image_path"] for task in missing]
+    path_variants = set()
+    for path in paths:
+        clean_path = normalize_image_path(path)
+        if clean_path:
+            path_variants.add(clean_path)
+            path_variants.add("/" + clean_path)
+
+    try:
+        conn = get_connection(db_path)
+        tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        if "task_skills" in tables:
+            conn.executemany(
+                "DELETE FROM task_skills WHERE task_id = ?",
+                [(path,) for path in path_variants],
+            )
+        if "task_mistakes" in tables:
+            conn.executemany(
+                "DELETE FROM task_mistakes WHERE task_path = ?",
+                [(path,) for path in path_variants],
+            )
+        conn.executemany(
+            "DELETE FROM tasks WHERE id = ?",
+            [(task_id,) for task_id in ids],
+        )
+        conn.commit()
+    except sqlite3.Error:
+        close_connection(db_path)
+        raise
+    return paths
+
+
 def upsert_task(base_path, image_path, answer, level, reference_level=None):
     """Добавляет или обновляет задание в таблице tasks."""
     db_path = get_database_path(base_path)
@@ -256,13 +406,30 @@ def parse_task_line(line):
 
 
 def replace_tasks_from_text(base_path, tasks_text):
-    """Перезаписывает таблицу tasks из строк редактора."""
+    """Перезаписывает таблицу tasks из строк редактора.
+
+    Строки, для которых нет файла задания, пропускаются. Возвращает
+    количество пропущенных строк.
+    """
     rows = []
+    skipped = 0
+    files = scan_task_files(base_path)
     for line in tasks_text.splitlines():
         parsed = parse_task_line(line)
         if not parsed:
             continue
-        rows.append(parsed)
+        image_path, answer, level, reference_level = parsed
+        task_path = resolve_task_path_from_files(image_path, files)
+        if not task_path:
+            skipped += 1
+            continue
+        rows.append((task_path, answer, level, reference_level))
+
+    if tasks_text.strip() and not rows:
+        raise ValueError(
+            "Не найдено ни одного задания с существующим файлом. "
+            "Таблица tasks не изменена."
+        )
 
     db_path = get_database_path(base_path)
     ensure_tasks_table(db_path)
@@ -281,18 +448,22 @@ def replace_tasks_from_text(base_path, tasks_text):
     except sqlite3.Error:
         close_connection(db_path)
         raise
+    return skipped
 
 
 def migrate_lines_to_tasks(base_path, lines):
     """Переносит строки старого формата Otvet.txt в таблицу tasks."""
     rows_by_image_path = {}
+    files = scan_task_files(base_path)
     for line in lines:
         parsed = parse_task_line(line)
         if not parsed:
             continue
 
         image_path, answer, level, _ = parsed
-        task_path = find_image_path(base_path, image_path)
+        task_path = resolve_task_path_from_files(image_path, files)
+        if not task_path:
+            continue
         rows_by_image_path[task_path] = (task_path, answer, level, level)
     rows = list(rows_by_image_path.values())
 

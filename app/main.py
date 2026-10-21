@@ -53,6 +53,9 @@ _state.GRAPH_START_DATE, _state.GRAPH_END_DATE = _settings_repo.get_date_range(
 _state.current_academic_year = _settings_repo.get_current_academic_year(_state.filepath)
 _state.current_school = _settings_repo.get_current_school(_state.filepath)
 _state.grade_thresholds = _settings_repo.get_grade_thresholds(_state.filepath)
+_state.subject_name = _settings_repo.get_subject_name(_state.filepath)
+_state.oge_title = _settings_repo.get_oge_title(_state.filepath)
+_state.max_tasks = _settings_repo.get_task_count(_state.filepath)
 
 if _state.current_academic_year:
     try:
@@ -226,9 +229,6 @@ from app.core.utils import Utils  # noqa: E402
 
 Utils.check_single_instance()
 _state.utils = Utils(_state.filepath)
-
-
-_state.max_tasks = 10
 
 
 from app._main_body import main  # noqa: E402

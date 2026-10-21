@@ -179,7 +179,7 @@ class TimeCheckWindow:
 
 
         window = tk.Toplevel()
-        window.title("Контроль времени выполнения заданий ОГЭ")
+        window.title(f"Контроль времени выполнения заданий {_state.oge_title}")
 
 
         ctrl = tk.Frame(window, bg=Theme.PRIMARY, pady=10)

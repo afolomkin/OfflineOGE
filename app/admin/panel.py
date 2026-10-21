@@ -26,8 +26,8 @@ from app.skills.low_coverage import LowCoverageSkillsReportPanel
 from app.skills.priority_panel import SkillPriorityPanel
 from app.skills.task_list import TaskListWindow
 from app.skills.student_panel import StudentSkillsPanel
-from app.admin.level_recalc import LevelRecalcWindow
-from app.admin.level_reset import LevelResetWindow
+from app.admin.level_recalc import LevelRecalcPanel
+from app.admin.level_reset import LevelResetPanel
 from app.testing.oge_variant import OgeVariantWindow
 from app.testing.training import TrainingWindow
 from app.stats.hub import StatisticsHubWindow
@@ -160,12 +160,15 @@ class AdminPanelWindow:
                 self.top.geometry(f"+{x}+{y}")
 
             def check_password(self, event=None):
-                """Проверяет password."""
-                if self.password_entry.get() == "oCG9NA":
+                """Проверяет пароль администратора из таблицы ``settings``."""
+                expected = settings_repo.get_admin_password()
+                if self.password_entry.get().strip() == expected:
                     self.result = True
                     self.top.destroy()
                 else:
-                    messagebox.showerror("Ошибка", "Неверный пароль")
+                    messagebox.showerror(
+                        "Ошибка", "Неверный пароль", parent=self.top
+                    )
                     self.password_entry.delete(0, tk.END)
                     self.password_entry.focus()
 
@@ -183,6 +186,9 @@ class AdminPanelWindow:
                 Utils.maximize_window(self.root)
 
                 self.filepath = _state.filepath
+                # Новый путь из настроек применяется только после перезапуска,
+                # но до него показываем его в поле «Путь к данным».
+                self._pending_data_path = None
 
                 self.db_path = os.path.join(self.filepath, "database.db")
                 self.records = []
@@ -276,81 +282,143 @@ class AdminPanelWindow:
                 """Создаёт widgets."""
 
                 main_paned = tk.PanedWindow(
-                    self.root, orient=tk.HORIZONTAL, sashwidth=3, bg=Theme.BG_ACTIVE
+                    self.root, orient=tk.HORIZONTAL, sashwidth=1, bg="#E2E8F0"
                 )
                 main_paned.pack(fill=tk.BOTH, expand=True)
 
+                # Светлая панель в стиле остальных разделов администратора.
+                # Чуть темнее рабочей области, чтобы меню визуально отделялось.
+                sidebar_bg = "#E4EAF2"
+                sidebar_border = "#D2DBE7"
+                sidebar_text = "#334155"
+                sidebar_muted = "#64748B"
+                sidebar_section = "#64748B"
+                sidebar_hover = "#D7E0EB"
+                sidebar_active = "#BFDBFE"
+                sidebar_active_hover = "#93C5FD"
+                sidebar_active_text = "#1D4ED8"
+                sidebar_primary = "#2563EB"
+
+                self._sidebar_bg = sidebar_bg
+                self._sidebar_text = sidebar_text
+                self._sidebar_hover = sidebar_hover
+                self._sidebar_active = sidebar_active
+                self._sidebar_active_hover = sidebar_active_hover
+                self._sidebar_active_text = sidebar_active_text
 
                 sidebar = ctk.CTkFrame(
-                    main_paned, fg_color=Theme.SIDEBAR, border_width=0, width=260
+                    main_paned,
+                    fg_color=sidebar_bg,
+                    border_width=1,
+                    border_color=sidebar_border,
+                    corner_radius=0,
+                    width=260,
                 )
                 main_paned.add(sidebar, minsize=230)
                 sidebar.pack_propagate(False)
 
+                # Шапка: значок, название и подпись.
+                header = ctk.CTkFrame(
+                    sidebar, fg_color=sidebar_bg, corner_radius=0
+                )
+                header.pack(fill="x", padx=16, pady=(18, 10))
 
+                badge = ctk.CTkFrame(
+                    header,
+                    width=38,
+                    height=38,
+                    corner_radius=10,
+                    fg_color=sidebar_active,
+                )
+                badge.pack(side="left", padx=(0, 10))
+                badge.pack_propagate(False)
                 ctk.CTkLabel(
-                    sidebar,
-                    text="Администратор",
-                    bg_color=Theme.SIDEBAR,
-                    text_color=Theme.BG_PANEL,
-                    height=52,
+                    badge,
+                    text="A",
                     font=ctk.CTkFont(
-                        family=Theme.FONT_FAMILY_UI, size=20, weight="bold"
+                        family=Theme.FONT_FAMILY_UI, size=16, weight="bold"
                     ),
-                ).pack(side="top", fill="x", pady=(14, 6))
+                    text_color=sidebar_primary,
+                ).pack(expand=True)
+
+                title_col = ctk.CTkFrame(
+                    header, fg_color=sidebar_bg, corner_radius=0
+                )
+                title_col.pack(side="left", fill="y")
+                ctk.CTkLabel(
+                    title_col,
+                    text="Администратор",
+                    font=ctk.CTkFont(
+                        family=Theme.FONT_FAMILY_UI, size=17, weight="bold"
+                    ),
+                    text_color="#0F172A",
+                    anchor="w",
+                ).pack(anchor="w")
+                ctk.CTkLabel(
+                    title_col,
+                    text="Панель управления",
+                    font=ctk.CTkFont(
+                        family=Theme.FONT_FAMILY_UI, size=10
+                    ),
+                    text_color=sidebar_muted,
+                    anchor="w",
+                ).pack(anchor="w", pady=(1, 0))
+
+                tk.Frame(
+                    sidebar, bg=sidebar_border, height=1
+                ).pack(fill="x", padx=16, pady=(0, 6))
 
                 nav_scroll = ctk.CTkScrollableFrame(
-                    sidebar, fg_color=Theme.SIDEBAR, corner_radius=0
+                    sidebar,
+                    fg_color=sidebar_bg,
+                    corner_radius=0,
+                    scrollbar_fg_color=sidebar_bg,
+                    scrollbar_button_color="#CBD5E1",
+                    scrollbar_button_hover_color="#94A3B8",
                 )
                 nav_scroll.pack(fill="both", expand=True)
 
                 sidebar = nav_scroll
 
-                self._nav_indicators = {}
                 self._nav_buttons = {}
                 self._active_section = None
                 self._other_view = None
 
-
-                _divider_color = "#2E2E2E"
-
                 def add_section_label(text):
-                    """Добавляет section label."""
+                    """Добавляет заголовок группы пунктов."""
                     tk.Label(
                         sidebar,
                         text=text.upper(),
-                        bg=Theme.SIDEBAR,
-                        fg="#9CA3AF",
+                        bg=sidebar_bg,
+                        fg=sidebar_section,
                         font=(Theme.FONT_FAMILY_UI, 9, "bold"),
                         anchor="w",
-                    ).pack(fill="x", padx=18, pady=(14, 2))
+                    ).pack(fill="x", padx=20, pady=(14, 4))
 
                 def add_divider():
-                    div = tk.Frame(sidebar, bg=_divider_color, height=1)
-                    div.pack(fill="x", padx=14, pady=4)
+                    tk.Frame(
+                        sidebar, bg=sidebar_border, height=1
+                    ).pack(fill="x", padx=16, pady=(6, 2))
 
                 def add_nav_button(name, text, command, opens_window=False):
-                    """Добавляет nav button."""
-                    btn_container = tk.Frame(sidebar, bg=Theme.SIDEBAR, height=46)
-                    btn_container.pack(fill="x")
-                    btn_container.pack_propagate(False)
-
-                    indicator = tk.Frame(btn_container, bg=Theme.SIDEBAR, width=4)
-                    indicator.pack(side="left", fill="y")
-                    self._nav_indicators[name] = indicator
+                    """Добавляет пункт меню с закруглённым hover/active-фоном."""
                     btn = ctk.CTkButton(
-                        btn_container,
-                        text=text + ("  ↗" if opens_window else ""),
-                        fg_color=Theme.SIDEBAR,
-                        hover_color=Theme.SIDEBAR_HOVER,
-                        text_color=Theme.BG_PANEL,
-                        height=46,
-                        corner_radius=0,
+                        sidebar,
+                        text=text + ("   ↗" if opens_window else ""),
+                        fg_color=sidebar_bg,
+                        hover_color=sidebar_hover,
+                        text_color=sidebar_text,
+                        height=40,
+                        corner_radius=8,
+                        border_width=0,
+                        border_spacing=0,
                         anchor="w",
-                        font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14),
+                        font=ctk.CTkFont(
+                            family=Theme.FONT_FAMILY_UI, size=14
+                        ),
                         command=command,
                     )
-                    btn.pack(side="left", fill="both", expand=True, padx=(8, 0))
+                    btn.pack(fill="x", padx=10, pady=1)
                     self._nav_buttons[name] = btn
 
                 add_section_label("Основные")
@@ -431,21 +499,18 @@ class AdminPanelWindow:
                 )
                 add_nav_button(
                     "level_recalc",
-                    "Пересчёт уровня заданий",
-                    lambda: LevelRecalcWindow(),
-                    opens_window=True,
+                    "Корректировка уровней",
+                    self._show_level_recalc_view,
                 )
                 add_nav_button(
                     "level_reset",
-                    "Сброс уровней",
-                    self._open_level_reset,
-                    opens_window=True,
+                    "Сброс к эталону",
+                    self._show_level_reset_view,
                 )
                 add_nav_button(
                     "settings",
                     "Настройка",
-                    self._open_settings,
-                    opens_window=True,
+                    self._show_settings_view,
                 )
 
                 add_divider()
@@ -906,15 +971,28 @@ class AdminPanelWindow:
                 self._show_records_view()
 
             def _set_active_section(self, name):
-                """Подсветить активный пункт сайдбара только полоской слева.
-
-                Ни фон, ни цвет текста кнопок не меняются — единственный
-                визуальный индикатор активности это синяя полоска у левого края.
-                """
+                """Подсветить активный пункт меню голубым прямоугольником."""
                 self._active_section = name
-                for n, indicator in self._nav_indicators.items():
+                for section, button in self._nav_buttons.items():
+                    is_active = section == name
                     try:
-                        indicator.configure(bg=Theme.PRIMARY if n == name else "white")
+                        button.configure(
+                            fg_color=(
+                                self._sidebar_active
+                                if is_active
+                                else self._sidebar_bg
+                            ),
+                            hover_color=(
+                                self._sidebar_active_hover
+                                if is_active
+                                else self._sidebar_hover
+                            ),
+                            text_color=(
+                                self._sidebar_active_text
+                                if is_active
+                                else self._sidebar_text
+                            ),
+                        )
                     except Exception:
                         pass
 
@@ -1024,6 +1102,39 @@ class AdminPanelWindow:
                 except Exception as e:
                     self._show_view_error(container, "Переписка с учениками", e)
                 self._set_active_section("messages")
+
+            def _show_level_recalc_view(self):
+                """Показать корректировку уровней во встроенной области."""
+                container = self._make_other_view_container()
+                try:
+                    LevelRecalcPanel(
+                        container, on_close=self._show_records_view
+                    )
+                except Exception as e:
+                    self._show_view_error(container, "Корректировка уровней", e)
+                self._set_active_section("level_recalc")
+
+            def _show_level_reset_view(self):
+                """Открывает сброс к эталону во встроенной области."""
+                container = self._make_other_view_container()
+                try:
+                    LevelResetPanel(
+                        container, on_close=self._show_records_view
+                    )
+                except Exception as e:
+                    self._show_view_error(
+                        container, "Сброс к эталону", e
+                    )
+                self._set_active_section("level_reset")
+
+            def _show_settings_view(self):
+                """Показать настройки во встроенной области справа."""
+                container = self._make_other_view_container()
+                try:
+                    self._open_settings(parent=container, embedded=True)
+                except Exception as e:
+                    self._show_view_error(container, "Настройки", e)
+                self._set_active_section("settings")
 
             def _show_view_message(self, container, title, text):
                 tk.Label(
@@ -2441,50 +2552,398 @@ class AdminPanelWindow:
 
             def _open_level_reset(self):
                 """Открыть окно сброса уровней заданий к эталонным."""
-                LevelResetWindow(parent=self.root)
+                self._show_level_reset_view()
 
-            def _open_settings(self):
-                """Открыть окно настроек."""
-                settings_window = tk.Toplevel(self.root)
-                settings_window.title("Настройки программы")
-                settings_window.geometry("900x750")
-                settings_window.resizable(True, True)
-                settings_window.configure(bg=Theme.BG_BASE)
+            def _open_settings(self, parent=None, embedded=False):
+                """Открыть настройки отдельным окном или внутри админ-панели."""
+                if embedded and parent is not None:
+                    settings_window = parent
+                    settings_window.configure(bg="#EEF2FF")
+                else:
+                    settings_window = tk.Toplevel(self.root)
+                    settings_window.title("Настройки программы")
+                    settings_window.resizable(True, True)
+                    settings_window.configure(bg="#EEF2FF")
 
-                settings_window.update_idletasks()
-                width = 900
-                height = 750
-                x = (settings_window.winfo_screenwidth() // 2) - (width // 2)
-                y = (settings_window.winfo_screenheight() // 2) - (height // 2)
-                settings_window.geometry(f"{width}x{height}+{x}+{y}")
+                    screen_w = settings_window.winfo_screenwidth()
+                    screen_h = settings_window.winfo_screenheight()
+                    width = min(1180, max(1000, screen_w - 120))
+                    height = min(880, max(750, screen_h - 60))
+                    x = (screen_w - width) // 2
+                    y = (screen_h - height) // 2
+                    settings_window.geometry(f"{width}x{height}+{x}+{y}")
+                    settings_window.minsize(min(1160, width), min(700, height))
 
-                settings_window.lift()
-                settings_window.attributes('-topmost', True)
-                settings_window.after(100, lambda: settings_window.attributes('-topmost', False))
-                settings_window.focus_force()
+                    settings_window.lift()
+                    settings_window.attributes('-topmost', True)
+                    settings_window.after(100, lambda: settings_window.attributes('-topmost', False))
+                    settings_window.focus_force()
 
-                header_frame = tk.Frame(settings_window, bg=Theme.PRIMARY, height=60)
-                header_frame.pack(fill="x", side="top")
-                header_frame.pack_propagate(False)
+                # Палитра как в Qt-окне «Тестирование — выбор ученика»:
+                # светло-сиреневый фон, белые поверхности, синий акцент.
+                settings_bg = "#EEF2FF"
+                settings_surface = "#FFFFFF"
+                settings_border = "#E2E8F0"
+                settings_text = "#0F172A"
+                settings_muted = "#334155"
+                settings_primary = "#2563EB"
+                settings_primary_hover = "#1D4ED8"
+                settings_primary_soft = "#DBEAFE"
+                settings_primary_pale = "#EFF6FF"
+                settings_primary_border = "#BFDBFE"
 
+                # ---- Шапка в стиле «Редактора навыков заданий» ----
+                header_card = tk.Frame(
+                    settings_window,
+                    bg=settings_surface,
+                    highlightbackground=settings_border,
+                    highlightthickness=1,
+                )
+                header_card.pack(fill="x", padx=16, pady=(14, 12))
+
+                header_inner = tk.Frame(header_card, bg=settings_surface)
+                header_inner.pack(fill="x", padx=18, pady=12)
+
+                icon_box = tk.Frame(
+                    header_inner, bg=settings_primary_soft, width=46, height=46
+                )
+                icon_box.pack(side="left", padx=(0, 12))
+                icon_box.pack_propagate(False)
                 tk.Label(
-                    header_frame,
+                    icon_box,
+                    text="⚙",
+                    font=("Segoe UI Symbol", 20),
+                    bg=settings_primary_soft,
+                    fg=settings_primary,
+                ).pack(expand=True)
+
+                title_col = tk.Frame(header_inner, bg=settings_surface)
+                title_col.pack(side="left", fill="y")
+
+                title_row = tk.Frame(title_col, bg=settings_surface)
+                title_row.pack(anchor="w")
+                tk.Label(
+                    title_row,
                     text="Настройки программы",
                     font=(Theme.FONT_FAMILY_UI, 18, "bold"),
-                    bg=Theme.PRIMARY,
-                    fg="white"
-                ).pack(side="left", padx=20, pady=15)
+                    bg=settings_surface,
+                    fg=settings_text,
+                ).pack(side="left")
+                tk.Label(
+                    title_row,
+                    text="ОГЭ",
+                    font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+                    bg=settings_primary_soft,
+                    fg=settings_primary,
+                    padx=8,
+                    pady=2,
+                ).pack(side="left", padx=(8, 0))
 
+                tk.Label(
+                    title_col,
+                    text="Параметры, оценивание и данные",
+                    font=(Theme.FONT_FAMILY_UI, 11),
+                    bg=settings_surface,
+                    fg="#64748B",
+                ).pack(anchor="w", pady=(3, 0))
+
+                header_actions = tk.Frame(header_inner, bg=settings_surface)
+                header_actions.pack(side="right", fill="y")
 
                 self._init_settings_table()
 
+                # ---- Основная область: меню слева, раздел справа ----
+                body = tk.Frame(settings_window, bg=settings_bg)
+                body.pack(fill="both", expand=True, padx=16, pady=(0, 16))
 
-                notebook = ttk.Notebook(settings_window)
-                notebook.pack(fill="both", expand=True, padx=10, pady=10)
+                sidebar_card = tk.Frame(
+                    body,
+                    bg=settings_surface,
+                    width=260,
+                    highlightbackground=settings_border,
+                    highlightthickness=1,
+                )
+                sidebar_card.pack(side="left", fill="y")
+                sidebar_card.pack_propagate(False)
+
+                sidebar_menu = tk.Frame(sidebar_card, bg=settings_surface)
+                sidebar_menu.pack(fill="both", expand=True)
+
+                tk.Label(
+                    sidebar_menu,
+                    text="РАЗДЕЛЫ",
+                    font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+                    bg=settings_surface,
+                    fg="#94A3B8",
+                ).pack(anchor="w", padx=18, pady=(16, 8))
+
+                tk.Frame(
+                    sidebar_menu, bg=settings_border, height=1
+                ).pack(fill="x", padx=14, pady=(0, 8))
+
+                tk.Label(
+                    sidebar_menu,
+                    text="Изменения применяются\nпосле сохранения",
+                    font=(Theme.FONT_FAMILY_UI, 9),
+                    bg=settings_surface,
+                    fg="#94A3B8",
+                    justify="left",
+                ).pack(side="bottom", anchor="w", padx=18, pady=14)
+
+                content_card = tk.Frame(
+                    body,
+                    bg=settings_surface,
+                    highlightbackground=settings_border,
+                    highlightthickness=1,
+                )
+                content_card.pack(side="left", fill="both", expand=True, padx=(12, 0))
+
+                content_inner = tk.Frame(content_card, bg=settings_surface)
+                content_inner.pack(fill="both", expand=True, padx=8, pady=8)
+
+                # ---- Стили ttk: белые поля и аккуратные кнопки ----
+                style = ttk.Style(settings_window)
+                try:
+                    style.theme_use("clam")
+                except Exception:
+                    pass
+
+                style.configure(
+                    "Settings.TEntry",
+                    fieldbackground=settings_surface,
+                    background=settings_surface,
+                    foreground=settings_text,
+                    bordercolor=settings_border,
+                    lightcolor=settings_border,
+                    darkcolor=settings_border,
+                    padding=(8, 5),
+                )
+                style.map(
+                    "Settings.TEntry",
+                    bordercolor=[("focus", settings_primary)],
+                    lightcolor=[("focus", settings_primary)],
+                    darkcolor=[("focus", settings_primary)],
+                )
+
+                style.configure(
+                    "Settings.TButton",
+                    font=(Theme.FONT_FAMILY_UI, 11, "bold"),
+                    background=settings_surface,
+                    foreground=settings_primary,
+                    bordercolor=settings_border,
+                    lightcolor=settings_border,
+                    darkcolor=settings_border,
+                    padding=(12, 6),
+                    relief="flat",
+                )
+                style.map(
+                    "Settings.TButton",
+                    background=[
+                        ("active", settings_primary_soft),
+                        ("pressed", settings_primary_soft),
+                    ],
+                    foreground=[
+                        ("active", settings_primary_hover),
+                        ("pressed", settings_primary_hover),
+                    ],
+                    bordercolor=[
+                        ("active", settings_primary),
+                        ("pressed", settings_primary),
+                    ],
+                )
+
+                style.configure(
+                    "Settings.TCombobox",
+                    fieldbackground=settings_surface,
+                    background=settings_surface,
+                    foreground=settings_text,
+                    bordercolor=settings_border,
+                    lightcolor=settings_border,
+                    darkcolor=settings_border,
+                    arrowcolor=settings_primary,
+                    padding=(8, 5),
+                )
+                style.map(
+                    "Settings.TCombobox",
+                    fieldbackground=[("readonly", settings_surface)],
+                    bordercolor=[("focus", settings_primary)],
+                    lightcolor=[("focus", settings_primary)],
+                    darkcolor=[("focus", settings_primary)],
+                )
+
+                style.configure(
+                    "Settings.TSpinbox",
+                    fieldbackground=settings_surface,
+                    background=settings_surface,
+                    foreground=settings_text,
+                    bordercolor=settings_border,
+                    lightcolor=settings_border,
+                    darkcolor=settings_border,
+                    arrowcolor=settings_primary,
+                    padding=(8, 5),
+                )
+                style.map(
+                    "Settings.TSpinbox",
+                    fieldbackground=[("readonly", settings_surface)],
+                    bordercolor=[("focus", settings_primary)],
+                    lightcolor=[("focus", settings_primary)],
+                    darkcolor=[("focus", settings_primary)],
+                )
+
+                for radio_style in ("Settings.TRadiobutton", "Settings.TCheckbutton"):
+                    style.configure(
+                        radio_style,
+                        background=settings_surface,
+                        foreground=settings_text,
+                        font=(Theme.FONT_FAMILY_UI, 11),
+                        padding=(0, 4),
+                    )
+                    style.map(
+                        radio_style,
+                        background=[("active", settings_surface)],
+                        foreground=[("active", settings_primary)],
+                        indicatorbackground=[
+                            ("selected", settings_primary),
+                            ("!selected", settings_surface),
+                        ],
+                        indicatorforeground=[
+                            ("selected", settings_surface),
+                            ("!selected", settings_border),
+                        ],
+                        upperbordercolor=[
+                            ("selected", settings_primary),
+                            ("!selected", settings_border),
+                        ],
+                        lowerbordercolor=[
+                            ("selected", settings_primary),
+                            ("!selected", settings_border),
+                        ],
+                    )
+
+                style.configure(
+                    "Settings.TLabel",
+                    background=settings_surface,
+                    foreground=settings_text,
+                )
+                style.configure("Settings.TFrame", background=settings_surface)
+
+                # ---- Меню разделов ----
+                section_frames = []
+                section_buttons = []
+                current_index = [0]
+
+                def _on_menu_enter(index):
+                    if current_index[0] != index:
+                        section_buttons[index].configure(bg=settings_primary_pale)
+
+                def _on_menu_leave(index):
+                    if current_index[0] != index:
+                        section_buttons[index].configure(bg=settings_surface)
+
+                def select_section(index):
+                    current_index[0] = index
+                    for i, frame in enumerate(section_frames):
+                        if i == index:
+                            frame.pack(fill="both", expand=True)
+                        else:
+                            frame.pack_forget()
+                    for i, button in enumerate(section_buttons):
+                        if i == index:
+                            button.configure(
+                                bg=settings_primary_soft, fg=settings_primary
+                            )
+                        else:
+                            button.configure(bg=settings_surface, fg=settings_muted)
+
+                def add_section(frame, label, icon):
+                    index = len(section_frames)
+                    section_frames.append(frame)
+                    button = tk.Button(
+                        sidebar_menu,
+                        text=f"{icon}   {label}",
+                        font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                        bg=settings_surface,
+                        fg=settings_muted,
+                        activebackground=settings_primary_soft,
+                        activeforeground=settings_primary,
+                        bd=0,
+                        relief="flat",
+                        anchor="w",
+                        padx=14,
+                        pady=10,
+                        cursor="hand2",
+                        command=lambda i=index: select_section(i),
+                    )
+                    button.pack(fill="x", padx=8, pady=1)
+                    section_buttons.append(button)
+                    button.bind(
+                        "<Enter>", lambda _e, i=index: _on_menu_enter(i)
+                    )
+                    button.bind(
+                        "<Leave>", lambda _e, i=index: _on_menu_leave(i)
+                    )
+                    if index == 0:
+                        frame.pack(fill="both", expand=True)
+                        button.configure(
+                            bg=settings_primary_soft, fg=settings_primary
+                        )
+
+                def _flatten_bg(widget):
+                    try:
+                        parent_bg = widget.cget("bg")
+                    except Exception:
+                        parent_bg = settings_surface
+                    for child in widget.winfo_children():
+                        try:
+                            child_class = child.winfo_class()
+                        except Exception:
+                            child_class = ""
+                        if child_class in (
+                            "Label", "Frame", "Checkbutton", "Radiobutton",
+                            "Canvas", "Scale", "Spinbox", "Text", "Listbox",
+                        ):
+                            try:
+                                current_bg = str(child.cget("bg")).lower()
+                            except Exception:
+                                current_bg = ""
+                            if current_bg in (
+                                "systembuttonface", "#f0f0f0",
+                                "#f3f3f3", "#d9d9d9",
+                            ):
+                                try:
+                                    child.configure(bg=parent_bg)
+                                except Exception:
+                                    pass
+                        _flatten_bg(child)
+
+                def _apply_ttk_styles(widget):
+                    for child in widget.winfo_children():
+                        try:
+                            child_class = child.winfo_class()
+                        except Exception:
+                            child_class = ""
+                        try:
+                            if child_class == "TEntry":
+                                child.configure(style="Settings.TEntry")
+                            elif child_class == "TButton":
+                                child.configure(style="Settings.TButton")
+                            elif child_class == "TCombobox":
+                                child.configure(style="Settings.TCombobox")
+                            elif child_class == "TSpinbox":
+                                child.configure(style="Settings.TSpinbox")
+                            elif child_class == "TRadiobutton":
+                                child.configure(style="Settings.TRadiobutton")
+                            elif child_class == "TCheckbutton":
+                                child.configure(style="Settings.TCheckbutton")
+                            elif child_class == "TLabel":
+                                child.configure(style="Settings.TLabel")
+                        except Exception:
+                            pass
+                        _apply_ttk_styles(child)
 
 
-                tab1 = ttk.Frame(notebook)
-                notebook.add(tab1, text="Название организации")
+                tab1 = tk.Frame(content_inner, bg=settings_surface)
+                add_section(tab1, "Организация", "🏢")
 
                 tk.Label(
                     tab1,
@@ -2513,8 +2972,8 @@ class AdminPanelWindow:
                     org_name_entry.insert(0, current_org_name)
 
 
-                tab2 = ttk.Frame(notebook)
-                notebook.add(tab2, text="Настройка пути")
+                tab2 = tk.Frame(content_inner, bg=settings_surface)
+                add_section(tab2, "Путь к данным", "📁")
 
                 tk.Label(
                     tab2,
@@ -2540,16 +2999,30 @@ class AdminPanelWindow:
                 )
                 path_entry.pack(side="left", padx=(0, 10))
 
+                current_data_path = self._load_data_path()
+                if current_data_path:
+                    path_entry.insert(0, current_data_path)
+
                 browse_btn = ttk.Button(
                     path_frame,
-                    text="Обзор...",
+                    text="📁 Обзор...",
                     command=lambda: self._browse_folder(path_entry)
                 )
                 browse_btn.pack(side="left")
 
+                tk.Label(
+                    tab2,
+                    text="Путь к папке, в которой находится database.db. "
+                         "После изменения сохраните настройки и перезапустите программу.",
+                    font=(Theme.FONT_FAMILY_UI, 10),
+                    fg=Theme.TEXT_MUTED,
+                    wraplength=700,
+                    justify="left",
+                ).pack(pady=(6, 10), padx=20, anchor="w")
 
-                tab3 = ttk.Frame(notebook)
-                notebook.add(tab3, text="Интервал вывода данных")
+
+                tab3 = tk.Frame(content_inner, bg=settings_surface)
+                add_section(tab3, "Интервал", "⏱")
 
                 tk.Label(
                     tab3,
@@ -2645,8 +3118,8 @@ class AdminPanelWindow:
                 ).pack(pady=(30, 10), padx=40, anchor="w")
 
 
-                tab4 = ttk.Frame(notebook)
-                notebook.add(tab4, text="Настройка вывода теории")
+                tab4 = tk.Frame(content_inner, bg=settings_surface)
+                add_section(tab4, "Теория", "📚")
 
 
                 main_container = tk.Frame(tab4, bg="white")
@@ -2698,8 +3171,10 @@ class AdminPanelWindow:
                     sliderlength=50,
                     bg="white",
                     fg=Theme.PRIMARY,
-                    troughcolor=Theme.BORDER,
-                    activebackground=Theme.PRIMARY_PRESSED,
+                    troughcolor=settings_primary_soft,
+                    activebackground=settings_primary_hover,
+                    sliderrelief=tk.RAISED,
+                    bd=1,
                     highlightthickness=0,
                     font=(Theme.FONT_FAMILY_UI, 13, "bold"),
                     resolution=1,
@@ -2725,17 +3200,32 @@ class AdminPanelWindow:
                         bg="white",
                         fg=Theme.TEXT_TERTIARY
                     )
-                    lbl.place(x=pos, y=0, anchor="n")
+                    # Крайние подписи прижимаем к краям шкалы, чтобы они
+                    # не обрезались границей контейнера.
+                    if i == 0:
+                        anchor = "nw"
+                    elif i == len(label_texts) - 1:
+                        anchor = "ne"
+                    else:
+                        anchor = "n"
+                    lbl.place(x=pos, y=0, anchor=anchor)
 
 
-                desc_frame = tk.Frame(main_container, bg="#f8f9fa", relief=tk.FLAT, bd=1)
+                desc_frame = tk.Frame(
+                    main_container,
+                    bg=settings_primary_pale,
+                    highlightbackground=settings_primary_border,
+                    highlightthickness=1,
+                    bd=0,
+                    relief=tk.FLAT,
+                )
                 desc_frame.pack(fill=tk.X, padx=40, pady=(10, 30))
 
                 description_label = tk.Label(
                     desc_frame,
                     text=self._get_level_description(current_level),
                     font=(Theme.FONT_FAMILY_UI, 13),
-                    bg="#f8f9fa",
+                    bg=settings_primary_pale,
                     fg=Theme.TEXT_PRIMARY,
                     wraplength=650,
                     justify=tk.CENTER,
@@ -2744,8 +3234,8 @@ class AdminPanelWindow:
                 description_label.pack()
 
 
-                tab5 = ttk.Frame(notebook)
-                notebook.add(tab5, text="Контроль интернета")
+                tab5 = tk.Frame(content_inner, bg=settings_surface)
+                add_section(tab5, "Интернет", "🌐")
 
                 tk.Label(
                     tab5,
@@ -2768,7 +3258,14 @@ class AdminPanelWindow:
                 internet_var = tk.IntVar(master=settings_window)
 
 
-                info_frame = tk.Frame(tab5, bg=Theme.PRIMARY_LIGHT, relief=tk.SOLID, bd=1)
+                info_frame = tk.Frame(
+                    tab5,
+                    bg=Theme.PRIMARY_LIGHT,
+                    highlightbackground=settings_primary_border,
+                    highlightthickness=1,
+                    bd=0,
+                    relief=tk.FLAT,
+                )
                 info_frame.pack(fill="x", padx=40, pady=(0, 20))
 
                 tk.Label(
@@ -2789,7 +3286,14 @@ class AdminPanelWindow:
                 ).pack(pady=(0, 10), padx=15, anchor="w")
 
 
-                current_status_frame = tk.Frame(tab5, bg="#FFF3CD", relief=tk.SOLID, bd=1)
+                current_status_frame = tk.Frame(
+                    tab5,
+                    bg="#FFF3CD",
+                    highlightbackground="#FDE68A",
+                    highlightthickness=1,
+                    bd=0,
+                    relief=tk.FLAT,
+                )
                 current_status_frame.pack(fill="x", padx=40, pady=(0, 20))
 
                 tk.Label(
@@ -2853,8 +3357,8 @@ class AdminPanelWindow:
 
 
                 # ---- Tab 6: Учебный год и школа ----
-                tab6 = ttk.Frame(notebook)
-                notebook.add(tab6, text="Учебный год и школа")
+                tab6 = tk.Frame(content_inner, bg=settings_surface)
+                add_section(tab6, "Год и школа", "🎓")
 
                 tk.Label(
                     tab6,
@@ -2989,8 +3493,11 @@ class AdminPanelWindow:
                     width=30,
                     height=2,
                     font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-                    bg=Theme.PRIMARY,
+                    bg=settings_primary,
                     fg="white",
+                    activebackground=settings_primary_hover,
+                    activeforeground="white",
+                    bd=0,
                     relief="flat",
                     cursor="hand2",
                     command=lambda: self._import_students(
@@ -2998,6 +3505,14 @@ class AdminPanelWindow:
                     )
                 )
                 import_btn.pack(side="left", padx=5)
+                import_btn.bind(
+                    "<Enter>",
+                    lambda _e: import_btn.configure(bg=settings_primary_hover),
+                )
+                import_btn.bind(
+                    "<Leave>",
+                    lambda _e: import_btn.configure(bg=settings_primary),
+                )
 
                 tk.Label(
                     import_frame,
@@ -3007,9 +3522,77 @@ class AdminPanelWindow:
                 ).pack(side="left", padx=10)
 
 
-                # ---- Tab 7: Критерии оценок ----
-                tab7 = ttk.Frame(notebook)
-                notebook.add(tab7, text="Критерии оценок")
+                # ---- Tab 7: Параметры предмета ----
+                tab_params = tk.Frame(content_inner, bg=settings_surface)
+                add_section(tab_params, "Предмет", "📘")
+
+                tk.Label(
+                    tab_params,
+                    text="Параметры предмета",
+                    font=(Theme.FONT_FAMILY_UI, 16, "bold"),
+                    fg=Theme.TEXT_PRIMARY,
+                ).pack(pady=20, padx=20, anchor="w")
+
+                tk.Label(
+                    tab_params,
+                    text="Название предмета:",
+                    font=(Theme.FONT_FAMILY_UI, 12),
+                    fg=Theme.TEXT_TERTIARY,
+                ).pack(pady=(0, 5), padx=20, anchor="w")
+
+                subject_name_var = tk.StringVar(
+                    master=settings_window, value=self._load_subject_name()
+                )
+                subject_name_entry = ttk.Entry(
+                    tab_params,
+                    textvariable=subject_name_var,
+                    width=60,
+                    font=(Theme.FONT_FAMILY_UI, 14),
+                )
+                subject_name_entry.pack(pady=(0, 16), padx=20, anchor="w")
+
+                tk.Label(
+                    tab_params,
+                    text="Например: Информатике, Физике. В программе будет отображаться «ОГЭ по …».",
+                    font=(Theme.FONT_FAMILY_UI, 10),
+                    fg=Theme.TEXT_MUTED,
+                    wraplength=700,
+                    justify="left",
+                ).pack(pady=(0, 16), padx=20, anchor="w")
+
+                tk.Label(
+                    tab_params,
+                    text="Количество вопросов в предмете:",
+                    font=(Theme.FONT_FAMILY_UI, 12),
+                    fg=Theme.TEXT_TERTIARY,
+                ).pack(pady=(0, 5), padx=20, anchor="w")
+
+                task_count_var = tk.IntVar(
+                    master=settings_window, value=self._load_task_count()
+                )
+                task_count_spin = ttk.Spinbox(
+                    tab_params,
+                    from_=1,
+                    to=100,
+                    textvariable=task_count_var,
+                    width=8,
+                    font=(Theme.FONT_FAMILY_UI, 12),
+                )
+                task_count_spin.pack(pady=(0, 12), padx=20, anchor="w")
+
+                tk.Label(
+                    tab_params,
+                    text="Количество вопросов — сколько заданий формируется в одном варианте (1–100).",
+                    font=(Theme.FONT_FAMILY_UI, 10),
+                    fg=Theme.TEXT_MUTED,
+                    wraplength=700,
+                    justify="left",
+                ).pack(pady=(16, 10), padx=20, anchor="w")
+
+
+                # ---- Tab 8: Критерии оценок ----
+                tab7 = tk.Frame(content_inner, bg=settings_surface)
+                add_section(tab7, "Оценки", "⭐")
 
                 tk.Label(
                     tab7,
@@ -3033,7 +3616,14 @@ class AdminPanelWindow:
                 grade_3_var = tk.IntVar(master=settings_window, value=current_thresholds.get("grade_3_min", 4))
                 grade_2_var = tk.IntVar(master=settings_window, value=current_thresholds.get("grade_2_min", 0))
 
-                grades_card = tk.Frame(tab7, bg=Theme.BG_PANEL, bd=1, relief=tk.SOLID)
+                grades_card = tk.Frame(
+                    tab7,
+                    bg=settings_surface,
+                    highlightbackground=settings_border,
+                    highlightthickness=1,
+                    bd=0,
+                    relief=tk.FLAT,
+                )
                 grades_card.pack(fill="x", padx=20, pady=10)
 
                 # 5 (Отлично)
@@ -3105,7 +3695,14 @@ class AdminPanelWindow:
                 spin_2.pack(side="right", padx=10)
 
                 # Информационный блок с автообновлением шкалы
-                info_scale_frame = tk.Frame(tab7, bg=Theme.PRIMARY_LIGHT, bd=1, relief=tk.SOLID)
+                info_scale_frame = tk.Frame(
+                    tab7,
+                    bg=Theme.PRIMARY_LIGHT,
+                    highlightbackground=settings_primary_border,
+                    highlightthickness=1,
+                    bd=0,
+                    relief=tk.FLAT,
+                )
                 info_scale_frame.pack(fill="x", padx=20, pady=(15, 10))
 
                 tk.Label(
@@ -3165,23 +3762,119 @@ class AdminPanelWindow:
                 reset_btn.pack(padx=20, pady=10, anchor="w")
 
 
-                bottom_frame = tk.Frame(settings_window, bg=Theme.BG_HOVER, height=80)
-                bottom_frame.pack(fill="x", side="bottom")
-                bottom_frame.pack_propagate(False)
+                # ---- Tab 9: Пароль администратора ----
+                tab_password = tk.Frame(content_inner, bg=settings_surface)
+                add_section(tab_password, "Пароль", "🔐")
+
+                tk.Label(
+                    tab_password,
+                    text="Пароль администратора",
+                    font=(Theme.FONT_FAMILY_UI, 16, "bold"),
+                    fg=Theme.TEXT_PRIMARY,
+                ).pack(pady=20, padx=20, anchor="w")
+
+                tk.Label(
+                    tab_password,
+                    text="Пароль нужен для входа в режимы администратора и для пересчёта уровней заданий.",
+                    font=(Theme.FONT_FAMILY_UI, 12),
+                    fg=Theme.TEXT_TERTIARY,
+                    wraplength=700,
+                    justify="left",
+                ).pack(pady=(0, 15), padx=20, anchor="w")
+
+                password_card = tk.Frame(
+                    tab_password,
+                    bg=settings_surface,
+                    highlightbackground=settings_border,
+                    highlightthickness=1,
+                    bd=0,
+                    relief=tk.FLAT,
+                )
+                password_card.pack(fill="x", padx=20, pady=10)
+
+                password_inner = tk.Frame(password_card, bg=settings_surface)
+                password_inner.pack(fill="x", padx=18, pady=16)
+
+                current_admin_password_var = tk.StringVar(master=settings_window)
+                new_admin_password_var = tk.StringVar(master=settings_window)
+                confirm_admin_password_var = tk.StringVar(master=settings_window)
+
+                def _add_password_row(label_text, variable):
+                    row = tk.Frame(password_inner, bg=settings_surface)
+                    row.pack(fill="x", pady=7)
+                    tk.Label(
+                        row,
+                        text=label_text,
+                        font=(Theme.FONT_FAMILY_UI, 12),
+                        bg=settings_surface,
+                        fg=Theme.TEXT_PRIMARY,
+                        width=24,
+                        anchor="w",
+                    ).pack(side="left")
+                    entry = ttk.Entry(
+                        row,
+                        textvariable=variable,
+                        show="*",
+                        width=42,
+                        font=(Theme.FONT_FAMILY_UI, 12),
+                    )
+                    entry.pack(side="left", fill="x", expand=True)
+                    return entry
+
+                _add_password_row("Текущий пароль:", current_admin_password_var)
+                _add_password_row("Новый пароль:", new_admin_password_var)
+                _add_password_row("Повторите новый пароль:", confirm_admin_password_var)
+
+                tk.Label(
+                    password_inner,
+                    text=(
+                        "Оставьте все три поля пустыми, если не хотите менять пароль.\n"
+                        f"Новый пароль должен содержать не менее "
+                        f"{settings_repo.MIN_ADMIN_PASSWORD_LENGTH} символов."
+                    ),
+                    font=(Theme.FONT_FAMILY_UI, 10),
+                    bg=settings_surface,
+                    fg=Theme.TEXT_MUTED,
+                    justify="left",
+                ).pack(anchor="w", pady=(10, 0))
+
+                password_info = tk.Frame(
+                    tab_password,
+                    bg=settings_primary_pale,
+                    highlightbackground=settings_primary_border,
+                    highlightthickness=1,
+                    bd=0,
+                    relief=tk.FLAT,
+                )
+                password_info.pack(fill="x", padx=20, pady=(15, 10))
+
+                tk.Label(
+                    password_info,
+                    text="ℹ️ Пароль хранится в базе данных и применяется сразу после сохранения.",
+                    font=(Theme.FONT_FAMILY_UI, 11),
+                    bg=settings_primary_pale,
+                    fg=Theme.TEXT_PRIMARY,
+                    justify="left",
+                ).pack(padx=15, pady=12, anchor="w")
 
 
-                buttons_frame = tk.Frame(bottom_frame, bg=Theme.BG_HOVER)
-                buttons_frame.pack(side="right", padx=20, pady=20)
+                # Убираем системный серый фон у разделов и применяем ttk-стили
+                _flatten_bg(content_inner)
+                _apply_ttk_styles(content_inner)
 
+                # ---- Кнопки действий в шапке ----
                 save_btn = tk.Button(
-                    buttons_frame,
-                    text="Сохранить",
-                    width=15,
-                    height=2,
+                    header_actions,
+                    text="💾  Сохранить",
                     font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-                    bg=Theme.SUCCESS,
+                    bg=settings_primary,
                     fg="white",
+                    activebackground=settings_primary_hover,
+                    activeforeground="white",
+                    bd=0,
                     relief="flat",
+                    padx=16,
+                    pady=8,
                     cursor="hand2",
                     command=lambda: self._save_settings(
                         settings_window, org_name_entry, path_entry,
@@ -3189,23 +3882,60 @@ class AdminPanelWindow:
                         internet_var, voice_input_var, academic_year_var,
                         school_entry, _date_start_var, _date_end_var,
                         (grade_2_var, grade_3_var, grade_4_var, grade_5_var),
+                        subject_name_var,
+                        task_count_var,
+                        (
+                            current_admin_password_var,
+                            new_admin_password_var,
+                            confirm_admin_password_var,
+                        ),
                     )
                 )
-                save_btn.pack(side="left", padx=5)
+                save_btn.pack(side="left", padx=(0, 8))
+                save_btn.bind(
+                    "<Enter>",
+                    lambda _e: save_btn.configure(bg=settings_primary_hover),
+                )
+                save_btn.bind(
+                    "<Leave>",
+                    lambda _e: save_btn.configure(bg=settings_primary),
+                )
+
+                exit_wrap = tk.Frame(
+                    header_actions,
+                    bg=settings_primary_border,
+                    padx=1,
+                    pady=1,
+                )
+                exit_wrap.pack(side="left")
+
+                exit_label = "←  К записям" if embedded else "✕  Выход"
+                exit_command = self._show_records_view if embedded else settings_window.destroy
 
                 exit_btn = tk.Button(
-                    buttons_frame,
-                    text="Выход",
-                    width=15,
-                    height=2,
+                    exit_wrap,
+                    text=exit_label,
                     font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-                    bg=Theme.DANGER,
-                    fg="white",
+                    bg=settings_surface,
+                    fg=settings_primary,
+                    activebackground=settings_primary_soft,
+                    activeforeground=settings_primary_hover,
+                    bd=0,
                     relief="flat",
+                    padx=14,
+                    pady=7,
                     cursor="hand2",
-                    command=settings_window.destroy
+                    command=exit_command
                 )
-                exit_btn.pack(side="left", padx=5)
+                exit_btn.pack()
+                exit_btn.bind(
+                    "<Enter>",
+                    lambda _e: exit_btn.configure(bg=settings_primary_soft),
+                )
+                exit_btn.bind(
+                    "<Leave>",
+                    lambda _e: exit_btn.configure(bg=settings_surface),
+                )
 
                 _state.utils.filelog("Открыто окно настроек из раздела Администратор")
 
@@ -3338,11 +4068,59 @@ class AdminPanelWindow:
                 except Exception as e:
                     raise Exception(f"Не удалось сохранить критерии оценок: {e}")
 
+            def _load_subject_name(self):
+                """Загрузка названия предмета из таблицы ``settings``."""
+                try:
+                    return settings_repo.get_subject_name(self.filepath)
+                except Exception as e:
+                    print(f"Ошибка загрузки названия предмета: {e}")
+                    return settings_repo.DEFAULT_SUBJECT_NAME
+
+            def _save_subject_name(self, name):
+                """Сохранение названия предмета в таблицу ``settings``."""
+                try:
+                    settings_repo.set_subject_name(self.filepath, name)
+                except Exception as e:
+                    raise Exception(f"Не удалось сохранить название предмета: {e}")
+
+            def _load_task_count(self):
+                """Загрузка количества вопросов из таблицы ``settings``."""
+                try:
+                    return settings_repo.get_task_count(self.filepath)
+                except Exception as e:
+                    print(f"Ошибка загрузки количества вопросов: {e}")
+                    return 10
+
+            def _save_task_count(self, count):
+                """Сохранение количества вопросов в таблицу ``settings``."""
+                try:
+                    settings_repo.set_task_count(self.filepath, count)
+                except Exception as e:
+                    raise Exception(f"Не удалось сохранить количество вопросов: {e}")
+
+            def _load_admin_password(self):
+                """Загрузка пароля администратора из таблицы ``settings``."""
+                try:
+                    return settings_repo.get_admin_password(self.filepath)
+                except Exception as e:
+                    print(f"Ошибка загрузки пароля администратора: {e}")
+                    return settings_repo.DEFAULT_ADMIN_PASSWORD
+
+            def _save_admin_password(self, password):
+                """Сохранение пароля администратора в таблицу ``settings``."""
+                try:
+                    settings_repo.set_admin_password(self.filepath, password)
+                except Exception as e:
+                    raise Exception(f"Не удалось сохранить пароль администратора: {e}")
+
             def _init_settings_table(self):
-                """Создание таблицы настроек в БД, если её нет."""
+                """Создание таблицы настроек в БД и миграция пароля администратора."""
                 try:
                     db_path = os.path.join(self.filepath, "database.db")
                     settings_repo.ensure_settings_table(db_path)
+                    # Если ключа ещё нет, get_admin_password запишет пароль
+                    # по умолчанию (oCG9NA) в существующую базу.
+                    settings_repo.get_admin_password(self.filepath)
                 except Exception as e:
                     print(f"Ошибка создания таблицы настроек: {e}")
 
@@ -3419,6 +4197,64 @@ class AdminPanelWindow:
                     2: "📗 Доступ для всех уровней (все студенты)"
                 }
                 return descriptions.get(int(level), "Неизвестный уровень")
+
+            def _get_set_txt_path(self):
+                """Возвращает путь к ``set.txt`` рядом с exe или в корне проекта."""
+                candidates = []
+                if getattr(sys, "frozen", False):
+                    candidates.append(
+                        os.path.join(os.path.dirname(sys.executable), "set.txt")
+                    )
+                else:
+                    app_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                    project_dir = os.path.dirname(app_dir)
+                    candidates.append(os.path.join(project_dir, "set.txt"))
+                    candidates.append(os.path.join(app_dir, "set.txt"))
+
+                for candidate in candidates:
+                    if os.path.exists(candidate):
+                        return os.path.normpath(candidate)
+                return os.path.normpath(candidates[0])
+
+            def _load_data_path(self):
+                """Текущий путь к папке данных для поля «Путь к данным»."""
+                pending = getattr(self, "_pending_data_path", None)
+                if pending:
+                    return pending
+
+                current = getattr(_state, "filepath", "") or self.filepath
+                if current:
+                    return os.path.normpath(current)
+
+                # Запасной вариант: читаем set.txt напрямую.
+                try:
+                    set_path = self._get_set_txt_path()
+                    with open(set_path, "r", encoding="utf-8") as f:
+                        raw = f.read().strip()
+                    if raw:
+                        if not os.path.isabs(raw):
+                            raw = os.path.join(os.path.dirname(set_path), raw)
+                        return os.path.normpath(raw)
+                except Exception as e:
+                    print(f"Ошибка чтения set.txt: {e}")
+                return ""
+
+            def _save_data_path(self, path):
+                """Записывает путь к данным в ``set.txt`` (после перезапуска)."""
+                value = str(path or "").strip().strip('"').strip("'")
+                if not value:
+                    raise Exception("Путь к данным не может быть пустым!")
+
+                value = os.path.normpath(
+                    os.path.abspath(os.path.expanduser(value))
+                )
+                set_path = self._get_set_txt_path()
+                try:
+                    with open(set_path, "w", encoding="utf-8") as f:
+                        f.write(value)
+                except Exception as e:
+                    raise Exception(f"Не удалось сохранить путь в set.txt: {e}")
+                return value
 
             def _browse_folder(self, entry_widget):
                 """Открыть диалог выбора папки."""
@@ -3530,22 +4366,71 @@ class AdminPanelWindow:
                         f"Не удалось импортировать учеников:\n{e}",
                     )
 
-            def _save_settings(self, window, org_entry, path_entry, start_date_var, end_date_var, theory_level_var, internet_var, voice_input_var=None, academic_year_var=None, school_entry=None, date_start_var=None, date_end_var=None, grade_vars=None):
+            def _save_settings(self, window, org_entry, path_entry, start_date_var, end_date_var, theory_level_var, internet_var, voice_input_var=None, academic_year_var=None, school_entry=None, date_start_var=None, date_end_var=None, grade_vars=None, subject_name_var=None, task_count_var=None, password_vars=None):
                 """Сохранение настроек."""
                 try:
                     org_name = org_entry.get()
-                    path = path_entry.get()
+                    path = path_entry.get().strip().strip('"').strip("'").strip()
                     start_date = start_date_var.get()
                     end_date = end_date_var.get()
                     theory_level = theory_level_var.get()
                     internet_control = internet_var.get()
 
+                    if not path:
+                        raise Exception("Путь к данным не может быть пустым!")
+
+                    normalized_data_path = os.path.normpath(
+                        os.path.abspath(os.path.expanduser(path))
+                    )
+                    current_data_path = getattr(self, "_pending_data_path", None)
+                    if not current_data_path:
+                        current_data_path = (
+                            os.path.normpath(os.path.abspath(self.filepath))
+                            if self.filepath
+                            else ""
+                        )
+                    data_path_changed = (
+                        os.path.normcase(normalized_data_path)
+                        != os.path.normcase(current_data_path)
+                    )
 
                     try:
                         datetime.strptime(start_date, "%Y-%m-%d")
                         datetime.strptime(end_date, "%Y-%m-%d")
                     except ValueError:
                         raise Exception("Неверный формат даты. Используйте формат ГГГГ-ММ-ДД")
+
+                    # Пароль проверяем до записи остальных настроек, чтобы
+                    # ошибка в нём не оставляла частично сохранённые данные.
+                    new_admin_password = None
+                    if password_vars is not None:
+                        (
+                            current_password_var,
+                            new_password_var,
+                            confirm_password_var,
+                        ) = password_vars
+                        current_password = current_password_var.get().strip()
+                        new_password = new_password_var.get().strip()
+                        confirm_password = confirm_password_var.get().strip()
+
+                        # Все три поля пустые — пароль не меняем.
+                        if current_password or new_password or confirm_password:
+                            if not current_password:
+                                raise Exception("Введите текущий пароль администратора!")
+                            if current_password != self._load_admin_password():
+                                raise Exception("Текущий пароль администратора указан неверно!")
+                            if not new_password:
+                                raise Exception("Новый пароль не может быть пустым!")
+                            if len(new_password) < settings_repo.MIN_ADMIN_PASSWORD_LENGTH:
+                                raise Exception(
+                                    "Новый пароль должен содержать не менее "
+                                    f"{settings_repo.MIN_ADMIN_PASSWORD_LENGTH} символов!"
+                                )
+                            if new_password != confirm_password:
+                                raise Exception(
+                                    "Новый пароль и его подтверждение не совпадают!"
+                                )
+                            new_admin_password = new_password
 
 
                     self._save_organization_name(org_name)
@@ -3584,6 +4469,25 @@ class AdminPanelWindow:
                         self._save_current_school(school)
                         _state.current_school = school
 
+                    params_log_info = ""
+                    if subject_name_var is not None:
+                        subject_name = subject_name_var.get().strip() or settings_repo.DEFAULT_SUBJECT_NAME
+                        self._save_subject_name(subject_name)
+                        _state.subject_name = subject_name
+                        _state.oge_title = f"ОГЭ по {subject_name}"
+                        params_log_info += f", предмет: {subject_name}"
+
+                    if task_count_var is not None:
+                        try:
+                            task_count = int(task_count_var.get())
+                        except (ValueError, TypeError):
+                            raise Exception("Количество вопросов должно быть целым числом!")
+                        if task_count < 1 or task_count > 100:
+                            raise Exception("Количество вопросов должно быть от 1 до 100!")
+                        self._save_task_count(task_count)
+                        _state.max_tasks = task_count
+                        params_log_info += f", количество вопросов: {task_count}"
+
                     grade_log_info = ""
                     if grade_vars is not None:
                         g2_v, g3_v, g4_v, g5_v = grade_vars
@@ -3607,7 +4511,29 @@ class AdminPanelWindow:
                         self._save_grade_thresholds(g3, g4, g5, g2)
                         grade_log_info = f", шкала оценок: 2 (от {g2}), 3 (от {g3}), 4 (от {g4}), 5 (от {g5})"
 
-                    _state.utils.filelog(f"Сохранены настройки: {org_name}, {path}, даты: {start_date} - {end_date}, теория: {theory_level}, интернет: {internet_control}, голосовой ввод: {voice_input_var.get() if voice_input_var is not None else '—'}{grade_log_info}")
+                    password_log_info = ""
+                    if new_admin_password is not None:
+                        self._save_admin_password(new_admin_password)
+                        _state.admin_password = new_admin_password
+                        password_log_info = ", пароль администратора изменён"
+                        current_password_var.set("")
+                        new_password_var.set("")
+                        confirm_password_var.set("")
+
+                    data_path_log_info = ""
+                    if data_path_changed:
+                        normalized_data_path = self._save_data_path(
+                            normalized_data_path
+                        )
+                        self._pending_data_path = normalized_data_path
+                        path_entry.delete(0, tk.END)
+                        path_entry.insert(0, normalized_data_path)
+                        data_path_log_info = (
+                            f", путь к данным: {normalized_data_path} "
+                            "(после перезапуска)"
+                        )
+
+                    _state.utils.filelog(f"Сохранены настройки: {org_name}, {path}, даты: {start_date} - {end_date}, теория: {theory_level}, интернет: {internet_control}, голосовой ввод: {voice_input_var.get() if voice_input_var is not None else '—'}{params_log_info}{grade_log_info}{password_log_info}{data_path_log_info}")
 
                     try:
                         from app.ui_qt.bridge import app_bridge
@@ -3615,10 +4541,25 @@ class AdminPanelWindow:
                     except Exception:
                         pass
 
-                    messagebox.showinfo("Сохранено", "Настройки успешно сохранены!", parent=window)
+                    message = "Настройки успешно сохранены!"
+                    if data_path_changed:
+                        message += (
+                            "\n\nНовый путь к данным сохранён в set.txt:\n"
+                            f"{normalized_data_path}\n\n"
+                            "Он начнёт использоваться после перезапуска программы."
+                        )
+                    messagebox.showinfo(
+                        "Сохранено",
+                        message,
+                        parent=window.winfo_toplevel(),
+                    )
 
                 except Exception as e:
-                    messagebox.showerror("Ошибка сохранения", f"Не удалось сохранить настройки:\n{e}")
+                    messagebox.showerror(
+                        "Ошибка сохранения",
+                        f"Не удалось сохранить настройки:\n{e}",
+                        parent=window.winfo_toplevel(),
+                    )
                     _state.utils.filelog(f"Ошибка сохранения настроек: {e}")
 
             def exit_app(self):
