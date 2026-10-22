@@ -2,6 +2,7 @@
 
 from app._deps import *  # noqa: F401,F403
 from app.ui.theme import Theme
+from app.ui import icons as ui_icons
 from app import _state
 
 from app.core.utils import Utils
@@ -42,7 +43,7 @@ class SkillLabeler:
     PRIORITY_VALUES = list(WEIGHT_MAP.keys())
     DEFAULT_PRIORITY = "средний"
 
-    def __init__(self, parent=None, base_path=None):
+    def __init__(self, parent=None, base_path=None, embedded=False, container=None):
         """Инициализация редактора."""
         from app import _state
 
@@ -67,18 +68,34 @@ class SkillLabeler:
         self.db_file = os.path.join(self.image_base, "database.db")
         self.skill_stats_output = os.path.join(base_dir, "skill_stats.json")
 
+        self.embedded = bool(embedded)
+        self.container = container
+        self.parent = parent
+        self._image_source = None
+        self._image_resize_job = None
+        self._shortcut_target = None
+        self._shortcut_bindings = []
 
-        if parent is not None:
-            self.root = tk.Toplevel(parent)
+        if self.embedded:
+            self.root = container if container is not None else tk.Frame(parent)
             self.is_standalone = False
+            try:
+                self.root.configure(bg="#EEF2FF")
+            except Exception:
+                pass
         else:
-            self.root = tk.Toplevel(_state.nachalo)
+            if parent is not None:
+                self.root = tk.Toplevel(parent)
+            else:
+                self.root = tk.Toplevel(_state.nachalo)
             self.is_standalone = False
-
-        self.root.title("Редактор навыков заданий v.4.0")
-        self.root.geometry("1200x850")
-        self.root.configure(bg=Theme.BG_BASE)
-
+            self.root.title("Редактор навыков заданий")
+            self.root.geometry("1440x900")
+            self.root.configure(bg=Theme.BG_BASE)
+            try:
+                Utils.maximize_window(self.root)
+            except Exception:
+                pass
 
         self.current_task_type = tk.StringVar()
         self.current_file = None
@@ -90,12 +107,28 @@ class SkillLabeler:
         self.init_db()
         self.create_widgets()
 
-        self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
-        self.root.bind("<Control-s>", lambda e: self.save_current())
-        self.root.bind(
-            "<Control-c>", lambda e: self.copy_skills_from_previous(quiet=True)
-        )
-        self.root.bind("<Control-v>", lambda e: self.copy_skills_from_any())
+        if not self.embedded:
+            self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
+
+        # Горячие клавиши привязываем к верхнему окну, а при закрытии снимаем,
+        # чтобы встроенный редактор не оставлял «висячих» обработчиков.
+        try:
+            self._shortcut_target = self.root.winfo_toplevel()
+        except Exception:
+            self._shortcut_target = self.root
+        for sequence, callback in (
+            ("<Control-s>", lambda e: self.save_current()),
+            (
+                "<Control-c>",
+                lambda e: self.copy_skills_from_previous(quiet=True),
+            ),
+            ("<Control-v>", lambda e: self.copy_skills_from_any()),
+        ):
+            try:
+                funcid = self._shortcut_target.bind(sequence, callback, add="+")
+                self._shortcut_bindings.append((sequence, funcid))
+            except Exception:
+                pass
 
     def init_db(self):
         """Инициализация базы данных."""
@@ -145,150 +178,554 @@ class SkillLabeler:
             self.conn.commit()
 
     def create_widgets(self):
-        """Создание интерфейса приложения."""
-        top_frame = tk.Frame(self.root, bg=Theme.BG_PANEL, relief=tk.FLAT, bd=0)
-        top_frame.pack(fill="x", padx=15, pady=10)
+        """Создание современного интерфейса редактора навыков."""
+        skill_bg = "#EEF2FF" if self.embedded else Theme.BG_BASE
+        surface = "#FFFFFF"
+        border = "#E2E8F0"
+        text = "#0F172A"
+        muted = "#64748B"
+        primary = "#2563EB"
+        primary_hover = "#1D4ED8"
+        primary_soft = "#DBEAFE"
+        purple = "#8B5CF6"
+        purple_soft = "#EDE9FE"
+        pale = "#F8FAFC"
+
+        try:
+            self.root.configure(bg=skill_bg)
+        except Exception:
+            pass
+
+        style = ttk.Style()
+        try:
+            style.configure(
+                "SkillEditor.TCombobox",
+                font=(Theme.FONT_FAMILY_UI, 11),
+                padding=(4, 3),
+            )
+        except Exception:
+            pass
+
+        def skill_button(
+            parent,
+            title,
+            command,
+            primary=False,
+            danger=False,
+            compact=False,
+        ):
+            """Единый стиль кнопок редактора навыков."""
+            bg = "#2563EB" if primary else surface
+            fg = "white" if primary else ("#E11D48" if danger else text)
+            active_bg = "#1D4ED8" if primary else "#DBEAFE"
+            active_fg = "white" if primary else (
+                "#E11D48" if danger else "#2563EB"
+            )
+            return tk.Button(
+                parent,
+                text=title,
+                command=command,
+                bg=bg,
+                fg=fg,
+                activebackground=active_bg,
+                activeforeground=active_fg,
+                disabledforeground="#94A3B8",
+                relief="flat",
+                bd=0,
+                cursor="hand2",
+                padx=10 if compact else 14,
+                pady=5 if compact else 7,
+                font=(
+                    Theme.FONT_FAMILY_UI,
+                    10,
+                    "bold" if primary else "normal",
+                ),
+            )
+
+        # ---- Шапка раздела ----
+        header_card = tk.Frame(
+            self.root,
+            bg=surface,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        header_card.pack(fill=tk.X, padx=12, pady=(12, 8))
+
+        header_inner = tk.Frame(header_card, bg=surface)
+        header_inner.pack(fill=tk.X, padx=16, pady=12)
+
+        header_icon = ctk.CTkFrame(
+            header_inner,
+            width=44,
+            height=44,
+            corner_radius=12,
+            fg_color=purple_soft,
+        )
+        header_icon.pack(side=tk.LEFT, padx=(0, 12))
+        header_icon.pack_propagate(False)
+        self._skill_icon_ref = ui_icons.edit_icon(color=purple)
+        ctk.CTkLabel(
+            header_icon,
+            text="",
+            image=self._skill_icon_ref,
+        ).pack(expand=True)
+
+        header_title = tk.Frame(header_inner, bg=surface)
+        header_title.pack(side=tk.LEFT, fill=tk.Y)
+        tk.Label(
+            header_title,
+            text="Редактор навыков",
+            bg=surface,
+            fg=text,
+            font=(Theme.FONT_FAMILY_UI, 17, "bold"),
+            anchor="w",
+        ).pack(anchor="w")
+        tk.Label(
+            header_title,
+            text="Разметка микронавыков: приоритеты, копирование и аналитика",
+            bg=surface,
+            fg=muted,
+            font=(Theme.FONT_FAMILY_UI, 10),
+            anchor="w",
+        ).pack(anchor="w", pady=(2, 0))
+
+        header_summary = tk.Frame(header_inner, bg=surface)
+        header_summary.pack(side=tk.RIGHT, fill=tk.Y)
+
+        def add_summary_chip(title):
+            chip = tk.Frame(
+                header_summary,
+                bg=pale,
+                highlightbackground=primary_soft,
+                highlightthickness=1,
+            )
+            chip.pack(side=tk.LEFT, padx=(0, 6))
+            value = tk.Label(
+                chip,
+                text="—",
+                bg=pale,
+                fg=purple,
+                font=(Theme.FONT_FAMILY_UI, 13, "bold"),
+            )
+            value.pack(anchor="w", padx=10, pady=(5, 0))
+            tk.Label(
+                chip,
+                text=title,
+                bg=pale,
+                fg=muted,
+                font=(Theme.FONT_FAMILY_UI, 8),
+            ).pack(anchor="w", padx=10, pady=(0, 5))
+            return value
+
+        self._skill_type_value = add_summary_chip("Задание")
+        self._skill_file_value = add_summary_chip("Файл")
+        self._skill_count_value = add_summary_chip("Навыков")
+
+        self._skill_dirty_label = tk.Label(
+            header_summary,
+            text="",
+            bg=surface,
+            fg=muted,
+            font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+        )
+        self._skill_dirty_label.pack(side=tk.LEFT, padx=(4, 8))
+
+        save_button = skill_button(
+            header_summary, "💾 Сохранить", self.save_current, primary=True
+        )
+        save_button.pack(side=tk.LEFT)
+
+        if not self.embedded:
+            skill_button(
+                header_summary,
+                "✕ Закрыть",
+                self.on_closing,
+                compact=True,
+            ).pack(side=tk.LEFT, padx=(6, 0))
+
+        # ---- Панель выбора задания и файла ----
+        toolbar_card = tk.Frame(
+            self.root,
+            bg=surface,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        toolbar_card.pack(fill=tk.X, padx=12, pady=(0, 8))
+
+        row_primary = tk.Frame(toolbar_card, bg=surface)
+        row_primary.pack(fill=tk.X, padx=12, pady=(9, 4))
 
         tk.Label(
-            top_frame,
-            text="№ задания:",
-            bg=Theme.BG_PANEL,
-            fg="#64748b",
-            font=(Theme.FONT_FAMILY_UI, 9),
-        ).pack(side="left", padx=5)
+            row_primary,
+            text="Задание:",
+            bg=surface,
+            fg=muted,
+            font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+        ).pack(side=tk.LEFT, padx=(0, 5))
 
         self.type_combo = ttk.Combobox(
-            top_frame,
+            row_primary,
             textvariable=self.current_task_type,
-            values=list(range(1, 11)),
+            values=[str(number) for number in range(1, 11)],
             width=5,
             state="readonly",
+            style="SkillEditor.TCombobox",
         )
-        self.type_combo.pack(side="left", padx=5)
+        self.type_combo.pack(side=tk.LEFT, padx=(0, 14))
         self.type_combo.bind("<<ComboboxSelected>>", self.on_task_type_selected)
 
         tk.Label(
-            top_frame, text="Файл:", bg=Theme.BG_PANEL, fg="#64748b", font=(Theme.FONT_FAMILY_UI, 9)
-        ).pack(side="left", padx=(20, 5))
+            row_primary,
+            text="Файл:",
+            bg=surface,
+            fg=muted,
+            font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+        ).pack(side=tk.LEFT, padx=(0, 5))
 
-        self.file_combo = ttk.Combobox(top_frame, width=35, state="readonly")
-        self.file_combo.pack(side="left", padx=5)
+        self.file_combo = ttk.Combobox(
+            row_primary,
+            width=52,
+            state="readonly",
+            style="SkillEditor.TCombobox",
+        )
+        self.file_combo.pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 8)
+        )
         self.file_combo.bind("<<ComboboxSelected>>", self.on_file_selected)
 
-        ttk.Button(top_frame, text="◀", command=self.prev_file, width=3).pack(
-            side="left", padx=5
+        skill_button(
+            row_primary, "◀", self.prev_file, compact=True
+        ).pack(side=tk.LEFT, padx=(0, 4))
+        skill_button(
+            row_primary, "▶", self.next_file, compact=True
+        ).pack(side=tk.LEFT, padx=(0, 4))
+
+        row_actions = tk.Frame(toolbar_card, bg=surface)
+        row_actions.pack(fill=tk.X, padx=12, pady=(0, 9))
+
+        skill_button(
+            row_actions,
+            "📋 Копировать",
+            lambda: self.copy_skills_from_previous(quiet=True),
+            compact=True,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        skill_button(
+            row_actions,
+            "📂 Из файла...",
+            self.copy_skills_from_any,
+            compact=True,
+        ).pack(side=tk.LEFT, padx=(0, 12))
+
+        tk.Checkbutton(
+            row_actions,
+            text="Автокопирование",
+            variable=self.auto_copy,
+            bg=surface,
+            fg=text,
+            activebackground=surface,
+            activeforeground=primary,
+            selectcolor=surface,
+            font=(Theme.FONT_FAMILY_UI, 10),
+            bd=0,
+            highlightthickness=0,
+            cursor="hand2",
+        ).pack(side=tk.LEFT)
+
+        if not self.embedded:
+            skill_button(
+                row_actions,
+                "🧭 Диагностика путей",
+                self.show_path_diagnostics,
+                compact=True,
+            ).pack(side=tk.RIGHT, padx=(6, 0))
+
+        skill_button(
+            row_actions,
+            "↻ Обновить",
+            self.on_task_type_selected,
+            compact=True,
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+        skill_button(
+            row_actions,
+            "📚 Справочник",
+            self.manage_skills_dialog,
+            compact=True,
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+
+        # ---- Рабочая область: изображение + навыки ----
+        content = tk.Frame(self.root, bg=skill_bg)
+        content.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 8))
+        content.grid_rowconfigure(0, weight=1)
+        content.grid_columnconfigure(0, weight=11, uniform="skill_columns")
+        content.grid_columnconfigure(1, weight=9, uniform="skill_columns")
+
+        image_card = tk.Frame(
+            content,
+            bg=surface,
+            highlightbackground=border,
+            highlightthickness=1,
         )
-        ttk.Button(top_frame, text="▶", command=self.next_file, width=3).pack(
-            side="left", padx=5
+        image_card.grid(
+            row=0, column=0, sticky="nsew", padx=(0, 6)
         )
 
-        ttk.Button(top_frame, text="Сохранить", command=self.save_current).pack(
-            side="left", padx=10
-        )
-        ttk.Button(
-            top_frame,
-            text="📋 Копировать",
-            command=lambda: self.copy_skills_from_previous(quiet=True),
-        ).pack(side="left", padx=5)
-        ttk.Button(
-            top_frame, text="📂 Из файла...", command=self.copy_skills_from_any
-        ).pack(side="left", padx=5)
-
-        ttk.Checkbutton(
-            top_frame, text="Автокопирование", variable=self.auto_copy
-        ).pack(side="left", padx=15)
-        ttk.Button(top_frame, text="🚪 Выход", command=self.on_closing).pack(
-            side="right", padx=5
-        )
-        ttk.Button(
-            top_frame, text="📋 Диагностика путей", command=self.show_path_diagnostics
-        ).pack(side="right", padx=5)
-
-
-        main_frame = tk.Frame(self.root, bg=Theme.BG_PANEL)
-        main_frame.pack(fill="both", expand=True, padx=15, pady=10)
-
-
-        self.image_label = tk.Label(main_frame, bg=Theme.BG_PANEL, relief=tk.FLAT, bd=1)
-        self.image_label.pack(expand=True, fill="both", pady=10)
-
-
-        control_frame = tk.Frame(main_frame, bg=Theme.BG_PANEL)
-        control_frame.pack(fill="x", pady=5)
-
+        image_head = tk.Frame(image_card, bg=surface)
+        image_head.pack(fill=tk.X, padx=12, pady=(10, 6))
         tk.Label(
-            control_frame,
+            image_head,
+            text="🖼 Изображение задания",
+            bg=surface,
+            fg=text,
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+        ).pack(side=tk.LEFT)
+        self._image_caption = tk.Label(
+            image_head,
+            text="",
+            bg=surface,
+            fg=muted,
+            font=(Theme.FONT_FAMILY_UI, 9),
+        )
+        self._image_caption.pack(side=tk.RIGHT)
+
+        image_holder = tk.Frame(
+            image_card,
+            bg=pale,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        image_holder.pack(
+            fill=tk.BOTH, expand=True, padx=10, pady=(0, 10)
+        )
+        self.image_label = tk.Label(
+            image_holder,
+            bg=pale,
+            fg=muted,
+            font=(Theme.FONT_FAMILY_UI, 11),
+            text="Выберите задание",
+            compound="center",
+        )
+        self.image_label.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
+        self.image_label.bind("<Configure>", self._on_image_configure)
+
+        skills_card = tk.Frame(
+            content,
+            bg=surface,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        skills_card.grid(
+            row=0, column=1, sticky="nsew", padx=(6, 0)
+        )
+
+        skills_head = tk.Frame(skills_card, bg=surface)
+        skills_head.pack(fill=tk.X, padx=12, pady=(10, 4))
+        tk.Label(
+            skills_head,
             text="📚 Навыки задания",
-            bg=Theme.BG_PANEL,
-            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
-            fg="#1e293b",
-        ).pack(side="left")
+            bg=surface,
+            fg=text,
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+        ).pack(side=tk.LEFT)
+        self._skill_count_badge = tk.Label(
+            skills_head,
+            text="0",
+            bg=purple_soft,
+            fg=purple,
+            font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+            padx=8,
+            pady=2,
+        )
+        self._skill_count_badge.pack(side=tk.RIGHT)
 
-        ttk.Button(
-            control_frame, text="➕ Добавить", command=self.add_skill_dialog
-        ).pack(side="left", padx=5)
-        ttk.Button(
-            control_frame, text="Удалить", command=self.delete_selected_skill
-        ).pack(side="left", padx=5)
-        ttk.Button(
-            control_frame,
-            text="📝 Справочник навыков",
-            command=self.manage_skills_dialog,
-        ).pack(side="left", padx=15)
+        skills_actions = tk.Frame(skills_card, bg=surface)
+        skills_actions.pack(fill=tk.X, padx=12, pady=(0, 6))
+        skill_button(
+            skills_actions,
+            "➕ Добавить",
+            self.add_skill_dialog,
+            primary=True,
+            compact=True,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        skill_button(
+            skills_actions,
+            "🗑 Удалить",
+            self.delete_selected_skill,
+            danger=True,
+            compact=True,
+        ).pack(side=tk.LEFT)
 
+        try:
+            style.configure(
+                "SkillLabeler.Treeview",
+                rowheight=36,
+                font=(Theme.FONT_FAMILY_UI, 11),
+                background=surface,
+                fieldbackground=surface,
+                foreground=text,
+                borderwidth=0,
+            )
+            style.map(
+                "SkillLabeler.Treeview",
+                background=[("selected", purple_soft)],
+                foreground=[("selected", "#5B21B6")],
+            )
+            style.configure(
+                "SkillLabeler.Treeview.Heading",
+                font=(Theme.FONT_FAMILY_UI, 11, "bold"),
+                background=primary_soft,
+                foreground="#1D4ED8",
+                relief="flat",
+                borderwidth=0,
+                padding=(6, 7),
+            )
+            style.map(
+                "SkillLabeler.Treeview.Heading",
+                background=[("active", primary_hover)],
+            )
+        except Exception:
+            pass
+
+        tree_frame = tk.Frame(skills_card, bg=surface)
+        tree_frame.pack(
+            fill=tk.BOTH, expand=True, padx=10, pady=(0, 4)
+        )
 
         columns = ("skill_id", "skill_name", "weight")
-        self.tree = ttk.Treeview(main_frame, columns=columns, show="headings", height=8)
+        self.tree = ttk.Treeview(
+            tree_frame,
+            columns=columns,
+            show="headings",
+            style="SkillLabeler.Treeview",
+            selectmode="browse",
+        )
         self.tree.heading("skill_id", text="ID")
         self.tree.heading("skill_name", text="Навык")
         self.tree.heading("weight", text="Приоритет")
-        self.tree.column("skill_id", width=60, anchor=tk.CENTER)
-        self.tree.column("skill_name", width=350)
-        self.tree.column("weight", width=120, anchor=tk.CENTER)
-        self.tree.pack(fill="both", expand=True)
+        self.tree.column(
+            "skill_id", width=55, minwidth=50, anchor=tk.CENTER, stretch=False
+        )
+        self.tree.column(
+            "skill_name", width=400, minwidth=260, anchor="w", stretch=True
+        )
+        self.tree.column(
+            "weight", width=120, minwidth=105, anchor=tk.CENTER, stretch=False
+        )
+        for category, color in (
+            ("низкий", "#64748B"),
+            ("средний", "#1D4ED8"),
+            ("высокий", "#C2410C"),
+        ):
+            self.tree.tag_configure(category, foreground=color)
 
-        ttk.Button(
-            main_frame, text="Сохранить изменения", command=self.save_current
-        ).pack(pady=5)
+        tree_scroll = ttk.Scrollbar(
+            tree_frame, orient="vertical", command=self.tree.yview
+        )
+        self.tree.configure(yscrollcommand=tree_scroll.set)
+        self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        tree_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.tree.bind("<Double-1>", self.edit_weight_dialog)
+
+        tk.Label(
+            skills_card,
+            text="Двойной клик по строке — изменить приоритет",
+            bg=surface,
+            fg=muted,
+            font=(Theme.FONT_FAMILY_UI, 9),
+            anchor="w",
+        ).pack(fill=tk.X, padx=12, pady=(0, 8))
+
+        # ---- Нижняя строка состояния и аналитика ----
+        status_card = tk.Frame(
+            self.root,
+            bg=surface,
+            highlightbackground=border,
+            highlightthickness=1,
+        )
+        status_card.pack(fill=tk.X, padx=12, pady=(0, 12))
+
+        status_inner = tk.Frame(status_card, bg=surface)
+        status_inner.pack(fill=tk.X, padx=12, pady=8)
+
+        self.status_label = tk.Label(
+            status_inner,
+            text="Файл не выбран",
+            bg=surface,
+            fg=muted,
+            anchor="w",
+            font=(Theme.FONT_FAMILY_UI, 10),
+        )
+        self.status_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        skill_button(
+            status_inner,
+            "🎨 Визуализация",
+            self.show_visualization_dialog,
+            compact=True,
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+        skill_button(
+            status_inner,
+            "📊 Расчёт статистики",
+            self.show_calculation_dialog,
+            compact=True,
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+        if self.embedded:
+            skill_button(
+                status_inner,
+                "🧭 Диагностика путей",
+                self.show_path_diagnostics,
+                compact=True,
+            ).pack(side=tk.RIGHT, padx=(6, 0))
 
         self.type_combo.current(0)
         self.current_task_type.set("1")
         self.on_task_type_selected()
 
+    def _dialog_parent(self):
+        """Возвращает окно для модальных диалогов (Frame → Toplevel)."""
+        try:
+            return self.root.winfo_toplevel()
+        except Exception:
+            return self.root
 
-        status_frame = tk.Frame(self.root, bg="#1e293b", height=35)
-        status_frame.pack(fill="x", side="bottom")
+    def _unbind_shortcuts(self):
+        """Снимает горячие клавиши при закрытии встроенного редактора."""
+        for sequence, funcid in getattr(self, "_shortcut_bindings", []):
+            try:
+                self._shortcut_target.unbind(sequence, funcid)
+            except Exception:
+                pass
+        self._shortcut_bindings = []
 
-        self.status_label = tk.Label(
-            status_frame,
-            bg="#1e293b",
-            fg=Theme.BG_PANEL,
-            anchor="w",
-            padx=15,
-            font=(Theme.FONT_FAMILY_UI, 9),
-        )
-        self.status_label.pack(side="left", fill="x", expand=True)
-
-        ttk.Button(
-            status_frame,
-            text="Расчёт статистики",
-            command=self.show_calculation_dialog,
-            style="Accent.TButton",
-        ).pack(side="right", padx=5)
-        ttk.Button(
-            status_frame,
-            text="🎨 ВИЗУАЛИЗАЦИЯ",
-            command=self.show_visualization_dialog,
-            style="Accent.TButton",
-        ).pack(side="right", padx=5)
+    def close(self, save=False):
+        """Закрывает соединение с БД и, при необходимости, сохраняет изменения."""
+        if save and getattr(self, "unsaved_changes", False):
+            try:
+                self.save_current(quiet=True)
+            except Exception:
+                pass
+        if getattr(self, "_image_resize_job", None):
+            try:
+                self.root.after_cancel(self._image_resize_job)
+            except Exception:
+                pass
+            self._image_resize_job = None
+        self._unbind_shortcuts()
+        try:
+            self.conn.close()
+        except Exception:
+            pass
+        if not getattr(self, "embedded", False):
+            try:
+                self.root.destroy()
+            except Exception:
+                pass
 
     def show_calculation_dialog(self):
         """Диалог настройки расчёта статистики."""
         dlg = tk.Toplevel(self.root)
         dlg.title("Параметры расчёта")
         dlg.geometry("550x450")
-        dlg.transient(self.root)
+        dlg.transient(self._dialog_parent())
         Utils.safe_grab_set(dlg)
 
         classes = ["Все классы"]
@@ -509,7 +946,7 @@ class SkillLabeler:
         dlg = tk.Toplevel(self.root)
         dlg.title("🎨 Визуализация данных - НОВЫЙ ДИЗАЙН")
         dlg.geometry("750x700")
-        dlg.transient(self.root)
+        dlg.transient(self._dialog_parent())
         Utils.safe_grab_set(dlg)
 
         main_frame = ttk.Frame(dlg, padding="25")
@@ -1433,12 +1870,40 @@ class SkillLabeler:
             messagebox.showerror("Ошибка", f"Не удалось создать график: {e}")
 
     def update_status(self):
-        """Обновление статусной строки."""
+        """Обновление статусной строки и сводки в шапке."""
+        skills_count = len(self.tree.get_children()) if hasattr(self, "tree") else 0
         if self.current_file and self.task_files:
-            text = f"📁 {self.current_file} | Файл {self.file_index + 1}/{len(self.task_files)} | Навыков: {len(self.tree.get_children())}"
+            text = (
+                f"📁 {self.current_file}  •  файл {self.file_index + 1}/"
+                f"{len(self.task_files)}  •  навыков: {skills_count}"
+            )
         else:
-            text = "Нет файлов"
-        self.status_label.config(text=text)
+            text = "Файл не выбран"
+
+        if hasattr(self, "status_label"):
+            self.status_label.config(text=text)
+
+        if hasattr(self, "_skill_type_value"):
+            value = str(self.current_task_type.get() or "—")
+            self._skill_type_value.config(text=value)
+        if hasattr(self, "_skill_file_value"):
+            value = "—"
+            if self.current_file and self.task_files:
+                value = f"{self.file_index + 1}/{len(self.task_files)}"
+            self._skill_file_value.config(text=value)
+        if hasattr(self, "_skill_count_value"):
+            self._skill_count_value.config(text=str(skills_count))
+        if hasattr(self, "_skill_count_badge"):
+            self._skill_count_badge.config(text=str(skills_count))
+
+        if hasattr(self, "_skill_dirty_label"):
+            if not self.current_file:
+                text, color = "", "#64748B"
+            elif self.unsaved_changes:
+                text, color = "● Не сохранено", "#B45309"
+            else:
+                text, color = "✓ Сохранено", "#047857"
+            self._skill_dirty_label.config(text=text, fg=color)
 
     IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".bmp")
 
@@ -1514,7 +1979,7 @@ class SkillLabeler:
         dlg = tk.Toplevel(self.root)
         dlg.title("Диагностика путей SkillLabeler")
         dlg.geometry("900x600")
-        dlg.transient(self.root)
+        dlg.transient(self._dialog_parent())
         Utils.safe_grab_set(dlg)
 
         text = tk.Text(dlg, wrap="word", font=("Consolas", 10))
@@ -1611,6 +2076,47 @@ class SkillLabeler:
         if self.auto_copy.get() and self.file_index > 0:
             self.copy_skills_from_previous(quiet=True)
 
+    def _on_image_configure(self, event=None):
+        """Перерисовывает изображение после изменения размера области."""
+        if getattr(self, "_image_resize_job", None):
+            try:
+                self.root.after_cancel(self._image_resize_job)
+            except Exception:
+                pass
+        try:
+            self._image_resize_job = self.root.after(120, self._render_image)
+        except Exception:
+            self._render_image()
+
+    def _render_image(self):
+        """Вписывает исходное изображение в текущую область предпросмотра."""
+        self._image_resize_job = None
+        source = getattr(self, "_image_source", None)
+        if source is None:
+            return
+        try:
+            width = max(320, self.image_label.winfo_width() - 8)
+            height = max(240, self.image_label.winfo_height() - 8)
+            source_width, source_height = source.size
+            scale = min(width / source_width, height / source_height)
+            # Небольшие изображения заданий увеличиваем, чтобы текст был
+            # читаемым, но ограничиваем масштаб, чтобы не было «мыла».
+            if scale > 1:
+                scale = min(scale, 2.5)
+            new_size = (
+                max(1, int(source_width * scale)),
+                max(1, int(source_height * scale)),
+            )
+            img = source.resize(new_size, Image.Resampling.LANCZOS)
+            self.photo = ImageTk.PhotoImage(img)
+            self.image_label.config(image=self.photo, text="")
+            self.image_label.image = self.photo
+        except Exception as exc:
+            try:
+                self.image_label.config(image="", text=f"Ошибка: {exc}")
+            except Exception:
+                pass
+
     def display_image(self):
         """Отображение изображения задания."""
         if not self.current_file:
@@ -1621,15 +2127,20 @@ class SkillLabeler:
 
         try:
             img = Image.open(path)
-            img.thumbnail((900, 450), Image.Resampling.LANCZOS)
-            self.photo = ImageTk.PhotoImage(img)
-            self.image_label.config(image=self.photo, text="")
-            self.image_label.image = self.photo
+            img.load()
+            self._image_source = img.copy()
+            if hasattr(self, "_image_caption"):
+                self._image_caption.config(text=self.current_file)
+            self._render_image()
         except Exception as e:
+            self._image_source = None
             self.image_label.config(image="", text=f"Ошибка: {e}")
 
     def clear_image(self):
         """Очистка изображения."""
+        self._image_source = None
+        if hasattr(self, "_image_caption"):
+            self._image_caption.config(text="")
         self.image_label.config(image="", text="Нет изображения")
 
     def load_task_skills(self):
@@ -1656,9 +2167,23 @@ class SkillLabeler:
         rows = self.c.fetchall()
         for skill_id, skill_name, weight in rows:
             cat = self.weight_to_category(weight)
-            self.tree.insert("", "end", values=(skill_id, skill_name, cat))
+            self.tree.insert(
+                "",
+                "end",
+                values=(skill_id, skill_name, cat),
+                tags=(cat,),
+            )
 
         self.unsaved_changes = False
+
+    def _apply_priority_tags(self):
+        """Подсвечивает строки навыков цветом их приоритета."""
+        if not hasattr(self, "tree"):
+            return
+        for child in self.tree.get_children():
+            values = self.tree.item(child)["values"]
+            if len(values) >= 3:
+                self.tree.item(child, tags=(str(values[2]),))
 
     def weight_to_category(self, weight):
         """Преобразование веса в категорию приоритета."""
@@ -1694,8 +2219,9 @@ class SkillLabeler:
 
         self.conn.commit()
         self.unsaved_changes = False
+        self._apply_priority_tags()
 
-        if not quiet:
+        if not quiet and not self.embedded:
             messagebox.showinfo("Сохранено", "Навыки успешно сохранены")
 
         self.update_status()
@@ -1720,7 +2246,7 @@ class SkillLabeler:
         dlg = tk.Toplevel(self.root)
         dlg.title("Добавить навыки")
         dlg.geometry("1000x500")
-        dlg.transient(self.root)
+        dlg.transient(self._dialog_parent())
         Utils.safe_grab_set(dlg)
 
         header_frame = ttk.Frame(dlg)
@@ -1809,6 +2335,8 @@ class SkillLabeler:
 
             if added > 0:
                 self.unsaved_changes = True
+                self._apply_priority_tags()
+                self.update_status()
                 messagebox.showinfo("Готово", f"Добавлено: {added}")
                 dlg.destroy()
 
@@ -1875,7 +2403,7 @@ class SkillLabeler:
         dlg = tk.Toplevel(self.root)
         dlg.title("Изменить приоритет")
         dlg.geometry("350x180")
-        dlg.transient(self.root)
+        dlg.transient(self._dialog_parent())
         Utils.safe_grab_set(dlg)
 
         ttk.Label(dlg, text=f"Навык: {skill_name}", font=(Theme.FONT_FAMILY_UI, 10)).pack(pady=10)
@@ -1890,6 +2418,8 @@ class SkillLabeler:
             """Save."""
             self.tree.item(item, values=(skill_id, skill_name, weight_var.get()))
             self.unsaved_changes = True
+            self._apply_priority_tags()
+            self.update_status()
             dlg.destroy()
 
         ttk.Button(dlg, text="Сохранить", command=save).pack(pady=15)
@@ -1903,6 +2433,7 @@ class SkillLabeler:
         if messagebox.askyesno("Подтверждение", "Удалить навык?"):
             self.tree.delete(selected[0])
             self.unsaved_changes = True
+            self.update_status()
 
     def manage_skills_dialog(self):
         """Справочник навыков: переименование, смена приоритета, удаление."""
@@ -1914,7 +2445,7 @@ class SkillLabeler:
         dlg = tk.Toplevel(self.root)
         dlg.title(f"Справочник навыков задания № {current_type}")
         dlg.geometry("780x520")
-        dlg.transient(self.root)
+        dlg.transient(self._dialog_parent())
         Utils.safe_grab_set(dlg)
 
         info = ttk.Label(
@@ -2188,7 +2719,12 @@ class SkillLabeler:
 
         for skill_id, skill_name, weight in rows:
             cat = self.weight_to_category(weight)
-            self.tree.insert("", "end", values=(skill_id, skill_name, cat))
+            self.tree.insert(
+                "",
+                "end",
+                values=(skill_id, skill_name, cat),
+                tags=(cat,),
+            )
 
         self.unsaved_changes = True
 
@@ -2220,7 +2756,7 @@ class SkillLabeler:
         dlg = tk.Toplevel(self.root)
         dlg.title("Выберите файл")
         dlg.geometry("1000x650")
-        dlg.transient(self.root)
+        dlg.transient(self._dialog_parent())
         Utils.safe_grab_set(dlg)
 
         main_frame = ttk.Frame(dlg)
@@ -2314,7 +2850,12 @@ class SkillLabeler:
 
             for skill_id, skill_name, weight in rows:
                 cat = self.weight_to_category(weight)
-                self.tree.insert("", "end", values=(skill_id, skill_name, cat))
+                self.tree.insert(
+                    "",
+                    "end",
+                    values=(skill_id, skill_name, cat),
+                    tags=(cat,),
+                )
 
             self.unsaved_changes = True
             messagebox.showinfo("Готово", f"Скопировано из {source}")
@@ -2350,11 +2891,13 @@ class SkillLabeler:
     def on_closing(self):
         """Обработка закрытия окна."""
         if self.unsaved_changes:
-            if messagebox.askyesno("Несохранённые изменения", "Сохранить?"):
-                self.save_current()
-
-        self.conn.close()
-        self.root.destroy()
+            if messagebox.askyesno(
+                "Несохранённые изменения",
+                "Сохранить?",
+                parent=self._dialog_parent(),
+            ):
+                self.save_current(quiet=True)
+        self.close()
 
     def run(self):
         """Запуск главного цикла приложения."""

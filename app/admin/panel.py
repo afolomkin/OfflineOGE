@@ -397,6 +397,7 @@ class AdminPanelWindow:
                 self._active_section = None
                 self._other_view = None
                 self._students_panel = None
+                self._skills_labeler_panel = None
 
                 def add_section_label(text):
                     """Добавляет заголовок группы пунктов."""
@@ -522,18 +523,10 @@ class AdminPanelWindow:
                     self._show_correspondence_view,
                     icon=ui_icons.message(color="#06B6D4"),
                 )
-                def _open_skills_editor():
-                    try:
-                        from app.ui_qt.bridge import app_bridge
-                        app_bridge.open_skills_editor.emit()
-                    except Exception:
-                        SkillLabeler(parent=_state.nachalo, base_path=_state.filepath).run()
-
                 add_nav_button(
                     "skill_labeler",
                     "Редактор навыков",
-                    _open_skills_editor,
-                    opens_window=True,
+                    self._show_skill_labeler_view,
                     icon=ui_icons.edit_icon(color="#8B5CF6"),
                 )
                 def _open_tasks_editor():
@@ -1599,6 +1592,12 @@ class AdminPanelWindow:
 
             def _destroy_other_view(self):
                 """Уничтожить текущий встроенный раздел (не-Записи)."""
+                if self._skills_labeler_panel is not None:
+                    try:
+                        self._skills_labeler_panel.close(save=True)
+                    except Exception:
+                        pass
+                    self._skills_labeler_panel = None
                 if self._other_view is not None:
                     try:
                         if self._other_view.winfo_exists():
@@ -1646,6 +1645,21 @@ class AdminPanelWindow:
                 except Exception as e:
                     self._show_view_error(container, "Черновики решений", e)
                 self._set_active_section("drafts")
+
+            def _show_skill_labeler_view(self):
+                """Показать редактор навыков внутри админ-панели."""
+                container = self._make_other_view_container()
+                try:
+                    container.configure(bg="#EEF2FF")
+                    self._skills_labeler_panel = SkillLabeler(
+                        parent=container,
+                        base_path=_state.filepath,
+                        embedded=True,
+                        container=container,
+                    )
+                except Exception as e:
+                    self._show_view_error(container, "Редактор навыков", e)
+                self._set_active_section("skill_labeler")
 
             def _show_skills_panel_view(self):
                 container = self._make_other_view_container()
@@ -5610,6 +5624,13 @@ class AdminPanelWindow:
                         return
                     elif response:
                         self.save_to_file()
+
+                if self._skills_labeler_panel is not None:
+                    try:
+                        self._skills_labeler_panel.close(save=True)
+                    except Exception:
+                        pass
+                    self._skills_labeler_panel = None
 
                 self.root.destroy()
 
