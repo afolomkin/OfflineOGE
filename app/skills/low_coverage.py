@@ -185,7 +185,7 @@ class LowCoverageSkillsReportPanel:
         widths = (140, 80, 120, 650, 130)
 
         style = ttk.Style()
-        style.configure("LowCoverage.Treeview", rowheight=32, font=(Theme.FONT_FAMILY_UI, 12))
+        style.configure("LowCoverage.Treeview", rowheight=34, font=(Theme.FONT_FAMILY_UI, 12))
         style.configure("LowCoverage.Treeview.Heading", font=(Theme.FONT_FAMILY_UI, 12, "bold"))
 
         self.tree = ttk.Treeview(

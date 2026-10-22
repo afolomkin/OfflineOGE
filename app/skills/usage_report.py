@@ -134,7 +134,7 @@ class SkillsUsageReportPanel:
 
 
         style = ttk.Style()
-        style.configure("Report.Treeview", rowheight=32, font=(Theme.FONT_FAMILY_UI, 12))
+        style.configure("Report.Treeview", rowheight=34, font=(Theme.FONT_FAMILY_UI, 12))
         style.configure("Report.Treeview.Heading", font=(Theme.FONT_FAMILY_UI, 12, "bold"))
 
 

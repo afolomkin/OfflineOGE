@@ -44,14 +44,14 @@ class StudentSummaryPanel:
             background="white",
             foreground="black",
             fieldbackground="white",
-            rowheight=25,
-            font=(Theme.FONT_FAMILY_UI, 9),
+            rowheight=34,
+            font=(Theme.FONT_FAMILY_UI, 11),
         )
         self.style.configure(
             "Custom.Treeview.Heading",
             background="#4a90e2",
             foreground="white",
-            font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
         )
         self.style.map(
             "Custom.Treeview",

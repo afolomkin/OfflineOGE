@@ -24,7 +24,7 @@ from app.chat.teacher_messages import TeacherMessagesPanel
 from app.chat.student_chat import StudentChatWindow
 from app.editors.students_editor import StudentsEditorWindow
 from app.editors.time_check import TimeCheckWindow
-from app.editors.answers_editor import AnswersEditorDialog
+from app.editors.tasks_editor_panel import TasksEditorPanel
 from app.skills.usage_report import SkillsUsageReportPanel
 from app.skills.low_coverage import LowCoverageSkillsReportPanel
 from app.skills.priority_panel import SkillPriorityPanel
@@ -398,6 +398,7 @@ class AdminPanelWindow:
                 self._other_view = None
                 self._students_panel = None
                 self._skills_labeler_panel = None
+                self._tasks_editor_panel = None
 
                 def add_section_label(text):
                     """Добавляет заголовок группы пунктов."""
@@ -529,18 +530,10 @@ class AdminPanelWindow:
                     self._show_skill_labeler_view,
                     icon=ui_icons.edit_icon(color="#8B5CF6"),
                 )
-                def _open_tasks_editor():
-                    try:
-                        from app.ui_qt.bridge import app_bridge
-                        app_bridge.open_tasks_editor.emit()
-                    except Exception:
-                        AnswersEditorDialog()
-
                 add_nav_button(
                     "answers_editor",
                     "Задания для тестов",
-                    _open_tasks_editor,
-                    opens_window=True,
+                    self._show_tasks_editor_view,
                     icon=ui_icons.book(color="#0EA5E9"),
                 )
                 add_nav_button(
@@ -1598,6 +1591,12 @@ class AdminPanelWindow:
                     except Exception:
                         pass
                     self._skills_labeler_panel = None
+                if self._tasks_editor_panel is not None:
+                    try:
+                        self._tasks_editor_panel.close()
+                    except Exception:
+                        pass
+                    self._tasks_editor_panel = None
                 if self._other_view is not None:
                     try:
                         if self._other_view.winfo_exists():
@@ -1660,6 +1659,16 @@ class AdminPanelWindow:
                 except Exception as e:
                     self._show_view_error(container, "Редактор навыков", e)
                 self._set_active_section("skill_labeler")
+
+            def _show_tasks_editor_view(self):
+                """Показать редактор заданий внутри админ-панели."""
+                container = self._make_other_view_container()
+                try:
+                    container.configure(bg="#EEF2FF")
+                    self._tasks_editor_panel = TasksEditorPanel(container)
+                except Exception as e:
+                    self._show_view_error(container, "Задания для тестов", e)
+                self._set_active_section("answers_editor")
 
             def _show_skills_panel_view(self):
                 container = self._make_other_view_container()
@@ -4532,7 +4541,16 @@ class AdminPanelWindow:
                     fg=Theme.TEXT_MUTED,
                     wraplength=700,
                     justify="left"
-                ).pack(pady=(30, 10), padx=40, anchor="w")
+                ).pack(pady=(30, 4), padx=40, anchor="w")
+
+                tk.Label(
+                    tab6,
+                    text=f"Сохраняется в: {os.path.join(self.filepath, 'database.db')}",
+                    font=(Theme.FONT_FAMILY_UI, 9),
+                    fg=Theme.TEXT_MUTED,
+                    wraplength=700,
+                    justify="left",
+                ).pack(pady=(0, 10), padx=40, anchor="w")
 
 
                 # Импорт учеников
@@ -5631,6 +5649,13 @@ class AdminPanelWindow:
                     except Exception:
                         pass
                     self._skills_labeler_panel = None
+
+                if self._tasks_editor_panel is not None:
+                    try:
+                        self._tasks_editor_panel.close()
+                    except Exception:
+                        pass
+                    self._tasks_editor_panel = None
 
                 self.root.destroy()
 

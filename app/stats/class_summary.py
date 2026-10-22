@@ -656,9 +656,9 @@ class ClassSummaryPanel:
 
         j_cols = ["fio"] + sorted_columns_str + ["avg"]
         j_style = ttk.Style()
-        j_style.configure("Journal.Treeview", rowheight=30, font=(Theme.FONT_FAMILY_UI, 10))
+        j_style.configure("Journal.Treeview", rowheight=34, font=(Theme.FONT_FAMILY_UI, 11))
         j_style.configure(
-            "Journal.Treeview.Heading", font=(Theme.FONT_FAMILY_UI, 10, "bold"), background="#ddd"
+            "Journal.Treeview.Heading", font=(Theme.FONT_FAMILY_UI, 11, "bold"), background="#ddd"
         )
 
         j_tree = ttk.Treeview(

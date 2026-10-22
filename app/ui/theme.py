@@ -289,7 +289,7 @@ class Theme:
                 background=cls.BG_PANEL,
                 fieldbackground=cls.BG_PANEL,
                 foreground=cls.TEXT_PRIMARY,
-                rowheight=int(28 * _state.SCALE_FACTOR),
+                rowheight=int(34 * _state.SCALE_FACTOR),
                 font=(cls.FONT_FAMILY_UI, normal_size),
                 borderwidth=0,
             )

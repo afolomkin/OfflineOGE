@@ -292,7 +292,7 @@ class Utils:
             background="white",
             fieldbackground="white",
             foreground="black",
-            rowheight=25,
+            rowheight=34,
             font=Theme.FONT_NORMAL,
         )
         style.configure(

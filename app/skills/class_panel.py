@@ -74,7 +74,7 @@ class ClassSkillsPanel:
         widths = (250, 100, 100, 120, 120, 180)
 
         style = ttk.Style()
-        style.configure("ClassSkills.Treeview", rowheight=32, font=(Theme.FONT_FAMILY_UI, 11))
+        style.configure("ClassSkills.Treeview", rowheight=34, font=(Theme.FONT_FAMILY_UI, 11))
         style.configure(
             "ClassSkills.Treeview.Heading", font=(Theme.FONT_FAMILY_UI, 11, "bold")
         )

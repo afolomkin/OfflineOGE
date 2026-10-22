@@ -369,8 +369,8 @@ class StudentSkillsPanel:
         style = ttk.Style()
         style.configure(
             "Skills.Treeview",
-            rowheight=30,
-            font=(Theme.FONT_FAMILY_UI, 10),
+            rowheight=34,
+            font=(Theme.FONT_FAMILY_UI, 11),
             background=Theme.BG_PANEL,
             fieldbackground=Theme.BG_PANEL,
             foreground=Theme.TEXT_PRIMARY,
@@ -378,7 +378,7 @@ class StudentSkillsPanel:
         )
         style.configure(
             "Skills.Treeview.Heading",
-            font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
             background="#2563EB",
             foreground="white",
             relief="flat",

@@ -391,7 +391,7 @@ class TheoryUsageReportPanel:
         style = ttk.Style()
         style.configure(
             "TheoryReport.Treeview",
-            rowheight=32,
+            rowheight=34,
             font=(Theme.FONT_FAMILY_UI, 12),
         )
         style.configure(
@@ -458,7 +458,7 @@ class TheoryUsageReportPanel:
         style = ttk.Style()
         style.configure(
             "TheoryReport.Treeview",
-            rowheight=32,
+            rowheight=34,
             font=(Theme.FONT_FAMILY_UI, 12),
         )
         style.configure(
