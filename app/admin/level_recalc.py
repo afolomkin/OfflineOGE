@@ -562,21 +562,20 @@ class LevelRecalcPanel:
     # Даты
     # ------------------------------------------------------------------
     def _load_default_dates(self):
-        """Подставляет интервал из настроек или разумный запасной вариант."""
-        start = str(getattr(_state, "GRAPH_START_DATE", "") or "")
-        end = str(getattr(_state, "GRAPH_END_DATE", "") or "")
-        if not start or not end:
-            try:
-                default_start, default_end = settings_repo.get_date_range(
-                    _state.filepath,
-                    default_start="2023-09-01",
-                    default_end="2026-12-31",
-                )
-                start = start or default_start
-                end = end or default_end
-            except Exception:
-                start = start or "2023-09-01"
-                end = end or datetime.now().strftime("%Y-%m-%d")
+        """Берёт период из активной базы, путь к которой задан в set.txt."""
+        try:
+            start, end = settings_repo.get_date_range(
+                _state.filepath,
+                default_start="2023-09-01",
+                default_end="2026-12-31",
+            )
+        except Exception:
+            # Запасной вариант — только если база недоступна.
+            start = str(getattr(_state, "GRAPH_START_DATE", "") or "2023-09-01")
+            end = str(
+                getattr(_state, "GRAPH_END_DATE", "")
+                or datetime.now().strftime("%Y-%m-%d")
+            )
         self._start_var.set(start)
         self._end_var.set(end)
 

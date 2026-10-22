@@ -133,12 +133,6 @@ def _bootstrap_state():
         _state.subject_name = settings_repo.get_subject_name(_state.filepath)
         _state.oge_title = settings_repo.get_oge_title(_state.filepath)
         _state.max_tasks = settings_repo.get_task_count(_state.filepath)
-        if _state.current_academic_year:
-            _ay_start, _ay_end = settings_repo.academic_year_to_date_range(
-                _state.current_academic_year
-            )
-            _state.GRAPH_START_DATE = _ay_start
-            _state.GRAPH_END_DATE = _ay_end
     except:
         pass
 

@@ -4467,6 +4467,13 @@ class AdminPanelWindow:
 
                 tk.Label(
                     _ay_dates_frame,
+                    text="Диапазон года:",
+                    font=(Theme.FONT_FAMILY_UI, 10),
+                    fg=Theme.TEXT_SECONDARY,
+                ).pack(side="left", padx=(0, 4))
+
+                tk.Label(
+                    _ay_dates_frame,
                     text="с",
                     font=(Theme.FONT_FAMILY_UI, 11),
                     fg=Theme.TEXT_SECONDARY,
@@ -4478,6 +4485,7 @@ class AdminPanelWindow:
                     textvariable=_date_start_var,
                     width=12,
                     font=(Theme.FONT_FAMILY_UI, 11),
+                    state="readonly",
                 )
                 _date_start_entry.pack(side="left", padx=(2, 5))
 
@@ -4494,15 +4502,24 @@ class AdminPanelWindow:
                     textvariable=_date_end_var,
                     width=12,
                     font=(Theme.FONT_FAMILY_UI, 11),
+                    state="readonly",
                 )
                 _date_end_entry.pack(side="left", padx=(2, 0))
 
                 try:
-                    _ld_start, _ld_end = self._load_date_interval()
-                    _date_start_var.set(_ld_start.strftime("%Y-%m-%d"))
-                    _date_end_var.set(_ld_end.strftime("%Y-%m-%d"))
+                    from app.core.settings_repo import academic_year_to_date_range
+                    _ay_s, _ay_e = academic_year_to_date_range(
+                        academic_year_combo.get()
+                    )
+                    _date_start_var.set(_ay_s)
+                    _date_end_var.set(_ay_e)
                 except Exception:
-                    pass
+                    try:
+                        _ld_start, _ld_end = self._load_date_interval()
+                        _date_start_var.set(_ld_start.strftime("%Y-%m-%d"))
+                        _date_end_var.set(_ld_end.strftime("%Y-%m-%d"))
+                    except Exception:
+                        pass
 
                 def _update_dates_from_year(*_args):
                     try:
@@ -4514,6 +4531,19 @@ class AdminPanelWindow:
                         pass
 
                 academic_year_var.trace_add("write", _update_dates_from_year)
+
+                tk.Label(
+                    tab6,
+                    text=(
+                        "Диапазон учебного года показан справочно. Период для статистики "
+                        "и отчётов задаётся на вкладке «Период» и хранится в базе по пути "
+                        "из set.txt."
+                    ),
+                    font=(Theme.FONT_FAMILY_UI, 9),
+                    fg=Theme.TEXT_MUTED,
+                    wraplength=700,
+                    justify="left",
+                ).pack(pady=(4, 10), padx=20, anchor="w")
 
                 tk.Label(
                     tab6,
@@ -4950,7 +4980,7 @@ class AdminPanelWindow:
                         settings_window, org_name_entry, path_entry,
                         start_date_var, end_date_var, theory_level_var,
                         internet_var, voice_input_var, academic_year_var,
-                        school_entry, _date_start_var, _date_end_var,
+                        school_entry,
                         (grade_2_var, grade_3_var, grade_4_var, grade_5_var),
                         subject_name_var,
                         task_count_var,
@@ -5436,7 +5466,7 @@ class AdminPanelWindow:
                         f"Не удалось импортировать учеников:\n{e}",
                     )
 
-            def _save_settings(self, window, org_entry, path_entry, start_date_var, end_date_var, theory_level_var, internet_var, voice_input_var=None, academic_year_var=None, school_entry=None, date_start_var=None, date_end_var=None, grade_vars=None, subject_name_var=None, task_count_var=None, password_vars=None):
+            def _save_settings(self, window, org_entry, path_entry, start_date_var, end_date_var, theory_level_var, internet_var, voice_input_var=None, academic_year_var=None, school_entry=None, grade_vars=None, subject_name_var=None, task_count_var=None, password_vars=None):
                 """Сохранение настроек."""
                 try:
                     org_name = org_entry.get()
@@ -5507,6 +5537,8 @@ class AdminPanelWindow:
 
 
                     self._save_date_interval(start_date, end_date)
+                    _state.GRAPH_START_DATE = start_date
+                    _state.GRAPH_END_DATE = end_date
 
 
                     self._save_theory_level(theory_level)
@@ -5521,18 +5553,6 @@ class AdminPanelWindow:
                         ay = academic_year_var.get().strip()
                         self._save_current_academic_year(ay)
                         _state.current_academic_year = ay
-
-                    if date_start_var is not None and date_end_var is not None:
-                        _ds = date_start_var.get().strip()
-                        _de = date_end_var.get().strip()
-                        try:
-                            datetime.strptime(_ds, "%Y-%m-%d")
-                            datetime.strptime(_de, "%Y-%m-%d")
-                            self._save_date_interval(_ds, _de)
-                            _state.GRAPH_START_DATE = _ds
-                            _state.GRAPH_END_DATE = _de
-                        except Exception:
-                            pass
 
                     if school_entry is not None:
                         school = school_entry.get().strip()
