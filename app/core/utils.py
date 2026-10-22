@@ -247,6 +247,15 @@ class Utils:
         except Exception as e:
             print(f"Ошибка при обновлении уровня учеников: {e}")
 
+    def refresh_student_progress(self):
+        """Пересчитывает средний балл и динамический уровень всех учеников.
+
+        Используется после завершения теста и при ручном пересчёте, чтобы
+        ``students.avg`` и ``students.level`` всегда обновлялись вместе.
+        """
+        self.pere_stat()
+        self.update_uchenik_progress()
+
     def get_classes_from_statistic(self):
         """Получение списка классов из истории тестов."""
         db_path = self.filepath + "/database.db"

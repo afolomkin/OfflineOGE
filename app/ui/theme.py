@@ -196,6 +196,39 @@ class Theme:
         return int(base_size * _state.SCALE_FACTOR)
 
     @staticmethod
+    def gray_blue_gradient(ratio):
+        """Возвращает очень бледный нейтрально-серый фон (0.0–1.0).
+
+        Используется в таблицах «Отчёт навыков» и «Проблемные навыки».
+        Градиент намеренно почти незаметный: он разделяет строки, но не
+        отвлекает от данных и не требует белого текста.
+        """
+        try:
+            ratio = max(0.0, min(1.0, float(ratio)))
+        except (TypeError, ValueError):
+            ratio = 0.0
+
+        stops = (
+            (0.0, (250, 251, 252)),   # почти белый
+            (0.35, (246, 248, 250)),
+            (0.70, (240, 242, 246)),
+            (1.0, (232, 235, 240)),   # бледный нейтрально-серый
+        )
+        for index in range(len(stops) - 1):
+            left_pos, left_rgb = stops[index]
+            right_pos, right_rgb = stops[index + 1]
+            if ratio <= right_pos:
+                span = right_pos - left_pos
+                factor = 0.0 if span <= 0 else (ratio - left_pos) / span
+                rgb = tuple(
+                    int(round(left + (right - left) * factor))
+                    for left, right in zip(left_rgb, right_rgb)
+                )
+                return "#%02x%02x%02x" % rgb
+
+        return "#e8ebf0"
+
+    @staticmethod
     def fix_cyrillic_input(widget):
         """Корректный ввод кириллицы в ``ctk.CTkEntry`` под Linux."""
         if not Theme.IS_LINUX:

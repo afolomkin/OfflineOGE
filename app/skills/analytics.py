@@ -87,9 +87,18 @@ class SkillAnalyticsWindow:
         self.date_to_var = tk.StringVar()
 
         today = datetime.now()
-        year_ago = today - timedelta(days=365)
-        self.date_from_var.set(year_ago.strftime("%Y-%m-%d"))
-        self.date_to_var.set(today.strftime("%Y-%m-%d"))
+        try:
+            period_start = datetime.strptime(
+                _state.GRAPH_START_DATE, "%Y-%m-%d"
+            ).date()
+            period_end = datetime.strptime(
+                _state.GRAPH_END_DATE, "%Y-%m-%d"
+            ).date()
+        except (TypeError, ValueError):
+            period_start = (today - timedelta(days=365)).date()
+            period_end = today.date()
+        self.date_from_var.set(period_start.strftime("%Y-%m-%d"))
+        self.date_to_var.set(period_end.strftime("%Y-%m-%d"))
 
         tk.Label(
             left_frame, text="С:", bg="#1e293b", fg=Theme.TEXT_DISABLED, font=(Theme.FONT_FAMILY_UI, 12)
@@ -114,6 +123,11 @@ class SkillAnalyticsWindow:
             font=(Theme.FONT_FAMILY_UI, 12),
         )
         self.date_to_entry.pack(side=tk.LEFT, padx=4)
+        try:
+            self.date_from_entry.set_date(period_start)
+            self.date_to_entry.set_date(period_end)
+        except Exception:
+            pass
 
         tk.Button(
             left_frame,
@@ -150,13 +164,9 @@ class SkillAnalyticsWindow:
         try:
             with sqlite3.connect(self.db_path) as conn:
                 c = conn.cursor()
-                ay = _state.current_academic_year or None
-                sql = "SELECT id, lname, fname, COALESCE(och, '') FROM students"
-                params: list = []
-                if ay:
-                    sql += " WHERE academic_year = ?"
-                    params.append(ay)
-                c.execute(sql, params)
+                c.execute(
+                    "SELECT id, lname, fname, COALESCE(och, '') FROM students"
+                )
                 for sid, lname, fname, och in c.fetchall():
                     try:
                         students_by_id[int(sid)] = (
@@ -179,8 +189,7 @@ class SkillAnalyticsWindow:
             return current
 
         try:
-            ay = getattr(_state, "current_academic_year", None) or None
-            for s in read_students_from_db(self.db_path, academic_year=ay):
+            for s in read_students_from_db(self.db_path):
                 klass = s["klass"]
                 if not klass:
                     continue

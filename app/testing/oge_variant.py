@@ -8,6 +8,7 @@ from app.core.utils import Utils
 from app.core.tasks_repository import get_answer_map
 from app.core import test_history_repo
 from app.core import settings_repo
+from app.core import adaptive
 from app.skills.labeler import SkillLabeler
 from app.core.messaging import MessageManager
 from app.chat.student_chat import StudentChatWindow
@@ -891,9 +892,9 @@ class OgeVariantWindow:
 
                 _state.utils.delete_student_session(student_key)
                 saved_test_id = None
+                current_ay = getattr(_state, "current_academic_year", "") or ""
                 try:
                     student_id = _lookup_student_id(m) or 0
-                    current_ay = getattr(_state, "current_academic_year", "") or ""
                     saved_test_id = test_history_repo.insert_test_record(
                         os.path.join(_state.filepath, "database.db"),
                         student_id=student_id,
@@ -958,7 +959,42 @@ class OgeVariantWindow:
                 state["tasks_payload"] = tasks_payload
                 state["drafts_to_save"] = drafts_to_save
 
-                _state.utils.update_uchenik_progress()
+                # После теста пересчитываем средний балл и динамический уровень.
+                # Без pere_stat() уровень считался по устаревшему avg.
+                try:
+                    _state.utils.refresh_student_progress()
+                except Exception as e:
+                    print(f"Ошибка пересчёта среднего балла и уровня: {e}")
+                    try:
+                        _state.utils.filelog(
+                            f"Ошибка пересчёта среднего балла и уровня: {e}"
+                        )
+                    except Exception:
+                        pass
+
+                # Проверяем решаемость заданий из варианта и при необходимости
+                # корректируем их динамический уровень для следующих вариантов.
+                if saved_test_id:
+                    try:
+                        changes = adaptive.recalculate_task_levels_after_test(
+                            _state.filepath,
+                            task_results,
+                            academic_year=current_ay,
+                        )
+                        if changes:
+                            summary = ", ".join(
+                                f"{c['image_path']}: "
+                                f"{c['old_level']}->{c['new_level']}"
+                                for c in changes
+                            )
+                            try:
+                                _state.utils.filelog(
+                                    f"Автокорректировка уровней заданий: {summary}"
+                                )
+                            except Exception:
+                                pass
+                    except Exception as e:
+                        print(f"Ошибка автокорректировки уровней заданий: {e}")
 
                 student_id = _lookup_student_id(m)
                 _state.plant_stage = 0

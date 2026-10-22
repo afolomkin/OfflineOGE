@@ -60,6 +60,9 @@ class _ChartCanvas(FigureCanvasQTAgg):
         super().resizeEvent(event)
         self.figure.subplots_adjust(left=0.08, right=0.96, top=0.88, bottom=0.15)
         self.draw()
+        specs = getattr(self, "_vertical_label_specs", None)
+        if specs:
+            _apply_vertical_label_fit(self, *specs)
 
 
 def _create_canvas(figsize=(5.0, 3.2)):
@@ -81,6 +84,45 @@ def _style_ax(ax):
     ax.spines['left'].set_visible(False)
     ax.spines['bottom'].set_color(Theme.TEXT_MUTED)
     ax.spines['bottom'].set_linewidth(1.2)
+
+
+def _apply_vertical_label_fit(canvas, texts, bars, min_size=5.0, padding=6.0):
+    """Подбирает размер шрифта вертикальных подписей под высоту столбцов."""
+    if not texts:
+        return
+    try:
+        for text in texts:
+            if not hasattr(text, "_base_fontsize"):
+                text._base_fontsize = float(text.get_fontsize())
+            text.set_fontsize(text._base_fontsize)
+        canvas.draw()
+        renderer = canvas.get_renderer()
+        for text, bar in zip(texts, bars):
+            text_box = text.get_window_extent(renderer=renderer)
+            bar_box = bar.get_window_extent(renderer=renderer)
+            available_h = max(1.0, bar_box.height - padding)
+            available_w = max(1.0, bar_box.width - padding)
+            scale = min(
+                1.0,
+                available_h / max(text_box.height, 1.0),
+                available_w / max(text_box.width, 1.0),
+            )
+            if scale < 1.0:
+                base = float(text._base_fontsize)
+                text.set_fontsize(max(min_size, base * scale))
+        canvas.draw()
+    except Exception:
+        # Подписи не критичны для отчёта: при ошибке оставляем исходный шрифт.
+        pass
+
+
+def _fit_vertical_bar_labels(texts, bars, canvas, min_size=5.0, padding=6.0):
+    """Запоминает подписи столбцов и подгоняет их шрифт при изменении размера."""
+    if not texts:
+        return
+    specs = (texts, bars, min_size, padding)
+    canvas._vertical_label_specs = specs
+    _apply_vertical_label_fit(canvas, *specs)
 
 
 def _add_bar_gradient(bars, ax, strength=0.35):
@@ -105,7 +147,10 @@ def _add_bar_gradient(bars, ax, strength=0.35):
 class _ChartData:
     def collect(self):
         self.stats_db = os.path.join(_state.filepath, "database.db") if _state.filepath else ""
-        self.academic_year = getattr(_state, "current_academic_year", "") or ""
+        # Период из настроек — единственный фильтр по датам. Учебный год
+        # больше не сужает выборку, иначе данные внутри периода могли бы
+        # пропадать из-за несовпадения поля academic_year.
+        self.academic_year = ""
         self.today = datetime.now().date()
 
         fs, fe = None, None
@@ -500,9 +545,19 @@ class ChartPanel(QWidget):
         colors = [Theme.CHART_LEADERS[i % len(Theme.CHART_LEADERS)] for i in range(len(students))]
 
         bars = ax.bar(range(len(students)), scores, color=colors, edgecolor='none', width=0.55)
+        name_texts = []
         for i, (bar, name, level, cnt) in enumerate(zip(bars, names, levels, counts)):
-            ax.text(bar.get_x() + bar.get_width()/2, bar.get_height()/2, name,
-                    ha='center', va='center', rotation='vertical', fontsize=8, color='black')
+            text = ax.text(
+                bar.get_x() + bar.get_width()/2,
+                bar.get_height()/2,
+                name,
+                ha='center',
+                va='center',
+                rotation='vertical',
+                fontsize=8,
+                color='black',
+            )
+            name_texts.append(text)
             ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.05,
                     f"Ур.{level} ({cnt})", ha='center', va='bottom', fontsize=7, color=Theme.TEXT_TERTIARY)
 
@@ -512,6 +567,7 @@ class ChartPanel(QWidget):
         ax.set_ylim(0, max(scores)*1.25)
         fig.subplots_adjust(left=0.08, right=0.96, top=0.85, bottom=0.15)
         _add_bar_gradient(bars, ax)
+        _fit_vertical_bar_labels(name_texts, bars, canvas)
         canvas.draw()
         return card
 
@@ -597,9 +653,19 @@ class ChartPanel(QWidget):
         colors = [Theme.CHART_AVG_COLORS[i % len(Theme.CHART_AVG_COLORS)] for i in range(len(students))]
 
         bars = ax.bar(range(len(students)), avgs, color=colors, edgecolor='none', width=0.55)
+        name_texts = []
         for i, (bar, name, cnt) in enumerate(zip(bars, names, counts)):
-            ax.text(bar.get_x() + bar.get_width()/2, bar.get_height()/2, name,
-                    ha='center', va='center', rotation='vertical', fontsize=8, color='black')
+            text = ax.text(
+                bar.get_x() + bar.get_width()/2,
+                bar.get_height()/2,
+                name,
+                ha='center',
+                va='center',
+                rotation='vertical',
+                fontsize=8,
+                color='black',
+            )
+            name_texts.append(text)
             ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.1,
                     f"{avgs[i]:.1f} ({cnt})", ha='center', va='bottom', fontsize=7, color=Theme.TEXT_TERTIARY)
 
@@ -609,6 +675,7 @@ class ChartPanel(QWidget):
         ax.set_ylim(0, 5.5)
         fig.subplots_adjust(left=0.08, right=0.96, top=0.85, bottom=0.15)
         _add_bar_gradient(bars, ax)
+        _fit_vertical_bar_labels(name_texts, bars, canvas)
         canvas.draw()
         return card
 

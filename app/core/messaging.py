@@ -57,13 +57,14 @@ class MessageManager:
 
         return message_id
 
-    def get_messages(self, student_id, limit=100):
+    def get_messages(self, student_id, limit=100, after_id=None):
         """
-        Получение всех сообщений для ученика.
+        Получение сообщений для ученика.
 
         Args:
             student_id: ID ученика
             limit: Максимальное количество сообщений
+            after_id: если задан, вернуть только сообщения с message_id > after_id
 
         Returns:
             Список словарей с сообщениями
@@ -75,29 +76,35 @@ class MessageManager:
         cursor.execute("PRAGMA table_info(messages)")
         columns = [column[1] for column in cursor.fetchall()]
 
+        after_sql = ""
+        after_params = []
+        if after_id is not None:
+            after_sql = " AND m.message_id > ?" if 'reply_to_message_id' in columns else " AND message_id > ?"
+            after_params = [int(after_id)]
+
         if 'reply_to_message_id' in columns:
 
-            cursor.execute("""
+            cursor.execute(f"""
                 SELECT m.message_id, m.sender_type, m.sender_id, m.student_id,
                        m.message_text, m.timestamp, m.is_read, m.task_image, m.reply_to_message_id,
                        r.message_text as reply_to_text, r.sender_type as reply_to_sender_type,
                        r.task_image as reply_to_task_image
                 FROM messages m
                 LEFT JOIN messages r ON m.reply_to_message_id = r.message_id
-                WHERE m.student_id = ?
-                ORDER BY m.timestamp ASC
+                WHERE m.student_id = ?{after_sql}
+                ORDER BY m.timestamp ASC, m.message_id ASC
                 LIMIT ?
-            """, (student_id, limit))
+            """, (student_id, *after_params, limit))
         else:
 
-            cursor.execute("""
+            cursor.execute(f"""
                 SELECT message_id, sender_type, sender_id, student_id,
                        message_text, timestamp, is_read, task_image
                 FROM messages
-                WHERE student_id = ?
-                ORDER BY timestamp ASC
+                WHERE student_id = ?{after_sql}
+                ORDER BY timestamp ASC, message_id ASC
                 LIMIT ?
-            """, (student_id, limit))
+            """, (student_id, *after_params, limit))
 
         messages = [dict(row) for row in cursor.fetchall()]
         conn.close()
@@ -235,7 +242,7 @@ class MessageManager:
             SELECT message_text, timestamp, sender_type
             FROM messages
             WHERE student_id = ?
-            ORDER BY timestamp DESC
+            ORDER BY timestamp DESC, message_id DESC
             LIMIT 1
         """, (student_id,))
 
@@ -260,6 +267,37 @@ class MessageManager:
             'unread_count': unread_count,
             'total_messages': total
         }
+
+    def get_chat_summaries(self):
+        """Возвращает сводки по всем чатам одним запросом.
+
+        Это заменяет серию запросов ``get_chat_summary`` для каждого ученика
+        при обновлении списка переписки.
+        """
+        conn = self.get_connection()
+        cursor = conn.cursor()
+
+        cursor.execute("""
+            SELECT m.student_id,
+                   COALESCE((
+                       SELECT m2.message_text
+                       FROM messages m2
+                       WHERE m2.student_id = m.student_id
+                       ORDER BY m2.timestamp DESC, m2.message_id DESC
+                       LIMIT 1
+                   ), '') AS last_message,
+                   MAX(m.timestamp) AS last_timestamp,
+                   SUM(CASE WHEN m.sender_type = 'student' AND m.is_read = 0
+                            THEN 1 ELSE 0 END) AS unread_count,
+                   COUNT(*) AS total_messages
+            FROM messages m
+            GROUP BY m.student_id
+            ORDER BY last_timestamp DESC
+        """)
+
+        summaries = [dict(row) for row in cursor.fetchall()]
+        conn.close()
+        return summaries
 
     def delete_message(self, message_id):
         """

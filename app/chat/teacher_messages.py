@@ -25,9 +25,16 @@ class TeacherMessagesPanel:
         self.selected_student_id = None
         self.student_cache = {}
         self.chat_list_items = {}
+        self._chat_badges = {}
+        self._chat_previews = {}
+        self._chat_times = {}
+        self._chat_bottom_rows = {}
+        self._chat_separators = {}
+        self._chat_summary_signature = ()
         self.all_chats = []
         self.last_message_count = 0
         self.loaded_message_ids = set()
+        self._last_message_id = 0
         self.selected_task_image = None
         self.image_references = []
 
@@ -248,16 +255,64 @@ class TeacherMessagesPanel:
             classes.add(info['class'])
         return sorted(list(classes))
 
-    def _load_chat_list(self):
-        """Загрузка списка чатов"""
+    def _chat_signature(self, chats):
+        """Короткая подпись состояния чатов для автообновления."""
+        return tuple(
+            (
+                chat.get('student_id'),
+                chat.get('last_timestamp', ''),
+                chat.get('unread_count', 0),
+                chat.get('total_messages', 0),
+            )
+            for chat in chats
+        )
+
+    def _chat_from_summary(self, summary):
+        """Преобразует строку сводки в объект чата для интерфейса."""
+        student_id = summary.get('student_id')
+        student_info = self.student_cache.get(student_id)
+        if not student_info:
+            return None
+        return {
+            'student_id': student_id,
+            'class': student_info['class'],
+            'lname': student_info['lname'],
+            'fname': student_info['fname'],
+            'och': student_info['och'],
+            'last_message': summary.get('last_message') or '',
+            'last_timestamp': summary.get('last_timestamp') or '',
+            'unread_count': int(summary.get('unread_count') or 0),
+            'total_messages': int(summary.get('total_messages') or 0),
+        }
+
+    def _load_chat_list(self, summaries=None):
+        """Загрузка списка чатов одним запросом сводок."""
         for widget in self.chat_list_frame.winfo_children():
             widget.destroy()
         self.chat_list_items.clear()
+        self._chat_badges.clear()
+        self._chat_previews.clear()
+        self._chat_times.clear()
+        self._chat_bottom_rows.clear()
+        self._chat_separators.clear()
 
+        if summaries is None:
+            summaries = self.msg_manager.get_chat_summaries()
 
-        student_ids = self.msg_manager.get_all_student_ids_with_messages()
+        chats = [
+            chat
+            for chat in (self._chat_from_summary(item) for item in summaries)
+            if chat is not None
+        ]
+        total_unread = sum(chat['unread_count'] for chat in chats)
 
-        if not student_ids:
+        self._update_unread_badge(total_unread)
+
+        chats.sort(key=lambda x: x['last_timestamp'], reverse=True)
+        self.all_chats = chats
+        self._chat_summary_signature = self._chat_signature(chats)
+
+        if not chats:
             placeholder = ctk.CTkLabel(
                 self.chat_list_frame,
                 text="Нет чатов\n\nСообщения появятся здесь,\nкогда ученики напишут вам",
@@ -265,47 +320,126 @@ class TeacherMessagesPanel:
                 text_color=Theme.TEXT_MUTED
             )
             placeholder.pack(expand=True, pady=50)
-            self.all_chats = []
-            self._update_unread_badge(0)
             return
 
+        self._filter_chat_list()
 
-        chats = []
-        total_unread = 0
-        for student_id in student_ids:
-            summary = self.msg_manager.get_chat_summary(student_id)
-            student_info = self.student_cache.get(student_id)
+    def _update_chat_widgets(self, chat):
+        """Обновляет превью, время и счётчик непрочитанных без пересоздания."""
+        student_id = chat['student_id']
+        preview_text = chat.get('last_message') or ''
+        preview = (
+            preview_text[:40] + "..."
+            if len(preview_text) > 40
+            else preview_text
+        )
+        preview_label = self._chat_previews.get(student_id)
+        if preview_label is not None:
+            try:
+                preview_label.configure(text=preview)
+            except Exception:
+                pass
 
-            if student_info:
-                chats.append({
-                    'student_id': student_id,
-                    'class': student_info['class'],
-                    'lname': student_info['lname'],
-                    'fname': student_info['fname'],
-                    'och': student_info['och'],
-                    'last_message': summary['last_message'],
-                    'last_timestamp': summary['last_timestamp'],
-                    'unread_count': summary['unread_count']
-                })
-                total_unread += summary['unread_count']
+        time_label = self._chat_times.get(student_id)
+        if time_label is not None:
+            try:
+                dt = datetime.strptime(chat.get('last_timestamp', ''), "%Y-%m-%d %H:%M:%S")
+                time_str = dt.strftime("%H:%M")
+            except Exception:
+                time_str = ""
+            try:
+                time_label.configure(text=time_str)
+            except Exception:
+                pass
 
+        unread = int(chat.get('unread_count') or 0)
+        badge = self._chat_badges.get(student_id)
+        if unread > 0:
+            if badge is not None:
+                try:
+                    badge.configure(text=str(unread))
+                except Exception:
+                    pass
+            else:
+                bottom_row = self._chat_bottom_rows.get(student_id)
+                if bottom_row is not None:
+                    badge = ctk.CTkLabel(
+                        bottom_row,
+                        text=str(unread),
+                        font=ctk.CTkFont(
+                            family=Theme.FONT_FAMILY_UI, size=10, weight="bold"
+                        ),
+                        text_color="white",
+                        fg_color=Theme.DANGER,
+                        width=24,
+                        height=24,
+                        corner_radius=12,
+                    )
+                    badge.pack(side="right", padx=(5, 0))
+                    self._chat_badges[student_id] = badge
+        elif badge is not None:
+            try:
+                badge.pack_forget()
+            except Exception:
+                pass
+            self._chat_badges.pop(student_id, None)
 
-        self._update_unread_badge(total_unread)
-
-
+    def _apply_chat_summaries(self, summaries):
+        """Обновляет существующие чаты на месте, не пересоздавая список."""
+        chats = [
+            chat
+            for chat in (self._chat_from_summary(item) for item in summaries)
+            if chat is not None
+        ]
         chats.sort(key=lambda x: x['last_timestamp'], reverse=True)
 
+        if self._chat_signature(chats) == self._chat_summary_signature:
+            return
+
+        old_ids = {chat['student_id'] for chat in self.all_chats}
+        new_ids = {chat['student_id'] for chat in chats}
+        if old_ids != new_ids:
+            # Появился новый чат или удалён старый — нужна полная перестройка.
+            self._load_chat_list(summaries=summaries)
+            return
 
         self.all_chats = chats
+        self._chat_summary_signature = self._chat_signature(chats)
+        self._update_unread_badge(sum(chat['unread_count'] for chat in chats))
 
+        for chat in chats:
+            if chat['student_id'] in self.chat_list_items:
+                self._update_chat_widgets(chat)
 
-        self._filter_chat_list()
+        search_text = self.search_entry.get().lower()
+        class_filter = self.class_filter_var.get()
+        for chat in chats:
+            if class_filter != "Все классы" and chat['class'] != class_filter:
+                continue
+            if search_text:
+                fio = f"{chat['lname']} {chat['fname']} {chat['och']}".lower()
+                if search_text not in fio and search_text not in chat['class'].lower():
+                    continue
+            student_id = chat['student_id']
+            item = self.chat_list_items.get(student_id)
+            separator = self._chat_separators.get(student_id)
+            if item is not None:
+                item.pack_forget()
+                item.pack(fill="x", padx=0, pady=0)
+            if separator is not None:
+                separator.pack_forget()
+                separator.pack(fill="x", padx=0, pady=0)
 
     def _filter_chat_list(self):
         """Фильтрация списка чатов по поиску и классу"""
         for widget in self.chat_list_frame.winfo_children():
             widget.destroy()
         self.chat_list_items.clear()
+        self._chat_badges.clear()
+        self._chat_previews.clear()
+        self._chat_times.clear()
+        self._chat_bottom_rows.clear()
+        self._chat_separators.clear()
 
         search_text = self.search_entry.get().lower()
         class_filter = self.class_filter_var.get()
@@ -436,12 +570,16 @@ class TeacherMessagesPanel:
                 corner_radius=12
             )
             badge.pack(side="right", padx=(5, 0))
-
+            self._chat_badges[student_id] = badge
 
         separator = ctk.CTkFrame(self.chat_list_frame, fg_color=Theme.BORDER, height=1)
         separator.pack(fill="x", padx=0, pady=0)
 
         self.chat_list_items[student_id] = chat_item
+        self._chat_previews[student_id] = preview_label
+        self._chat_times[student_id] = time_label
+        self._chat_bottom_rows[student_id] = bottom_row
+        self._chat_separators[student_id] = separator
 
     def _open_chat(self, student_id):
         """Открытие чата с учеником"""
@@ -455,12 +593,24 @@ class TeacherMessagesPanel:
 
         self.msg_manager.mark_all_as_read(student_id, reader_type='teacher')
 
+        # Не перестраиваем весь список чатов: обновляем только выбранный чат.
+        had_unread = 0
+        for chat in self.all_chats:
+            if chat['student_id'] == student_id:
+                had_unread = int(chat.get('unread_count') or 0)
+                chat['unread_count'] = 0
+                break
+
+        if had_unread:
+            badge = self._chat_badges.pop(student_id, None)
+            if badge is not None:
+                badge.pack_forget()
+            self._update_unread_badge(
+                sum(int(c.get('unread_count') or 0) for c in self.all_chats)
+            )
+        self._chat_summary_signature = self._chat_signature(self.all_chats)
 
         self._load_messages()
-
-
-        self._load_chat_list()
-
 
         for sid, item in self.chat_list_items.items():
             if sid == student_id:
@@ -473,8 +623,9 @@ class TeacherMessagesPanel:
         for widget in self.messages_frame.winfo_children():
             widget.destroy()
 
-
         self.loaded_message_ids.clear()
+        self._last_message_id = 0
+        self.image_references.clear()
 
         if not self.selected_student_id:
             self._show_empty_chat()
@@ -497,6 +648,7 @@ class TeacherMessagesPanel:
         for msg in messages:
             self._create_message_bubble(msg)
             self.loaded_message_ids.add(msg['message_id'])
+            self._last_message_id = max(self._last_message_id, int(msg['message_id']))
 
 
         self.messages_frame._parent_canvas.yview_moveto(1.0)
@@ -769,12 +921,57 @@ class TeacherMessagesPanel:
             self.selected_task_image = None
             self._show_attachment_preview()
 
-            self._load_messages()
-
-            self._load_chat_list()
+            # Добавляем только отправленное сообщение, не перерисовываем чат.
+            self._add_new_messages()
+            self._update_chat_after_send(message_text)
 
         except Exception as e:
             messagebox.showerror("Ошибка", f"Не удалось отправить сообщение:\n{e}")
+
+    def _update_chat_after_send(self, message_text):
+        """Обновляет превью и порядок чатов после отправки сообщения."""
+        try:
+            self._apply_chat_summaries(self.msg_manager.get_chat_summaries())
+            return
+        except Exception:
+            pass
+
+        # Резервный локальный путь, если сводки временно недоступны.
+        student_id = self.selected_student_id
+        chat = next(
+            (item for item in self.all_chats if item['student_id'] == student_id),
+            None,
+        )
+        if chat is None:
+            # Первый чат с этим учеником — добавляем его в список.
+            self._load_chat_list()
+            return
+
+        now = datetime.now()
+        chat['last_timestamp'] = now.strftime("%Y-%m-%d %H:%M:%S")
+        chat['last_message'] = message_text or "📎 Вложение"
+        chat['total_messages'] = int(chat.get('total_messages') or 0) + 1
+
+        preview_text = chat['last_message']
+        preview = (
+            preview_text[:40] + "..."
+            if len(preview_text) > 40
+            else preview_text
+        )
+        preview_label = self._chat_previews.get(student_id)
+        if preview_label is not None:
+            try:
+                preview_label.configure(text=preview)
+            except Exception:
+                pass
+        time_label = self._chat_times.get(student_id)
+        if time_label is not None:
+            try:
+                time_label.configure(text=now.strftime("%H:%M"))
+            except Exception:
+                pass
+
+        self._chat_summary_signature = self._chat_signature(self.all_chats)
 
     def _on_enter_press(self, event):
         """Обработка Enter"""
@@ -792,45 +989,35 @@ class TeacherMessagesPanel:
             self._add_new_messages()
 
     def _update_chat_list_if_needed(self):
-        """Обновление списка чатов только при наличии изменений"""
-
-        student_ids = self.msg_manager.get_all_student_ids_with_messages()
-
-
-        if len(student_ids) != len(self.all_chats):
-            self._load_chat_list()
-        else:
-
-            for chat in self.all_chats:
-                summary = self.msg_manager.get_chat_summary(chat['student_id'])
-                if summary['unread_count'] != chat.get('unread_count', 0):
-                    self._load_chat_list()
-                    break
+        """Обновление списка чатов только при наличии изменений."""
+        summaries = self.msg_manager.get_chat_summaries()
+        self._apply_chat_summaries(summaries)
 
     def _add_new_messages(self):
-        """Добавление только новых сообщений без перерисовки"""
+        """Добавление только новых сообщений без перерисовки."""
         if not self.selected_student_id:
             return
 
+        messages = self.msg_manager.get_messages(
+            self.selected_student_id,
+            after_id=self._last_message_id,
+        )
 
-        messages = self.msg_manager.get_messages(self.selected_student_id)
+        for msg in messages:
+            message_id = int(msg['message_id'])
+            if message_id in self.loaded_message_ids:
+                continue
+            self._create_message_bubble(msg)
+            self.loaded_message_ids.add(message_id)
+            self._last_message_id = max(self._last_message_id, message_id)
 
-
-        new_messages = [msg for msg in messages if msg['message_id'] not in self.loaded_message_ids]
-
-        if new_messages:
-
-            for msg in new_messages:
-                self._create_message_bubble(msg)
-                self.loaded_message_ids.add(msg['message_id'])
-
-
+        if messages:
             self.messages_frame._parent_canvas.yview_moveto(1.0)
 
     def _refresh_current_chat(self):
-        """Обновление текущего чата"""
+        """Обновление текущего чата без полной перерисовки."""
         if self.selected_student_id:
-            self._load_messages()
+            self._add_new_messages()
 
     def _schedule_auto_refresh(self):
         """Планирование автообновления"""
@@ -848,10 +1035,7 @@ class TeacherMessagesPanel:
 
     def _on_student_selected(self, student_id):
         """Обработка выбора ученика"""
-
         self._open_chat(student_id)
-
-        self._load_chat_list()
 
     def _update_unread_badge(self, count):
         """Обновление badge с количеством непрочитанных сообщений"""

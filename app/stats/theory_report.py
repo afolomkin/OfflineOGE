@@ -35,10 +35,7 @@ class TheoryUsageReportPanel:
     def _load_data(self):
         """Загрузить записи и построить карту классов/учеников."""
         self._records = list(
-            test_history_repo.iter_records(
-                self.db_path,
-                academic_year=_state.current_academic_year or None,
-            )
+            test_history_repo.iter_records(self.db_path)
         )
         classes_set: dict[str, set[str]] = {}
         for rec in self._records:
@@ -165,7 +162,16 @@ class TheoryUsageReportPanel:
             w.destroy()
 
         today = datetime.now().date()
-        month_ago = today - timedelta(days=30)
+        try:
+            period_start = datetime.strptime(
+                _state.GRAPH_START_DATE, "%Y-%m-%d"
+            ).date()
+            period_end = datetime.strptime(
+                _state.GRAPH_END_DATE, "%Y-%m-%d"
+            ).date()
+        except (TypeError, ValueError):
+            period_start = today - timedelta(days=30)
+            period_end = today
 
         tk.Label(
             self._filter_frame,
@@ -216,7 +222,7 @@ class TheoryUsageReportPanel:
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self._date_from.set_date(month_ago)
+        self._date_from.set_date(period_start)
         self._date_from.pack(side="left", padx=(0, 5))
 
         tk.Label(
@@ -234,7 +240,7 @@ class TheoryUsageReportPanel:
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self._date_to.set_date(today)
+        self._date_to.set_date(period_end)
         self._date_to.pack(side="left", padx=(0, 10))
 
         tk.Button(

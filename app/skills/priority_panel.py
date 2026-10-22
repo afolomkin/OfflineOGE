@@ -186,24 +186,24 @@ class SkillPriorityPanel:
 
         # ── Строгая шапка в стиле Windows 11 Fluent ──
         header = tk.Frame(
-            f, bg=Theme.BG_PANEL, height=58,
+            f, bg=Theme.BG_PANEL, height=76,
             highlightthickness=1, highlightbackground=Theme.BORDER
         )
         header.pack(fill="x")
         header.pack_propagate(False)
 
-        accent_bar = tk.Frame(header, bg=Theme.PRIMARY, width=4)
+        accent_bar = tk.Frame(header, bg=Theme.PRIMARY, width=5)
         accent_bar.pack(side="left", fill="y")
 
         title_container = tk.Frame(header, bg=Theme.BG_PANEL)
-        title_container.pack(side="left", padx=16, pady=8)
+        title_container.pack(side="left", padx=20, pady=12)
 
         tk.Label(
             title_container,
             text="Эталонные приоритеты микронавыков",
             bg=Theme.BG_PANEL,
             fg=Theme.TEXT_PRIMARY,
-            font=(Theme.FONT_FAMILY_UI, 14, "bold"),
+            font=(Theme.FONT_FAMILY_UI, 18, "bold"),
             anchor="w",
         ).pack(anchor="w")
 
@@ -212,7 +212,7 @@ class SkillPriorityPanel:
             text="Управление эталонными значениями сложности и откат текущих приоритетов",
             bg=Theme.BG_PANEL,
             fg=Theme.TEXT_MUTED,
-            font=(Theme.FONT_FAMILY_UI, 9),
+            font=(Theme.FONT_FAMILY_UI, 11),
             anchor="w",
         ).pack(anchor="w")
 
@@ -235,34 +235,45 @@ class SkillPriorityPanel:
 
         tk.Label(
             filter_bar, text="Поиск:", bg=Theme.BG_PANEL,
-            fg=Theme.TEXT_SECONDARY, font=(Theme.FONT_FAMILY_UI, 9, "bold")
+            fg=Theme.TEXT_SECONDARY, font=(Theme.FONT_FAMILY_UI, 11, "bold")
         ).pack(side="left", padx=(0, 6))
 
-        search_entry = ttk.Entry(filter_bar, textvariable=self._filter_var, width=28)
-        search_entry.pack(side="left", padx=(0, 16))
+        search_entry = ttk.Entry(
+            filter_bar, textvariable=self._filter_var, width=30,
+            font=(Theme.FONT_FAMILY_UI, 11),
+        )
+        search_entry.pack(side="left", padx=(0, 16), ipady=3)
         self._filter_var.trace_add("write", lambda *_: self._refresh_tree())
 
         tk.Label(
             filter_bar, text="Задание:", bg=Theme.BG_PANEL,
-            fg=Theme.TEXT_SECONDARY, font=(Theme.FONT_FAMILY_UI, 9, "bold")
+            fg=Theme.TEXT_SECONDARY, font=(Theme.FONT_FAMILY_UI, 11, "bold")
         ).pack(side="left", padx=(0, 6))
 
         self._task_combo = ttk.Combobox(
             filter_bar, textvariable=self._task_filter_var,
             values=["Все"] + [str(i) for i in range(1, 11)],
-            width=7, state="readonly"
+            width=8, state="readonly",
+            font=(Theme.FONT_FAMILY_UI, 11),
         )
-        self._task_combo.pack(side="left", padx=(0, 16))
+        self._task_combo.pack(side="left", padx=(0, 16), ipady=3)
         self._task_combo.bind("<<ComboboxSelected>>", lambda _: self._refresh_tree())
 
+        ttk.Style().configure(
+            "Priority.TCheckbutton",
+            font=(Theme.FONT_FAMILY_UI, 11),
+        )
         ttk.Checkbutton(
             filter_bar,
             text="Только с расхождениями",
             variable=self._changed_only_var,
             command=self._refresh_tree,
+            style="Priority.TCheckbutton",
         ).pack(side="left", padx=(0, 14))
 
-        ttk.Button(filter_bar, text="Сбросить фильтры", command=self._reset_filters).pack(side="left", padx=4)
+        ttk.Button(
+            filter_bar, text="Сбросить фильтры", command=self._reset_filters,
+        ).pack(side="left", padx=4)
 
         self._reset_all_btn = tk.Button(
             filter_bar,
@@ -273,30 +284,47 @@ class SkillPriorityPanel:
             activebackground="#E5E7EB",
             activeforeground=Theme.TEXT_PRIMARY,
             relief="solid", bd=1, cursor="hand2",
-            padx=12, pady=4,
-            font=(Theme.FONT_FAMILY_UI, 9),
+            padx=14, pady=6,
+            font=(Theme.FONT_FAMILY_UI, 11),
         )
         self._reset_all_btn.pack(side="right", padx=4)
 
-        ttk.Button(filter_bar, text="Обновить", command=self._on_reload).pack(side="right", padx=6)
+        ttk.Button(
+            filter_bar, text="Обновить", command=self._on_reload,
+            style="Accent.TButton",
+        ).pack(side="right", padx=6, ipady=2)
 
         # ── Таблица микронавыков ──
         tree_container = tk.Frame(f, bg=Theme.BG_BASE)
         tree_container.pack(fill="both", expand=True, padx=14, pady=2)
 
         cols = ("task_type", "skill_name", "current_priority", "ref_priority", "usage", "diff_status")
+        style = ttk.Style()
+        style.configure(
+            "Priority.Treeview",
+            rowheight=40,
+            font=(Theme.FONT_FAMILY_UI, 12),
+            background=Theme.BG_PANEL,
+            fieldbackground=Theme.BG_PANEL,
+            foreground=Theme.TEXT_PRIMARY,
+        )
+        style.configure(
+            "Priority.Treeview.Heading",
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+            padding=(8, 8),
+        )
         self._tree = ttk.Treeview(
             tree_container, columns=cols, show="headings",
-            selectmode="browse"
+            selectmode="browse", style="Priority.Treeview",
         )
 
         headings = [
-            ("task_type",        "Задание",             75,  tk.CENTER),
-            ("skill_name",       "Микронавык",          440, tk.W),
-            ("current_priority", "Текущий приоритет",   140, tk.CENTER),
-            ("ref_priority",     "Эталонный приоритет", 150, tk.CENTER),
-            ("usage",            "В заданиях",          90,  tk.CENTER),
-            ("diff_status",      "Статус",              120, tk.CENTER),
+            ("task_type",        "Задание",             95,  tk.CENTER),
+            ("skill_name",       "Микронавык",          520, tk.W),
+            ("current_priority", "Текущий приоритет",   180, tk.CENTER),
+            ("ref_priority",     "Эталонный приоритет", 190, tk.CENTER),
+            ("usage",            "В заданиях",          110, tk.CENTER),
+            ("diff_status",      "Статус",              140, tk.CENTER),
         ]
         for col, text, width, anchor in headings:
             self._tree.heading(col, text=text, command=lambda c=col: self._sort_by(c))
@@ -312,7 +340,7 @@ class SkillPriorityPanel:
         tree_container.grid_rowconfigure(0, weight=1)
         tree_container.grid_columnconfigure(0, weight=1)
 
-        self._tree.tag_configure("changed", background="#FFFBEB")
+        self._tree.tag_configure("changed", background="#EFF6FF", foreground=Theme.TEXT_PRIMARY)
         self._tree.tag_configure("ok",      background=Theme.BG_PANEL)
 
         self._tree.bind("<<TreeviewSelect>>", self._on_row_select)
@@ -345,9 +373,9 @@ class SkillPriorityPanel:
             action_panel,
             text="Выберите микронавык в списке для редактирования",
             bg=Theme.BG_PANEL, fg=Theme.TEXT_MUTED,
-            font=(Theme.FONT_FAMILY_UI, 10), anchor="w",
+            font=(Theme.FONT_FAMILY_UI, 11), anchor="w",
         )
-        self._sel_label.pack(side="left", padx=14, pady=9, fill="x", expand=True)
+        self._sel_label.pack(side="left", padx=14, pady=11, fill="x", expand=True)
 
         self._edit_ref_btn = tk.Button(
             action_panel,
@@ -358,10 +386,10 @@ class SkillPriorityPanel:
             activebackground=Theme.PRIMARY_HOVER, activeforeground="white",
             disabledforeground=Theme.TEXT_DISABLED,
             relief="flat", bd=0, cursor="hand2",
-            padx=16, pady=6,
-            font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+            padx=18, pady=8,
+            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
         )
-        self._edit_ref_btn.pack(side="right", padx=(4, 12), pady=6)
+        self._edit_ref_btn.pack(side="right", padx=(4, 12), pady=8)
 
         self._reset_one_btn = tk.Button(
             action_panel,
@@ -372,32 +400,41 @@ class SkillPriorityPanel:
             activebackground="#E5E7EB", activeforeground=Theme.TEXT_PRIMARY,
             disabledforeground=Theme.TEXT_DISABLED,
             relief="solid", bd=1, cursor="hand2",
-            padx=14, pady=5,
-            font=(Theme.FONT_FAMILY_UI, 10),
+            padx=16, pady=7,
+            font=(Theme.FONT_FAMILY_UI, 11),
         )
-        self._reset_one_btn.pack(side="right", padx=4, pady=6)
+        self._reset_one_btn.pack(side="right", padx=4, pady=8)
 
         # ── Строка состояния ──
-        self._stats_bar = tk.Frame(f, bg="#1E293B", height=30)
+        self._stats_bar = tk.Frame(
+            f, bg="#F8FAFC", height=36,
+            highlightthickness=1, highlightbackground=Theme.BORDER,
+        )
         self._stats_bar.pack(fill="x", side="bottom")
         self._stats_bar.pack_propagate(False)
 
         self._stats_label = tk.Label(
             self._stats_bar, text="",
-            bg="#1E293B", fg="#94A3B8",
-            font=(Theme.FONT_FAMILY_UI, 9), anchor="w", padx=16,
+            bg="#F8FAFC", fg=Theme.TEXT_SECONDARY,
+            font=(Theme.FONT_FAMILY_UI, 10), anchor="w", padx=18,
         )
-        self._stats_label.pack(side="left", fill="x", expand=True, pady=5)
+        self._stats_label.pack(side="left", fill="x", expand=True, pady=6)
 
     def _create_stat_badge(self, parent: tk.Frame, title: str, val: str, color: str):
         badge = tk.Frame(
-            parent, bg=Theme.BG_PANEL, padx=14, pady=6,
+            parent, bg=Theme.BG_PANEL, padx=16, pady=8,
             highlightthickness=1, highlightbackground=Theme.BORDER
         )
         badge.pack(side="left", padx=4)
-        lbl_title = tk.Label(badge, text=title, bg=Theme.BG_PANEL, fg=Theme.TEXT_MUTED, font=(Theme.FONT_FAMILY_UI, 8))
+        lbl_title = tk.Label(
+            badge, text=title, bg=Theme.BG_PANEL, fg=Theme.TEXT_MUTED,
+            font=(Theme.FONT_FAMILY_UI, 10),
+        )
         lbl_title.pack(anchor="w")
-        lbl_val = tk.Label(badge, text=val, bg=Theme.BG_PANEL, fg=color, font=(Theme.FONT_FAMILY_UI, 13, "bold"))
+        lbl_val = tk.Label(
+            badge, text=val, bg=Theme.BG_PANEL, fg=color,
+            font=(Theme.FONT_FAMILY_UI, 16, "bold"),
+        )
         lbl_val.pack(anchor="w")
         return lbl_val
 

@@ -171,15 +171,14 @@ class SkillsUsageReportPanel:
 
             level_str = str(task_level) if task_level >= 0 else "-"
 
-            if usage_count == 0:
-                bg_color = "#fecdd3"
-            else:
-                bg_color = self._get_color(usage_count, self._max_count)
-
+            ratio = min(max(usage_count, 0) / max(self._max_count, 1), 1.0)
+            bg_color = Theme.gray_blue_gradient(ratio)
+            fg_color = Theme.TEXT_PRIMARY
 
             tag_name = f"row_{idx}"
-            self.tree.tag_configure(tag_name, background=bg_color)
-
+            self.tree.tag_configure(
+                tag_name, background=bg_color, foreground=fg_color
+            )
 
             self.tree.insert(
                 "",
@@ -235,35 +234,6 @@ class SkillsUsageReportPanel:
                 self.tree.heading(c, text=base_name + arrow)
             else:
                 self.tree.heading(c, text=base_name)
-
-    def _get_color(self, value, max_value):
-        """Получение пастельного цвета для тепловой карты.
-
-        Градиент: пастельный оранжевый → жёлтый → зелёный
-        """
-        if max_value == 0:
-            return "#fed7aa"
-
-        ratio = min(value / max_value, 1.0)
-
-
-        if ratio < 0.5:
-
-            r = int(254 * (1 - ratio * 2) + 254 * ratio * 2)
-            g = int(215 * (1 - ratio * 2) + 240 * ratio * 2)
-            b = int(170 * (1 - ratio * 2) + 138 * ratio * 2)
-        else:
-
-            r = int(254 * (1 - (ratio - 0.5) * 2) + 134 * (ratio - 0.5) * 2)
-            g = int(240 * (1 - (ratio - 0.5) * 2) + 239 * (ratio - 0.5) * 2)
-            b = int(138 * (1 - (ratio - 0.5) * 2) + 172 * (ratio - 0.5) * 2)
-
-
-        r = max(0, min(255, r))
-        g = max(0, min(255, g))
-        b = max(0, min(255, b))
-
-        return f"#{r:02x}{g:02x}{b:02x}"
 
     def _export_csv(self):
         """Экспорт отчёта в CSV."""

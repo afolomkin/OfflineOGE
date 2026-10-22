@@ -318,7 +318,7 @@ class AdminPanelWindow:
                 self._sidebar_active_hover = sidebar_active_hover
                 self._sidebar_active_text = sidebar_active_text
 
-                sidebar = ctk.CTkFrame(
+                sidebar_panel = ctk.CTkFrame(
                     main_paned,
                     fg_color=sidebar_bg,
                     border_width=1,
@@ -326,12 +326,12 @@ class AdminPanelWindow:
                     corner_radius=0,
                     width=260,
                 )
-                main_paned.add(sidebar, minsize=230)
-                sidebar.pack_propagate(False)
+                main_paned.add(sidebar_panel, minsize=230)
+                sidebar_panel.pack_propagate(False)
 
                 # Шапка: значок, название и подпись.
                 header = ctk.CTkFrame(
-                    sidebar, fg_color=sidebar_bg, corner_radius=0
+                    sidebar_panel, fg_color=sidebar_bg, corner_radius=0
                 )
                 header.pack(fill="x", padx=16, pady=(18, 10))
 
@@ -377,11 +377,20 @@ class AdminPanelWindow:
                 ).pack(anchor="w", pady=(1, 0))
 
                 tk.Frame(
-                    sidebar, bg=sidebar_border, height=1
+                    sidebar_panel, bg=sidebar_border, height=1
+                ).pack(fill="x", padx=16, pady=(0, 6))
+
+                # «Выход» всегда закреплён внизу, прокручивается только меню.
+                footer = ctk.CTkFrame(
+                    sidebar_panel, fg_color=sidebar_bg, corner_radius=0
+                )
+                footer.pack(side="bottom", fill="x", pady=(4, 12))
+                tk.Frame(
+                    footer, bg=sidebar_border, height=1
                 ).pack(fill="x", padx=16, pady=(0, 6))
 
                 nav_scroll = ctk.CTkScrollableFrame(
-                    sidebar,
+                    sidebar_panel,
                     fg_color=sidebar_bg,
                     corner_radius=0,
                     scrollbar_fg_color=sidebar_bg,
@@ -417,7 +426,12 @@ class AdminPanelWindow:
                     ).pack(fill="x", padx=16, pady=(6, 2))
 
                 def add_nav_button(
-                    name, text, command, opens_window=False, icon=None
+                    name,
+                    text,
+                    command,
+                    opens_window=False,
+                    icon=None,
+                    parent=None,
                 ):
                     """Добавляет пункт меню с иконкой и hover/active-фоном."""
                     image = None
@@ -427,8 +441,9 @@ class AdminPanelWindow:
                             self._nav_icon_refs.append(image)
                         except Exception:
                             image = None
+                    target = parent if parent is not None else sidebar
                     btn = ctk.CTkButton(
-                        sidebar,
+                        target,
                         text=f"  {text}" + ("   ↗" if opens_window else ""),
                         image=image,
                         compound="left" if image is not None else "text",
@@ -555,12 +570,12 @@ class AdminPanelWindow:
                     icon=ui_icons.settings_icon(color="#64748B"),
                 )
 
-                add_divider()
                 add_nav_button(
                     "exit",
                     "Выход",
                     self.exit_app,
                     icon=ui_icons.exit_icon(color="#E11D48"),
+                    parent=footer,
                 )
                 self.exit_btn = self._nav_buttons["exit"]
 
@@ -2848,19 +2863,21 @@ class AdminPanelWindow:
                 """Пересчёт среднего балла учеников."""
                 try:
                     utils = Utils(_state.filepath)
-                    utils.pere_stat()
+                    utils.refresh_student_progress()
                 except Exception as e:
                     utils = getattr(_state, "utils", None)
                     if utils:
                         try:
-                            utils.pere_stat()
+                            utils.refresh_student_progress()
                         except Exception as e2:
                             self._show_notification(f"Ошибка: {e2}", is_error=True)
                             return
                     else:
                         self._show_notification(f"Ошибка: {e}", is_error=True)
                         return
-                self._show_notification("Пересчёт среднего балла выполнен")
+                self._show_notification(
+                    "Средний балл и уровни учеников пересчитаны"
+                )
 
             def _show_notification(self, msg, is_error=False):
                 self.notif_label.config(text=msg, bg=Theme.DANGER if is_error else Theme.SUCCESS)
@@ -4082,103 +4099,6 @@ class AdminPanelWindow:
                 ).pack(pady=(6, 10), padx=20, anchor="w")
 
 
-                tab3 = tk.Frame(content_inner, bg=settings_surface)
-                add_section(tab3, "Интервал", "⏱")
-
-                tk.Label(
-                    tab3,
-                    text="Интервал вывода данных",
-                    font=(Theme.FONT_FAMILY_UI, 16, "bold"),
-                    fg=Theme.TEXT_PRIMARY
-                ).pack(pady=20, padx=20, anchor="w")
-
-                tk.Label(
-                    tab3,
-                    text="Выберите период для отображения статистики:",
-                    font=(Theme.FONT_FAMILY_UI, 12),
-                    fg=Theme.TEXT_TERTIARY
-                ).pack(pady=(0, 20), padx=20, anchor="w")
-
-
-                start_date, end_date = self._load_date_interval()
-
-
-                date_start_frame = tk.Frame(tab3)
-                date_start_frame.pack(pady=10, padx=40, anchor="w", fill="x")
-
-                tk.Label(
-                    date_start_frame,
-                    text="Дата начала:",
-                    font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-                    fg=Theme.TEXT_PRIMARY,
-                    width=15,
-                    anchor="w"
-                ).pack(side="left", padx=(0, 10))
-
-                start_date_var = tk.StringVar(master=settings_window)
-                start_date_str = start_date.strftime("%Y-%m-%d")
-
-                start_date_entry = ttk.Entry(
-                    date_start_frame,
-                    textvariable=start_date_var,
-                    width=15,
-                    font=(Theme.FONT_FAMILY_UI, 11)
-                )
-                start_date_entry.pack(side="left", padx=(0, 10))
-                start_date_entry.insert(0, start_date_str)
-
-                start_cal_btn = ttk.Button(
-                    date_start_frame,
-                    text="📅 Выбрать",
-                    command=lambda: self._open_calendar(start_date_var, start_date),
-                    width=12
-                )
-                start_cal_btn.pack(side="left")
-
-
-                date_end_frame = tk.Frame(tab3)
-                date_end_frame.pack(pady=10, padx=40, anchor="w", fill="x")
-
-                tk.Label(
-                    date_end_frame,
-                    text="Дата окончания:",
-                    font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-                    fg=Theme.TEXT_PRIMARY,
-                    width=15,
-                    anchor="w"
-                ).pack(side="left", padx=(0, 10))
-
-                end_date_var = tk.StringVar(master=settings_window)
-                end_date_str = end_date.strftime("%Y-%m-%d")
-
-                end_date_entry = ttk.Entry(
-                    date_end_frame,
-                    textvariable=end_date_var,
-                    width=15,
-                    font=(Theme.FONT_FAMILY_UI, 11)
-                )
-                end_date_entry.pack(side="left", padx=(0, 10))
-                end_date_entry.insert(0, end_date_str)
-
-                end_cal_btn = ttk.Button(
-                    date_end_frame,
-                    text="📅 Выбрать",
-                    command=lambda: self._open_calendar(end_date_var, end_date),
-                    width=12
-                )
-                end_cal_btn.pack(side="left")
-
-
-                tk.Label(
-                    tab3,
-                    text="Эти даты используются для фильтрации данных в статистике и отчетах.\nФормат даты: ГГГГ-ММ-ДД (например: 2026-04-24)",
-                    font=(Theme.FONT_FAMILY_UI, 10),
-                    fg=Theme.TEXT_MUTED,
-                    wraplength=700,
-                    justify="left"
-                ).pack(pady=(30, 10), padx=40, anchor="w")
-
-
                 tab4 = tk.Frame(content_inner, bg=settings_surface)
                 add_section(tab4, "Теория", "📚")
 
@@ -4417,16 +4337,16 @@ class AdminPanelWindow:
                 voice_input_var.set(voice_input)
 
 
-                # ---- Tab 6: Учебный год и школа ----
+                # ---- Tab 6: Учебный год, школа и период ----
                 tab6 = tk.Frame(content_inner, bg=settings_surface)
                 add_section(tab6, "Год и школа", "🎓")
 
                 tk.Label(
                     tab6,
-                    text="Настройки учебного года и школы",
+                    text="Учебный год, школа и период",
                     font=(Theme.FONT_FAMILY_UI, 16, "bold"),
                     fg=Theme.TEXT_PRIMARY
-                ).pack(pady=20, padx=20, anchor="w")
+                ).pack(pady=(20, 6), padx=20, anchor="w")
 
                 # Учебный год
                 tk.Label(
@@ -4462,89 +4382,6 @@ class AdminPanelWindow:
                     academic_year_combo.set(ay_options[0])
                 academic_year_combo.pack(side="left", padx=(0, 10))
 
-                _ay_dates_frame = tk.Frame(ay_frame)
-                _ay_dates_frame.pack(side="left", padx=(10, 0))
-
-                tk.Label(
-                    _ay_dates_frame,
-                    text="Диапазон года:",
-                    font=(Theme.FONT_FAMILY_UI, 10),
-                    fg=Theme.TEXT_SECONDARY,
-                ).pack(side="left", padx=(0, 4))
-
-                tk.Label(
-                    _ay_dates_frame,
-                    text="с",
-                    font=(Theme.FONT_FAMILY_UI, 11),
-                    fg=Theme.TEXT_SECONDARY,
-                ).pack(side="left")
-
-                _date_start_var = tk.StringVar(master=settings_window)
-                _date_start_entry = ttk.Entry(
-                    _ay_dates_frame,
-                    textvariable=_date_start_var,
-                    width=12,
-                    font=(Theme.FONT_FAMILY_UI, 11),
-                    state="readonly",
-                )
-                _date_start_entry.pack(side="left", padx=(2, 5))
-
-                tk.Label(
-                    _ay_dates_frame,
-                    text="по",
-                    font=(Theme.FONT_FAMILY_UI, 11),
-                    fg=Theme.TEXT_SECONDARY,
-                ).pack(side="left")
-
-                _date_end_var = tk.StringVar(master=settings_window)
-                _date_end_entry = ttk.Entry(
-                    _ay_dates_frame,
-                    textvariable=_date_end_var,
-                    width=12,
-                    font=(Theme.FONT_FAMILY_UI, 11),
-                    state="readonly",
-                )
-                _date_end_entry.pack(side="left", padx=(2, 0))
-
-                try:
-                    from app.core.settings_repo import academic_year_to_date_range
-                    _ay_s, _ay_e = academic_year_to_date_range(
-                        academic_year_combo.get()
-                    )
-                    _date_start_var.set(_ay_s)
-                    _date_end_var.set(_ay_e)
-                except Exception:
-                    try:
-                        _ld_start, _ld_end = self._load_date_interval()
-                        _date_start_var.set(_ld_start.strftime("%Y-%m-%d"))
-                        _date_end_var.set(_ld_end.strftime("%Y-%m-%d"))
-                    except Exception:
-                        pass
-
-                def _update_dates_from_year(*_args):
-                    try:
-                        from app.core.settings_repo import academic_year_to_date_range
-                        s, e = academic_year_to_date_range(academic_year_var.get())
-                        _date_start_var.set(s)
-                        _date_end_var.set(e)
-                    except Exception:
-                        pass
-
-                academic_year_var.trace_add("write", _update_dates_from_year)
-
-                tk.Label(
-                    tab6,
-                    text=(
-                        "Диапазон учебного года показан справочно. Период для статистики "
-                        "и отчётов задаётся на вкладке «Период» и хранится в базе по пути "
-                        "из set.txt."
-                    ),
-                    font=(Theme.FONT_FAMILY_UI, 9),
-                    fg=Theme.TEXT_MUTED,
-                    wraplength=700,
-                    justify="left",
-                ).pack(pady=(4, 10), padx=20, anchor="w")
-
                 tk.Label(
                     tab6,
                     text="Школа:",
@@ -4565,13 +4402,118 @@ class AdminPanelWindow:
 
                 tk.Label(
                     tab6,
-                    text="Этот год и школа будут проставлены всем новым ученикам при импорте.\n"
-                         "Статистика отфильтруется по выбранному учебному году.",
+                    text="Год и школа проставляются новым ученикам при импорте.",
                     font=(Theme.FONT_FAMILY_UI, 10),
                     fg=Theme.TEXT_MUTED,
                     wraplength=700,
                     justify="left"
-                ).pack(pady=(30, 4), padx=40, anchor="w")
+                ).pack(pady=(4, 12), padx=20, anchor="w")
+
+                # Единственный период статистики и отчётов.
+                tk.Label(
+                    tab6,
+                    text="Период вывода данных",
+                    font=(Theme.FONT_FAMILY_UI, 14, "bold"),
+                    fg=Theme.TEXT_PRIMARY
+                ).pack(pady=(8, 2), padx=20, anchor="w")
+
+                tk.Label(
+                    tab6,
+                    text="За этот период показываются статистика и отчёты.",
+                    font=(Theme.FONT_FAMILY_UI, 10),
+                    fg=Theme.TEXT_MUTED
+                ).pack(pady=(0, 8), padx=20, anchor="w")
+
+                start_date, end_date = self._load_date_interval()
+
+                period_card = tk.Frame(
+                    tab6,
+                    bg=settings_primary_pale,
+                    highlightbackground=settings_primary_border,
+                    highlightthickness=1,
+                )
+                period_card.pack(fill="x", padx=20, pady=(0, 8))
+
+                period_inner = tk.Frame(period_card, bg=settings_primary_pale)
+                period_inner.pack(fill="x", padx=16, pady=12)
+
+                date_start_frame = tk.Frame(period_inner, bg=settings_primary_pale)
+                date_start_frame.pack(pady=5, anchor="w", fill="x")
+
+                tk.Label(
+                    date_start_frame,
+                    text="Дата начала:",
+                    font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                    fg=Theme.TEXT_PRIMARY,
+                    bg=settings_primary_pale,
+                    width=15,
+                    anchor="w"
+                ).pack(side="left", padx=(0, 10))
+
+                start_date_var = tk.StringVar(
+                    master=settings_window,
+                    value=start_date.strftime("%Y-%m-%d"),
+                )
+                start_date_entry = ttk.Entry(
+                    date_start_frame,
+                    textvariable=start_date_var,
+                    width=15,
+                    font=(Theme.FONT_FAMILY_UI, 11)
+                )
+                start_date_entry.pack(side="left", padx=(0, 10))
+
+                start_cal_btn = ttk.Button(
+                    date_start_frame,
+                    text="📅 Выбрать",
+                    command=lambda: self._open_calendar(start_date_var, start_date),
+                    width=12
+                )
+                start_cal_btn.pack(side="left")
+
+                date_end_frame = tk.Frame(period_inner, bg=settings_primary_pale)
+                date_end_frame.pack(pady=5, anchor="w", fill="x")
+
+                tk.Label(
+                    date_end_frame,
+                    text="Дата окончания:",
+                    font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+                    fg=Theme.TEXT_PRIMARY,
+                    bg=settings_primary_pale,
+                    width=15,
+                    anchor="w"
+                ).pack(side="left", padx=(0, 10))
+
+                end_date_var = tk.StringVar(
+                    master=settings_window,
+                    value=end_date.strftime("%Y-%m-%d"),
+                )
+                end_date_entry = ttk.Entry(
+                    date_end_frame,
+                    textvariable=end_date_var,
+                    width=15,
+                    font=(Theme.FONT_FAMILY_UI, 11)
+                )
+                end_date_entry.pack(side="left", padx=(0, 10))
+
+                end_cal_btn = ttk.Button(
+                    date_end_frame,
+                    text="📅 Выбрать",
+                    command=lambda: self._open_calendar(end_date_var, end_date),
+                    width=12
+                )
+                end_cal_btn.pack(side="left")
+
+                tk.Label(
+                    tab6,
+                    text=(
+                        "Формат даты: ГГГГ-ММ-ДД. На дашборде вне периода "
+                        "показывается только общее число пройденных тестов."
+                    ),
+                    font=(Theme.FONT_FAMILY_UI, 9),
+                    fg=Theme.TEXT_MUTED,
+                    wraplength=700,
+                    justify="left"
+                ).pack(pady=(0, 8), padx=20, anchor="w")
 
                 tk.Label(
                     tab6,
@@ -4580,7 +4522,7 @@ class AdminPanelWindow:
                     fg=Theme.TEXT_MUTED,
                     wraplength=700,
                     justify="left",
-                ).pack(pady=(0, 10), padx=40, anchor="w")
+                ).pack(pady=(0, 10), padx=20, anchor="w")
 
 
                 # Импорт учеников
@@ -5495,10 +5437,14 @@ class AdminPanelWindow:
                     )
 
                     try:
-                        datetime.strptime(start_date, "%Y-%m-%d")
-                        datetime.strptime(end_date, "%Y-%m-%d")
+                        start_dt = datetime.strptime(start_date, "%Y-%m-%d").date()
+                        end_dt = datetime.strptime(end_date, "%Y-%m-%d").date()
                     except ValueError:
                         raise Exception("Неверный формат даты. Используйте формат ГГГГ-ММ-ДД")
+                    if start_dt > end_dt:
+                        raise Exception(
+                            "Дата начала периода не может быть позже даты окончания"
+                        )
 
                     # Пароль проверяем до записи остальных настроек, чтобы
                     # ошибка в нём не оставляла частично сохранённые данные.

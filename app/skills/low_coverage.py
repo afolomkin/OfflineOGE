@@ -154,7 +154,7 @@ class LowCoverageSkillsReportPanel:
                 self.container,
                 text="Проблемные микронавыки не найдены",
                 bg=Theme.BG_BASE,
-                fg="#16a34a",
+                fg=Theme.PRIMARY,
                 font=(Theme.FONT_FAMILY_UI, 14, "bold"),
             ).pack(pady=50)
             return
@@ -208,18 +208,14 @@ class LowCoverageSkillsReportPanel:
         tree_frame.grid_rowconfigure(0, weight=1)
         tree_frame.grid_columnconfigure(0, weight=1)
 
-        self.tree.tag_configure("missing", background="#fecdd3")
-        self.tree.tag_configure("low", background="#fed7aa")
-        self.tree.tag_configure("ok", background="#dcfce7")
+        denominator = max_tasks if max_tasks > 0 else 1
 
-
-        for skill_id, task_type, skill_name, priority, task_count in rows:
-            if task_count == 0:
-                tag = "missing"
-            elif task_count <= max_tasks:
-                tag = "low"
-            else:
-                tag = "ok"
+        for idx, (skill_id, task_type, skill_name, priority, task_count) in enumerate(rows):
+            ratio = min(max(task_count, 0) / denominator, 1.0)
+            bg_color = Theme.gray_blue_gradient(ratio)
+            fg_color = Theme.TEXT_PRIMARY
+            tag = f"row_{idx}"
+            self.tree.tag_configure(tag, background=bg_color, foreground=fg_color)
 
             self.tree.insert(
                 "",

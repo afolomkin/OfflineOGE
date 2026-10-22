@@ -18,6 +18,7 @@ import pandas as pd
 
 from app import _state
 from app._deps import *  # noqa: F401,F403
+from app.core import settings_repo
 from app.core.data_manager import read_students_from_db
 from app.core.utils import Utils
 from app.ui import icons as ui_icons
@@ -62,6 +63,18 @@ class StudentsEditorWindow:
             return self.root.winfo_toplevel()
         except Exception:
             return self.root
+
+    def _default_year_filter(self):
+        """Учебный год из настроек, который показывается по умолчанию."""
+        year = ""
+        if self.filepath:
+            try:
+                year = settings_repo.get_current_academic_year(self.filepath)
+            except Exception:
+                year = ""
+        if not year:
+            year = str(getattr(_state, "current_academic_year", "") or "")
+        return year.strip()
 
     def _load_data(self):
         """Загрузка данных из таблицы students в database.db."""
@@ -162,32 +175,67 @@ class StudentsEditorWindow:
         except Exception as e:
             messagebox.showerror("Ошибка сохранения", str(e), parent=self._msg_parent())
 
+    def _clear_students_tree(self):
+        """Удаляет все строки Treeview, включая скрытые через detach."""
+        if self.tree is None:
+            return
+
+        children = self.tree.get_children()
+        if children:
+            self.tree.delete(*children)
+
+        # detach() убирает строку из get_children(), но не удаляет её из Treeview.
+        # Такие строки нужно удалить по ID, иначе при следующей вставке Tk
+        # выдаёт ошибку «Item N already exists».
+        if self.df is not None and "ID" in self.df.columns:
+            for value in self.df["ID"]:
+                iid = str(value or "").strip()
+                if not iid:
+                    continue
+                try:
+                    if self.tree.exists(iid):
+                        self.tree.delete(iid)
+                except tk.TclError:
+                    pass
+
+    def _insert_student_row(self, row, index):
+        """Добавляет одну строку ученика в Treeview."""
+        iid = str(row.get("ID", "") or "").strip()
+        if not iid:
+            iid = f"new_{index}"
+        tag = "odd" if index % 2 == 0 else "even"
+        is_exam_val = int(row.get("Сдаёт ОГЭ", 0) or 0)
+        self.tree.insert(
+            "",
+            tk.END,
+            iid=iid,
+            values=(
+                str(row.get("ID", "") or ""),
+                str(row.get("Класс", "") or ""),
+                str(row.get("Фамилия", "") or ""),
+                str(row.get("Имя", "") or ""),
+                str(row.get("Отчество", "") or ""),
+                f"{float(row.get('Средний балл', 3.0) or 3.0):.2f}",
+                str(row.get("Уровень", 0) or 0),
+                str(row.get("Уч. год", "") or ""),
+                str(row.get("Школа", "") or ""),
+                "✔ Да" if is_exam_val else "—",
+            ),
+            tags=(tag,),
+        )
+
     def _update_table(self):
-        """Перезаполняет Treeview из self.df."""
+        """Перезаполняет Treeview из self.df с учётом фильтров."""
         if self.tree is None or self.df is None:
             return
-        self.tree.delete(*self.tree.get_children())
-        for _, row in self.df.iterrows():
-            tag = "odd" if (_ % 2 == 0) else "even"
-            is_exam_val = int(row.get("Сдаёт ОГЭ", 0) or 0)
-            self.tree.insert(
-                "",
-                tk.END,
-                iid=str(row.get("ID", "")),
-                values=(
-                    str(row.get("ID", "") or ""),
-                    str(row.get("Класс", "") or ""),
-                    str(row.get("Фамилия", "") or ""),
-                    str(row.get("Имя", "") or ""),
-                    str(row.get("Отчество", "") or ""),
-                    f"{float(row.get('Средний балл', 3.0) or 3.0):.2f}",
-                    str(row.get("Уровень", 0) or 0),
-                    str(row.get("Уч. год", "") or ""),
-                    str(row.get("Школа", "") or ""),
-                    "✔ Да" if is_exam_val else "—",
-                ),
-                tags=(tag,),
-            )
+
+        if hasattr(self, "_filter_year_var"):
+            self._apply_filter()
+            return
+
+        self._clear_students_tree()
+        for index, (_, row) in enumerate(self.df.iterrows()):
+            self._insert_student_row(row, index)
         self._update_badge()
         try:
             if len(self.df):
@@ -204,15 +252,26 @@ class StudentsEditorWindow:
         """Обновляет сводные показатели в шапке."""
         if self.df is None:
             return
-        total = len(self.df)
+
+        summary_df = self.df
+        year_filter_var = getattr(self, "_filter_year_var", None)
+        selected_year = (
+            year_filter_var.get().strip() if year_filter_var is not None else ""
+        )
+        if selected_year and selected_year != "Все" and "Уч. год" in self.df.columns:
+            summary_df = self.df[
+                self.df["Уч. год"].astype(str).str.strip() == selected_year
+            ]
+
+        total = len(summary_df)
         exam_count = 0
-        if "Сдаёт ОГЭ" in self.df.columns:
-            exam_count = int((self.df["Сдаёт ОГЭ"] == 1).sum())
+        if "Сдаёт ОГЭ" in summary_df.columns:
+            exam_count = int((summary_df["Сдаёт ОГЭ"] == 1).sum())
 
         average = 0.0
-        if "Средний балл" in self.df.columns:
+        if "Средний балл" in summary_df.columns:
             values = []
-            for value in self.df["Средний балл"]:
+            for value in summary_df["Средний балл"]:
                 try:
                     values.append(float(str(value).replace(",", ".")))
                 except (TypeError, ValueError):
@@ -1097,6 +1156,38 @@ class StudentsEditorWindow:
 
         Label(
             filters,
+            text="Уч. год:",
+            bg=students_surface,
+            fg=students_muted,
+            font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+        ).pack(side=tk.LEFT, padx=(0, 5))
+
+        years = ["Все"]
+        if self.df is not None and "Уч. год" in self.df.columns:
+            years += sorted(
+                {
+                    str(value).strip()
+                    for value in self.df["Уч. год"]
+                    if str(value).strip()
+                },
+                reverse=True,
+            )
+        default_year = self._default_year_filter()
+        if default_year and default_year not in years:
+            years.insert(1, default_year)
+        self._filter_year_var = tk.StringVar(value=default_year or "Все")
+        year_combo = ttk.Combobox(
+            filters,
+            textvariable=self._filter_year_var,
+            values=years,
+            font=(Theme.FONT_FAMILY_UI, 9),
+            width=12,
+            state="readonly",
+        )
+        year_combo.pack(side=tk.LEFT, padx=(0, 12))
+
+        Label(
+            filters,
             text="Экзамен:",
             bg=students_surface,
             fg=students_muted,
@@ -1364,6 +1455,9 @@ class StudentsEditorWindow:
         self._filter_class_var.trace_add(
             "write", lambda *_: self._apply_filter()
         )
+        self._filter_year_var.trace_add(
+            "write", lambda *_: self._apply_filter()
+        )
         self._filter_exam_var.trace_add(
             "write", lambda *_: self._apply_filter()
         )
@@ -1372,6 +1466,7 @@ class StudentsEditorWindow:
         """Сбрасывает фильтры раздела «Пользователи»."""
         self._search_var.set("")
         self._filter_class_var.set("Все")
+        self._filter_year_var.set(self._default_year_filter() or "Все")
         self._filter_exam_var.set("Все")
 
     def _refresh_data(self):
@@ -1381,10 +1476,10 @@ class StudentsEditorWindow:
 
     def _recalc_averages(self):
         """Пересчитывает средние баллы и обновляет таблицу."""
-        if not self.utils or not hasattr(self.utils, "pere_stat"):
+        if not self.utils or not hasattr(self.utils, "refresh_student_progress"):
             return
         try:
-            self.utils.pere_stat()
+            self.utils.refresh_student_progress()
             self._refresh_data()
         except Exception as exc:
             messagebox.showerror(
@@ -1505,22 +1600,24 @@ class StudentsEditorWindow:
         self._draw_students_header()
 
     def _apply_filter(self):
-        """Фильтрует строки Treeview по тексту поиска, классу и статусу экзамена."""
+        """Фильтрует Treeview по поиску, классу, учебному году и экзамену."""
         query = self._search_var.get().strip().lower()
         klass_filter = self._filter_class_var.get()
+        year_filter = self._filter_year_var.get()
         exam_filter = self._filter_exam_var.get()
 
         if self.df is None:
             return
 
-        for child in self.tree.get_children():
-            self.tree.detach(child)
+        self._clear_students_tree()
 
         shown = 0
-        all_items = list(self.df.iterrows())
-        for idx, (_, row) in enumerate(all_items):
+        for _, row in self.df.iterrows():
             klass = str(row.get("Класс", "") or "")
             if klass_filter != "Все" and klass != klass_filter:
+                continue
+            academic_year = str(row.get("Уч. год", "") or "")
+            if year_filter != "Все" and academic_year != year_filter:
                 continue
             is_exam_val = int(row.get("Сдаёт ОГЭ", 0) or 0)
             if exam_filter == "Сдающие ОГЭ" and is_exam_val != 1:
@@ -1530,6 +1627,7 @@ class StudentsEditorWindow:
             if query:
                 searchable = " ".join([
                     klass,
+                    academic_year,
                     str(row.get("Фамилия", "") or ""),
                     str(row.get("Имя", "") or ""),
                     str(row.get("Отчество", "") or ""),
@@ -1537,15 +1635,11 @@ class StudentsEditorWindow:
                 ]).lower()
                 if query not in searchable:
                     continue
-            iid = str(row.get("ID", "") or "")
-            tag = "odd" if shown % 2 == 0 else "even"
-            if self.tree.exists(iid):
-                self.tree.reattach(iid, "", tk.END)
-                self.tree.item(iid, tags=(tag,))
-                shown += 1
+            self._insert_student_row(row, shown)
+            shown += 1
 
         try:
-            self._summary_visible_label.config(text=str(shown))
+            self._update_badge()
             if shown:
                 self._students_empty_label.place_forget()
             else:

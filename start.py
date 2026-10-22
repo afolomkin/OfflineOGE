@@ -21,8 +21,8 @@ _fix_ssl_for_pyinstaller()
 from app.main_qt import main
 
 
-ver = "3.9.5-201026ai"
-
+ver = "3.9.5-221026ai"
+#ИзменилиДизайнВ_Администратор
 
 if __name__ == "__main__":
     main(ver)
