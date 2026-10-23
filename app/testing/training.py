@@ -4,9 +4,9 @@ from app._deps import *  # noqa: F401,F403
 from app.ui.theme import Theme
 from app import _state
 
-from app.core.tasks_repository import get_task_filenames_by_level_and_task_number
 from app.core.data_manager import read_students_from_db
 from app.core import test_history_repo
+from app.testing.adaptive_variant import build_adaptive_variant
 from app.testing.oge_variant import OgeVariantWindow
 
 
@@ -248,108 +248,6 @@ class TrainingWindow:
                     print(f"Ошибка получения навыков ученика: {ex}")
                 return {}
 
-            def batch_get_task_skills(filenames, task_type, db_path):
-                """Получить навыки для списка файлов заданий за один запрос"""
-                if not os.path.exists(db_path):
-                    return {}
-                if not filenames:
-                    return {}
-                try:
-                    conn = sqlite3.connect(db_path)
-                    c = conn.cursor()
-                    task_ids = [f"{task_type}/{fn}" for fn in filenames]
-                    placeholders = ",".join(["?"] * len(task_ids))
-
-                    c.execute(
-                        f"""
-                        SELECT ts.task_id, ts.skill_id, ts.weight, s.priority
-                        FROM task_skills ts
-                        JOIN skills s ON ts.skill_id = s.skill_id
-                        WHERE ts.task_id IN ({placeholders})
-                    """,
-                        task_ids,
-                    )
-                    rows = c.fetchall()
-                    conn.close()
-
-                    result = {}
-                    for task_id, skill_id, weight, priority in rows:
-                        result.setdefault(task_id, []).append((skill_id, weight, priority))
-                    return result
-                except Exception as ex:
-                    print(f"Ошибка получения навыков заданий: {ex}")
-                return {}
-
-            def get_task_skills_for_file(filename, task_type, preloaded_skills, db_path):
-                """Получить навыки для конкретного файла из предзагруженных данных"""
-                task_id = f"{task_type}/{filename}"
-                return preloaded_skills.get(task_id, [])
-
-
-            PRIORITY_COEFFICIENTS = {
-                "высокий": 1.5,
-                "средний": 1.0,
-                "низкий": 0.5,
-            }
-
-            def weighted_choice_with_skills(
-                files_with_weights, student_skills, db_path, task_type, preloaded_skills
-            ):
-                """
-                Взвешенный выбор файла задания с учётом микронавыков ученика и приоритета.
-                Чем меньше прокачан навык + выше приоритет → тем выше шанс попадания задания.
-                """
-                if not files_with_weights:
-                    return None
-
-
-                if not os.path.exists(db_path):
-                    return random.choice(files_with_weights)
-
-                file_scores = []
-                for filepath_item, filename in files_with_weights:
-
-                    task_skills = get_task_skills_for_file(filename, task_type, preloaded_skills, db_path)
-
-                    if not task_skills:
-
-                        file_scores.append((filepath_item, 1.0))
-                        continue
-
-
-                    total_priority = 0.0
-                    for skill_id, skill_weight, skill_priority in task_skills:
-                        student_skill_value = student_skills.get(str(skill_id), 0.0)
-
-
-                        priority_coeff = PRIORITY_COEFFICIENTS.get(skill_priority, 1.0)
-
-
-                        priority = (
-                            (1.0 - student_skill_value) * skill_weight * priority_coeff
-                        )
-                        total_priority += priority
-
-
-                    final_weight = (
-                        max(0.1, total_priority / len(task_skills)) if task_skills else 1.0
-                    )
-                    file_scores.append((filepath_item, final_weight))
-
-
-                total_weight = sum(w for _, w in file_scores)
-                if total_weight == 0:
-                    return random.choice([f for f, _ in file_scores])
-
-                r = random.uniform(0, total_weight)
-                cumulative = 0
-                for filepath_item, weight in file_scores:
-                    cumulative += weight
-                    if r <= cumulative:
-                        return filepath_item
-
-                return file_scores[-1][0]
-
             uch_info = (a, b, c, d)
             db_path = _state.filepath + "/database.db"
 
@@ -364,62 +262,15 @@ class TrainingWindow:
 
             if uch_level is not None:
                 _state.utils.filelog("Читаем tasks из database.db для формирования варианта")
-                level = uch_level
-                p = []
-
-                def list_files_in_directory(dir_path):
-                    """List files in directory."""
-                    if os.path.exists(dir_path):
-                        return [
-                            f
-                            for f in os.listdir(dir_path)
-                            if os.path.isfile(os.path.join(dir_path, f))
-                        ]
-                    return []
-
-                all_files_by_task = {}
-                for i in range(1, 11):
-                    directory_path = os.path.join(_state.filepath, str(i))
-                    files_list = list_files_in_directory(directory_path)
-                    f_zad = get_task_filenames_by_level_and_task_number(
-                        _state.filepath, level, i
-                    )
-                    z1 = list(set(f_zad) & set(files_list))
-                    all_files_by_task[i] = (directory_path, z1, files_list)
-
-                all_filenames = []
-                for i, (_, z1, _) in all_files_by_task.items():
-                    all_filenames.extend(z1)
-
-                preloaded_skills = batch_get_task_skills(all_filenames, level, db_path)
-
-                for i in range(1, 11):
-                    directory_path, z1, files_list = all_files_by_task[i]
-
-                    if not z1:
-                        if files_list:
-
-                            p.append(
-                                os.path.join(directory_path, random.choice(files_list))
-                            )
-                        continue
-
-
-                    files_with_weights = []
-                    for filename in z1:
-                        filepath_item = os.path.join(directory_path, filename)
-                        files_with_weights.append((filepath_item, filename))
-
-
-                    selected_file = weighted_choice_with_skills(
-                        files_with_weights, student_skills, db_path, i, preloaded_skills
-                    )
-                    if selected_file:
-                        p.append(selected_file)
-
+                selected_images = build_adaptive_variant(
+                    base_path=_state.filepath,
+                    level=uch_level,
+                    student_skills=student_skills,
+                    db_path=db_path,
+                )
                 _state.pending_test_data = {
                     "student": [str(a), str(b), str(c), str(d), str(e), str(f)],
-                    "images": list(p),
+                    "images": selected_images,
                 }
             else:
                 print(f"Ученик {' '.join(uch_info[1:])} не найден.")

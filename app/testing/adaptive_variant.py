@@ -1,0 +1,336 @@
+"""Подбор адаптивного варианта под уровень и микронавыки ученика."""
+
+from __future__ import annotations
+
+import os
+import random
+import sqlite3
+from dataclasses import dataclass
+
+from app.core.tasks_repository import get_task_filenames_by_level_and_task_number
+
+
+PRIORITY_COEFFICIENTS = {
+    "высокий": 1.5,
+    "средний": 1.0,
+    "низкий": 0.5,
+}
+
+MASTERED_THRESHOLD = 0.85
+MIN_TASK_WEIGHT = 0.1
+MAX_SCORE_SHARE = 0.65
+AVG_SCORE_SHARE = 0.35
+COVERAGE_BONUS = 0.35
+TARGET_POOL_SHARE = 0.75
+SQL_CHUNK_SIZE = 500
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    """Кандидат на позицию варианта."""
+
+    task_num: int
+    filepath: str
+    filename: str
+    base_score: float
+    weak_skills: tuple[tuple[int, float], ...]
+
+
+def _as_float(value, default: float = 0.0) -> float:
+    """Безопасно приводит значение из JSON/SQLite к float."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _skill_value(student_skills: dict, skill_id: int) -> float:
+    """Возвращает сформированность навыка в диапазоне 0..1."""
+    value = _as_float(student_skills.get(str(skill_id), 0.0), 0.0)
+    return min(1.0, max(0.0, value))
+
+
+def _priority_coefficient(priority) -> float:
+    """Нормализует приоритет навыка и возвращает его коэффициент."""
+    key = str(priority or "").strip().lower()
+    return PRIORITY_COEFFICIENTS.get(key, 1.0)
+
+
+def load_task_skills(
+    db_path: str, task_ids: list[str] | tuple[str, ...]
+) -> dict[str, list[tuple[int, float, str]]]:
+    """Загружает навыки заданий одним или несколькими SQL-запросами.
+
+    Ключом результата является полный ``task_id`` вида ``"4/4_12.jpg"``.
+    """
+    unique_ids = list(dict.fromkeys(task_ids))
+    if not os.path.exists(db_path) or not unique_ids:
+        return {}
+
+    result: dict[str, list[tuple[int, float, str]]] = {}
+    try:
+        conn = sqlite3.connect(db_path)
+        try:
+            cursor = conn.cursor()
+            for start in range(0, len(unique_ids), SQL_CHUNK_SIZE):
+                chunk = unique_ids[start : start + SQL_CHUNK_SIZE]
+                placeholders = ",".join("?" for _ in chunk)
+                cursor.execute(
+                    f"""
+                    SELECT ts.task_id, ts.skill_id, ts.weight, s.priority
+                    FROM task_skills ts
+                    JOIN skills s ON ts.skill_id = s.skill_id
+                    WHERE ts.task_id IN ({placeholders})
+                    """,
+                    chunk,
+                )
+                for task_id, skill_id, weight, priority in cursor.fetchall():
+                    result.setdefault(str(task_id), []).append(
+                        (
+                            int(skill_id),
+                            _as_float(weight, 0.0),
+                            str(priority or ""),
+                        )
+                    )
+        finally:
+            conn.close()
+    except sqlite3.Error as ex:
+        print(f"Ошибка загрузки навыков заданий: {ex}")
+        return {}
+    return result
+
+
+def _score_task(
+    task_skills: list[tuple[int, float, str]], student_skills: dict
+) -> tuple[float, tuple[tuple[int, float], ...]]:
+    """Считает вес задания по несформированным навыкам.
+
+    Используется смесь максимума и среднего: задача с одним сильным слабым
+    навыком не проигрывает только из-за наличия в ней других, уже освоенных
+    навыков.
+    """
+    weak_skills: list[tuple[int, float]] = []
+    for skill_id, skill_weight, priority in task_skills:
+        value = _skill_value(student_skills, skill_id)
+        if value >= MASTERED_THRESHOLD:
+            continue
+        weight = max(0.0, _as_float(skill_weight, 0.0))
+        score = (1.0 - value) * weight * _priority_coefficient(priority)
+        if score > 0:
+            weak_skills.append((skill_id, score))
+
+    if not weak_skills:
+        return MIN_TASK_WEIGHT, ()
+
+    scores = [score for _, score in weak_skills]
+    mixed_score = MAX_SCORE_SHARE * max(scores) + AVG_SCORE_SHARE * (
+        sum(scores) / len(scores)
+    )
+    return max(MIN_TASK_WEIGHT, mixed_score), tuple(weak_skills)
+
+
+def _list_files(directory: str) -> list[str]:
+    """Возвращает файлы в каталоге, не падая на отсутствующей папке."""
+    if not os.path.isdir(directory):
+        return []
+    try:
+        return [
+            name
+            for name in os.listdir(directory)
+            if os.path.isfile(os.path.join(directory, name))
+        ]
+    except OSError:
+        return []
+
+
+def _load_positions(
+    base_path: str,
+    level: int,
+    db_path: str,
+    student_skills: dict,
+    task_count: int,
+) -> dict[int, tuple[str, list[_Candidate], list[str]]]:
+    """Готовит кандидатов по каждой позиции варианта."""
+    raw_positions: list[tuple[int, str, list[str], list[str]]] = []
+    task_ids: list[str] = []
+
+    for task_num in range(1, task_count + 1):
+        directory = os.path.join(base_path, str(task_num))
+        all_files = _list_files(directory)
+        all_files_set = set(all_files)
+        level_files = get_task_filenames_by_level_and_task_number(
+            base_path, level, task_num
+        )
+        filenames = [name for name in level_files if name in all_files_set]
+        raw_positions.append((task_num, directory, filenames, all_files))
+        task_ids.extend(f"{task_num}/{name}" for name in filenames)
+
+    skills_by_task = load_task_skills(db_path, task_ids)
+    positions: dict[int, tuple[str, list[_Candidate], list[str]]] = {}
+
+    for task_num, directory, filenames, all_files in raw_positions:
+        candidates: list[_Candidate] = []
+        for filename in filenames:
+            task_id = f"{task_num}/{filename}"
+            base_score, weak_skills = _score_task(
+                skills_by_task.get(task_id, []), student_skills
+            )
+            candidates.append(
+                _Candidate(
+                    task_num=task_num,
+                    filepath=os.path.join(directory, filename),
+                    filename=filename,
+                    base_score=base_score,
+                    weak_skills=weak_skills,
+                )
+            )
+        positions[task_num] = (directory, candidates, all_files)
+
+    return positions
+
+
+def _uncovered_score(candidate: _Candidate, covered: set[int]) -> float:
+    """Максимальный вес ещё не покрытого навыка в задании."""
+    return max(
+        (score for skill_id, score in candidate.weak_skills if skill_id not in covered),
+        default=0.0,
+    )
+
+
+def _rank_target_skills(
+    positions: dict[int, tuple[str, list[_Candidate], list[str]]],
+) -> list[int]:
+    """Ранжирует слабые навыки по максимальной срочности среди кандидатов."""
+    urgency: dict[int, float] = {}
+    for _, candidates, _ in positions.values():
+        for candidate in candidates:
+            for skill_id, score in candidate.weak_skills:
+                urgency[skill_id] = max(urgency.get(skill_id, 0.0), score)
+    return [
+        skill_id
+        for skill_id, _ in sorted(
+            urgency.items(), key=lambda item: (-item[1], item[0])
+        )
+    ]
+
+
+def _pick_for_target(
+    target_skill: int,
+    positions: dict[int, tuple[str, list[_Candidate], list[str]]],
+    selected: dict[int, _Candidate],
+    covered: set[int],
+) -> _Candidate | None:
+    """Выбирает задание под конкретный ещё не покрытый навык.
+
+    Среди близких по весу кандидатов сохраняется случайность, чтобы один и
+    тот же ученик не получал одинаковый вариант при каждом запуске.
+    """
+    scored: list[tuple[float, _Candidate]] = []
+
+    for task_num in sorted(positions):
+        if task_num in selected:
+            continue
+        for candidate in positions[task_num][1]:
+            if not any(
+                skill_id == target_skill for skill_id, _ in candidate.weak_skills
+            ):
+                continue
+            score = candidate.base_score + COVERAGE_BONUS * _uncovered_score(
+                candidate, covered
+            )
+            scored.append((score, candidate))
+
+    if not scored:
+        return None
+
+    max_score = max(score for score, _ in scored)
+    threshold = max(MIN_TASK_WEIGHT, max_score * TARGET_POOL_SHARE)
+    pool = [
+        (candidate, score)
+        for score, candidate in scored
+        if score >= threshold
+    ]
+    candidates = [candidate for candidate, _ in pool]
+    weights = [score for _, score in pool]
+    return random.choices(candidates, weights=weights, k=1)[0]
+
+
+def _pick_weighted(
+    candidates: list[_Candidate], covered: set[int]
+) -> _Candidate | None:
+    """Взвешенный выбор среди оставшихся кандидатов с бонусом за покрытие."""
+    if not candidates:
+        return None
+
+    weights = [
+        max(
+            MIN_TASK_WEIGHT,
+            candidate.base_score
+            + COVERAGE_BONUS * _uncovered_score(candidate, covered),
+        )
+        for candidate in candidates
+    ]
+    return random.choices(candidates, weights=weights, k=1)[0]
+
+
+def build_adaptive_variant(
+    base_path: str,
+    level: int,
+    student_skills: dict,
+    db_path: str | None = None,
+    task_count: int = 10,
+) -> list[str]:
+    """Собирает список изображений варианта под уровень и слабые навыки.
+
+    Сначала задания назначаются под самые срочные слабые навыки, затем
+    оставшиеся позиции добираются взвешенно. Если для позиции нет заданий
+    нужного уровня, используется прежний резервный выбор из всех файлов
+    позиции.
+    """
+    if task_count <= 0:
+        return []
+
+    db_path = db_path or os.path.join(base_path, "database.db")
+    positions = _load_positions(base_path, level, db_path, student_skills, task_count)
+
+    selected: dict[int, _Candidate] = {}
+    covered: set[int] = set()
+
+    for target_skill in _rank_target_skills(positions):
+        if len(selected) >= task_count:
+            break
+        if target_skill in covered:
+            continue
+        candidate = _pick_for_target(target_skill, positions, selected, covered)
+        if candidate is None:
+            continue
+        selected[candidate.task_num] = candidate
+        covered.update(skill_id for skill_id, _ in candidate.weak_skills)
+
+    for task_num in range(1, task_count + 1):
+        if task_num in selected:
+            continue
+
+        directory, candidates, all_files = positions[task_num]
+        if candidates:
+            candidate = _pick_weighted(candidates, covered)
+            if candidate is not None:
+                selected[task_num] = candidate
+                covered.update(skill_id for skill_id, _ in candidate.weak_skills)
+                continue
+
+        if all_files:
+            filename = random.choice(all_files)
+            selected[task_num] = _Candidate(
+                task_num=task_num,
+                filepath=os.path.join(directory, filename),
+                filename=filename,
+                base_score=MIN_TASK_WEIGHT,
+                weak_skills=(),
+            )
+
+    return [
+        selected[task_num].filepath
+        for task_num in range(1, task_count + 1)
+        if task_num in selected
+    ]
