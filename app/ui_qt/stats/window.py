@@ -458,6 +458,22 @@ class StatisticsWindow(QMainWindow):
             from app.ui_qt.stats.time_check import TimeCheckPage
 
             page = TimeCheckPage()
+        elif section == "teacher_report":
+            from app.ui_qt.stats.teacher_report import ClassProgressPage
+
+            page = ClassProgressPage()
+        elif section == "error_analysis":
+            from app.ui_qt.stats.error_analysis import ErrorAnalysisPage
+
+            page = ErrorAnalysisPage()
+        elif section == "fatigue_analysis":
+            from app.ui_qt.stats.fatigue_analysis import FatigueAnalysisPage
+
+            page = FatigueAnalysisPage()
+        elif section == "pattern_analysis":
+            from app.ui_qt.stats.pattern_analysis import PatternAnalysisPage
+
+            page = PatternAnalysisPage()
         else:
             item = next(
                 (entry for entry in NAV_ITEMS if entry[0] == section), None
