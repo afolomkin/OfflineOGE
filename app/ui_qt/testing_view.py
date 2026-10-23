@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
     QPushButton, QFrame, QGraphicsDropShadowEffect, QDateEdit,
-    QMessageBox, QSizePolicy, QAbstractSpinBox
+    QMessageBox, QAbstractSpinBox
 )
 from PySide6.QtGui import QColor
 
@@ -19,8 +19,8 @@ from app.core.data_manager import read_students_from_db
 from app.core import test_history_repo
 from app.core.utils import Utils
 from app.testing.adaptive_variant import build_adaptive_variant
-from app.testing.oge_variant import OgeVariantWindow
 from app.ui_qt.theme import Theme
+from app.ui_qt.testing.common import ask_yes_no as _ask_yes_no
 
 
 def _shadow(widget):
@@ -35,6 +35,7 @@ class TestingView(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.classes: dict = {}
+        self._test_window = None
         self._build_ui()
 
     def _build_ui(self):
@@ -310,12 +311,52 @@ class TestingView(QWidget):
         pt = self.patronymic_combo.combo.currentText().strip()
         date_str = self.date_edit.date().toString("yyyy-MM-dd")
 
+        _state.pending_test_data = None
         variant_number = self._generate_variant_number()
         self._prepare_test(cn, sn, fn, pt, variant_number, date_str)
 
-        self._go_home()
+        if not _state.pending_test_data:
+            QMessageBox.warning(
+                self,
+                "Не удалось начать тест",
+                "Для ученика не удалось подобрать задания. Проверьте, что ученик "
+                "есть в базе и для его уровня доступны задания.",
+            )
+            return
 
-        OgeVariantWindow()
+        from app.ui_qt.testing.test_window import TestWindow
+
+        try:
+            window = TestWindow()
+        except Exception as ex:
+            _state.pending_test_data = None
+            QMessageBox.critical(
+                self, "Не удалось начать тест", f"Ошибка запуска теста:\n{ex}"
+            )
+            return
+
+        self._test_window = window
+        window.closed.connect(lambda: self._on_test_closed(window))
+
+        main = self.window()
+        if main is not None and main is not self:
+            main.hide()
+        window.showMaximized()
+        window.raise_()
+        window.activateWindow()
+
+    def _on_test_closed(self, window):
+        if self._test_window is window:
+            self._test_window = None
+        main = self.window()
+        if main is not None:
+            main.showMaximized()
+            try:
+                main.chart_panel.refresh()
+                main._update_top_bar_stats()
+            except Exception:
+                pass
+        self._go_home()
 
     def _generate_variant_number(self):
         db_path = os.path.join(_state.filepath, "database.db")
@@ -331,12 +372,14 @@ class TestingView(QWidget):
             utils = _state.utils or Utils(_state.filepath)
             sessions = utils.load_sessions()
             if student_key in sessions:
-                reply = QMessageBox.question(
-                    self, "Найден черновик",
-                    f"У ученика {sn} есть незавершенный тест.\nПродолжить его выполнение?",
-                    QMessageBox.Yes | QMessageBox.No
-                )
-                if reply == QMessageBox.Yes:
+                if _ask_yes_no(
+                    self,
+                    "Найден черновик",
+                    f"У ученика {sn} есть незавершенный тест.\n"
+                    "Продолжить его выполнение?",
+                    yes_text="Продолжить",
+                    no_text="Начать заново",
+                ):
                     saved = sessions[student_key]
                     _state.pending_test_data = {
                         "student": [cn, sn, fn, pt, str(saved["variant"]), str(saved["date"])],

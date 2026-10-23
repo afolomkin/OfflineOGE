@@ -31,10 +31,32 @@ class Theme:
     IS_WINDOWS = sys.platform.startswith("win")
 
     # ------------------------------------------------------------------ fonts
-    # На Windows есть Segoe UI, Linux/macOS — fallback. Tk сам подберёт
-    # ближайший доступный шрифт, если запрошенного нет.
+    # На Windows есть Segoe UI, на Linux его обычно нет. Tk, в отличие от Qt,
+    # не умеет подставлять «похожий» шрифт: неизвестное семейство молча
+    # превращается в bitmap-«fixed». Поэтому семейство подбирается по списку
+    # кандидатов в :meth:`resolve_font_family` (вызывается из
+    # ``apply_global_style``, когда Tk root уже создан).
     FONT_FAMILY_UI = "Segoe UI"
     FONT_FAMILY_MONO = "Consolas" if not IS_LINUX else "DejaVu Sans Mono"
+
+    FONT_CANDIDATES = (
+        "Segoe UI",
+        "Segoe UI Variable Static Text",
+        "Inter",
+        "Noto Sans",
+        "Open Sans",
+        "Roboto",
+        "DejaVu Sans",
+        "Liberation Sans",
+        "Arial",
+    )
+    FONT_CANDIDATES_MONO = (
+        "Consolas",
+        "Cascadia Mono",
+        "JetBrains Mono",
+        "DejaVu Sans Mono",
+        "Liberation Mono",
+    )
 
     BASE_FONT_SMALL = 10
     BASE_FONT_NORMAL = 12
@@ -151,6 +173,61 @@ class Theme:
     # =====================================================================
 
     @classmethod
+    def _rebuild_font_constants(cls):
+        """Пересобирает кортежи ``FONT_*`` под текущее семейство шрифта."""
+        family = cls.FONT_FAMILY_UI
+        cls.FONT_SMALL = (family, cls.BASE_FONT_SMALL)
+        cls.FONT_SMALL_BOLD = (family, cls.BASE_FONT_SMALL, "bold")
+        cls.FONT_NORMAL = (family, cls.BASE_FONT_NORMAL)
+        cls.FONT_NORMAL_BOLD = (family, cls.BASE_FONT_NORMAL, "bold")
+        cls.FONT_LARGE = (family, cls.BASE_FONT_LARGE)
+        cls.FONT_LARGE_BOLD = (family, cls.BASE_FONT_LARGE, "bold")
+        cls.FONT_XLARGE = (family, cls.BASE_FONT_XLARGE, "bold")
+        cls.FONT_XXLARGE = (family, cls.BASE_FONT_XXLARGE, "bold")
+        # CTkFont'ы создаются лениво и должны быть пересозданы с новым семейством.
+        cls._ctk_fonts_initialized = False
+        cls.CTK_SMALL = None
+        cls.CTK_SMALL_BOLD = None
+        cls.CTK_NORMAL = None
+        cls.CTK_NORMAL_BOLD = None
+        cls.CTK_LARGE = None
+        cls.CTK_LARGE_BOLD = None
+        cls.CTK_XLARGE = None
+        cls.CTK_XXLARGE = None
+
+    @classmethod
+    def resolve_font_family(cls, root=None):
+        """Подбирает установленное в системе семейство шрифта.
+
+        На Windows первым находится ``Segoe UI``, на Linux — ближайший
+        доступный аналог. Без этого Tk подставляет ``fixed`` и все окна
+        выглядят «из другого приложения».
+        """
+        try:
+            import tkinter.font as tkfont
+
+            families = tkfont.families(root)
+        except Exception:
+            families = ()
+
+        lookup = {str(name).strip().lower(): str(name) for name in families}
+
+        for candidate in cls.FONT_CANDIDATES:
+            found = lookup.get(candidate.lower())
+            if found:
+                cls.FONT_FAMILY_UI = found
+                break
+
+        for candidate in cls.FONT_CANDIDATES_MONO:
+            found = lookup.get(candidate.lower())
+            if found:
+                cls.FONT_FAMILY_MONO = found
+                break
+
+        cls._rebuild_font_constants()
+        return cls.FONT_FAMILY_UI
+
+    @classmethod
     def ensure_ctk_fonts(cls):
         """Инициализирует CTkFont при первом обращении (требует Tk root)."""
         if cls._ctk_fonts_initialized:
@@ -255,7 +332,11 @@ class Theme:
     @staticmethod
     def configure_matplotlib_fonts():
         """Глобальные параметры matplotlib (шрифты, сетки, оси)."""
-        plt.rcParams["font.family"] = Theme.FONT_FAMILY_UI
+        family = Theme.FONT_FAMILY_UI
+        # Matplotlib ищет шрифты сам и предупреждает, если имени нет в его
+        # кэше. Оставляем цепочку — он возьмёт первый доступный.
+        plt.rcParams["font.family"] = "sans-serif"
+        plt.rcParams["font.sans-serif"] = [family, "DejaVu Sans", "sans-serif"]
         plt.rcParams["font.size"] = Theme.scale_font_size(11)
         plt.rcParams["axes.titlesize"] = Theme.scale_font_size(14)
         plt.rcParams["axes.labelsize"] = Theme.scale_font_size(12)
@@ -285,6 +366,11 @@ class Theme:
         if cls._global_style_applied:
             return
         cls._global_style_applied = True
+
+        # ---------- font family ------------------------------------------
+        # Обязательно до настройки ttk/ctk/matplotlib: ниже везде
+        # используется FONT_FAMILY_UI.
+        cls.resolve_font_family(root)
 
         # ---------- customtkinter ----------------------------------------
         try:

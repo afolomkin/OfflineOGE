@@ -13,7 +13,6 @@ from PySide6.QtGui import QMouseEvent, QIcon, QFont, QColor, QPainter, QPainterP
 
 from app import _state
 from app.core import settings_repo
-from app.testing.training import TrainingWindow
 from app.stats.hub import StatisticsHubWindow
 from app.admin.panel import AdminPanelWindow
 from app.ui_qt.theme import Theme

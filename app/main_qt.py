@@ -165,15 +165,36 @@ def _run_qt():
     app.exec()
 
 
+def _compute_scale(root):
+    """Повторяет логику легаси-ветки: масштаб относительно 1920×1080."""
+    try:
+        scale = min(
+            root.winfo_screenwidth() / 1920,
+            root.winfo_screenheight() / 1080,
+        )
+        _state.SCALE_FACTOR = max(0.7, min(scale, 1.5))
+    except Exception:
+        _state.SCALE_FACTOR = 1.0
+
+
 def main(ver=""):
     _bootstrap_state()
     if ver:
         _state.vers = _state.vers or f"Версия {ver}"
 
     import customtkinter as ctk
+    from app.ui.theme import Theme as TkTheme
+
     root = ctk.CTk()
-    root.withdraw()
     _state.nachalo = root
+
+    # Единый стиль для всех легаси-окон (статистика, админка, тест):
+    # шрифты, ttk-тема, цвета customtkinter, шрифты matplotlib.
+    _compute_scale(root)
+    TkTheme.apply_global_style(root)
+    root.configure(fg_color=TkTheme.BG_BASE)
+
+    root.withdraw()
 
     t = threading.Thread(target=_run_qt, daemon=True)
     t.start()
