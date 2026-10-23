@@ -400,6 +400,7 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(self._build_right_panel(), 1)
 
         self._update_top_bar_stats()
+        self._stats_window = None
 
         from app.ui_qt.bridge import app_bridge
         app_bridge.charts_refresh.connect(self._on_charts_refresh)
@@ -495,6 +496,9 @@ class MainWindow(QMainWindow):
             self.stacked.setCurrentWidget(self.testing_panel)
             self.testing_panel._load_students()
             return
+        if idx == 1 and os.environ.get("OGE_QT_STATS") == "1":
+            self._open_stats_window()
+            return
         if _state.nachalo is None:
             print("[Qt] _state.nachalo not set — skipping")
             return
@@ -507,6 +511,26 @@ class MainWindow(QMainWindow):
             except Exception as ex:
                 print(f"[Qt] Tk window error: {ex}")
         _state.nachalo.after(0, _create)
+
+    def _open_stats_window(self):
+        """Открыть Qt-статистику (временный вход по OGE_QT_STATS=1)."""
+        from app.ui_qt.stats.window import StatisticsWindow
+
+        if self._stats_window is not None:
+            self._stats_window.showMaximized()
+            self._stats_window.raise_()
+            self._stats_window.activateWindow()
+            return
+
+        window = StatisticsWindow()
+        self._stats_window = window
+        window.closed.connect(self._on_stats_closed)
+        window.showMaximized()
+        window.raise_()
+        window.activateWindow()
+
+    def _on_stats_closed(self):
+        self._stats_window = None
 
     def _build_right_panel(self):
         self.top_bar = _TopBar()
