@@ -28,6 +28,7 @@ from app.ui_qt.stats.common import (
     build_header,
     chart_color,
     combo_style,
+    db_path,
     empty_state,
     filter_label,
     load_class_list,
