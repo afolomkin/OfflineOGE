@@ -7,6 +7,8 @@ from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.data_manager import DataManager
 from app.core import test_history_repo
+from app.ui import icons as ui_icons
+from app.stats import ui_style, scope
 
 
 class ClassDynamicsPanel:
@@ -22,54 +24,60 @@ class ClassDynamicsPanel:
     def _create_widgets(self):
         """Создание виджетов."""
 
-        filter_frame = ttk.Frame(self.parent)
-        filter_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=10)
+        ui_style.page_header(
+            self.parent,
+            ui_icons.dynamics,
+            "Динамика класса",
+            "Изменение оценок учеников за выбранный период",
+        )
 
-        ttk.Label(filter_frame, text="Класс:").grid(
-            row=0, column=0, sticky=tk.W, padx=5
+        filter_frame = ui_style.toolbar(self.parent)
+
+        ui_style.field_label(filter_frame, "Класс:").grid(
+            row=0, column=0, sticky=tk.W, padx=(0, 5)
         )
         self.class_combobox = ttk.Combobox(
             filter_frame, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None), width=10, state="readonly",
             font=(Theme.FONT_FAMILY_UI, 11)
         )
-        self.class_combobox.grid(row=0, column=1, padx=5)
-        if self.class_combobox["values"]:
-            self.class_combobox.set(self.class_combobox["values"][0])
+        self.class_combobox.grid(row=0, column=1, padx=(0, 10))
+        scope.set_default_class(self.class_combobox, self.class_combobox["values"])
 
-        ttk.Label(filter_frame, text="Период с:").grid(row=0, column=2, padx=5)
-        today = datetime.now()
-        first_day = today.replace(day=1)
+        ui_style.field_label(filter_frame, "Период с:").grid(
+            row=0, column=2, padx=(0, 5)
+        )
+        period_start, period_end = scope.admin_period()
 
         self.start_date_entry = DateEntry(
             filter_frame,
             width=12,
-            background="#4a90e2",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self.start_date_entry.set_date(first_day.date())
-        self.start_date_entry.grid(row=0, column=3, padx=5)
+        self.start_date_entry.set_date(period_start)
+        self.start_date_entry.grid(row=0, column=3, padx=(0, 8))
 
-        ttk.Label(filter_frame, text="по:").grid(row=0, column=4, padx=5)
+        ui_style.field_label(filter_frame, "по:").grid(row=0, column=4, padx=(0, 5))
         self.end_date_entry = DateEntry(
             filter_frame,
             width=12,
-            background="#4a90e2",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self.end_date_entry.set_date(today.date())
-        self.end_date_entry.grid(row=0, column=5, padx=5)
+        self.end_date_entry.set_date(period_end)
+        self.end_date_entry.grid(row=0, column=5, padx=(0, 12))
 
-        ttk.Button(filter_frame, text="Показать", command=self._show_dynamics).grid(
-            row=0, column=6, padx=5
-        )
+        ui_style.primary_button(
+            filter_frame, "Показать", self._show_dynamics, compact=True
+        ).grid(row=0, column=6, padx=(0, 8))
 
 
-        self.chart_container = ttk.Frame(self.parent)
-        self.chart_container.pack(fill=BOTH, expand=True, padx=10, pady=5)
+        self.chart_container = tk.Frame(self.parent, bg=ui_style.PAGE_BG)
+        self.chart_container.pack(fill=BOTH, expand=True, padx=12, pady=(0, 12))
 
 
         self.chart_container.configure(height=700)
@@ -139,8 +147,8 @@ class ClassDynamicsPanel:
                 self.chart_container,
                 text=f"Нет данных для класса {selected_class} за выбранный период",
                 font=(Theme.FONT_FAMILY_UI, 14),
-                bg="white",
-                fg="#6c757d",
+                bg=ui_style.PAGE_BG,
+                fg=ui_style.MUTED,
             ).pack(pady=50)
             return
 
@@ -155,8 +163,8 @@ class ClassDynamicsPanel:
             self.chart_container,
             text=f"Динамика оценок: {selected_class} класс ({period_str})",
             font=(Theme.FONT_FAMILY_UI, 16, "bold"),
-            bg="white",
-            fg="#2c3e50",
+            bg=ui_style.PAGE_BG,
+            fg=ui_style.TEXT,
         )
         header.pack(fill=X, pady=(10, 5))
 
@@ -164,8 +172,8 @@ class ClassDynamicsPanel:
             self.chart_container,
             text=f"Количество учеников: {len(self.student_data)}",
             font=(Theme.FONT_FAMILY_UI, 11),
-            bg="white",
-            fg="#7f8c8d",
+            bg=ui_style.PAGE_BG,
+            fg=ui_style.MUTED,
         )
         info.pack()
 
@@ -179,35 +187,24 @@ class ClassDynamicsPanel:
 
         fig = Figure(
             figsize=(fig_width, fig_height),
-            facecolor="#f8f9fa",
+            facecolor=ui_style.SURFACE,
             dpi=90,
         )
         fig.suptitle(
             f"Динамика баллов: {selected_class} класс",
             fontsize=16,
             fontweight="bold",
-            color="#2c3e50",
+            color=ui_style.TEXT,
             y=0.995,
         )
 
-        colors = [
-            "#3498db",
-            "#e74c3c",
-            "#2ecc71",
-            "#f39c12",
-            "#9b59b6",
-            "#1abc9c",
-            "#e67e22",
-            "#34495e",
-            "#16a085",
-            "#c0392b",
-        ]
+        colors = list(ui_style.CHART_COLORS)
 
         for idx, (student_name, scores) in enumerate(
             sorted(self.student_data.items()), 1
         ):
             ax = fig.add_subplot(num_students, 1, idx)
-            ax.set_facecolor(Theme.BG_PANEL)
+            ax.set_facecolor(ui_style.SURFACE)
 
             dates = [item[0].strftime("%d.%m") for item in scores]
             score_values = [item[1] for item in scores]
@@ -242,7 +239,7 @@ class ClassDynamicsPanel:
                 )
 
             ax.axhline(
-                y=avg_score, color="gray", linestyle="--", linewidth=1.5, alpha=0.7
+                y=avg_score, color=ui_style.MUTED, linestyle="--", linewidth=1.5, alpha=0.7
             )
             ax.set_title(
                 f"{student_name} | Ср. балл: {avg_score:.1f} | Ср. оценка: {avg_grade}",
@@ -256,7 +253,8 @@ class ClassDynamicsPanel:
             ax.set_yticks(range(0, 13))
             ax.set_yticklabels(range(0, 13), fontsize=10)
             ax.tick_params(axis="x", rotation=30, labelsize=9, pad=5)
-            ax.grid(True, alpha=0.3)
+            ax.grid(True, color=ui_style.BORDER, linestyle="--", alpha=0.8)
+            ax.set_axisbelow(True)
             ax.legend(loc="upper right", fontsize=10)
 
 
@@ -269,14 +267,14 @@ class ClassDynamicsPanel:
         )
 
 
-        scroll_main = Frame(self.chart_container)
+        scroll_main = ui_style.card(self.chart_container)
         scroll_main.pack(fill=BOTH, expand=True, padx=10, pady=10)
 
-        canvas_outer = tk.Canvas(scroll_main, bg="#f8f9fa", highlightthickness=0)
+        canvas_outer = tk.Canvas(scroll_main, bg=ui_style.SURFACE, highlightthickness=0)
         scrollbar = ttk.Scrollbar(
             scroll_main, orient="vertical", command=canvas_outer.yview
         )
-        scroll_inner = Frame(canvas_outer)
+        scroll_inner = Frame(canvas_outer, bg=ui_style.SURFACE)
 
         scroll_inner.bind(
             "<Configure>",

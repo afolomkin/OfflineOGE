@@ -4,6 +4,8 @@ from app._deps import *  # noqa: F401,F403
 from app import _state
 
 from app.ui.theme import Theme
+from app.ui import icons as ui_icons
+from app.stats import ui_style, scope
 from app.core import test_history_repo
 from app.core.data_manager import read_students_from_db
 from PIL import ImageTk, Image as PILImage
@@ -16,8 +18,8 @@ class ErrorClusterPanel:
     """Выделяет группы учеников со схожими проблемными навыками."""
 
     _CLUSTER_COLORS = [
-        "#E74C3C", "#3498DB", "#2ECC71", "#F39C12",
-        "#9B59B6", "#1ABC9C", "#E67E22", "#34495E",
+        "#2563EB", "#0EA5E9", "#10B981", "#F59E0B",
+        "#8B5CF6", "#F97316", "#E11D48", "#64748B",
     ]
 
     def __init__(self, parent_frame):
@@ -27,33 +29,43 @@ class ErrorClusterPanel:
         self._create_widgets()
 
     def _create_widgets(self):
-        filter_frame = ttk.Frame(self.parent)
-        filter_frame.pack(fill=tk.X, padx=10, pady=10)
+        ui_style.page_header(
+            self.parent,
+            ui_icons.warning_icon,
+            "Анализ ошибок",
+            "Группировка учеников по схожим проблемным навыкам",
+            badge_color=ui_style.WARNING_SOFT,
+            icon_color=ui_style.WARNING,
+        )
 
-        ttk.Label(filter_frame, text="Класс:").pack(side="left", padx=(0, 5))
+        filter_frame = ui_style.toolbar(self.parent)
+
+        ui_style.field_label(filter_frame, "Класс:").pack(side="left", padx=(0, 5))
         self.cb_class = ttk.Combobox(
             filter_frame, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None), width=14,
             state="readonly", font=(Theme.FONT_FAMILY_UI, 11)
         )
-        self.cb_class.pack(side="left", padx=5)
+        self.cb_class.pack(side="left", padx=(0, 10))
         classes = _state.utils.load_class_list(academic_year=_state.current_academic_year or None)
-        if classes:
-            self.cb_class.set(classes[0])
+        scope.set_default_class(self.cb_class, classes)
 
-        self.btn_analyze = ttk.Button(
-            filter_frame, text="Анализировать", command=self._run_analysis
+        self.btn_analyze = ui_style.primary_button(
+            filter_frame, "Анализировать", self._run_analysis, compact=True
         )
-        self.btn_analyze.pack(side="left", padx=10)
+        self.btn_analyze.pack(side="left", padx=(0, 12))
 
         self.info_var = tk.StringVar(value="")
-        ttk.Label(
-            filter_frame, textvariable=self.info_var,
-            font=(Theme.FONT_FAMILY_UI, 10)
+        tk.Label(
+            filter_frame,
+            textvariable=self.info_var,
+            bg=ui_style.SURFACE,
+            fg=ui_style.MUTED,
+            font=(Theme.FONT_FAMILY_UI, 10),
         ).pack(side="left", padx=10)
 
-        canvas_outer = tk.Canvas(self.parent, bg="white", highlightthickness=0)
+        canvas_outer = tk.Canvas(self.parent, bg=ui_style.PAGE_BG, highlightthickness=0)
         scrollbar = ttk.Scrollbar(self.parent, orient="vertical", command=canvas_outer.yview)
-        self.scroll_inner = tk.Frame(canvas_outer, bg="white")
+        self.scroll_inner = tk.Frame(canvas_outer, bg=ui_style.PAGE_BG)
 
         self.scroll_inner.bind(
             "<Configure>",
@@ -97,8 +109,12 @@ class ErrorClusterPanel:
                 task_skills_map.setdefault(task_id, []).append(str(sk_id))
             conn.close()
 
+            date_from, date_to = scope.admin_period_iso()
             records = list(test_history_repo.iter_records(
-                self.db_path, klass=selected_class
+                self.db_path,
+                klass=selected_class,
+                date_from=date_from,
+                date_to=date_to,
             ))
             if not records:
                 return None, "Нет записей тестов для этого класса"
@@ -524,7 +540,8 @@ class ErrorClusterPanel:
         if err:
             self.info_var.set(err)
             tk.Label(self.scroll_inner, text=err,
-                     font=(Theme.FONT_FAMILY_UI, 14), fg="#666", bg="white"
+                     font=(Theme.FONT_FAMILY_UI, 14), fg=ui_style.MUTED,
+                     bg=ui_style.PAGE_BG
                      ).pack(pady=50)
             self.btn_analyze.configure(state="normal")
             return
@@ -541,7 +558,7 @@ class ErrorClusterPanel:
             self.scroll_inner,
             text=f"Группы учеников по паттернам ошибок — {sel_class} класс",
             font=(Theme.FONT_FAMILY_UI, 16, "bold"),
-            bg="white", fg=Theme.TEXT_PRIMARY, anchor="w"
+            bg=ui_style.PAGE_BG, fg=ui_style.TEXT, anchor="w"
         )
         header.pack(fill="x", padx=10, pady=(10, 5))
 
@@ -550,14 +567,13 @@ class ErrorClusterPanel:
             text=("Ученики объединены в группы по схожим проблемным навыкам. "
                   "Каждой группе рекомендуется свой набор заданий."),
             font=(Theme.FONT_FAMILY_UI, 11),
-            bg="white", fg=Theme.TEXT_TERTIARY, anchor="w", wraplength=800
+            bg=ui_style.PAGE_BG, fg=ui_style.MUTED, anchor="w", wraplength=800
         )
         desc.pack(fill="x", padx=10, pady=(0, 15))
 
         for idx, cl in enumerate(clusters):
             color = self._CLUSTER_COLORS[idx % len(self._CLUSTER_COLORS)]
-            card = tk.Frame(self.scroll_inner, bg="white", bd=1, relief="solid",
-                            highlightbackground=Theme.BORDER, highlightthickness=1)
+            card = ui_style.card(self.scroll_inner)
             card.pack(fill="x", padx=10, pady=8)
 
             header_bar = tk.Frame(card, bg=color, height=40)
@@ -573,17 +589,17 @@ class ErrorClusterPanel:
                 bg=color, fg="white"
             ).pack(side="left", padx=15, pady=5)
 
-            body = tk.Frame(card, bg="white")
+            body = tk.Frame(card, bg=ui_style.SURFACE)
             body.pack(fill="x", padx=15, pady=10)
 
-            students_col = tk.Frame(body, bg="white")
+            students_col = tk.Frame(body, bg=ui_style.SURFACE)
             students_col.pack(side="left", fill="y", padx=(0, 20))
 
             tk.Label(
                 students_col,
                 text="Ученики:",
                 font=(Theme.FONT_FAMILY_UI, 11, "bold"),
-                bg="white", fg=Theme.TEXT_SECONDARY
+                bg=ui_style.SURFACE, fg=ui_style.TEXT_SECONDARY
             ).pack(anchor="w")
 
             for sname in cl['students']:
@@ -591,21 +607,21 @@ class ErrorClusterPanel:
                     students_col,
                     text=f"• {sname}",
                     font=(Theme.FONT_FAMILY_UI, 11),
-                    bg="white", fg=Theme.TEXT_PRIMARY
+                    bg=ui_style.SURFACE, fg=ui_style.TEXT
                 ).pack(anchor="w", padx=(10, 0))
 
-            skills_col = tk.Frame(body, bg="white")
+            skills_col = tk.Frame(body, bg=ui_style.SURFACE)
             skills_col.pack(side="left", fill="both", expand=True)
 
             tk.Label(
                 skills_col,
                 text="Проблемные навыки:",
                 font=(Theme.FONT_FAMILY_UI, 11, "bold"),
-                bg="white", fg=Theme.TEXT_SECONDARY
+                bg=ui_style.SURFACE, fg=ui_style.TEXT_SECONDARY
             ).pack(anchor="w")
 
             for sname, rate, _ in cl['problem_skills']:
-                bar_frame = tk.Frame(skills_col, bg="white")
+                bar_frame = tk.Frame(skills_col, bg=ui_style.SURFACE)
                 bar_frame.pack(fill="x", pady=2)
 
                 bar_pct = rate * 100
@@ -615,11 +631,11 @@ class ErrorClusterPanel:
                     bar_frame,
                     text=sname,
                     font=(Theme.FONT_FAMILY_UI, 10),
-                    bg="white", fg=Theme.TEXT_PRIMARY,
+                    bg=ui_style.SURFACE, fg=ui_style.TEXT,
                     width=35, anchor="w"
                 ).pack(side="left")
 
-                bar_outer = tk.Frame(bar_frame, bg=Theme.BORDER, height=16, width=150)
+                bar_outer = tk.Frame(bar_frame, bg=ui_style.BORDER, height=16, width=150)
                 bar_outer.pack(side="left", padx=(5, 5))
                 bar_outer.pack_propagate(False)
 
@@ -632,16 +648,17 @@ class ErrorClusterPanel:
                     bar_frame,
                     text=f"{bar_pct:.0f}%",
                     font=(Theme.FONT_FAMILY_UI, 10, "bold"),
-                    bg="white", fg=bar_color
+                    bg=ui_style.SURFACE, fg=bar_color
                 ).pack(side="left")
 
-            btn_frame = tk.Frame(card, bg="white")
+            btn_frame = tk.Frame(card, bg=ui_style.SURFACE)
             btn_frame.pack(fill="x", padx=15, pady=(0, 10))
 
-            btn = ttk.Button(
+            btn = ui_style.primary_button(
                 btn_frame,
-                text="Сформировать вариант",
-                command=lambda c=cl: self._open_variant_for_group(c, sel_class)
+                "Сформировать вариант",
+                lambda c=cl: self._open_variant_for_group(c, sel_class),
+                compact=True,
             )
             btn.pack(side="right")
 
@@ -649,10 +666,10 @@ class ErrorClusterPanel:
 
     def _error_color(self, rate):
         if rate >= 0.7:
-            return "#E74C3C"
+            return ui_style.DANGER
         if rate >= 0.4:
-            return "#F39C12"
-        return "#2ECC71"
+            return ui_style.WARNING
+        return ui_style.SUCCESS
 
     @staticmethod
     def _plural(n, one, few, many):

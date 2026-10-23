@@ -8,6 +8,8 @@ from app.core.utils import Utils
 from app.core.data_manager import DataManager, read_students_from_db
 from app.core import test_history_repo
 from app.ui.image_viewer import TaskImageSelector
+from app.ui import icons as ui_icons
+from app.stats import ui_style, scope
 
 
 class TaskSummaryPanel:
@@ -79,48 +81,103 @@ class TaskSummaryPanel:
     def _create_widgets(self):
         """Создание виджетов."""
 
-        self.tabview = ctk.CTkTabview(self.parent)
-        self.tabview.pack(fill="both", expand=True, padx=10, pady=10)
+        ui_style.page_header(
+            self.parent,
+            ui_icons.chart_line,
+            "Статистика по заданиям",
+            "Карта проблем, разбор по ученику и рост класса",
+        )
+
+        self.tabview = ctk.CTkTabview(
+            self.parent,
+            fg_color=ui_style.SURFACE,
+            border_width=1,
+            border_color=ui_style.BORDER,
+            corner_radius=12,
+            segmented_button_fg_color=ui_style.HOVER,
+            segmented_button_selected_color=ui_style.PRIMARY,
+            segmented_button_selected_hover_color=ui_style.PRIMARY_HOVER,
+            segmented_button_unselected_color=ui_style.HOVER,
+            segmented_button_unselected_hover_color=ui_style.PRIMARY_SOFT,
+            text_color=ui_style.TEXT,
+        )
+        self.tabview.pack(fill="both", expand=True, padx=12, pady=(0, 12))
 
         self.tab_heatmap = self.tabview.add("Карта проблем")
         self.tab_student = self.tabview.add("По ученику")
         self.tab_class = self.tabview.add("Рост класса")
 
+        for tab in (self.tab_heatmap, self.tab_student, self.tab_class):
+            try:
+                tab.configure(fg_color=ui_style.PAGE_BG)
+            except Exception:
+                pass
+
         self._build_heatmap_tab()
         self._build_student_tab()
         self._build_class_tab()
+        self._apply_default_period()
+
+    def _apply_default_period(self):
+        """Подставить период из админ-настроек во все вкладки."""
+        period_start, period_end = scope.admin_period()
+        for start_entry, end_entry in (
+            (self.de_start_heatmap, self.de_end_heatmap),
+            (self.de_s_student, self.de_e_student),
+            (self.de_start_growth, self.de_end_growth),
+        ):
+            start_entry.set_date(period_start)
+            end_entry.set_date(period_end)
 
     def _build_heatmap_tab(self):
         """Вкладка: Карта проблем."""
         frame = self.tab_heatmap
 
-        ctrl_frame = ctk.CTkFrame(frame)
-        ctrl_frame.pack(fill="x", padx=10, pady=5)
+        ctrl_frame = ui_style.card_ctk(frame)
+        ctrl_frame.pack(fill="x", padx=10, pady=(10, 5))
 
-        ctk.CTkLabel(ctrl_frame, text="Класс:").pack(side="left", padx=5)
-        self.cb_class_heatmap = ctk.CTkComboBox(
-            ctrl_frame, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None)
+        ctk.CTkLabel(
+            ctrl_frame, text="Класс:", text_color=ui_style.TEXT_SECONDARY
+        ).pack(side="left", padx=5)
+        self.cb_class_heatmap = ui_style.combobox(
+            ctrl_frame,
+            values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None),
         )
         self.cb_class_heatmap.pack(side="left", padx=5)
         heatmap_classes = _state.utils.load_class_list(academic_year=_state.current_academic_year or None)
-        if heatmap_classes:
-            self.cb_class_heatmap.set(heatmap_classes[0])
+        scope.set_default_class(self.cb_class_heatmap, heatmap_classes)
 
-        ctk.CTkLabel(ctrl_frame, text="С:").pack(side="left", padx=5)
+        ctk.CTkLabel(
+            ctrl_frame, text="С:", text_color=ui_style.TEXT_SECONDARY
+        ).pack(side="left", padx=5)
         self.de_start_heatmap = DateEntry(
-            ctrl_frame, width=12, date_pattern="yyyy-mm-dd"
+            ctrl_frame,
+            width=12,
+            date_pattern="yyyy-mm-dd",
+            background=ui_style.PRIMARY,
+            foreground="white",
+            borderwidth=2,
         )
         self.de_start_heatmap.pack(side="left", padx=5)
 
-        ctk.CTkLabel(ctrl_frame, text="По:").pack(side="left", padx=5)
-        self.de_end_heatmap = DateEntry(ctrl_frame, width=12, date_pattern="yyyy-mm-dd")
+        ctk.CTkLabel(
+            ctrl_frame, text="По:", text_color=ui_style.TEXT_SECONDARY
+        ).pack(side="left", padx=5)
+        self.de_end_heatmap = DateEntry(
+            ctrl_frame,
+            width=12,
+            date_pattern="yyyy-mm-dd",
+            background=ui_style.PRIMARY,
+            foreground="white",
+            borderwidth=2,
+        )
         self.de_end_heatmap.pack(side="left", padx=5)
 
-        self.plot_frame_heatmap = ctk.CTkFrame(frame, fg_color="white")
+        self.plot_frame_heatmap = ui_style.card_ctk(frame)
         self.plot_frame_heatmap.pack(fill="both", expand=True, padx=10, pady=5)
 
-        ctk.CTkButton(
-            ctrl_frame, text="Построить карту", command=self._draw_heatmap
+        ui_style.primary_button_ctk(
+            ctrl_frame, "Построить карту", self._draw_heatmap
         ).pack(side="left", padx=20)
 
     def _draw_heatmap(self):
@@ -135,7 +192,9 @@ class TaskSummaryPanel:
         data = self._get_stats_dataframe(sel_class, s_date, e_date)
         if not data:
             ctk.CTkLabel(
-                self.plot_frame_heatmap, text="Нет данных за период", text_color="black"
+                self.plot_frame_heatmap,
+                text="Нет данных за период",
+                text_color=ui_style.MUTED,
             ).pack(pady=20)
             return
 
@@ -153,8 +212,9 @@ class TaskSummaryPanel:
             day_avg = np.mean(daily_stats[d], axis=0)
             matrix.append(1 - day_avg)
 
-        fig = Figure(figsize=(10, 6), dpi=100)
+        fig = Figure(figsize=(10, 6), dpi=100, facecolor=ui_style.SURFACE)
         ax = fig.add_subplot(111)
+        ax.set_facecolor(ui_style.SURFACE)
 
         data_array = np.array(matrix)
         if len(matrix) < 5:
@@ -174,8 +234,13 @@ class TaskSummaryPanel:
         ax.set_yticks(range(len(display_dates)))
         ax.set_yticklabels(display_dates, fontsize=8)
 
-        ax.set_title(f"Карта ошибок: {sel_class}")
-        fig.colorbar(im, ax=ax, label="Концентрация ошибок")
+        ax.set_title(f"Карта ошибок: {sel_class}", color=ui_style.TEXT, fontweight="bold")
+        ax.tick_params(colors=ui_style.TEXT_SECONDARY)
+        for spine in ax.spines.values():
+            spine.set_color(ui_style.BORDER)
+        cbar = fig.colorbar(im, ax=ax, label="Концентрация ошибок")
+        cbar.outline.set_edgecolor(ui_style.BORDER)
+        cbar.ax.tick_params(colors=ui_style.TEXT_SECONDARY)
 
         canvas = FigureCanvasTkAgg(fig, master=self.plot_frame_heatmap)
         canvas.draw()
@@ -186,57 +251,88 @@ class TaskSummaryPanel:
         frame = self.tab_student
 
 
-        filter_panel = ctk.CTkFrame(frame, width=250)
+        filter_panel = ui_style.card_ctk(frame, width=250)
         filter_panel.pack(side="left", fill="y", padx=10, pady=10)
 
         ctk.CTkLabel(
-            filter_panel, text="1. Выберите класс:", font=(Theme.FONT_FAMILY_UI, 12, "bold")
+            filter_panel,
+            text="1. Выберите класс:",
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+            text_color=ui_style.TEXT,
         ).pack(anchor="w", padx=10, pady=(10, 0))
-        self.cb_class_student = ctk.CTkComboBox(
-            filter_panel, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None)
+        self.cb_class_student = ui_style.combobox(
+            filter_panel,
+            values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None),
         )
         self.cb_class_student.pack(fill="x", padx=10, pady=5)
         student_classes = _state.utils.load_class_list(academic_year=_state.current_academic_year or None)
-        if student_classes:
-            self.cb_class_student.set(student_classes[0])
+        default_student_class = scope.set_default_class(self.cb_class_student, student_classes)
 
         ctk.CTkLabel(
-            filter_panel, text="2. Выберите ученика:", font=(Theme.FONT_FAMILY_UI, 12, "bold")
+            filter_panel,
+            text="2. Выберите ученика:",
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+            text_color=ui_style.TEXT,
         ).pack(anchor="w", padx=10, pady=(10, 0))
-        self.cb_student = ctk.CTkComboBox(
+        self.cb_student = ui_style.combobox(
             filter_panel, values=["Сначала выберите класс"]
         )
         self.cb_student.pack(fill="x", padx=10, pady=5)
 
         self.cb_class_student.configure(command=self._update_students_list)
-        if student_classes:
-            self._update_students_list(student_classes[0])
+        if default_student_class:
+            self._update_students_list(default_student_class)
 
         ctk.CTkLabel(
-            filter_panel, text="3. Задания (через запятую):", font=(Theme.FONT_FAMILY_UI, 12, "bold")
+            filter_panel,
+            text="3. Задания (через запятую):",
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+            text_color=ui_style.TEXT,
         ).pack(anchor="w", padx=10, pady=(10, 0))
-        self.entry_tasks_student = ctk.CTkEntry(
+        self.entry_tasks_student = ui_style.entry(
             filter_panel, placeholder_text="Например: 1, 5, 8"
         )
         self.entry_tasks_student.pack(fill="x", padx=10, pady=5)
         Theme.fix_cyrillic_input(self.entry_tasks_student)
 
-        ctk.CTkLabel(filter_panel, text="4. Период:", font=(Theme.FONT_FAMILY_UI, 12, "bold")).pack(
-            anchor="w", padx=10, pady=(10, 0)
+        ctk.CTkLabel(
+            filter_panel,
+            text="4. Период:",
+            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
+            text_color=ui_style.TEXT,
+        ).pack(anchor="w", padx=10, pady=(10, 0))
+        self.de_s_student = DateEntry(
+            filter_panel,
+            width=12,
+            date_pattern="yyyy-mm-dd",
+            background=ui_style.PRIMARY,
+            foreground="white",
+            borderwidth=2,
         )
-        self.de_s_student = DateEntry(filter_panel, width=12, date_pattern="yyyy-mm-dd")
         self.de_s_student.pack(padx=10, pady=5)
-        self.de_e_student = DateEntry(filter_panel, width=12, date_pattern="yyyy-mm-dd")
+        self.de_e_student = DateEntry(
+            filter_panel,
+            width=12,
+            date_pattern="yyyy-mm-dd",
+            background=ui_style.PRIMARY,
+            foreground="white",
+            borderwidth=2,
+        )
         self.de_e_student.pack(padx=10, pady=5)
 
 
-        self.scroll_charts = ctk.CTkScrollableFrame(frame, fg_color="transparent")
+        self.scroll_charts = ctk.CTkScrollableFrame(
+            frame,
+            fg_color="transparent",
+            scrollbar_button_color=ui_style.BORDER,
+            scrollbar_button_hover_color=ui_style.MUTED,
+        )
         self.scroll_charts.pack(
             side="right", fill="both", expand=True, padx=10, pady=10
         )
 
-        ctk.CTkButton(
-            filter_panel, text="Построить графики", command=self._draw_student_chart
+        ui_style.primary_button_ctk(
+            filter_panel, "Построить графики", self._draw_student_chart
         ).pack(fill="x", padx=10, pady=10)
 
     def _update_students_list(self, choice=None):
@@ -297,6 +393,7 @@ class TaskSummaryPanel:
                 self.scroll_charts,
                 text="Нет данных по этому ученику за выбранный период",
                 font=(Theme.FONT_FAMILY_UI, 16),
+                text_color=ui_style.MUTED,
             ).pack(pady=20)
             return
 
@@ -318,12 +415,12 @@ class TaskSummaryPanel:
             sorted_dates = sorted(date_results.keys())
 
 
-            task_frame = ctk.CTkFrame(self.scroll_charts, fg_color="#f8f9fa")
+            task_frame = ui_style.card_ctk(self.scroll_charts)
             task_frame.pack(fill="x", pady=10, padx=5)
 
             fig, ax = plt.subplots(figsize=(10, 4), dpi=80)
-            fig.patch.set_facecolor("#f8f9fa")
-            ax.set_facecolor(Theme.BG_BASE)
+            fig.patch.set_facecolor(ui_style.SURFACE)
+            ax.set_facecolor(ui_style.SURFACE)
 
 
             x_pos = range(len(sorted_dates))
@@ -337,10 +434,10 @@ class TaskSummaryPanel:
 
 
                 if avg_result >= 0.5:
-                    color = "#4CAF50"
+                    color = ui_style.SUCCESS
                     label_text = "1"
                 else:
-                    color = "#F44336"
+                    color = ui_style.DANGER
                     label_text = "0"
 
                 ax.bar(
@@ -368,30 +465,38 @@ class TaskSummaryPanel:
             ax.set_xticklabels(display_dates, rotation=45, ha="right", fontsize=9)
             ax.set_ylabel("Попытки", fontsize=10, fontweight="bold")
             ax.set_ylim(0, 1.1)
-            ax.set_title(f"Задание №{task_num}", fontsize=12, fontweight="bold")
+            ax.set_title(
+                f"Задание №{task_num}",
+                fontsize=12,
+                fontweight="bold",
+                color=ui_style.TEXT,
+            )
 
 
             from matplotlib.patches import Patch
 
             legend_elements = [
-                Patch(facecolor="#4CAF50", label="Верно"),
-                Patch(facecolor="#F44336", label="Ошибка"),
+                Patch(facecolor=ui_style.SUCCESS, label="Верно"),
+                Patch(facecolor=ui_style.DANGER, label="Ошибка"),
             ]
             ax.legend(
                 handles=legend_elements, loc="upper right", fontsize=8, frameon=False
             )
 
 
-            ax.yaxis.grid(True, linestyle="--", alpha=0.5, color="gray")
+            ax.yaxis.grid(True, linestyle="--", alpha=0.7, color=ui_style.BORDER)
             ax.set_axisbelow(True)
+            ax.tick_params(colors=ui_style.TEXT_SECONDARY)
 
 
             ax.spines["top"].set_visible(False)
             ax.spines["right"].set_visible(False)
+            ax.spines["left"].set_color(ui_style.BORDER)
+            ax.spines["bottom"].set_color(ui_style.BORDER)
 
             fig.tight_layout()
 
-            chart_container = ctk.CTkFrame(task_frame, fg_color="white")
+            chart_container = ui_style.card_ctk(task_frame)
             chart_container.pack(fill="both", expand=True, padx=5, pady=5)
 
             canvas = FigureCanvasTkAgg(fig, master=chart_container)
@@ -402,33 +507,51 @@ class TaskSummaryPanel:
         """Вкладка: Рост класса."""
         frame = self.tab_class
 
-        ctrl_frame = ctk.CTkFrame(frame)
-        ctrl_frame.pack(fill="x", padx=10, pady=5)
+        ctrl_frame = ui_style.card_ctk(frame)
+        ctrl_frame.pack(fill="x", padx=10, pady=(10, 5))
 
-        ctk.CTkLabel(ctrl_frame, text="Класс:").pack(side="left", padx=5)
-        self.cb_class_growth = ctk.CTkComboBox(
-            ctrl_frame, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None)
+        ctk.CTkLabel(
+            ctrl_frame, text="Класс:", text_color=ui_style.TEXT_SECONDARY
+        ).pack(side="left", padx=5)
+        self.cb_class_growth = ui_style.combobox(
+            ctrl_frame,
+            values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None),
         )
         self.cb_class_growth.pack(side="left", padx=5)
         growth_classes = _state.utils.load_class_list(academic_year=_state.current_academic_year or None)
-        if growth_classes:
-            self.cb_class_growth.set(growth_classes[0])
+        scope.set_default_class(self.cb_class_growth, growth_classes)
 
-        ctk.CTkLabel(ctrl_frame, text="С:").pack(side="left", padx=5)
+        ctk.CTkLabel(
+            ctrl_frame, text="С:", text_color=ui_style.TEXT_SECONDARY
+        ).pack(side="left", padx=5)
         self.de_start_growth = DateEntry(
-            ctrl_frame, width=12, date_pattern="yyyy-mm-dd"
+            ctrl_frame,
+            width=12,
+            date_pattern="yyyy-mm-dd",
+            background=ui_style.PRIMARY,
+            foreground="white",
+            borderwidth=2,
         )
         self.de_start_growth.pack(side="left", padx=5)
 
-        ctk.CTkLabel(ctrl_frame, text="По:").pack(side="left", padx=5)
-        self.de_end_growth = DateEntry(ctrl_frame, width=12, date_pattern="yyyy-mm-dd")
+        ctk.CTkLabel(
+            ctrl_frame, text="По:", text_color=ui_style.TEXT_SECONDARY
+        ).pack(side="left", padx=5)
+        self.de_end_growth = DateEntry(
+            ctrl_frame,
+            width=12,
+            date_pattern="yyyy-mm-dd",
+            background=ui_style.PRIMARY,
+            foreground="white",
+            borderwidth=2,
+        )
         self.de_end_growth.pack(side="left", padx=5)
 
-        self.plot_frame_growth = ctk.CTkFrame(frame, fg_color="white")
+        self.plot_frame_growth = ui_style.card_ctk(frame)
         self.plot_frame_growth.pack(fill="both", expand=True, padx=10, pady=5)
 
-        ctk.CTkButton(
-            ctrl_frame, text="Показать рост", command=self._draw_class_growth
+        ui_style.primary_button_ctk(
+            ctrl_frame, "Показать рост", self._draw_class_growth
         ).pack(side="left", padx=20)
 
     def _draw_class_growth(self):
@@ -443,7 +566,9 @@ class TaskSummaryPanel:
         data = self._get_stats_dataframe(sel_class, s_date, e_date)
         if not data:
             ctk.CTkLabel(
-                self.plot_frame_growth, text="Нет данных за период", text_color="black"
+                self.plot_frame_growth,
+                text="Нет данных за период",
+                text_color=ui_style.MUTED,
             ).pack(pady=20)
             return
 
@@ -460,25 +585,37 @@ class TaskSummaryPanel:
         averages = [np.mean(daily_scores[d]) for d in sorted_dates]
 
         fig, ax = plt.subplots(figsize=(10, 6), dpi=100)
-        fig.patch.set_facecolor("white")
-        ax.set_facecolor("white")
+        fig.patch.set_facecolor(ui_style.SURFACE)
+        ax.set_facecolor(ui_style.SURFACE)
 
         display_dates = [d.strftime("%d.%m") for d in sorted_dates]
         ax.plot(
             display_dates,
             averages,
-            "g-o",
+            color=ui_style.PRIMARY,
+            marker="o",
             linewidth=2,
             markersize=6,
             label="Средний балл",
         )
 
-        ax.set_title(f"Рост класса: {sel_class}", fontsize=14, fontweight="bold")
-        ax.set_xlabel("Дата")
-        ax.set_ylabel("Средний балл")
+        ax.set_title(
+            f"Рост класса: {sel_class}",
+            fontsize=14,
+            fontweight="bold",
+            color=ui_style.TEXT,
+        )
+        ax.set_xlabel("Дата", color=ui_style.TEXT_SECONDARY)
+        ax.set_ylabel("Средний балл", color=ui_style.TEXT_SECONDARY)
         ax.set_ylim(0, 11)
-        ax.grid(True, alpha=0.3)
-        ax.legend()
+        ax.grid(True, alpha=0.7, color=ui_style.BORDER, linestyle="--")
+        ax.set_axisbelow(True)
+        ax.tick_params(colors=ui_style.TEXT_SECONDARY)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.spines["left"].set_color(ui_style.BORDER)
+        ax.spines["bottom"].set_color(ui_style.BORDER)
+        ax.legend(frameon=False)
 
         fig.autofmt_xdate()
         fig.tight_layout()

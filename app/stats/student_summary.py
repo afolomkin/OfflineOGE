@@ -8,6 +8,8 @@ from app.core.utils import Utils
 from app.core.data_manager import DataManager
 from app.core import test_history_repo
 from app.ui.image_viewer import TaskImageSelector
+from app.ui import icons as ui_icons
+from app.stats import ui_style, scope
 
 
 class StudentSummaryPanel:
@@ -36,28 +38,10 @@ class StudentSummaryPanel:
         self._load_and_display_data()
 
     def _setup_style(self):
-        """Настройка стилей."""
+        """Настройка стилей в палитре раздела «Администратор»."""
         self.style = ttk.Style()
         self.style.theme_use("clam")
-        self.style.configure(
-            "Custom.Treeview",
-            background="white",
-            foreground="black",
-            fieldbackground="white",
-            rowheight=34,
-            font=(Theme.FONT_FAMILY_UI, 11),
-        )
-        self.style.configure(
-            "Custom.Treeview.Heading",
-            background="#4a90e2",
-            foreground="white",
-            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
-        )
-        self.style.map(
-            "Custom.Treeview",
-            background=[("selected", "#e3f2fd")],
-            foreground=[("selected", "black")],
-        )
+        ui_style.setup_tree(self.style, "Custom.Treeview")
 
     def _get_class_list(self):
         """Получить список классов."""
@@ -123,29 +107,24 @@ class StudentSummaryPanel:
         self._load_and_display_data()
 
     def _set_default_dates(self):
-        """Установка дат по умолчанию."""
-        today = datetime.now().date()
-
-        if today.month == 1:
-            first_month = datetime(today.year - 1, 12, 1).date()
-            last_day = (datetime(today.year, 1, 1) - timedelta(days=1)).day
-            last_month = datetime(today.year - 1, 12, last_day).date()
-        else:
-            first_month = datetime(today.year, today.month - 1, 1).date()
-            last_day = (datetime(today.year, today.month, 1) - timedelta(days=1)).day
-            last_month = datetime(today.year, today.month - 1, last_day).date()
-
-        self.start_date1_entry.set_date(first_month)
-        self.end_date1_entry.set_date(last_month)
-
-        self.start_date2_entry.set_date(datetime(today.year, today.month, 1).date())
-        self.end_date2_entry.set_date(today)
+        """Установка дат по умолчанию из периода админ-настроек."""
+        (start1, end1), (start2, end2) = scope.split_admin_period()
+        self.start_date1_entry.set_date(start1)
+        self.end_date1_entry.set_date(end1)
+        self.start_date2_entry.set_date(start2)
+        self.end_date2_entry.set_date(end2)
 
     def _create_widgets(self):
         """Создание виджетов."""
 
-        filter_frame = ttk.Frame(self.parent)
-        filter_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=10)
+        ui_style.page_header(
+            self.parent,
+            ui_icons.person,
+            "Статистика ученика",
+            "Сравнение двух периодов и результаты по заданиям",
+        )
+
+        filter_frame = ui_style.toolbar(self.parent)
 
 
         self.class_var = tk.StringVar()
@@ -154,8 +133,8 @@ class StudentSummaryPanel:
         self.patronymic_var = tk.StringVar()
 
 
-        ttk.Label(filter_frame, text="Класс:").grid(
-            row=0, column=0, sticky=tk.W, padx=5
+        ui_style.field_label(filter_frame, "Класс:").grid(
+            row=0, column=0, sticky=tk.W, padx=(0, 5)
         )
         class_values = self._get_class_list()
         self.class_combobox = ttk.Combobox(
@@ -166,105 +145,125 @@ class StudentSummaryPanel:
             state="readonly",
             font=(Theme.FONT_FAMILY_UI, 11),
         )
-        self.class_combobox.grid(row=0, column=1, padx=5)
-        if class_values:
-            self.class_combobox.set(class_values[0])
+        self.class_combobox.grid(row=0, column=1, padx=(0, 10))
+        scope.set_default_class(self.class_combobox, class_values)
 
-        ttk.Label(filter_frame, text="Фамилия:").grid(
-            row=0, column=2, sticky=tk.W, padx=5
+        ui_style.field_label(filter_frame, "Фамилия:").grid(
+            row=0, column=2, sticky=tk.W, padx=(0, 5)
         )
         self.surname_combobox = ttk.Combobox(
             filter_frame, textvariable=self.surname_var, width=12, state="readonly",
             font=(Theme.FONT_FAMILY_UI, 11)
         )
+        self.surname_combobox.grid(row=0, column=3, padx=(0, 10))
 
-        ttk.Label(filter_frame, text="Имя:").grid(row=0, column=4, sticky=tk.W, padx=5)
+        ui_style.field_label(filter_frame, "Имя:").grid(
+            row=0, column=4, sticky=tk.W, padx=(0, 5)
+        )
         self.name_combobox = ttk.Combobox(
             filter_frame, textvariable=self.name_var, width=12, state="readonly",
             font=(Theme.FONT_FAMILY_UI, 11)
         )
+        self.name_combobox.grid(row=0, column=5, padx=(0, 10))
 
-        ttk.Label(filter_frame, text="Отчество:").grid(
-            row=0, column=6, sticky=tk.W, padx=5
+        ui_style.field_label(filter_frame, "Отчество:").grid(
+            row=0, column=6, sticky=tk.W, padx=(0, 5)
         )
         self.patronymic_combobox = ttk.Combobox(
             filter_frame, textvariable=self.patronymic_var, width=12, state="readonly",
             font=(Theme.FONT_FAMILY_UI, 11)
         )
+        self.patronymic_combobox.grid(row=0, column=7, padx=(0, 10))
 
 
         period_font = (Theme.FONT_FAMILY_UI, 10)
 
-        ttk.Label(filter_frame, text="Период 1:", font=period_font).grid(
-            row=1, column=0, sticky=tk.W, padx=2, pady=5
+        ui_style.field_label(filter_frame, "Период 1:", bold=False, fg=ui_style.TEXT).grid(
+            row=1, column=0, sticky=tk.W, padx=(0, 2), pady=(6, 0)
         )
-        ttk.Label(filter_frame, text="с:", font=period_font).grid(
-            row=1, column=1, sticky=tk.W, padx=2
+        ui_style.field_label(filter_frame, "с:", bold=False, fg=ui_style.MUTED).grid(
+            row=1, column=1, sticky=tk.W, padx=(0, 2), pady=(6, 0)
         )
         self.start_date1_entry = DateEntry(
             filter_frame,
             width=10,
-            background="darkblue",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self.start_date1_entry.grid(row=1, column=2, padx=2, pady=5)
+        self.start_date1_entry.grid(row=1, column=2, padx=(0, 4), pady=(6, 0))
 
-        ttk.Label(filter_frame, text="по:", font=period_font).grid(
-            row=1, column=3, sticky=tk.W, padx=2
+        ui_style.field_label(filter_frame, "по:", bold=False, fg=ui_style.MUTED).grid(
+            row=1, column=3, sticky=tk.W, padx=(0, 2), pady=(6, 0)
         )
         self.end_date1_entry = DateEntry(
             filter_frame,
             width=10,
-            background="darkblue",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self.end_date1_entry.grid(row=1, column=4, padx=2, pady=5)
+        self.end_date1_entry.grid(row=1, column=4, padx=(0, 12), pady=(6, 0))
 
-        ttk.Label(filter_frame, text="Период 2:", font=period_font).grid(
-            row=1, column=5, sticky=tk.W, padx=5, pady=5
+        ui_style.field_label(filter_frame, "Период 2:", bold=False, fg=ui_style.TEXT).grid(
+            row=1, column=5, sticky=tk.W, padx=(0, 2), pady=(6, 0)
         )
-        ttk.Label(filter_frame, text="с:", font=period_font).grid(
-            row=1, column=6, sticky=tk.W, padx=2
+        ui_style.field_label(filter_frame, "с:", bold=False, fg=ui_style.MUTED).grid(
+            row=1, column=6, sticky=tk.W, padx=(0, 2), pady=(6, 0)
         )
         self.start_date2_entry = DateEntry(
             filter_frame,
             width=10,
-            background="darkblue",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self.start_date2_entry.grid(row=1, column=7, padx=2, pady=5)
+        self.start_date2_entry.grid(row=1, column=7, padx=(0, 4), pady=(6, 0))
 
-        ttk.Label(filter_frame, text="по:", font=period_font).grid(
-            row=1, column=8, sticky=tk.W, padx=2
+        ui_style.field_label(filter_frame, "по:", bold=False, fg=ui_style.MUTED).grid(
+            row=1, column=8, sticky=tk.W, padx=(0, 2), pady=(6, 0)
         )
         self.end_date2_entry = DateEntry(
             filter_frame,
             width=10,
-            background="darkblue",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self.end_date2_entry.grid(row=1, column=8, padx=2, pady=5)
+        self.end_date2_entry.grid(row=1, column=9, padx=(0, 12), pady=(6, 0))
 
-        self.refresh_button = ttk.Button(filter_frame, text="Обновить", width=12)
-        self.refresh_button.grid(row=1, column=10, padx=5, pady=5)
-
-
-        self.count_label1 = ttk.Label(filter_frame, text="П1: 0", font=(Theme.FONT_FAMILY_UI, 10))
-        self.count_label1.grid(row=1, column=11, padx=5, pady=5)
-        self.count_label2 = ttk.Label(filter_frame, text="П2: 0", font=(Theme.FONT_FAMILY_UI, 10))
-        self.count_label2.grid(row=1, column=12, padx=5, pady=5)
+        self.refresh_button = ui_style.primary_button(
+            filter_frame, "Обновить", self._load_and_display_data, compact=True
+        )
+        self.refresh_button.grid(row=1, column=10, padx=(0, 12), pady=(6, 0))
 
 
-        table_frame = ttk.Frame(self.parent)
-        table_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=10, pady=10)
+        self.count_label1 = tk.Label(
+            filter_frame,
+            text="П1: 0",
+            font=(Theme.FONT_FAMILY_UI, 10),
+            bg=ui_style.SURFACE,
+            fg=ui_style.MUTED,
+        )
+        self.count_label1.grid(row=1, column=11, padx=(0, 8), pady=(6, 0))
+        self.count_label2 = tk.Label(
+            filter_frame,
+            text="П2: 0",
+            font=(Theme.FONT_FAMILY_UI, 10),
+            bg=ui_style.SURFACE,
+            fg=ui_style.MUTED,
+        )
+        self.count_label2.grid(row=1, column=12, pady=(6, 0))
+
+
+        table_card = ui_style.card(self.parent)
+
+        table_frame = tk.Frame(table_card, bg=ui_style.SURFACE)
+        table_frame.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=6, pady=6)
 
         columns = (
             "№",
@@ -292,8 +291,9 @@ class StudentSummaryPanel:
             columns=columns,
             show="headings",
             style="Custom.Treeview",
-            height=20,
+            height=10,
         )
+        ui_style.tag_rows(self.tree)
 
         column_widths = {
             "№": 40,
@@ -327,26 +327,29 @@ class StudentSummaryPanel:
         table_frame.grid_columnconfigure(0, weight=1)
 
 
-        bottom_container = ttk.Frame(self.parent)
-        bottom_container.pack(side=tk.BOTTOM, fill=tk.X, padx=10, pady=10)
+        bottom_container = tk.Frame(self.parent, bg=ui_style.PAGE_BG)
+        bottom_container.pack(side=tk.BOTTOM, fill=tk.X, padx=12, pady=(0, 12))
 
-        self.chart_frame = ttk.Frame(bottom_container, height=300)
-        self.chart_frame.pack(side=tk.TOP, fill=tk.X, padx=0, pady=(0, 10))
+        table_card.pack(side=tk.TOP, fill=tk.BOTH, expand=True, padx=12, pady=(0, 8))
+
+        button_frame = ui_style.card(bottom_container)
+        button_frame.pack(side=tk.BOTTOM, fill=tk.X, pady=(0, 6))
+
+        button_inner = tk.Frame(button_frame, bg=ui_style.SURFACE)
+        button_inner.pack(fill=tk.X, padx=12, pady=8)
+
+        self.chart_frame = ui_style.card(bottom_container)
+        self.chart_frame.pack(side=tk.BOTTOM, fill=tk.BOTH, expand=True)
+        self.chart_frame.configure(height=260)
         self.chart_frame.pack_propagate(False)
 
+        ui_style.primary_button(
+            button_inner, "Экспорт в CSV", self._export_to_csv, compact=True
+        ).pack(side=tk.LEFT, padx=(0, 8))
 
-        button_frame = ttk.Frame(bottom_container)
-        button_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=0, pady=0)
-
-        export_button = ttk.Button(
-            button_frame, text="Экспорт в CSV", command=self._export_to_csv
-        )
-        export_button.pack(side=tk.LEFT, padx=10, pady=10)
-
-        clear_button = ttk.Button(
-            button_frame, text="Очистить фильтры", command=self._clear_filters
-        )
-        clear_button.pack(side=tk.LEFT, padx=10, pady=10)
+        ui_style.secondary_button(
+            button_inner, "Очистить фильтры", self._clear_filters, compact=True
+        ).pack(side=tk.LEFT)
 
 
         self.class_combobox.bind("<<ComboboxSelected>>", self._update_surname_list)
@@ -363,7 +366,6 @@ class StudentSummaryPanel:
         self.end_date1_entry.bind("<<DateEntrySelected>>", self._on_period_change)
         self.start_date2_entry.bind("<<DateEntrySelected>>", self._on_period_change)
         self.end_date2_entry.bind("<<DateEntrySelected>>", self._on_period_change)
-        self.refresh_button.config(command=self._load_and_display_data)
 
     def _update_surname_list(self, event=None):
         """Обновить список фамилий при выборе класса."""
@@ -549,9 +551,9 @@ class StudentSummaryPanel:
             if any(score == "0" for score in student["raw_scores"]):
                 self.tree.item(item_id, tags=(tag, "has_zero"))
 
-        self.tree.tag_configure("oddrow", background="#f9f9f9")
-        self.tree.tag_configure("evenrow", background="white")
-        self.tree.tag_configure("has_zero", background="#ffebee")
+        self.tree.tag_configure("oddrow", background=ui_style.SURFACE_ALT)
+        self.tree.tag_configure("evenrow", background=ui_style.SURFACE)
+        self.tree.tag_configure("has_zero", background=ui_style.DANGER_SOFT)
 
 
         self._update_task_histogram()
@@ -562,10 +564,12 @@ class StudentSummaryPanel:
             widget.destroy()
 
         if not self.period1_data and not self.period2_data:
-            ttk.Label(
+            tk.Label(
                 self.chart_frame,
                 text="Нет данных для отображения графика",
                 font=(Theme.FONT_FAMILY_UI, 12),
+                bg=ui_style.SURFACE,
+                fg=ui_style.MUTED,
             ).pack(expand=True)
             return
 
@@ -589,16 +593,16 @@ class StudentSummaryPanel:
         correct2, incorrect2 = calc_correct_incorrect(self.period2_data)
 
         fig, ax = plt.subplots(figsize=(10, 3.5), dpi=100)
-        fig.patch.set_facecolor("white")
-        ax.set_facecolor("white")
+        fig.patch.set_facecolor(ui_style.SURFACE)
+        ax.set_facecolor(ui_style.SURFACE)
 
         task_numbers = np.arange(1, 11)
         bar_width = 0.35
 
 
-        color_correct1 = "#4a90e2"
-        color_correct2 = Theme.PRIMARY
-        color_incorrect = Theme.BORDER
+        color_correct1 = ui_style.PRIMARY
+        color_correct2 = ui_style.INFO
+        color_incorrect = ui_style.BORDER
 
 
         ax.bar(
@@ -654,7 +658,7 @@ class StudentSummaryPanel:
                     ha="center",
                     va="bottom",
                     fontsize=8,
-                    color="#666",
+                    color=ui_style.MUTED,
                 )
             if total2 > 0:
                 ax.text(
@@ -664,23 +668,29 @@ class StudentSummaryPanel:
                     ha="center",
                     va="bottom",
                     fontsize=8,
-                    color="#666",
+                    color=ui_style.MUTED,
                 )
 
 
         ax.set_xticks(task_numbers)
         ax.set_xticklabels([f"№{i}" for i in task_numbers], fontsize=9)
-        ax.set_ylabel("Ученики", fontsize=10, fontweight="bold", color=Theme.TEXT_PRIMARY)
+        ax.set_ylabel(
+            "Ученики",
+            fontsize=10,
+            fontweight="bold",
+            color=ui_style.TEXT_SECONDARY,
+        )
+        ax.tick_params(colors=ui_style.TEXT_SECONDARY)
 
 
-        ax.yaxis.grid(True, linestyle="--", alpha=0.3, color="gray")
+        ax.yaxis.grid(True, linestyle="--", alpha=0.7, color=ui_style.BORDER)
         ax.set_axisbelow(True)
 
 
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
-        ax.spines["left"].set_color("#DDDDDD")
-        ax.spines["bottom"].set_color("#DDDDDD")
+        ax.spines["left"].set_color(ui_style.BORDER)
+        ax.spines["bottom"].set_color(ui_style.BORDER)
 
 
         ax.legend(loc="upper right", fontsize=8, frameon=False)

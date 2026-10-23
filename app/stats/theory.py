@@ -7,6 +7,8 @@ from app.ui.theme import Theme
 from app.core.utils import Utils
 from app.core.data_manager import DataManager
 from app.core import test_history_repo
+from app.ui import icons as ui_icons
+from app.stats import ui_style, scope
 
 
 class TheoryAnalysisPanel:
@@ -20,88 +22,85 @@ class TheoryAnalysisPanel:
 
     def _create_widgets(self):
         """Создание виджетов."""
-        header = Label(
+        ui_style.page_header(
             self.parent,
-            text="Анализ использования теории",
-            font=(Theme.FONT_FAMILY_UI, 18, "bold"),
-            bg="white",
-            fg="#2c3e50",
+            ui_icons.book,
+            "Анализ теории",
+            "Сравнение использования подсказок за два периода",
         )
-        header.pack(fill=X, padx=20, pady=(15, 10))
 
 
-        filter_frame = ttk.Frame(self.parent)
-        filter_frame.pack(side=tk.TOP, fill=tk.X, padx=20, pady=10)
+        filter_frame = ui_style.toolbar(self.parent)
 
-        ttk.Label(filter_frame, text="Класс:").grid(
-            row=0, column=0, sticky=tk.W, padx=5
+        ui_style.field_label(filter_frame, "Класс:").grid(
+            row=0, column=0, sticky=tk.W, padx=(0, 5)
         )
         self.class_combobox = ttk.Combobox(
             filter_frame, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None), width=10, state="readonly"
         )
-        self.class_combobox.grid(row=0, column=1, padx=5)
-        if self.class_combobox["values"]:
-            self.class_combobox.set(self.class_combobox["values"][0])
+        self.class_combobox.grid(row=0, column=1, padx=(0, 10))
+        scope.set_default_class(self.class_combobox, self.class_combobox["values"])
 
-        ttk.Label(filter_frame, text="Период 1 с:").grid(row=0, column=2, padx=5)
-        today = datetime.now()
-        month_ago = today - timedelta(days=30)
+        ui_style.field_label(filter_frame, "Период 1 с:").grid(row=0, column=2, padx=(0, 5))
+        (start1, end1), (start2, end2) = scope.split_admin_period()
 
         self.period1_start = DateEntry(
             filter_frame,
             width=12,
-            background="#4a90e2",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self.period1_start.set_date(month_ago.date())
-        self.period1_start.grid(row=0, column=3, padx=5)
+        self.period1_start.set_date(start1)
+        self.period1_start.grid(row=0, column=3, padx=(0, 8))
 
-        ttk.Label(filter_frame, text="по:").grid(row=0, column=4, padx=5)
+        ui_style.field_label(filter_frame, "по:").grid(row=0, column=4, padx=(0, 5))
         self.period1_end = DateEntry(
             filter_frame,
             width=12,
-            background="#4a90e2",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        two_weeks_ago = today - timedelta(days=15)
-        self.period1_end.set_date(two_weeks_ago.date())
-        self.period1_end.grid(row=0, column=5, padx=5)
+        self.period1_end.set_date(end1)
+        self.period1_end.grid(row=0, column=5, padx=(0, 12))
 
-        ttk.Label(filter_frame, text="Период 2 с:").grid(row=0, column=6, padx=5)
+        ui_style.field_label(filter_frame, "Период 2 с:").grid(row=0, column=6, padx=(0, 5))
         self.period2_start = DateEntry(
             filter_frame,
             width=12,
-            background="#4a90e2",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self.period2_start.set_date(two_weeks_ago.date())
-        self.period2_start.grid(row=0, column=7, padx=5)
+        self.period2_start.set_date(start2)
+        self.period2_start.grid(row=0, column=7, padx=(0, 8))
 
-        ttk.Label(filter_frame, text="по:").grid(row=0, column=8, padx=5)
+        ui_style.field_label(filter_frame, "по:").grid(row=0, column=8, padx=(0, 5))
         self.period2_end = DateEntry(
             filter_frame,
             width=12,
-            background="#4a90e2",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self.period2_end.set_date(today.date())
-        self.period2_end.grid(row=0, column=9, padx=5)
+        self.period2_end.set_date(end2)
+        self.period2_end.grid(row=0, column=9, padx=(0, 12))
 
-        ttk.Button(
-            filter_frame, text="Анализировать", command=self._analyze_theory, width=15
-        ).grid(row=0, column=10, padx=10)
+        ui_style.primary_button(
+            filter_frame,
+            "Анализировать",
+            self._analyze_theory,
+            compact=True,
+        ).grid(row=0, column=10)
 
 
-        self.results_container = ttk.Frame(self.parent)
-        self.results_container.pack(fill=BOTH, expand=True, padx=20, pady=10)
+        self.results_container = tk.Frame(self.parent, bg=ui_style.PAGE_BG)
+        self.results_container.pack(fill=BOTH, expand=True, padx=12, pady=(0, 12))
 
     def _analyze_theory(self):
         """Анализ использования теории за 2 периода."""
@@ -174,21 +173,23 @@ class TheoryAnalysisPanel:
                 self.results_container,
                 text=f"Нет данных для класса {selected_class}",
                 font=(Theme.FONT_FAMILY_UI, 14),
-                bg="white",
-                fg="#6c757d",
+                bg=ui_style.PAGE_BG,
+                fg=ui_style.MUTED,
             ).pack(pady=50)
             return
 
 
-        table_frame = ttk.Frame(self.results_container)
-        table_frame.pack(fill=BOTH, expand=True)
+        table_card = ui_style.card(self.results_container)
+        table_card.pack(fill=BOTH, expand=True)
+
+        table_frame = tk.Frame(table_card, bg=ui_style.SURFACE)
+        table_frame.pack(fill=BOTH, expand=True, padx=8, pady=8)
 
         columns = ("ФИО", "Период 1 (откр.)", "Период 2 (откр.)", "Изменение", "Тренд")
         tree = ttk.Treeview(table_frame, columns=columns, show="headings", height=20)
 
         style = ttk.Style()
-        style.configure("Theory.Treeview", font=(Theme.FONT_FAMILY_UI, 12), rowheight=35)
-        style.configure("Theory.Treeview.Heading", font=(Theme.FONT_FAMILY_UI, 12, "bold"))
+        ui_style.setup_tree(style, "Theory.Treeview")
 
         tree.configure(style="Theory.Treeview")
 
@@ -208,7 +209,7 @@ class TheoryAnalysisPanel:
         tree.pack(side="left", fill="both", expand=True)
 
 
-        for fio, data in sorted(student_theory.items()):
+        for idx, (fio, data) in enumerate(sorted(student_theory.items())):
             p1 = data["period1"]
             p2 = data["period2"]
             change = p2 - p1
@@ -223,13 +224,17 @@ class TheoryAnalysisPanel:
                 trend = "→ Без изменений"
                 tag = "stable"
 
+            stripe = "oddrow" if idx % 2 == 0 else "evenrow"
             tree.insert(
-                "", tk.END, values=(fio, p1, p2, f"{change:+d}", trend), tags=(tag,)
+                "", tk.END, values=(fio, p1, p2, f"{change:+d}", trend),
+                tags=(tag, stripe),
             )
 
-        tree.tag_configure("growth", foreground="green")
-        tree.tag_configure("decline", foreground="red")
-        tree.tag_configure("stable", foreground="gray")
+        tree.tag_configure("growth", foreground="#047857")
+        tree.tag_configure("decline", foreground="#BE123C")
+        tree.tag_configure("stable", foreground=ui_style.MUTED)
+        tree.tag_configure("oddrow", background=ui_style.SURFACE)
+        tree.tag_configure("evenrow", background=ui_style.SURFACE_ALT)
 
 
         total_p1 = sum(d["period1"] for d in student_theory.values())
@@ -241,18 +246,24 @@ class TheoryAnalysisPanel:
             1 for d in student_theory.values() if d["period2"] < d["period1"]
         )
 
-        summary = Label(
-            self.results_container,
+        summary_card = ui_style.card(self.results_container)
+        summary_card.pack(fill=X, pady=(8, 0), before=table_card)
+
+        summary = tk.Label(
+            summary_card,
             text=(
                 f"Итого: Период 1 — {total_p1} открытий, Период 2 — {total_p2} открытий | "
                 f"Рост: {growth_count}, Снижение: {decline_count}, Без изменений: {len(student_theory) - growth_count - decline_count}"
             ),
-            font=(Theme.FONT_FAMILY_UI, 13, "bold"),
-            bg="white",
-            fg="#2c3e50",
-            pady=15,
+            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
+            bg=ui_style.SURFACE,
+            fg=ui_style.TEXT,
+            pady=12,
+            wraplength=1200,
+            justify=tk.LEFT,
+            anchor="w",
         )
-        summary.pack(fill=X)
+        summary.pack(fill=X, padx=14)
 
 
 class TheoryGraphPanel:
@@ -271,27 +282,40 @@ class TheoryGraphPanel:
     def _create_widgets(self):
         """Создание элементов управления (ctk стиль)."""
 
-        checkbox_frame = ctk.CTkFrame(self.parent)
-        checkbox_frame.pack(fill="x", padx=20, pady=10)
+        ui_style.page_header(
+            self.parent,
+            ui_icons.chart_line,
+            "График теории",
+            "Использование подсказок по классам за два периода",
+        )
+
+        checkbox_frame = ui_style.card_ctk(self.parent)
+        checkbox_frame.pack(fill="x", padx=12, pady=(0, 8))
 
         classes_list = self._get_classes_from_statistic()
+        default_class = scope.pick_default_class(classes_list)
 
         ctk.CTkLabel(
             checkbox_frame,
             text="Выбери классы:",
-            font=ctk.CTkFont(size=16, weight="bold"),
+            font=ctk.CTkFont(size=15, weight="bold"),
+            text_color=ui_style.TEXT,
         ).pack(side="left", padx=10)
 
         checkboxes_container_frame = ctk.CTkFrame(checkbox_frame, fg_color="transparent")
         checkboxes_container_frame.pack(side="left", fill="x", expand=True)
 
         for cls in classes_list[:10]:
-            var = BooleanVar()
+            var = BooleanVar(value=(cls == default_class))
             cb = ctk.CTkCheckBox(
                 checkboxes_container_frame,
                 text=f"Класс {cls}",
                 variable=var,
-                font=ctk.CTkFont(size=14, weight="bold"),
+                font=ctk.CTkFont(size=13, weight="bold"),
+                text_color=ui_style.TEXT_SECONDARY,
+                fg_color=ui_style.PRIMARY,
+                hover_color=ui_style.PRIMARY_HOVER,
+                border_color=ui_style.BORDER,
             )
             cb.pack(side="left", padx=2)
             self.class_vars[cls] = var
@@ -303,8 +327,8 @@ class TheoryGraphPanel:
         self._create_control_frame()
 
 
-        self.plot_container = ctk.CTkFrame(self.parent, fg_color="white")
-        self.plot_container.pack(fill="both", expand=True, padx=20, pady=10)
+        self.plot_container = ui_style.card_ctk(self.parent)
+        self.plot_container.pack(fill="both", expand=True, padx=12, pady=(0, 12))
 
     def _get_classes_from_statistic(self):
         """Получение списка классов из истории тестов."""
@@ -319,45 +343,46 @@ class TheoryGraphPanel:
 
     def _create_period_frames(self):
         """Создание фреймов периодов (ctk стиль)."""
-        periods_frame = ctk.CTkFrame(self.parent)
-        periods_frame.pack(fill="x", padx=20, pady=10)
+        periods_frame = ui_style.card_ctk(self.parent)
+        periods_frame.pack(fill="x", padx=12, pady=(0, 8))
 
-        today = datetime.now().date()
-        self.first_month = today.replace(day=1)
+        (start1, end1), (start2, end2) = scope.split_admin_period()
 
         period1_frame = ctk.CTkFrame(periods_frame, fg_color="transparent")
         period1_frame.pack(side="left", padx=20)
         ctk.CTkLabel(
             period1_frame,
             text="Период 1:",
-            font=ctk.CTkFont(size=14, weight="bold"),
+            font=ctk.CTkFont(size=13, weight="bold"),
+            text_color=ui_style.TEXT,
         ).pack(side="left", padx=5)
 
         self.start1_entry = DateEntry(
             period1_frame,
             width=12,
-            background="#4a90e2",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self.start1_entry.set_date(
-            today.replace(month=max(1, today.month - 3)).replace(day=1)
-        )
+        self.start1_entry.set_date(start1)
         self.start1_entry.pack(side="left", padx=5)
 
-        ctk.CTkLabel(period1_frame, text="по", font=ctk.CTkFont(size=13)).pack(
-            side="left", padx=5
-        )
+        ctk.CTkLabel(
+            period1_frame,
+            text="по",
+            font=ctk.CTkFont(size=12),
+            text_color=ui_style.MUTED,
+        ).pack(side="left", padx=5)
         self.end1_entry = DateEntry(
             period1_frame,
             width=12,
-            background="#4a90e2",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self.end1_entry.set_date(self.first_month - timedelta(days=1))
+        self.end1_entry.set_date(end1)
         self.end1_entry.pack(side="left", padx=5)
 
         period2_frame = ctk.CTkFrame(periods_frame, fg_color="transparent")
@@ -365,45 +390,53 @@ class TheoryGraphPanel:
         ctk.CTkLabel(
             period2_frame,
             text="Период 2:",
-            font=ctk.CTkFont(size=14, weight="bold"),
+            font=ctk.CTkFont(size=13, weight="bold"),
+            text_color=ui_style.TEXT,
         ).pack(side="left", padx=5)
 
         self.start2_entry = DateEntry(
             period2_frame,
             width=12,
-            background="#4a90e2",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self.start2_entry.set_date(self.first_month)
+        self.start2_entry.set_date(start2)
         self.start2_entry.pack(side="left", padx=5)
 
-        ctk.CTkLabel(period2_frame, text="по", font=ctk.CTkFont(size=13)).pack(
-            side="left", padx=5
-        )
+        ctk.CTkLabel(
+            period2_frame,
+            text="по",
+            font=ctk.CTkFont(size=12),
+            text_color=ui_style.MUTED,
+        ).pack(side="left", padx=5)
         self.end2_entry = DateEntry(
             period2_frame,
             width=12,
-            background="#4a90e2",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self.end2_entry.set_date(today)
+        self.end2_entry.set_date(end2)
         self.end2_entry.pack(side="left", padx=5)
 
     def _create_control_frame(self):
         """Фрейм с кнопками управления (ctk стиль)."""
-        control_frame = ctk.CTkFrame(self.parent, fg_color="transparent")
-        control_frame.pack(fill="x", padx=20, pady=5)
+        control_frame = ui_style.card_ctk(self.parent)
+        control_frame.pack(fill="x", padx=12, pady=(0, 8))
 
         ctk.CTkRadioButton(
             control_frame,
             text="Гладкие кривые",
             variable=self.graph_type_var,
             value="smooth",
-            font=ctk.CTkFont(size=13),
+            font=ctk.CTkFont(size=12),
+            text_color=ui_style.TEXT_SECONDARY,
+            fg_color=ui_style.PRIMARY,
+            hover_color=ui_style.PRIMARY_HOVER,
+            border_color=ui_style.BORDER,
         ).pack(side="left", padx=10)
 
         ctk.CTkRadioButton(
@@ -411,20 +444,28 @@ class TheoryGraphPanel:
             text="Гистограмма",
             variable=self.graph_type_var,
             value="bar",
-            font=ctk.CTkFont(size=13),
+            font=ctk.CTkFont(size=12),
+            text_color=ui_style.TEXT_SECONDARY,
+            fg_color=ui_style.PRIMARY,
+            hover_color=ui_style.PRIMARY_HOVER,
+            border_color=ui_style.BORDER,
         ).pack(side="left", padx=10)
 
         ctk.CTkCheckBox(
             control_frame,
             text="Сумма нажатий",
             variable=self.show_sum_var,
-            font=ctk.CTkFont(size=13),
+            font=ctk.CTkFont(size=12),
+            text_color=ui_style.TEXT_SECONDARY,
+            fg_color=ui_style.PRIMARY,
+            hover_color=ui_style.PRIMARY_HOVER,
+            border_color=ui_style.BORDER,
         ).pack(side="left", padx=10)
 
-        ctk.CTkButton(
+        ui_style.primary_button_ctk(
             control_frame,
-            text="Построить график",
-            command=self.draw_graphs,
+            "Построить график",
+            self.draw_graphs,
             width=180,
             height=35,
             font=ctk.CTkFont(size=13, weight="bold"),
@@ -443,7 +484,8 @@ class TheoryGraphPanel:
                 ctk.CTkLabel(
                     self.plot_container,
                     text="Выбери классы!",
-                    font=ctk.CTkFont(size=24),
+                    font=ctk.CTkFont(size=20),
+                    text_color=ui_style.MUTED,
                 ).pack(expand=True)
                 return
 
@@ -455,13 +497,15 @@ class TheoryGraphPanel:
             ctk.CTkLabel(
                 self.plot_container,
                 text=f"Ошибка даты: {e}",
-                font=ctk.CTkFont(size=18),
+                font=ctk.CTkFont(size=16),
+                text_color=ui_style.DANGER,
             ).pack(pady=50)
             return
 
 
         cols = len(selected_classes)
-        fig, axes = plt.subplots(2, cols, figsize=(5 * cols, 10))
+        fig, axes = plt.subplots(2, cols, figsize=(5 * cols, 4.6))
+        fig.patch.set_facecolor(ui_style.SURFACE)
         if cols == 1:
             axes = axes.reshape(2, 1)
 
@@ -481,32 +525,36 @@ class TheoryGraphPanel:
                 ]
             ):
                 ax = axes[row, idx]
-                ax.set_facecolor("#f8f9fa")
+                ax.set_facecolor(ui_style.SURFACE)
                 self._draw_class_data(ax, selected_class, start_date, end_date, title)
 
         plt.tight_layout()
 
         canvas = FigureCanvasTkAgg(fig, master=self.plot_container)
         canvas.draw()
-        canvas.get_tk_widget().pack(fill="both", expand=True, pady=15)
+
+        footer = ctk.CTkFrame(self.plot_container, fg_color="transparent")
+        footer.pack(side="bottom", fill="x", padx=16, pady=(6, 10))
 
         ctk.CTkLabel(
-            self.plot_container,
+            footer,
             text=f"Классов: {len(selected_classes)} | Сумма {'вкл' if self.show_sum_var.get() else 'выкл'}",
-            font=ctk.CTkFont(size=18, weight="bold"),
-        ).pack(pady=10)
+            font=ctk.CTkFont(size=13, weight="bold"),
+            text_color=ui_style.TEXT,
+        ).pack(side="left")
 
-        ctk.CTkButton(
-            self.plot_container,
-            text="Сохранить PNG",
-            fg_color="#17a2b8",
-            height=35,
-            command=lambda: fig.savefig(
+        ui_style.secondary_button_ctk(
+            footer,
+            "Сохранить PNG",
+            lambda: fig.savefig(
                 f"2периода_{len(selected_classes)}_классов.png",
                 dpi=300,
                 bbox_inches="tight",
             ),
-        ).pack(pady=10)
+            height=32,
+        ).pack(side="right")
+
+        canvas.get_tk_widget().pack(fill="both", expand=True, padx=10, pady=(10, 0))
 
     def _draw_class_data(self, ax, selected_class, start_date, end_date, title):
         """Отрисовка данных для класса."""
@@ -556,8 +604,10 @@ class TheoryGraphPanel:
                 transform=ax.transAxes,
                 fontsize=14,
                 fontweight="bold",
+                color=ui_style.MUTED,
             )
-            ax.set_title(f"{selected_class}\n{title}", fontsize=12)
+            ax.set_title(f"{selected_class}\n{title}", fontsize=12, color=ui_style.TEXT)
+            ui_style.style_axes(ax)
             return
 
         nohints_y = [date_nohints[d] for d in dates]
@@ -595,6 +645,8 @@ class TheoryGraphPanel:
                 total_hints_sum,
             )
 
+        ax.set_title(f"{selected_class} • {title}", fontsize=12, color=ui_style.TEXT)
+
     def _draw_smooth_lines(
         self,
         ax,
@@ -615,7 +667,7 @@ class TheoryGraphPanel:
                 x_range,
                 hints_count_y,
                 "o-",
-                color="#f39c12",
+                color=ui_style.WARNING,
                 linewidth=2.5,
                 label=f"Нажали ({total_hints_count})",
                 markersize=7,
@@ -625,7 +677,7 @@ class TheoryGraphPanel:
                     x_range,
                     hints_sum_y,
                     "s-",
-                    color="#e74c3c",
+                    color=ui_style.DANGER,
                     linewidth=2.5,
                     label=f"Сумма ({total_hints_sum})",
                     markersize=6,
@@ -636,14 +688,16 @@ class TheoryGraphPanel:
                 x_range,
                 nohints_y,
                 "D-",
-                color="#2ecc71",
+                color=ui_style.SUCCESS,
                 linewidth=2.5,
                 label=f"Без ({total_nohints})",
                 markersize=7,
             )
 
-        ax.legend(fontsize=9)
-        ax.set_ylabel("Кол-во учеников", fontsize=10)
+        ax.legend(fontsize=9, frameon=False)
+        ax.set_ylabel("Кол-во учеников", fontsize=10, color=ui_style.TEXT_SECONDARY)
+        ax.tick_params(colors=ui_style.TEXT_SECONDARY)
+        ui_style.style_axes(ax)
 
     def _draw_bars(
         self,
@@ -669,8 +723,8 @@ class TheoryGraphPanel:
                 hints_count_y,
                 width,
                 label=f"Нажали ({total_hints_count})",
-                color="#f39c12",
-                alpha=0.8,
+                color=ui_style.WARNING,
+                alpha=0.9,
             )
             if show_sum and total_hints_sum > 0:
                 ax.bar(
@@ -678,8 +732,8 @@ class TheoryGraphPanel:
                     hints_sum_y,
                     width,
                     label=f"Сумма ({total_hints_sum})",
-                    color="#e74c3c",
-                    alpha=0.8,
+                    color=ui_style.DANGER,
+                    alpha=0.9,
                 )
 
         if total_nohints > 0:
@@ -688,12 +742,14 @@ class TheoryGraphPanel:
                 nohints_y,
                 width,
                 label=f"Без ({total_nohints})",
-                color="#2ecc71",
-                alpha=0.8,
+                color=ui_style.SUCCESS,
+                alpha=0.9,
             )
 
         ax.set_xticks(x + width / 2 if show_sum else x)
-        ax.legend(fontsize=9)
+        ax.legend(fontsize=9, frameon=False)
+        ax.tick_params(colors=ui_style.TEXT_SECONDARY)
+        ui_style.style_axes(ax)
 
     def _safe_clear_container(self, container):
         """Безопасная очистка контейнера."""

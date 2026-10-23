@@ -4,6 +4,8 @@ from app._deps import *  # noqa: F401,F403
 from app import _state
 
 from app.ui.theme import Theme
+from app.ui import icons as ui_icons
+from app.stats import ui_style, scope
 from app.core.utils import Utils
 from app.skills.reports import SkillReports
 from app.core.messaging import MessageManager
@@ -32,46 +34,50 @@ class StudentSkillsPanel:
 
     def _create_filter_bar(self):
         """Создание панели выбора ученика в стиле Dashboard."""
-        filter_card = tk.Frame(self.parent, bg=Theme.BG_PANEL, bd=1, relief="solid", highlightbackground=Theme.BORDER, highlightthickness=1)
-        filter_card.pack(side=tk.TOP, fill=tk.X, padx=12, pady=(10, 6))
+        ui_style.page_header(
+            self.parent,
+            ui_icons.student,
+            "Навыки ученика",
+            "Индивидуальный отчёт по микронавыкам и домашней работе",
+        )
 
-        inner = tk.Frame(filter_card, bg=Theme.BG_PANEL)
+        filter_card = ui_style.card(self.parent)
+        filter_card.pack(side=tk.TOP, fill=tk.X, padx=12, pady=(0, 8))
+
+        inner = tk.Frame(filter_card, bg=ui_style.SURFACE)
         inner.pack(fill=tk.X, padx=12, pady=10)
 
-        tk.Label(inner, text="Класс:", bg=Theme.BG_PANEL, fg=Theme.TEXT_SECONDARY, font=(Theme.FONT_FAMILY_UI, 10, "bold")).grid(
+        tk.Label(inner, text="Класс:", bg=ui_style.SURFACE, fg=ui_style.MUTED, font=(Theme.FONT_FAMILY_UI, 10, "bold")).grid(
             row=0, column=0, sticky=tk.W, padx=(0, 6)
         )
         self.class_cb = ttk.Combobox(inner, state="readonly", width=12)
         self.class_cb.grid(row=0, column=1, padx=(0, 14))
 
-        tk.Label(inner, text="Фамилия:", bg=Theme.BG_PANEL, fg=Theme.TEXT_SECONDARY, font=(Theme.FONT_FAMILY_UI, 10, "bold")).grid(
+        tk.Label(inner, text="Фамилия:", bg=ui_style.SURFACE, fg=ui_style.MUTED, font=(Theme.FONT_FAMILY_UI, 10, "bold")).grid(
             row=0, column=2, sticky=tk.W, padx=(0, 6)
         )
         self.surname_cb = ttk.Combobox(inner, state="readonly", width=16)
         self.surname_cb.grid(row=0, column=3, padx=(0, 14))
 
-        tk.Label(inner, text="Имя:", bg=Theme.BG_PANEL, fg=Theme.TEXT_SECONDARY, font=(Theme.FONT_FAMILY_UI, 10, "bold")).grid(
+        tk.Label(inner, text="Имя:", bg=ui_style.SURFACE, fg=ui_style.MUTED, font=(Theme.FONT_FAMILY_UI, 10, "bold")).grid(
             row=0, column=4, sticky=tk.W, padx=(0, 6)
         )
         self.name_cb = ttk.Combobox(inner, state="readonly", width=14)
         self.name_cb.grid(row=0, column=5, padx=(0, 14))
 
-        tk.Label(inner, text="Отчество:", bg=Theme.BG_PANEL, fg=Theme.TEXT_SECONDARY, font=(Theme.FONT_FAMILY_UI, 10, "bold")).grid(
+        tk.Label(inner, text="Отчество:", bg=ui_style.SURFACE, fg=ui_style.MUTED, font=(Theme.FONT_FAMILY_UI, 10, "bold")).grid(
             row=0, column=6, sticky=tk.W, padx=(0, 6)
         )
         self.patr_cb = ttk.Combobox(inner, state="readonly", width=16)
         self.patr_cb.grid(row=0, column=7, padx=(0, 18))
 
-        ctk.CTkButton(
+        ui_style.primary_button_ctk(
             inner,
-            text="Показать отчёт",
-            command=self._open_report,
+            "Показать отчёт",
+            self._open_report,
             width=130,
             height=32,
             font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=11, weight="bold"),
-            fg_color=Theme.PRIMARY,
-            hover_color=Theme.PRIMARY_HOVER,
-            corner_radius=6,
         ).grid(row=0, column=8, padx=4)
 
         self.class_cb.bind("<<ComboboxSelected>>", self._update_surnames)
@@ -80,7 +86,7 @@ class StudentSkillsPanel:
 
     def _create_report_area(self):
         """Создание области для отчёта."""
-        self.report_container = tk.Frame(self.parent, bg=Theme.BG_BASE)
+        self.report_container = tk.Frame(self.parent, bg=ui_style.PAGE_BG)
         self.report_container.pack(fill="both", expand=True, padx=12, pady=(0, 10))
 
     def _read_classes(self):
@@ -95,9 +101,10 @@ class StudentSkillsPanel:
     def _load_classes(self):
         """Загрузка классов и установка значений."""
         self.all_classes = self._read_classes()
-        self.class_cb["values"] = sorted(self.all_classes.keys())
-        if self.all_classes:
-            self.class_cb.set(sorted(self.all_classes.keys())[0])
+        class_values = sorted(self.all_classes.keys())
+        self.class_cb["values"] = class_values
+        if class_values:
+            scope.set_default_class(self.class_cb, class_values)
             self._update_surnames()
 
     def _update_surnames(self, e=None):
@@ -184,149 +191,142 @@ class StudentSkillsPanel:
         self.custom_tasks = {}  # {task_type: (task_id, skill_id)} - конкретные выбранные учителем задания
 
         # 1. Верхняя панель: ФИО ученика + кнопка Графики
-        top_bar = tk.Frame(self.report_container, bg=Theme.SIDEBAR, height=52)
-        top_bar.pack(fill="x")
-        top_bar.pack_propagate(False)
+        top_bar = ui_style.card(self.report_container)
+        top_bar.pack(fill="x", pady=(0, 8))
+
+        top_inner = tk.Frame(top_bar, bg=ui_style.SURFACE)
+        top_inner.pack(fill="x", padx=16, pady=9)
 
         tk.Label(
-            top_bar,
+            top_inner,
             text=f"👤 {data['lname']} {data['fname']} {data['och']}",
-            bg=Theme.SIDEBAR,
-            fg="white",
+            bg=ui_style.SURFACE,
+            fg=ui_style.TEXT,
             font=(Theme.FONT_FAMILY_UI, 13, "bold"),
-        ).pack(side="left", padx=20, pady=10)
+        ).pack(side="left")
 
-        ctk.CTkButton(
-            top_bar,
-            text="📊 Графики",
-            command=self._show_graphs_view,
+        ui_style.primary_button_ctk(
+            top_inner,
+            "📊 Графики",
+            self._show_graphs_view,
             width=110,
             height=32,
             font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=11, weight="bold"),
-            fg_color=Theme.PRIMARY,
-            hover_color=Theme.PRIMARY_HOVER,
-            corner_radius=6,
-        ).pack(side="right", padx=(10, 16), pady=10)
+        ).pack(side="right")
 
         # 2. Панель управления Домашней работой (в стиле карточки дашборда)
-        hw_card = tk.Frame(self.report_container, bg=Theme.BG_PANEL, bd=1, relief="solid", highlightbackground=Theme.BORDER, highlightthickness=1)
-        hw_card.pack(fill="x", padx=0, pady=(8, 6))
+        hw_card = ui_style.card(self.report_container)
+        hw_card.pack(fill="x", pady=(0, 8))
 
-        hw_info = tk.Frame(hw_card, bg=Theme.BG_PANEL)
+        hw_info = tk.Frame(hw_card, bg=ui_style.SURFACE)
         hw_info.pack(side="left", padx=16, pady=8)
         tk.Label(
             hw_info,
             text="📋 Домашняя работа:",
-            bg=Theme.BG_PANEL,
-            fg=Theme.TEXT_PRIMARY,
+            bg=ui_style.SURFACE,
+            fg=ui_style.TEXT,
             font=(Theme.FONT_FAMILY_UI, 11, "bold"),
         ).pack(anchor="w")
         self.hw_counter_lbl = tk.Label(
             hw_info,
             text="Выбрано: 0 навыков",
-            bg=Theme.BG_PANEL,
-            fg=Theme.PRIMARY,
+            bg=ui_style.SURFACE,
+            fg=ui_style.PRIMARY,
             font=(Theme.FONT_FAMILY_UI, 9, "bold"),
         )
         self.hw_counter_lbl.pack(anchor="w", pady=(2, 0))
 
         # Колонки действий с кнопками и пояснениями
         # Колонка 1: ДЗ по умолчанию
-        col1 = tk.Frame(hw_card, bg=Theme.BG_PANEL)
+        col1 = tk.Frame(hw_card, bg=ui_style.SURFACE)
         col1.pack(side="left", padx=(10, 6), pady=8)
-        ctk.CTkButton(
+        ui_style.primary_button_ctk(
             col1,
-            text="⭐ ДЗ по умолчанию",
-            command=self._select_default_homework,
+            "⭐ ДЗ по умолчанию",
+            self._select_default_homework,
             width=145,
             height=32,
             font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=11, weight="bold"),
-            fg_color=Theme.PRIMARY,
-            hover_color=Theme.PRIMARY_HOVER,
-            corner_radius=6,
         ).pack()
         tk.Label(
             col1,
             text="Автоподбор (< 100%, приоритеты)",
-            bg=Theme.BG_PANEL,
-            fg=Theme.TEXT_MUTED,
+            bg=ui_style.SURFACE,
+            fg=ui_style.MUTED,
             font=(Theme.FONT_FAMILY_UI, 8),
         ).pack(pady=(3, 0))
 
         # Колонка 2: Подбор с выбором задания (ручной выбор конкретной задачи)
-        col_pick = tk.Frame(hw_card, bg=Theme.BG_PANEL)
+        col_pick = tk.Frame(hw_card, bg=ui_style.SURFACE)
         col_pick.pack(side="left", padx=6, pady=8)
-        ctk.CTkButton(
+        ui_style.primary_button_ctk(
             col_pick,
-            text="🎯 Выбор задания",
-            command=self._open_selected_skill_tasks,
+            "🎯 Выбор задания",
+            self._open_selected_skill_tasks,
             width=140,
             height=32,
+            fg_color=ui_style.INFO,
+            hover_color="#0284C7",
             font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=11, weight="bold"),
-            fg_color="#0284c7",
-            hover_color="#0369a1",
-            corner_radius=6,
         ).pack()
         tk.Label(
             col_pick,
             text="Выбрать задачу из списка вручную",
-            bg=Theme.BG_PANEL,
-            fg=Theme.TEXT_MUTED,
+            bg=ui_style.SURFACE,
+            fg=ui_style.MUTED,
             font=(Theme.FONT_FAMILY_UI, 8),
         ).pack(pady=(3, 0))
 
         # Колонка 3: По почте (короткое название с комментарием под кнопкой)
-        col2 = tk.Frame(hw_card, bg=Theme.BG_PANEL)
+        col2 = tk.Frame(hw_card, bg=ui_style.SURFACE)
         col2.pack(side="left", padx=6, pady=8)
-        ctk.CTkButton(
+        ui_style.primary_button_ctk(
             col2,
-            text="✉ По почте",
-            command=self._send_homework_by_mail,
+            "✉ По почте",
+            self._send_homework_by_mail,
             width=135,
             height=32,
+            fg_color=ui_style.SUCCESS,
+            hover_color="#059669",
             font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=11, weight="bold"),
-            fg_color=Theme.SUCCESS,
-            hover_color="#0e6e0e",
-            corner_radius=6,
         ).pack()
         tk.Label(
             col2,
             text="Отправить задания в ЛС ученику",
-            bg=Theme.BG_PANEL,
-            fg=Theme.TEXT_MUTED,
+            bg=ui_style.SURFACE,
+            fg=ui_style.MUTED,
             font=(Theme.FONT_FAMILY_UI, 8),
         ).pack(pady=(3, 0))
 
         # Колонка 4: Сформировать PDF
-        col3 = tk.Frame(hw_card, bg=Theme.BG_PANEL)
+        col3 = tk.Frame(hw_card, bg=ui_style.SURFACE)
         col3.pack(side="left", padx=6, pady=8)
-        ctk.CTkButton(
+        ui_style.primary_button_ctk(
             col3,
-            text="📄 Сформировать PDF",
-            command=self._generate_homework_pdf,
+            "📄 Сформировать PDF",
+            self._generate_homework_pdf,
             width=155,
             height=32,
+            fg_color=ui_style.VIOLET,
+            hover_color="#7C3AED",
             font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=11, weight="bold"),
-            fg_color="#6366f1",
-            hover_color="#4f46e5",
-            corner_radius=6,
         ).pack()
         tk.Label(
             col3,
             text="Создать PDF (по 1 заданию)",
-            bg=Theme.BG_PANEL,
-            fg=Theme.TEXT_MUTED,
+            bg=ui_style.SURFACE,
+            fg=ui_style.MUTED,
             font=(Theme.FONT_FAMILY_UI, 8),
         ).pack(pady=(3, 0))
 
         # 3. Панель фильтров и быстрого выбора (стиль панели карточки)
-        fbar = tk.Frame(self.report_container, bg=Theme.BG_CARD, bd=1, relief="solid", highlightbackground=Theme.BORDER, highlightthickness=1)
-        fbar.pack(fill="x", pady=(2, 6), padx=0)
+        fbar = ui_style.card(self.report_container)
+        fbar.pack(fill="x", pady=(0, 8))
 
-        fbar_inner = tk.Frame(fbar, bg=Theme.BG_CARD)
+        fbar_inner = tk.Frame(fbar, bg=ui_style.SURFACE)
         fbar_inner.pack(fill="x", padx=12, pady=6)
 
-        tk.Label(fbar_inner, text="Задание:", bg=Theme.BG_CARD, fg=Theme.TEXT_SECONDARY, font=(Theme.FONT_FAMILY_UI, 10, "bold")).pack(
+        tk.Label(fbar_inner, text="Задание:", bg=ui_style.SURFACE, fg=ui_style.MUTED, font=(Theme.FONT_FAMILY_UI, 10, "bold")).pack(
             side="left", padx=(0, 6)
         )
         task_types = sorted({v["task_type"] for v in data["skills"].values()})
@@ -339,7 +339,7 @@ class StudentSkillsPanel:
             width=8,
         ).pack(side="left", padx=(0, 16))
 
-        tk.Label(fbar_inner, text="Статус:", bg=Theme.BG_CARD, fg=Theme.TEXT_SECONDARY, font=(Theme.FONT_FAMILY_UI, 10, "bold")).pack(
+        tk.Label(fbar_inner, text="Статус:", bg=ui_style.SURFACE, fg=ui_style.MUTED, font=(Theme.FONT_FAMILY_UI, 10, "bold")).pack(
             side="left", padx=(0, 6)
         )
         self.status_var = StringVar(value="Все")
@@ -351,47 +351,29 @@ class StudentSkillsPanel:
             width=12,
         ).pack(side="left", padx=(0, 20))
 
-        ttk.Button(fbar_inner, text="☑ Выбрать все", command=self._select_all_visible).pack(
-            side="left", padx=4
-        )
-        ttk.Button(fbar_inner, text="☐ Снять все", command=self._deselect_all).pack(
-            side="left", padx=4
-        )
+        ui_style.secondary_button(
+            fbar_inner, "☑ Выбрать все", self._select_all_visible, compact=True
+        ).pack(side="left", padx=4)
+        ui_style.secondary_button(
+            fbar_inner, "☐ Снять все", self._deselect_all, compact=True
+        ).pack(side="left", padx=4)
 
         # 4. Таблица навыков с колонкой чекбоксов (ДЗ)
-        tree_frame = tk.Frame(self.report_container, bg=Theme.BG_PANEL, bd=1, relief="solid", highlightbackground=Theme.BORDER, highlightthickness=1)
-        tree_frame.pack(fill="both", expand=True, padx=0, pady=(2, 6))
+        tree_frame = ui_style.card(self.report_container)
+        tree_frame.pack(fill="both", expand=True, pady=(0, 6))
+
+        tree_inner = tk.Frame(tree_frame, bg=ui_style.SURFACE)
+        tree_inner.pack(fill="both", expand=True, padx=6, pady=6)
 
         cols = ("check", "task_type", "skill_name", "priority", "percent", "status")
         hdrs = ("ДЗ", "Задание", "Навык", "Приоритет", "Прогресс", "Статус")
         widths = (55, 75, 450, 110, 100, 120)
 
         style = ttk.Style()
-        style.configure(
-            "Skills.Treeview",
-            rowheight=34,
-            font=(Theme.FONT_FAMILY_UI, 11),
-            background=Theme.BG_PANEL,
-            fieldbackground=Theme.BG_PANEL,
-            foreground=Theme.TEXT_PRIMARY,
-            borderwidth=0,
-        )
-        style.configure(
-            "Skills.Treeview.Heading",
-            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
-            background="#2563EB",
-            foreground="white",
-            relief="flat",
-            borderwidth=0,
-            padding=(6, 6),
-        )
-        style.map(
-            "Skills.Treeview.Heading",
-            background=[("active", "#1D4ED8")],
-        )
+        ui_style.setup_tree(style, "Skills.Treeview")
 
         self.tree = ttk.Treeview(
-            tree_frame, columns=cols, show="headings", style="Skills.Treeview"
+            tree_inner, columns=cols, show="headings", style="Skills.Treeview"
         )
 
         self._sort_directions = {col: True for col in cols}
@@ -402,7 +384,7 @@ class StudentSkillsPanel:
                 col, width=w, anchor="w" if col == "skill_name" else "center"
             )
 
-        vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
+        vsb = ttk.Scrollbar(tree_inner, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
         self.tree.pack(fill="both", expand=True)
@@ -420,10 +402,10 @@ class StudentSkillsPanel:
         tk.Label(
             self.report_container,
             textvariable=self.summary_var,
-            bg=Theme.BG_BASE,
+            bg=ui_style.PAGE_BG,
             font=(Theme.FONT_FAMILY_UI, 10),
-            fg=Theme.TEXT_SECONDARY,
-        ).pack(pady=(2, 4))
+            fg=ui_style.MUTED,
+        ).pack(pady=(2, 4), before=tree_frame)
 
         def populate(*_):
             """Заполнение таблицы навыков."""
@@ -1011,35 +993,37 @@ class StudentSkillsPanel:
         data = self._report_data
 
 
-        top_bar = tk.Frame(self.report_container, bg="#1e293b", height=50)
-        top_bar.pack(fill="x")
-        top_bar.pack_propagate(False)
+        top_bar = ui_style.card(self.report_container)
+        top_bar.pack(fill="x", pady=(0, 8))
+
+        top_inner = tk.Frame(top_bar, bg=ui_style.SURFACE)
+        top_inner.pack(fill="x", padx=16, pady=8)
 
         tk.Label(
-            top_bar,
+            top_inner,
             text=f"Графики: {data['lname']} {data['fname']}",
-            bg="#1e293b",
-            fg="white",
+            bg=ui_style.SURFACE,
+            fg=ui_style.TEXT,
             font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-        ).pack(side="left", padx=20, pady=10)
+        ).pack(side="left")
 
-        ctk.CTkButton(
-            top_bar,
-            text="К таблице",
-            command=self._show_table_view,
+        ui_style.secondary_button_ctk(
+            top_inner,
+            "К таблице",
+            self._show_table_view,
             width=120,
             height=32,
             font=ctk.CTkFont(size=11),
-        ).pack(side="right", padx=10, pady=9)
+        ).pack(side="right")
 
 
         main_canvas = tk.Canvas(
-            self.report_container, bg="#f1f5f9", highlightthickness=0
+            self.report_container, bg=ui_style.PAGE_BG, highlightthickness=0
         )
         scrollbar = ttk.Scrollbar(
             self.report_container, orient="vertical", command=main_canvas.yview
         )
-        scrollable_frame = tk.Frame(main_canvas, bg="#f1f5f9")
+        scrollable_frame = tk.Frame(main_canvas, bg=ui_style.PAGE_BG)
 
         scrollable_frame.bind(
             "<Configure>",
@@ -1079,26 +1063,29 @@ class StudentSkillsPanel:
             plot_angles = angles + angles[:1]
 
             fig, ax = plt.subplots(figsize=(7, 6), subplot_kw=dict(polar=True), dpi=90)
-            fig.patch.set_facecolor("#f1f5f9")
-            ax.fill(plot_angles, plot_values, color=Theme.PRIMARY, alpha=0.3)
-            ax.plot(plot_angles, plot_values, color=Theme.PRIMARY, linewidth=2)
+            fig.patch.set_facecolor(ui_style.SURFACE)
+            ax.set_facecolor(ui_style.SURFACE)
+            ax.fill(plot_angles, plot_values, color=ui_style.PRIMARY, alpha=0.25)
+            ax.plot(plot_angles, plot_values, color=ui_style.PRIMARY, linewidth=2)
             ax.set_xticks(angles)
             ax.set_xticklabels(labels, fontsize=9)
 
             for i, label_obj in enumerate(ax.get_xticklabels()):
                 prio = str(skills_list[i].get("priority", "")).lower()
                 if "высок" in prio:
-                    label_obj.set_color(Theme.DANGER)
+                    label_obj.set_color(ui_style.DANGER)
                     label_obj.set_fontweight("bold")
                 else:
-                    label_obj.set_color("#1e293b")
+                    label_obj.set_color(ui_style.TEXT_SECONDARY)
 
             ax.set_ylim(0, 100)
             ax.set_yticks([25, 50, 75, 100])
-            ax.set_yticklabels(["25%", "50%", "75%", "100%"], color="#94a3b8", size=8)
+            ax.set_yticklabels(["25%", "50%", "75%", "100%"], color=ui_style.MUTED, size=8)
             ax.set_title(
-                f"Задание {t_type}", size=14, color="#1e293b", fontweight="bold", pad=30
+                f"Задание {t_type}", size=14, color=ui_style.TEXT, fontweight="bold", pad=30
             )
+            ax.grid(color=ui_style.BORDER)
+            ax.spines["polar"].set_color(ui_style.BORDER)
 
             canvas = FigureCanvasTkAgg(fig, master=scrollable_frame)
             canvas.get_tk_widget().pack(side="top", pady=20, padx=10)

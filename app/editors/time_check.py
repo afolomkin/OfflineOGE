@@ -6,6 +6,7 @@ from app import _state
 
 from app.core.utils import Utils
 from app.core import test_history_repo
+from app.stats import scope
 
 
 class TimeCheckWindow:
@@ -188,21 +189,26 @@ class TimeCheckWindow:
         tk.Label(
             ctrl, text="КЛАСС:", bg=Theme.PRIMARY, fg=Theme.TEXT_ON_PRIMARY, font=(Theme.FONT_FAMILY_UI, 10, "bold")
         ).pack(side=tk.LEFT, padx=(20, 5))
+        class_values = _state.utils.load_class_list(academic_year=_state.current_academic_year or None)
         class_combobox = ttk.Combobox(
-            ctrl, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None), width=12, state="readonly"
+            ctrl, values=class_values, width=12, state="readonly"
         )
         class_combobox.pack(side=tk.LEFT, padx=5)
+        scope.set_default_class(class_combobox, class_values)
 
         tk.Label(
             ctrl, text="С:", bg=Theme.PRIMARY, fg=Theme.TEXT_ON_PRIMARY, font=(Theme.FONT_FAMILY_UI, 10, "bold")
         ).pack(side=tk.LEFT, padx=(20, 5))
+        period_start, period_end = scope.admin_period()
         start_date_entry = DateEntry(ctrl, width=12, date_pattern="yyyy-mm-dd")
+        start_date_entry.set_date(period_start)
         start_date_entry.pack(side=tk.LEFT, padx=5)
 
         tk.Label(
             ctrl, text="ПО:", bg=Theme.PRIMARY, fg=Theme.TEXT_ON_PRIMARY, font=(Theme.FONT_FAMILY_UI, 10, "bold")
         ).pack(side=tk.LEFT, padx=(5, 5))
         end_date_entry = DateEntry(ctrl, width=12, date_pattern="yyyy-mm-dd")
+        end_date_entry.set_date(period_end)
         end_date_entry.pack(side=tk.LEFT, padx=5)
 
         tk.Label(

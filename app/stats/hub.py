@@ -5,10 +5,25 @@ from app import _state
 
 from app.ui.toplevel_mixin import BaseWindow
 from app.ui.theme import Theme
-from app.ui.icons import chart_bar, chart_line, person, users, star, clock, book, student, dynamics, exit_icon, report
+from app.ui.icons import (
+    chart_bar,
+    chart_line,
+    person,
+    users,
+    star,
+    clock,
+    book,
+    student,
+    dynamics,
+    exit_icon,
+    report,
+    theory,
+    warning_icon,
+)
 from app.core.utils import Utils
 from app.core.data_manager import DataManager
 from app.core import settings_repo
+from app.stats import ui_style
 from app.stats.class_summary import ClassSummaryPanel
 from app.stats.student_summary import StudentSummaryPanel
 from app.stats.task_summary import TaskSummaryPanel
@@ -35,181 +50,310 @@ class StatisticsHubWindow(BaseWindow):
         Utils.maximize_window(self.window)
         self.current_content_frame = None
         self.active_button = None
+        self._active_section = None
         self._create_widgets()
 
 
         self._show_class_stats()
+        self._set_active_section("class_stats")
 
     def _create_widgets(self):
         """Создание элементов управления."""
 
-        main_paned = tk.PanedWindow(self.window, orient=tk.HORIZONTAL, sashwidth=3)
+        main_paned = tk.PanedWindow(
+            self.window, orient=tk.HORIZONTAL, sashwidth=1, bg="#E2E8F0"
+        )
         main_paned.pack(fill=BOTH, expand=True)
 
-        sidebar_bg = "#1F1F1F"
-        sidebar_hover = "#2D2D2D"
-        sidebar_text = "#FFFFFF"
-        sidebar_divider = "#2E2E2E"
-        self._sidebar_indicator = "#60CDFF"
+        # Чистая белая панель в стиле раздела «Администратор»:
+        # белая поверхность, светло-синий hover и голубой активный пункт.
+        sidebar_bg = "#FFFFFF"
+        sidebar_border = "#E2E8F0"
+        sidebar_text = "#334155"
+        sidebar_muted = "#64748B"
+        sidebar_section = "#64748B"
+        sidebar_hover = "#F1F5F9"
+        sidebar_active = "#DBEAFE"
+        sidebar_active_hover = "#BFDBFE"
+        sidebar_active_text = "#1D4ED8"
+        sidebar_primary = "#2563EB"
+
+        self._sidebar_bg = sidebar_bg
+        self._sidebar_text = sidebar_text
+        self._sidebar_hover = sidebar_hover
+        self._sidebar_active = sidebar_active
+        self._sidebar_active_hover = sidebar_active_hover
+        self._sidebar_active_text = sidebar_active_text
 
         left_menu_frame = ctk.CTkFrame(
-            main_paned, fg_color=sidebar_bg, border_width=0, width=280
+            main_paned,
+            fg_color=sidebar_bg,
+            border_width=1,
+            border_color=sidebar_border,
+            corner_radius=0,
+            width=260,
         )
-        main_paned.add(left_menu_frame, minsize=250)
+        main_paned.add(left_menu_frame, minsize=230)
         left_menu_frame.pack_propagate(False)
 
-        label_title = ctk.CTkLabel(
-            left_menu_frame,
-            text="Статистика",
-            bg_color=sidebar_bg,
-            text_color=sidebar_text,
-            height=60,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=20, weight="bold"),
+        # Шапка: значок, название и подпись.
+        header = ctk.CTkFrame(
+            left_menu_frame, fg_color=sidebar_bg, corner_radius=0
         )
-        label_title.pack(side="top", fill="x", padx=0, pady=(20, 10))
+        header.pack(fill="x", padx=16, pady=(18, 10))
+
+        badge = ctk.CTkFrame(
+            header,
+            width=38,
+            height=38,
+            corner_radius=10,
+            fg_color=sidebar_active,
+        )
+        badge.pack(side="left", padx=(0, 10))
+        badge.pack_propagate(False)
+        ctk.CTkLabel(
+            badge,
+            text="S",
+            font=ctk.CTkFont(
+                family=Theme.FONT_FAMILY_UI, size=16, weight="bold"
+            ),
+            text_color=sidebar_primary,
+        ).pack(expand=True)
+
+        title_col = ctk.CTkFrame(
+            header, fg_color=sidebar_bg, corner_radius=0
+        )
+        title_col.pack(side="left", fill="y")
+        ctk.CTkLabel(
+            title_col,
+            text="Статистика",
+            font=ctk.CTkFont(
+                family=Theme.FONT_FAMILY_UI, size=17, weight="bold"
+            ),
+            text_color="#0F172A",
+            anchor="w",
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            title_col,
+            text="Центр анализа",
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=10),
+            text_color=sidebar_muted,
+            anchor="w",
+        ).pack(anchor="w", pady=(1, 0))
+
+        tk.Frame(left_menu_frame, bg=sidebar_border, height=1).pack(
+            fill="x", padx=16, pady=(0, 6)
+        )
+
+        # «Выход» всегда закреплён внизу, прокручивается только меню.
+        footer = ctk.CTkFrame(
+            left_menu_frame, fg_color=sidebar_bg, corner_radius=0
+        )
+        footer.pack(side="bottom", fill="x", pady=(4, 12))
+        tk.Frame(footer, bg=sidebar_border, height=1).pack(
+            fill="x", padx=16, pady=(0, 6)
+        )
 
         scroll_frame = ctk.CTkScrollableFrame(
-            left_menu_frame, fg_color=sidebar_bg, border_width=0
+            left_menu_frame,
+            fg_color=sidebar_bg,
+            corner_radius=0,
+            scrollbar_fg_color=sidebar_bg,
+            scrollbar_button_color="#CBD5E1",
+            scrollbar_button_hover_color="#94A3B8",
         )
-        scroll_frame.pack(side="top", fill="both", expand=True)
+        scroll_frame.pack(fill="both", expand=True)
 
-        button_height = 48
+        sidebar = scroll_frame
 
-        def add_section_label(text):
-            tk.Label(
-                scroll_frame,
-                text=text.upper(),
-                bg=sidebar_bg,
-                fg="#9CA3AF",
-                font=(Theme.FONT_FAMILY_UI, 9, "bold"),
-                anchor="w",
-            ).pack(fill="x", padx=20, pady=(14, 2))
-
-        def add_divider():
-            div = tk.Frame(scroll_frame, bg=sidebar_divider, height=1)
-            div.pack(fill="x", padx=14, pady=4)
-
+        self._nav_buttons = {}
         self._icon_refs = []
 
-        def add_nav_button(icon, text, command):
-            btn_container = tk.Frame(scroll_frame, bg=sidebar_bg, height=button_height)
-            btn_container.pack(fill="x", padx=0, pady=0)
-            btn_container.pack_propagate(False)
-
-            indicator = tk.Frame(btn_container, bg=sidebar_bg, width=4)
-            indicator.pack(side="left", fill="y")
-
-            kwargs = dict(
-                text=f"  {text}",
-                fg_color="transparent",
-                hover_color=sidebar_hover,
-                text_color=sidebar_text,
-                height=button_height,
-                corner_radius=0,
+        def add_section_label(text):
+            """Добавляет заголовок группы пунктов."""
+            tk.Label(
+                sidebar,
+                text=text.upper(),
+                bg=sidebar_bg,
+                fg=sidebar_section,
+                font=(Theme.FONT_FAMILY_UI, 9, "bold"),
                 anchor="w",
-                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14, weight="normal"),
-                command=command,
+            ).pack(fill="x", padx=20, pady=(14, 4))
+
+        def add_divider():
+            tk.Frame(sidebar, bg=sidebar_border, height=1).pack(
+                fill="x", padx=16, pady=(6, 2)
             )
+
+        def add_nav_button(
+            name,
+            text,
+            command,
+            icon=None,
+            opens_window=False,
+            parent=None,
+        ):
+            """Добавляет пункт меню с иконкой и hover/active-фоном."""
+            image = None
             if icon is not None:
                 try:
-                    kwargs["image"] = icon
-                    self._icon_refs.append(icon)
+                    image = icon
+                    self._icon_refs.append(image)
                 except Exception:
-                    pass
-            btn = ctk.CTkButton(btn_container, **kwargs)
-            btn.pack(side="left", fill="both", expand=True)
-            return btn, indicator
-
-        self.menu_buttons = []
-        self.menu_indicators = []
+                    image = None
+            target = parent if parent is not None else sidebar
+            btn = ctk.CTkButton(
+                target,
+                text=f"  {text}" + ("   ↗" if opens_window else ""),
+                image=image,
+                compound="left" if image is not None else "text",
+                fg_color=sidebar_bg,
+                hover_color=sidebar_hover,
+                text_color=sidebar_text,
+                height=42,
+                corner_radius=10,
+                border_width=0,
+                border_spacing=0,
+                anchor="w",
+                font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=13),
+                command=command,
+            )
+            btn.pack(fill="x", padx=10, pady=2)
+            self._nav_buttons[name] = btn
+            return btn
 
         add_section_label("Основное")
-        for icon_fn, text, cmd in [
-            (chart_bar, "Статистика класса", self._show_class_stats),
-            (chart_line, "Статистика по заданиям", self._show_task_stats),
-            (dynamics, "Динамика класса", self._show_class_dynamics),
-        ]:
-            btn, ind = add_nav_button(icon_fn(), text, cmd)
-            self.menu_buttons.append(btn)
-            self.menu_indicators.append(ind)
+        add_nav_button(
+            "class_stats",
+            "Статистика класса",
+            lambda: self._navigate("class_stats", self._show_class_stats),
+            icon=chart_bar(color="#2563EB"),
+        )
+        add_nav_button(
+            "task_stats",
+            "Статистика по заданиям",
+            lambda: self._navigate("task_stats", self._show_task_stats),
+            icon=chart_line(color="#0EA5E9"),
+        )
+        add_nav_button(
+            "class_dynamics",
+            "Динамика класса",
+            lambda: self._navigate("class_dynamics", self._show_class_dynamics),
+            icon=dynamics(color="#0EA5E9"),
+        )
 
         add_divider()
         add_section_label("Ученики")
-        for icon_fn, text, cmd in [
-            (person, "Индивидуальный анализ", self._show_individual_analysis),
-            (student, "Навыки ученика", self._show_student_skills),
-            (users, "Навыки класса", self._show_class_skills),
-        ]:
-            btn, ind = add_nav_button(icon_fn(), text, cmd)
-            self.menu_buttons.append(btn)
-            self.menu_indicators.append(ind)
+        add_nav_button(
+            "individual",
+            "Индивидуальный анализ",
+            lambda: self._navigate("individual", self._show_individual_analysis),
+            icon=person(color="#0EA5E9"),
+        )
+        add_nav_button(
+            "student_skills",
+            "Навыки ученика",
+            lambda: self._navigate("student_skills", self._show_student_skills),
+            icon=student(color="#10B981"),
+        )
+        add_nav_button(
+            "class_skills",
+            "Навыки класса",
+            lambda: self._navigate("class_skills", self._show_class_skills),
+            icon=users(color="#2563EB"),
+        )
 
         add_divider()
         add_section_label("Теория")
-        for icon_fn, text, cmd in [
-            (book, "Анализ использования теории", self._show_theory_analysis),
-            (chart_line, "График использования теории", self._show_theory_graph),
-        ]:
-            btn, ind = add_nav_button(icon_fn(), text, cmd)
-            self.menu_buttons.append(btn)
-            self.menu_indicators.append(ind)
+        add_nav_button(
+            "theory_analysis",
+            "Анализ использования теории",
+            lambda: self._navigate("theory_analysis", self._show_theory_analysis),
+            icon=book(color="#8B5CF6"),
+        )
+        add_nav_button(
+            "theory_graph",
+            "График использования теории",
+            lambda: self._navigate("theory_graph", self._show_theory_graph),
+            icon=theory(color="#8B5CF6"),
+        )
 
         add_divider()
         add_section_label("Прочее")
-        btn, ind = add_nav_button(clock(), "Проверка времени", self._show_time_check)
-        self.menu_buttons.append(btn)
-        self.menu_indicators.append(ind)
+        add_nav_button(
+            "time_check",
+            "Проверка времени",
+            self._show_time_check,
+            icon=clock(color="#F59E0B"),
+            opens_window=True,
+        )
 
         add_divider()
         add_section_label("Учителю")
-        btn, ind = add_nav_button(report(), "Прогресс класса", self._show_teacher_report)
-        self.menu_buttons.append(btn)
-        self.menu_indicators.append(ind)
+        add_nav_button(
+            "teacher_report",
+            "Прогресс класса",
+            lambda: self._navigate("teacher_report", self._show_teacher_report),
+            icon=report(color="#10B981"),
+        )
+        add_nav_button(
+            "error_analysis",
+            "Анализ ошибок",
+            lambda: self._navigate("error_analysis", self._show_error_analysis),
+            icon=warning_icon(color="#F97316"),
+        )
+        add_nav_button(
+            "fatigue_analysis",
+            "Анализ утомляемости",
+            lambda: self._navigate("fatigue_analysis", self._show_fatigue_analysis),
+            icon=chart_line(color="#F97316"),
+        )
+        add_nav_button(
+            "pattern_analysis",
+            "Паттерны решений",
+            lambda: self._navigate("pattern_analysis", self._show_pattern_analysis),
+            icon=dynamics(color="#8B5CF6"),
+        )
 
-        btn, ind = add_nav_button(users(), "Анализ ошибок", self._show_error_analysis)
-        self.menu_buttons.append(btn)
-        self.menu_indicators.append(ind)
+        add_nav_button(
+            "exit",
+            "Выход",
+            self.window.destroy,
+            icon=exit_icon(color="#E11D48"),
+            parent=footer,
+        )
 
-        btn, ind = add_nav_button(chart_line(), "Анализ утомляемости", self._show_fatigue_analysis)
-        self.menu_buttons.append(btn)
-        self.menu_indicators.append(ind)
-
-        btn, ind = add_nav_button(dynamics(), "Паттерны решений", self._show_pattern_analysis)
-        self.menu_buttons.append(btn)
-        self.menu_indicators.append(ind)
-
-        add_divider()
-        _exit_icon = exit_icon()
-        self._icon_refs.append(_exit_icon)
-        ctk.CTkButton(
-            left_menu_frame,
-            text="  Выход",
-            image=_exit_icon,
-            fg_color="transparent",
-            hover_color=sidebar_hover,
-            text_color=sidebar_text,
-            height=button_height,
-            corner_radius=0,
-            anchor="w",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14, weight="normal"),
-            command=self.window.destroy,
-        ).pack(side="bottom", padx=0, pady=(4, 0), fill="x")
-
-        self.content_container = Frame(main_paned, bg="white")
+        self.content_container = Frame(main_paned, bg=ui_style.PAGE_BG)
         main_paned.add(self.content_container)
 
-    def _on_menu_click(self, command, button, indicator):
-        """Обработка клика по кнопке меню."""
-
-        for ind in self.menu_indicators:
-            ind.configure(bg="#1F1F1F")
-
-
-        if indicator:
-            indicator.configure(bg=self._sidebar_indicator)
-
-
+    def _navigate(self, name, command):
+        """Подсвечивает активный пункт меню и открывает раздел."""
+        self._set_active_section(name)
         command()
+
+    def _set_active_section(self, name):
+        """Подсветить активный пункт меню голубым прямоугольником."""
+        self._active_section = name
+        for section, button in self._nav_buttons.items():
+            is_active = section == name
+            try:
+                button.configure(
+                    fg_color=(
+                        self._sidebar_active if is_active else self._sidebar_bg
+                    ),
+                    hover_color=(
+                        self._sidebar_active_hover
+                        if is_active
+                        else self._sidebar_hover
+                    ),
+                    text_color=(
+                        self._sidebar_active_text
+                        if is_active
+                        else self._sidebar_text
+                    ),
+                )
+            except Exception:
+                pass
 
     def _clear_content(self):
         """Очистить контейнер контента."""
@@ -222,7 +366,9 @@ class StatisticsHubWindow(BaseWindow):
         self._clear_content()
 
 
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
 
@@ -231,7 +377,9 @@ class StatisticsHubWindow(BaseWindow):
     def _show_class_dynamics(self):
         """Показать динамику класса с линейными графиками оценок."""
         self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
 
@@ -240,7 +388,9 @@ class StatisticsHubWindow(BaseWindow):
     def _show_theory_analysis(self):
         """Показать анализ использования теории."""
         self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
 
@@ -249,7 +399,9 @@ class StatisticsHubWindow(BaseWindow):
     def _show_theory_graph(self):
         """Показать график использования теории."""
         self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
         TheoryGraphPanel(self.current_content_frame)
@@ -257,7 +409,9 @@ class StatisticsHubWindow(BaseWindow):
     def _show_task_stats(self):
         """Показать статистику по заданиям."""
         self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
 
@@ -266,7 +420,9 @@ class StatisticsHubWindow(BaseWindow):
     def _show_individual_analysis(self):
         """Показать индивидуальный анализ."""
         self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
 
@@ -275,7 +431,9 @@ class StatisticsHubWindow(BaseWindow):
     def _show_student_skills(self):
         """Показать навыки ученика."""
         self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
 
@@ -284,7 +442,9 @@ class StatisticsHubWindow(BaseWindow):
     def _show_class_skills(self):
         """Показать навыки класса."""
         self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
 
@@ -293,7 +453,9 @@ class StatisticsHubWindow(BaseWindow):
     def _show_correspondence(self):
         """Показать переписку."""
         self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
 
@@ -306,7 +468,9 @@ class StatisticsHubWindow(BaseWindow):
     def _show_teacher_report(self):
         """Показать отчёт учителю — прогресс класса."""
         self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
 
@@ -315,7 +479,9 @@ class StatisticsHubWindow(BaseWindow):
     def _show_error_analysis(self):
         """Показать анализ ошибок — кластеризацию учеников."""
         self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
 
@@ -324,7 +490,9 @@ class StatisticsHubWindow(BaseWindow):
     def _show_fatigue_analysis(self):
         """Показать анализ утомляемости — динамика времени и ошибок."""
         self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
         FatigueAnalysisPanel(self.current_content_frame)
@@ -332,7 +500,9 @@ class StatisticsHubWindow(BaseWindow):
     def _show_pattern_analysis(self):
         """Показать анализ паттернов решений — повторяющиеся ошибки и аномалии времени."""
         self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
         PatternAnalysisPanel(self.current_content_frame)
@@ -340,57 +510,54 @@ class StatisticsHubWindow(BaseWindow):
     def _show_analytics(self):
         """Показать аналитику."""
         self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
-        header = Label(
+        ui_style.page_header(
             self.current_content_frame,
-            text="📊 Аналитика",
-            font=(Theme.FONT_FAMILY_UI, 18, "bold"),
-            bg="white",
-            fg="#2c3e50",
+            chart_bar,
+            "Аналитика",
+            "Расширенные отчёты по результатам обучения",
         )
-        header.pack(fill=X, padx=20, pady=(15, 10))
 
-        placeholder = Label(
-            self.current_content_frame,
+        placeholder_card = ui_style.card(self.current_content_frame)
+        placeholder_card.pack(fill=BOTH, expand=True, padx=12, pady=(0, 12))
+
+        Label(
+            placeholder_card,
             text="Здесь будет расширенная аналитика\n\n(В разработке)",
             font=(Theme.FONT_FAMILY_UI, 14),
-            bg="#f8f9fa",
-            fg="#6c757d",
+            bg=ui_style.SURFACE,
+            fg=ui_style.MUTED,
             padx=50,
             pady=100,
-        )
-        placeholder.pack(fill=BOTH, expand=True, padx=20, pady=20)
+        ).pack(fill=BOTH, expand=True)
 
     def _show_theory_settings(self):
         """Показать настройки доступа к теории."""
         self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
-        header = Label(
+        ui_style.page_header(
             self.current_content_frame,
-            text="⚙️ Настройки доступа к теории",
-            font=(Theme.FONT_FAMILY_UI, 18, "bold"),
-            bg="white",
-            fg="#2c3e50",
+            theory,
+            "Настройки доступа к теории",
+            "Уровень, с которого ученикам открываются подсказки",
         )
-        header.pack(fill=X, padx=20, pady=(15, 10))
 
-
-        theory_section = ctk.CTkFrame(
-            self.current_content_frame,
-            fg_color="#f8f9fa",
-            corner_radius=15
-        )
-        theory_section.pack(fill=BOTH, expand=True, padx=20, pady=20)
+        theory_section = ui_style.card_ctk(self.current_content_frame)
+        theory_section.pack(fill=BOTH, expand=True, padx=12, pady=(0, 12))
 
 
         current_level = self._read_theory_level()
 
 
-        slider_container = ctk.CTkFrame(theory_section, fg_color="white", corner_radius=10)
+        slider_container = ui_style.card_ctk(theory_section)
         slider_container.pack(pady=50, padx=50)
 
 
@@ -398,7 +565,7 @@ class StatisticsHubWindow(BaseWindow):
             slider_container,
             text=f"Текущий уровень: {current_level}",
             font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=24, weight="bold"),
-            text_color=Theme.PRIMARY
+            text_color=ui_style.PRIMARY
         )
         self.theory_level_label.pack(pady=(30, 20))
 
@@ -410,10 +577,10 @@ class StatisticsHubWindow(BaseWindow):
             number_of_steps=3,
             width=500,
             height=25,
-            button_color=Theme.PRIMARY,
-            button_hover_color=Theme.PRIMARY_PRESSED,
-            progress_color="#64B5F6",
-            fg_color=Theme.PRIMARY_LIGHT,
+            button_color=ui_style.PRIMARY,
+            button_hover_color=ui_style.PRIMARY_HOVER,
+            progress_color=ui_style.PRIMARY_SOFT,
+            fg_color=ui_style.BORDER,
             command=self._on_theory_slider_change
         )
         self.theory_slider.set(current_level)
@@ -435,7 +602,7 @@ class StatisticsHubWindow(BaseWindow):
                 labels_frame,
                 text=text,
                 font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=12, weight="bold"),
-                text_color="#6c757d"
+                text_color=ui_style.MUTED
             )
             lbl.grid(row=0, column=i, padx=50)
 
@@ -444,66 +611,59 @@ class StatisticsHubWindow(BaseWindow):
             slider_container,
             text=self._get_level_description(current_level),
             font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=15),
-            text_color="#495057",
+            text_color=ui_style.TEXT_SECONDARY,
             wraplength=600
         )
         self.theory_description.pack(pady=(20, 30))
 
 
-        apply_button = ctk.CTkButton(
+        apply_button = ui_style.primary_button_ctk(
             slider_container,
-            text="Применить изменения",
+            "Применить изменения",
+            self._save_theory_level,
             width=250,
-            height=50,
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
-            fg_color="#28a745",
-            hover_color=Theme.SUCCESS_HOVER,
-            corner_radius=10,
-            command=self._save_theory_level
+            height=42,
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14, weight="bold"),
         )
         apply_button.pack(pady=(20, 40))
 
     def _show_admin_panel(self):
         """Показать панель администратора."""
         self._clear_content()
-        self.current_content_frame = Frame(self.content_container, bg="white")
+        self.current_content_frame = Frame(
+            self.content_container, bg=ui_style.PAGE_BG
+        )
         self.current_content_frame.pack(fill=BOTH, expand=True)
 
-        header = Label(
+        ui_style.page_header(
             self.current_content_frame,
-            text="Панель администратора",
-            font=(Theme.FONT_FAMILY_UI, 18, "bold"),
-            bg="white",
-            fg="#2c3e50",
+            star,
+            "Панель администратора",
+            "Дополнительные инструменты статистики",
         )
-        header.pack(fill=X, padx=20, pady=(15, 10))
 
 
-        buttons_frame = Frame(self.current_content_frame, bg="white")
-        buttons_frame.pack(fill=BOTH, expand=True, padx=40, pady=40)
+        buttons_frame = ui_style.card(self.current_content_frame)
+        buttons_frame.pack(fill=BOTH, expand=True, padx=12, pady=(0, 12))
 
 
-        correspondence_btn = ctk.CTkButton(
+        correspondence_btn = ui_style.primary_button_ctk(
             buttons_frame,
-            text="Переписка с учениками",
+            "Переписка с учениками",
+            self._show_correspondence,
             width=300,
-            height=80,
-            fg_color=Theme.PRIMARY,
-            hover_color=Theme.PRIMARY_PRESSED,
-            text_color="white",
-            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=16, weight="bold"),
-            corner_radius=10,
-            command=self._show_correspondence
+            height=64,
+            font=ctk.CTkFont(family=Theme.FONT_FAMILY_UI, size=14, weight="bold"),
         )
-        correspondence_btn.pack(pady=10)
+        correspondence_btn.pack(pady=(40, 10))
 
 
         desc_label = Label(
             buttons_frame,
             text="Просмотр и управление перепиской с учениками",
             font=(Theme.FONT_FAMILY_UI, 11),
-            bg="white",
-            fg=Theme.TEXT_TERTIARY,
+            bg=ui_style.SURFACE,
+            fg=ui_style.MUTED,
         )
         desc_label.pack(pady=(0, 30))
 

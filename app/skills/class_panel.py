@@ -5,6 +5,8 @@ from app.core.data_manager import read_students_from_db
 from app import _state
 
 from app.ui.theme import Theme
+from app.ui import icons as ui_icons
+from app.stats import ui_style, scope
 from app.core.utils import Utils
 from app.skills.reports import SkillReports
 
@@ -24,64 +26,58 @@ class ClassSkillsPanel:
         self.tree_frame = None
         self._create_widgets()
         self._load_classes_only()
+        if self.class_cb.get():
+            self._on_class_selected()
 
     def _create_widgets(self):
         """Создание элементов интерфейса."""
-        header_frame = tk.Frame(self.parent, bg="#475569", height=60)
-        header_frame.pack(fill="x")
-        header_frame.pack_propagate(False)
+        ui_style.page_header(
+            self.parent,
+            ui_icons.users,
+            "Навыки класса",
+            "Освоение микронавыков учениками класса",
+        )
 
-        tk.Label(
-            header_frame,
-            text="Навыки класса",
-            bg="#475569",
-            fg="white",
-            font=(Theme.FONT_FAMILY_UI, 16, "bold"),
-        ).pack(side="left", padx=20, pady=15)
+        filter_frame = ui_style.toolbar(self.parent)
 
-
-        filter_frame = tk.Frame(self.parent, bg="#f1f5f9")
-        filter_frame.pack(fill="x", pady=10, padx=10)
-
-        tk.Label(
-            filter_frame, text="Класс:", bg="#f1f5f9", font=(Theme.FONT_FAMILY_UI, 11)
-        ).pack(side="left", padx=5)
+        ui_style.field_label(filter_frame, "Класс:").pack(side="left", padx=(0, 5))
 
         self.class_cb = ttk.Combobox(filter_frame, state="readonly", width=15, font=(Theme.FONT_FAMILY_UI, 11))
-        self.class_cb.pack(side="left", padx=5)
+        self.class_cb.pack(side="left", padx=(0, 10))
         self.class_cb.bind("<<ComboboxSelected>>", self._on_class_selected)
 
-        ttk.Button(
-            filter_frame, text="Обновить", command=self._load_data
-        ).pack(side="left", padx=10)
+        ui_style.secondary_button(
+            filter_frame, "Обновить", self._load_data, compact=True
+        ).pack(side="left", padx=(0, 5))
 
-        ttk.Button(
-            filter_frame, text="Экспорт CSV", command=self._export_csv
+        ui_style.secondary_button(
+            filter_frame, "Экспорт CSV", self._export_csv, compact=True
         ).pack(side="left", padx=5)
 
 
-        self.graph_btn = ttk.Button(
-            filter_frame, text="График", command=self._toggle_view
+        self.graph_btn = ui_style.primary_button(
+            filter_frame, "График", self._toggle_view, compact=True
         )
         self.graph_btn.pack(side="left", padx=5)
 
 
-        self.tree_frame = tk.Frame(self.parent)
-        self.tree_frame.pack(fill="both", expand=True, padx=10, pady=10)
+        self.tree_card = ui_style.card(self.parent)
+        self.tree_card.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+
+        self.tree_frame = tk.Frame(self.tree_card, bg=ui_style.SURFACE)
+        self.tree_frame.pack(fill="both", expand=True, padx=6, pady=6)
 
         cols = ("fio", "level", "grade", "mastered", "in_progress", "avg_percent")
         hdrs = ("Фамилия Имя", "Уровень", "Оценка", "Освоено", "В процессе", "Средний процент прогресса")
         widths = (250, 100, 100, 120, 120, 180)
 
         style = ttk.Style()
-        style.configure("ClassSkills.Treeview", rowheight=34, font=(Theme.FONT_FAMILY_UI, 11))
-        style.configure(
-            "ClassSkills.Treeview.Heading", font=(Theme.FONT_FAMILY_UI, 11, "bold")
-        )
+        ui_style.setup_tree(style, "ClassSkills.Treeview")
 
         self.tree = ttk.Treeview(
             self.tree_frame, columns=cols, show="headings", style="ClassSkills.Treeview"
         )
+        ui_style.tag_rows(self.tree)
 
         self._sort_directions = {col: True for col in cols}
 
@@ -95,16 +91,16 @@ class ClassSkillsPanel:
         self.tree.pack(fill="both", expand=True)
 
 
-        self.graph_frame = tk.Frame(self.parent)
+        self.graph_frame = tk.Frame(self.parent, bg=ui_style.PAGE_BG)
 
 
         self.summary_var = StringVar()
         tk.Label(
             self.parent,
             textvariable=self.summary_var,
-            bg="white",
-            font=(Theme.FONT_FAMILY_UI, 11),
-            fg="#475569",
+            bg=ui_style.PAGE_BG,
+            font=(Theme.FONT_FAMILY_UI, 10),
+            fg=ui_style.MUTED,
         ).pack(pady=5)
 
     def _load_classes_only(self):
@@ -126,9 +122,13 @@ class ClassSkillsPanel:
                         "middle_name": s["och"],
                     }
                 )
-            self.class_cb["values"] = sorted(classes)
-            if classes:
-                self.class_cb.set(sorted(classes)[0])
+            class_values = sorted(classes)
+            previous = self.class_cb.get()
+            self.class_cb["values"] = class_values
+            if previous in class_values:
+                self.class_cb.set(previous)
+            else:
+                scope.set_default_class(self.class_cb, class_values)
         except Exception as e:
             messagebox.showerror("Ошибка", f"Ошибка загрузки данных: {e}")
             import traceback
@@ -221,7 +221,7 @@ class ClassSkillsPanel:
 
             conn.close()
 
-            for data in table_data:
+            for idx, data in enumerate(table_data):
                 self.tree.insert(
                     "",
                     "end",
@@ -233,6 +233,7 @@ class ClassSkillsPanel:
                         data["in_progress"],
                         f"{data['avg_percent']:.1f}%",
                     ),
+                    tags=("oddrow" if idx % 2 == 0 else "evenrow",),
                 )
 
 
@@ -318,14 +319,14 @@ class ClassSkillsPanel:
         if self.showing_graphs:
 
             self.graph_frame.pack_forget()
-            self.tree_frame.pack(fill="both", expand=True, padx=10, pady=10)
+            self.tree_card.pack(fill="both", expand=True, padx=12, pady=(0, 8))
             self.graph_btn.configure(text="График")
             self.showing_graphs = False
         else:
 
-            self.tree_frame.pack_forget()
+            self.tree_card.pack_forget()
             self._show_heatmaps()
-            self.graph_frame.pack(fill="both", expand=True, padx=10, pady=10)
+            self.graph_frame.pack(fill="both", expand=True, padx=12, pady=(0, 8))
             self.graph_btn.configure(text="Показать таблицу")
             self.showing_graphs = True
 
@@ -399,14 +400,15 @@ class ClassSkillsPanel:
                 self.graph_frame,
                 text="Нет данных для отображения графиков.\nВыберите класс с учениками, у которых есть начатые навыки.",
                 font=(Theme.FONT_FAMILY_UI, 14),
-                fg="#666"
+                bg=ui_style.PAGE_BG,
+                fg=ui_style.MUTED,
             ).pack(pady=50)
             return
 
 
-        canvas = tk.Canvas(self.graph_frame, bg="white")
+        canvas = tk.Canvas(self.graph_frame, bg=ui_style.SURFACE, highlightthickness=0)
         scrollbar = ttk.Scrollbar(self.graph_frame, orient="vertical", command=canvas.yview)
-        scrollable_frame = tk.Frame(canvas, bg="white")
+        scrollable_frame = tk.Frame(canvas, bg=ui_style.SURFACE)
 
         scrollable_frame.bind(
             "<Configure>",
@@ -463,13 +465,16 @@ class ClassSkillsPanel:
                     parent,
                     text="Нет навыков с прогрессом > 0",
                     font=(Theme.FONT_FAMILY_UI, 14),
-                    fg="#666"
+                    bg=ui_style.SURFACE,
+                    fg=ui_style.MUTED,
                 ).pack(pady=50)
                 return
 
             fig_height = max(4, len(skill_data) * 0.12)
             fig = Figure(figsize=(10, fig_height), dpi=100)
+            fig.patch.set_facecolor(ui_style.SURFACE)
             ax = fig.add_subplot(111)
+            ax.set_facecolor(ui_style.SURFACE)
 
 
             skill_labels = [f"#{i+1}" for i in range(len(skill_data))]
@@ -479,37 +484,43 @@ class ClassSkillsPanel:
             colors = plt.cm.RdYlGn([p / 100 for p in progress_values])
 
 
-            bars = ax.barh(range(len(skill_labels)), progress_values, height=0.8, color=colors, edgecolor='black', linewidth=0.5)
+            bars = ax.barh(range(len(skill_labels)), progress_values, height=0.8, color=colors, edgecolor='white', linewidth=0.5)
 
 
             ax.set_yticks(range(len(skill_labels)))
             ax.set_yticklabels(skill_labels, fontsize=8)
-            ax.set_xlabel("Средний прогресс (%)", fontsize=10, weight='bold')
+            ax.set_xlabel("Средний прогресс (%)", fontsize=10, weight='bold',
+                          color=ui_style.TEXT_SECONDARY)
             ax.set_title(f"Прогресс по микронавыкам класса ({len(skill_data)} навыков)",
-                        fontsize=12, weight='bold', pad=10)
+                        fontsize=12, weight='bold', pad=10, color=ui_style.TEXT)
             ax.set_xlim(0, 100)
+            ax.tick_params(colors=ui_style.TEXT_SECONDARY)
+            for spine in ax.spines.values():
+                spine.set_color(ui_style.BORDER)
 
 
             for i, (bar, val, data) in enumerate(zip(bars, progress_values, skill_data)):
                 ax.text(val + 1, i, f"{val:.1f}% ({data['count']} уч.)",
-                       va='center', fontsize=7, weight='bold')
+                       va='center', fontsize=7, weight='bold', color=ui_style.TEXT)
 
 
-            ax.grid(axis='x', alpha=0.3, linestyle='--')
+            ax.grid(axis='x', alpha=0.7, linestyle='--', color=ui_style.BORDER)
             ax.set_axisbelow(True)
 
 
             fig.tight_layout(pad=1.0)
 
 
-            frame = tk.LabelFrame(
-                parent,
-                text=f"📊 Столбчатая диаграмма прогресса по навыкам",
-                font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-                bg="white",
-                fg="#2c3e50"
-            )
+            frame = ui_style.card(parent)
             frame.pack(fill="both", expand=True, padx=10, pady=10)
+
+            tk.Label(
+                frame,
+                text="📊 Столбчатая диаграмма прогресса по навыкам",
+                font=(Theme.FONT_FAMILY_UI, 11, "bold"),
+                bg=ui_style.SURFACE,
+                fg=ui_style.TEXT,
+            ).pack(anchor="w", padx=10, pady=(8, 0))
 
             canvas_widget = FigureCanvasTkAgg(fig, master=frame)
             canvas_widget.draw()

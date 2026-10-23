@@ -3,7 +3,10 @@
 from app._deps import *  # noqa: F401,F403
 from app import _state
 
+from app.stats import ui_style, scope
 from app.ui.theme import Theme
+from app.ui import icons as ui_icons
+
 from app.core import test_history_repo
 
 
@@ -34,8 +37,13 @@ class TheoryUsageReportPanel:
 
     def _load_data(self):
         """Загрузить записи и построить карту классов/учеников."""
+        date_from, date_to = scope.admin_period_iso()
         self._records = list(
-            test_history_repo.iter_records(self.db_path)
+            test_history_repo.iter_records(
+                self.db_path,
+                date_from=date_from,
+                date_to=date_to,
+            )
         )
         classes_set: dict[str, set[str]] = {}
         for rec in self._records:
@@ -85,58 +93,60 @@ class TheoryUsageReportPanel:
     # ------------------------------------------------------------------
 
     def _create_widgets(self):
-        top_bar = tk.Frame(self.parent, bg="#475569", height=60)
-        top_bar.pack(fill="x")
-        top_bar.pack_propagate(False)
+        ui_style.page_header(
+            self.parent,
+            ui_icons.book,
+            "Отчёт по теории",
+            "Открытия подсказок по заданиям — класс и ученик",
+        )
 
-        tk.Label(
-            top_bar,
-            text="Отчёт по использованию теории",
-            bg="#475569",
-            fg="white",
-            font=(Theme.FONT_FAMILY_UI, 16, "bold"),
-        ).pack(side="left", padx=20, pady=15)
+        top_bar = ui_style.card(self.parent)
+        top_bar.pack(fill="x", padx=12, pady=(0, 8))
 
-        tk.Button(
-            top_bar,
-            text="Обновить",
-            command=self._refresh,
-            bg="#60a5fa",
-            fg="white",
-            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-            relief="flat",
-            padx=15,
-            cursor="hand2",
-        ).pack(side="right", padx=20, pady=10)
+        top_inner = tk.Frame(top_bar, bg=ui_style.SURFACE)
+        top_inner.pack(fill="x", padx=12, pady=8)
+
+        ui_style.secondary_button(
+            top_inner, "Обновить", self._refresh, compact=True
+        ).pack(side="right")
 
         # --- tab buttons ---
-        tab_bar = tk.Frame(self.parent, bg=Theme.BG_BASE)
-        tab_bar.pack(fill="x", padx=10, pady=(10, 0))
+        tab_bar = ui_style.card(self.parent)
+        tab_bar.pack(fill="x", padx=12, pady=(0, 8))
+
+        tab_inner = tk.Frame(tab_bar, bg=ui_style.SURFACE)
+        tab_inner.pack(fill="x", padx=8, pady=8)
 
         self._tab_buttons: dict[str, tk.Button] = {}
         for key, label in (("class", "По классу"), ("student", "Индивидуально")):
             btn = tk.Button(
-                tab_bar,
+                tab_inner,
                 text=label,
                 command=lambda k=key: self._switch_tab(k),
-                bg=Theme.BG_BASE,
-                fg=Theme.TEXT_PRIMARY,
-                font=(Theme.FONT_FAMILY_UI, 13, "bold"),
+                bg=ui_style.SURFACE,
+                fg=ui_style.TEXT,
+                font=(Theme.FONT_FAMILY_UI, 11, "bold"),
                 relief="flat",
-                padx=18,
-                pady=6,
+                bd=0,
+                highlightbackground=ui_style.BORDER,
+                highlightthickness=1,
+                padx=16,
+                pady=5,
                 cursor="hand2",
             )
-            btn.pack(side="left", padx=(0, 4))
+            btn.pack(side="left", padx=(0, 6))
             self._tab_buttons[key] = btn
 
         # --- filter bar (shared frame, contents rebuilt per tab) ---
-        self._filter_frame = tk.Frame(self.parent, bg=Theme.BG_BASE)
-        self._filter_frame.pack(fill="x", padx=10, pady=5)
+        filter_card = ui_style.card(self.parent)
+        filter_card.pack(fill="x", padx=12, pady=(0, 8))
+
+        self._filter_frame = tk.Frame(filter_card, bg=ui_style.SURFACE)
+        self._filter_frame.pack(fill="x", padx=12, pady=8)
 
         # --- results ---
-        self._container = tk.Frame(self.parent, bg=Theme.BG_BASE)
-        self._container.pack(fill="both", expand=True, padx=10, pady=10)
+        self._container = tk.Frame(self.parent, bg=ui_style.PAGE_BG)
+        self._container.pack(fill="both", expand=True, padx=12, pady=(0, 12))
 
         self._current_tab = ""
         self._switch_tab("class")
@@ -151,8 +161,10 @@ class TheoryUsageReportPanel:
         self._current_tab = key
         for k, btn in self._tab_buttons.items():
             btn.configure(
-                bg=Theme.PRIMARY if k == key else Theme.BG_BASE,
-                fg="white" if k == key else Theme.TEXT_PRIMARY,
+                bg=ui_style.PRIMARY if k == key else ui_style.SURFACE,
+                fg="white" if k == key else ui_style.TEXT,
+                activebackground=ui_style.PRIMARY_HOVER if k == key else ui_style.PRIMARY_PALE,
+                activeforeground="white" if k == key else ui_style.PRIMARY_HOVER,
             )
         self._build_filter_bar()
         self._clear_container()
@@ -161,45 +173,30 @@ class TheoryUsageReportPanel:
         for w in self._filter_frame.winfo_children():
             w.destroy()
 
-        today = datetime.now().date()
-        try:
-            period_start = datetime.strptime(
-                _state.GRAPH_START_DATE, "%Y-%m-%d"
-            ).date()
-            period_end = datetime.strptime(
-                _state.GRAPH_END_DATE, "%Y-%m-%d"
-            ).date()
-        except (TypeError, ValueError):
-            period_start = today - timedelta(days=30)
-            period_end = today
+        period_start, period_end = scope.admin_period()
 
-        tk.Label(
-            self._filter_frame,
-            text="Класс:",
-            bg=Theme.BG_BASE,
-            font=(Theme.FONT_FAMILY_UI, 12),
-        ).pack(side="left", padx=(0, 5))
+        ui_style.field_label(self._filter_frame, "Класс:").pack(side="left", padx=(0, 5))
 
         self._class_cb = ttk.Combobox(
             self._filter_frame,
             values=self._classes,
             width=12,
             state="readonly",
+            font=(Theme.FONT_FAMILY_UI, 11),
         )
         self._class_cb.pack(side="left", padx=(0, 10))
-        if self._classes:
-            self._class_cb.set(self._classes[0])
+        scope.set_default_class(self._class_cb, self._classes)
 
         if self._current_tab == "student":
-            tk.Label(
-                self._filter_frame,
-                text="Ученик:",
-                bg=Theme.BG_BASE,
-                font=(Theme.FONT_FAMILY_UI, 12),
-            ).pack(side="left", padx=(0, 5))
+            ui_style.field_label(self._filter_frame, "Ученик:").pack(
+                side="left", padx=(0, 5)
+            )
 
             self._student_cb = ttk.Combobox(
-                self._filter_frame, width=28, state="readonly"
+                self._filter_frame,
+                width=28,
+                state="readonly",
+                font=(Theme.FONT_FAMILY_UI, 11),
             )
             self._student_cb.pack(side="left", padx=(0, 10))
             self._class_cb.bind("<<ComboboxSelected>>", self._on_class_changed)
@@ -207,17 +204,14 @@ class TheoryUsageReportPanel:
         else:
             self._student_cb = None
 
-        tk.Label(
-            self._filter_frame,
-            text="С:",
-            bg=Theme.BG_BASE,
-            font=(Theme.FONT_FAMILY_UI, 12),
-        ).pack(side="left", padx=(10, 3))
+        ui_style.field_label(self._filter_frame, "С:").pack(
+            side="left", padx=(10, 3)
+        )
 
         self._date_from = DateEntry(
             self._filter_frame,
             width=12,
-            background="#4a90e2",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
@@ -225,17 +219,14 @@ class TheoryUsageReportPanel:
         self._date_from.set_date(period_start)
         self._date_from.pack(side="left", padx=(0, 5))
 
-        tk.Label(
-            self._filter_frame,
-            text="По:",
-            bg=Theme.BG_BASE,
-            font=(Theme.FONT_FAMILY_UI, 12),
-        ).pack(side="left", padx=(5, 3))
+        ui_style.field_label(self._filter_frame, "По:").pack(
+            side="left", padx=(5, 3)
+        )
 
         self._date_to = DateEntry(
             self._filter_frame,
             width=12,
-            background="#4a90e2",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
@@ -243,28 +234,12 @@ class TheoryUsageReportPanel:
         self._date_to.set_date(period_end)
         self._date_to.pack(side="left", padx=(0, 10))
 
-        tk.Button(
-            self._filter_frame,
-            text="Показать",
-            command=self._run_report,
-            bg="#60a5fa",
-            fg="white",
-            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-            relief="flat",
-            padx=14,
-            cursor="hand2",
+        ui_style.primary_button(
+            self._filter_frame, "Показать", self._run_report, compact=True
         ).pack(side="left", padx=10)
 
-        tk.Button(
-            self._filter_frame,
-            text="Экспорт CSV",
-            command=self._export_csv,
-            bg="#34d399",
-            fg="white",
-            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-            relief="flat",
-            padx=14,
-            cursor="hand2",
+        ui_style.secondary_button(
+            self._filter_frame, "Экспорт CSV", self._export_csv, compact=True
         ).pack(side="left", padx=4)
 
     def _on_class_changed(self, _event=None):
@@ -395,18 +370,13 @@ class TheoryUsageReportPanel:
         widths = (100, 180, 140, 140, 180)
 
         style = ttk.Style()
-        style.configure(
-            "TheoryReport.Treeview",
-            rowheight=34,
-            font=(Theme.FONT_FAMILY_UI, 12),
-        )
-        style.configure(
-            "TheoryReport.Treeview.Heading",
-            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-        )
+        ui_style.setup_tree(style, "TheoryReport.Treeview")
 
-        tree_frame = tk.Frame(self._container)
-        tree_frame.pack(fill="both", expand=True)
+        table_card = ui_style.card(self._container)
+        table_card.pack(fill="both", expand=True)
+
+        tree_frame = tk.Frame(table_card, bg=ui_style.SURFACE)
+        tree_frame.pack(fill="both", expand=True, padx=8, pady=8)
 
         tree = ttk.Treeview(
             tree_frame,
@@ -414,6 +384,7 @@ class TheoryUsageReportPanel:
             show="headings",
             style="TheoryReport.Treeview",
         )
+        ui_style.tag_rows(tree)
         for col, h, w in zip(cols, hdrs, widths):
             tree.heading(col, text=h)
             tree.column(col, width=w, anchor="center")
@@ -434,27 +405,33 @@ class TheoryUsageReportPanel:
                 "",
                 tk.END,
                 values=(f"Задание {i}", d["total"], n_students, d["sessions"], avg),
-                tags=(tag,),
+                tags=(tag, "oddrow" if i % 2 else "evenrow"),
             )
 
-        tree.tag_configure("high", foreground="#dc2626")
-        tree.tag_configure("medium", foreground="#f59e0b")
-        tree.tag_configure("low", foreground="#16a34a")
-        tree.tag_configure("zero", foreground=Theme.TEXT_MUTED)
+        tree.tag_configure("high", foreground="#BE123C")
+        tree.tag_configure("medium", foreground="#B45309")
+        tree.tag_configure("low", foreground="#047857")
+        tree.tag_configure("zero", foreground=ui_style.MUTED)
 
         self._last_tree = tree
 
+        summary_card = ui_style.card(self._container)
+        summary_card.pack(fill="x", pady=(8, 0), before=table_card)
+
         summary = tk.Label(
-            self._container,
+            summary_card,
             text=(
                 f"Класс {klass}  |  Тестов: {total_sessions}  |  "
                 f"Всего открытий теории: {total_theory}"
             ),
-            bg=Theme.BG_BASE,
-            fg=Theme.TEXT_PRIMARY,
-            font=(Theme.FONT_FAMILY_UI, 13, "bold"),
+            bg=ui_style.SURFACE,
+            fg=ui_style.TEXT,
+            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
+            anchor="w",
+            padx=14,
+            pady=10,
         )
-        summary.pack(fill="x", pady=(8, 0))
+        summary.pack(fill="x")
 
     def _build_student_table(self, agg, fio, total_theory, total_sessions):
         cols = ("task", "total", "sessions", "avg")
@@ -462,18 +439,13 @@ class TheoryUsageReportPanel:
         widths = (120, 180, 200, 180)
 
         style = ttk.Style()
-        style.configure(
-            "TheoryReport.Treeview",
-            rowheight=34,
-            font=(Theme.FONT_FAMILY_UI, 12),
-        )
-        style.configure(
-            "TheoryReport.Treeview.Heading",
-            font=(Theme.FONT_FAMILY_UI, 12, "bold"),
-        )
+        ui_style.setup_tree(style, "TheoryReport.Treeview")
 
-        tree_frame = tk.Frame(self._container)
-        tree_frame.pack(fill="both", expand=True)
+        table_card = ui_style.card(self._container)
+        table_card.pack(fill="both", expand=True)
+
+        tree_frame = tk.Frame(table_card, bg=ui_style.SURFACE)
+        tree_frame.pack(fill="both", expand=True, padx=8, pady=8)
 
         tree = ttk.Treeview(
             tree_frame,
@@ -481,6 +453,7 @@ class TheoryUsageReportPanel:
             show="headings",
             style="TheoryReport.Treeview",
         )
+        ui_style.tag_rows(tree)
         for col, h, w in zip(cols, hdrs, widths):
             tree.heading(col, text=h)
             tree.column(col, width=w, anchor="center")
@@ -502,27 +475,33 @@ class TheoryUsageReportPanel:
                 "",
                 tk.END,
                 values=(f"Задание {i}", d["total"], d["sessions"], avg),
-                tags=(tag,),
+                tags=(tag, "oddrow" if i % 2 else "evenrow"),
             )
 
-        tree.tag_configure("high", foreground="#dc2626")
-        tree.tag_configure("medium", foreground="#f59e0b")
-        tree.tag_configure("low", foreground="#16a34a")
-        tree.tag_configure("zero", foreground=Theme.TEXT_MUTED)
+        tree.tag_configure("high", foreground="#BE123C")
+        tree.tag_configure("medium", foreground="#B45309")
+        tree.tag_configure("low", foreground="#047857")
+        tree.tag_configure("zero", foreground=ui_style.MUTED)
 
         self._last_tree = tree
 
+        summary_card = ui_style.card(self._container)
+        summary_card.pack(fill="x", pady=(8, 0), before=table_card)
+
         summary = tk.Label(
-            self._container,
+            summary_card,
             text=(
                 f"{fio}  |  Тестов: {total_sessions}  |  "
                 f"Всего открытий теории: {total_theory}"
             ),
-            bg=Theme.BG_BASE,
-            fg=Theme.TEXT_PRIMARY,
-            font=(Theme.FONT_FAMILY_UI, 13, "bold"),
+            bg=ui_style.SURFACE,
+            fg=ui_style.TEXT,
+            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
+            anchor="w",
+            padx=14,
+            pady=10,
         )
-        summary.pack(fill="x", pady=(8, 0))
+        summary.pack(fill="x")
 
     # ------------------------------------------------------------------
     # Helpers

@@ -8,6 +8,8 @@ from app.core.utils import Utils
 from app.core.data_manager import DataManager, read_students_from_db
 from app.core import test_history_repo
 from app.ui.image_viewer import TaskImageSelector
+from app.ui import icons as ui_icons
+from app.stats import ui_style, scope
 
 
 class ClassSummaryPanel:
@@ -30,106 +32,133 @@ class ClassSummaryPanel:
     def _create_widgets(self):
         """Создание виджетов."""
 
-        filter_frame = ttk.Frame(self.parent)
-        filter_frame.pack(side=tk.TOP, fill=tk.X, padx=10, pady=10)
+        ui_style.page_header(
+            self.parent,
+            ui_icons.chart_bar,
+            "Статистика класса",
+            "Оценки, результаты по заданиям и журнал класса",
+        )
 
-        ttk.Label(filter_frame, text="Класс:").grid(
-            row=0, column=0, sticky=tk.W, padx=5
+        filter_frame = ui_style.toolbar(self.parent)
+
+        ui_style.field_label(filter_frame, "Класс:").grid(
+            row=0, column=0, sticky=tk.W, padx=(0, 5)
         )
         self.class_combobox = ttk.Combobox(
             filter_frame, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None), width=10, state="readonly",
             font=(Theme.FONT_FAMILY_UI, 11)
         )
-        self.class_combobox.grid(row=0, column=1, padx=5)
-        if self.class_combobox["values"]:
-            self.class_combobox.set(self.class_combobox["values"][0])
+        self.class_combobox.grid(row=0, column=1, padx=(0, 10))
+        scope.set_default_class(self.class_combobox, self.class_combobox["values"])
 
-        ttk.Label(filter_frame, text="Период с:").grid(row=0, column=2, padx=5)
+        ui_style.field_label(filter_frame, "Период с:").grid(
+            row=0, column=2, padx=(0, 5)
+        )
 
 
-        today = datetime.now()
-        first_day_of_month = today.replace(day=1)
+        period_start, period_end = scope.admin_period()
 
         self.start_date_entry = DateEntry(
             filter_frame,
             width=12,
-            background="#4a90e2",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self.start_date_entry.set_date(first_day_of_month.date())
-        self.start_date_entry.grid(row=0, column=3, padx=5)
+        self.start_date_entry.set_date(period_start)
+        self.start_date_entry.grid(row=0, column=3, padx=(0, 8))
 
-        ttk.Label(filter_frame, text="по:").grid(row=0, column=4, padx=5)
+        ui_style.field_label(filter_frame, "по:").grid(row=0, column=4, padx=(0, 5))
         self.end_date_entry = DateEntry(
             filter_frame,
             width=12,
-            background="#4a90e2",
+            background=ui_style.PRIMARY,
             foreground="white",
             borderwidth=2,
             date_pattern="yyyy-mm-dd",
         )
-        self.end_date_entry.set_date(today.date())
-        self.end_date_entry.grid(row=0, column=5, padx=5)
+        self.end_date_entry.set_date(period_end)
+        self.end_date_entry.grid(row=0, column=5, padx=(0, 12))
 
-        refresh_button = ttk.Button(
-            filter_frame, text="Обновить", command=self._refresh_data
+        refresh_button = ui_style.secondary_button(
+            filter_frame, "Обновить", self._refresh_data, compact=True
         )
-        refresh_button.grid(row=0, column=6, padx=5)
+        refresh_button.grid(row=0, column=6, padx=(0, 8))
 
 
-        self.journal_btn = tk.Button(
+        self.journal_btn = ui_style.primary_button(
             filter_frame,
-            text="Открыть журнал",
-            command=self._open_journal,
-            bg="#4caf50",
-            fg="white",
-            font=(Theme.FONT_FAMILY_UI, 9, "bold"),
-            relief="flat",
-            padx=10,
+            "Открыть журнал",
+            self._open_journal,
+            compact=True,
         )
-        self.journal_btn.grid(row=0, column=7, padx=15)
+        self.journal_btn.grid(row=0, column=7, padx=(0, 14))
 
         self.only_exam_var = tk.BooleanVar(value=False)
-        self.only_exam_chk = ttk.Checkbutton(
+        self.only_exam_chk = tk.Checkbutton(
             filter_frame,
             text="Только сдающие (*)",
             variable=self.only_exam_var,
             command=self._refresh_data,
+            bg=ui_style.SURFACE,
+            fg=ui_style.TEXT_SECONDARY,
+            activebackground=ui_style.SURFACE,
+            activeforeground=ui_style.PRIMARY,
+            selectcolor=ui_style.SURFACE,
+            font=(Theme.FONT_FAMILY_UI, 9),
+            bd=0,
+            highlightthickness=0,
         )
-        self.only_exam_chk.grid(row=0, column=8, padx=10)
+        self.only_exam_chk.grid(row=0, column=8, padx=(0, 12))
 
-        self.count_label = ttk.Label(
+        self.count_label = tk.Label(
             filter_frame,
             text="Учеников: 0",
             font=(Theme.FONT_FAMILY_UI, 10, "bold"),
-            foreground="#555",
+            bg=ui_style.SURFACE,
+            fg=ui_style.TEXT_SECONDARY,
         )
-        self.count_label.grid(row=0, column=9, padx=15)
+        self.count_label.grid(row=0, column=9)
 
 
-        bot_frame = ttk.Frame(self.parent)
-        bot_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=10, pady=10)
+        bot_frame = ui_style.card(self.parent)
+        bot_frame.pack(side=tk.BOTTOM, fill=tk.X, padx=12, pady=(0, 12))
 
-        ttk.Button(bot_frame, text="CSV", command=self._export_csv).pack(
-            side=tk.LEFT, padx=5
+        bot_inner = tk.Frame(bot_frame, bg=ui_style.SURFACE)
+        bot_inner.pack(fill=tk.X, padx=12, pady=9)
+
+        ui_style.secondary_button(
+            bot_inner, "CSV", self._export_csv, compact=True
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        ui_style.primary_button(
+            bot_inner,
+            "Сформировать вариант по проблемам",
+            self._generate_variant_pdf,
+            compact=True,
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        ui_style.secondary_button(
+            bot_inner,
+            "Подбор варианта",
+            self._generate_custom_variant_pdf,
+            compact=True,
+        ).pack(side=tk.LEFT)
+
+
+        main_paned = tk.PanedWindow(
+            self.parent,
+            orient=tk.VERTICAL,
+            sashwidth=8,
+            bg=ui_style.PAGE_BG,
+            bd=0,
         )
-        ttk.Button(
-            bot_frame,
-            text="Сформировать вариант по проблемам",
-            command=self._generate_variant_pdf,
-        ).pack(side=tk.LEFT, padx=5)
-        ttk.Button(
-            bot_frame, text="Подбор варианта", command=self._generate_custom_variant_pdf
-        ).pack(side=tk.LEFT, padx=5)
+        main_paned.pack(fill=tk.BOTH, expand=True, padx=12, pady=5)
 
+        table_frame = ui_style.card(main_paned)
+        main_paned.add(table_frame)
 
-        main_paned = ttk.PanedWindow(self.parent, orient=tk.VERTICAL)
-        main_paned.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
-
-        table_frame = ttk.Frame(main_paned)
-        main_paned.add(table_frame, weight=5)
+        table_inner = tk.Frame(table_frame, bg=ui_style.SURFACE)
+        table_inner.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
 
         columns = (
             "№",
@@ -152,7 +181,7 @@ class ClassSummaryPanel:
         )
 
         self.tree = ttk.Treeview(
-            table_frame,
+            table_inner,
             columns=columns,
             show="headings",
             style="Stats.Treeview",
@@ -173,8 +202,10 @@ class ClassSummaryPanel:
             if col.startswith("Зад"):
                 self.tree.column(col, width=50, anchor=tk.CENTER)
 
+        ui_style.tag_rows(self.tree)
 
-        vsb = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
+
+        vsb = ttk.Scrollbar(table_inner, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=vsb.set)
         vsb.pack(side="right", fill="y")
         self.tree.pack(side="left", fill="both", expand=True)
@@ -186,10 +217,23 @@ class ClassSummaryPanel:
         )
 
 
-        self.chart_frame = ttk.Frame(main_paned)
-        main_paned.add(self.chart_frame, weight=5)
+        self.chart_frame = ui_style.card(main_paned)
+        main_paned.add(self.chart_frame)
 
         self.tree.bind("<Double-1>", self._on_tree_double_click)
+
+        # При смене класса или даты таблица должна пересчитываться сразу.
+        # Иначе после выбора класса остаются строки предыдущего класса
+        # (или пустая таблица, хотя в журнале данные есть).
+        self.class_combobox.bind(
+            "<<ComboboxSelected>>", lambda _event: self._refresh_data()
+        )
+        self.start_date_entry.bind(
+            "<<DateEntrySelected>>", lambda _event: self._refresh_data()
+        )
+        self.end_date_entry.bind(
+            "<<DateEntrySelected>>", lambda _event: self._refresh_data()
+        )
 
     def _load_initial_data(self):
         """Загрузка начальных данных."""
@@ -306,6 +350,8 @@ class ClassSummaryPanel:
             self.tree.delete(item)
 
         if not raw_data_list:
+            self.current_students_data = []
+            self._update_chart()
             if getattr(self, "only_exam_var", None) and self.only_exam_var.get():
                 self.count_label.configure(text="Сдают ОГЭ: 0")
             else:
@@ -343,9 +389,9 @@ class ClassSummaryPanel:
                 self.tree.item(item_id, tags=(tag, "has_zero"))
 
 
-        self.tree.tag_configure("oddrow", background="white")
-        self.tree.tag_configure("evenrow", background="#f4f4f4")
-        self.tree.tag_configure("has_zero", background="#fff0f0")
+        self.tree.tag_configure("oddrow", background=ui_style.SURFACE)
+        self.tree.tag_configure("evenrow", background=ui_style.SURFACE_ALT)
+        self.tree.tag_configure("has_zero", background=ui_style.DANGER_SOFT)
 
         if getattr(self, "only_exam_var", None) and self.only_exam_var.get():
             self.count_label.configure(text=f"Сдают ОГЭ: {len(raw_data_list)}")
@@ -476,11 +522,17 @@ class ClassSummaryPanel:
 
 
         fig, ax = plt.subplots(figsize=(10, 2.5))
-        bars = ax.bar(range(1, 11), sums, color="#4a90e2", alpha=0.8)
+        ui_style.style_figure(fig)
+        bars = ax.bar(range(1, 11), sums, color=ui_style.PRIMARY, alpha=0.9)
         ax.set_xticks(range(1, 11))
-        ax.set_title("Сумма баллов по заданиям", fontsize=10)
+        ax.set_title("Сумма баллов по заданиям", fontsize=10, color=ui_style.TEXT)
         ax.spines["top"].set_visible(False)
         ax.spines["right"].set_visible(False)
+        ax.spines["left"].set_color(ui_style.BORDER)
+        ax.spines["bottom"].set_color(ui_style.BORDER)
+        ax.tick_params(colors=ui_style.TEXT_SECONDARY, labelsize=8)
+        ax.grid(True, axis="y", color=ui_style.BORDER, linestyle="--", alpha=0.8)
+        ax.set_axisbelow(True)
 
 
         for bar in bars:
@@ -635,31 +687,37 @@ class ClassSummaryPanel:
             f"Журнал: {selected_class} ({start_date.strftime('%d.%m')} - {end_date.strftime('%d.%m')})"
         )
         j_win.geometry("1100x600")
-        j_win.configure(bg=Theme.BG_BASE)
+        j_win.configure(bg=ui_style.PAGE_BG)
 
-        toolbar = tk.Frame(j_win, bg="#e1e1e1", height=40)
-        toolbar.pack(fill=tk.X)
+        toolbar = tk.Frame(j_win, bg=ui_style.PAGE_BG)
+        toolbar.pack(fill=tk.X, padx=12, pady=(12, 0))
 
         only_exam_var = tk.BooleanVar(value=False)
         chk_only_exam = tk.Checkbutton(
             toolbar,
             text="Только сдающие экзамен (*)",
             variable=only_exam_var,
-            bg="#e1e1e1",
+            bg=ui_style.SURFACE,
+            fg=ui_style.TEXT_SECONDARY,
+            activebackground=ui_style.SURFACE,
+            activeforeground=ui_style.PRIMARY,
+            selectcolor=ui_style.SURFACE,
             font=(Theme.FONT_FAMILY_UI, 9, "bold"),
+            bd=0,
+            highlightthickness=0,
             command=lambda: populate_journal_tree(),
         )
         chk_only_exam.pack(side=tk.LEFT, padx=15, pady=5)
 
-        tree_cont = tk.Frame(j_win)
-        tree_cont.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        tree_card = ui_style.card(j_win)
+        tree_card.pack(fill=tk.BOTH, expand=True, padx=12, pady=10)
+
+        tree_cont = tk.Frame(tree_card, bg=ui_style.SURFACE)
+        tree_cont.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
 
         j_cols = ["fio"] + sorted_columns_str + ["avg"]
         j_style = ttk.Style()
-        j_style.configure("Journal.Treeview", rowheight=34, font=(Theme.FONT_FAMILY_UI, 11))
-        j_style.configure(
-            "Journal.Treeview.Heading", font=(Theme.FONT_FAMILY_UI, 11, "bold"), background="#ddd"
-        )
+        ui_style.setup_tree(j_style, "Journal.Treeview")
 
         j_tree = ttk.Treeview(
             tree_cont, columns=j_cols, show="headings", style="Journal.Treeview"
@@ -688,9 +746,9 @@ class ClassSummaryPanel:
         tree_cont.grid_rowconfigure(0, weight=1)
         tree_cont.grid_columnconfigure(0, weight=1)
 
-        j_tree.tag_configure("oddrow", background=Theme.BG_PANEL)
-        j_tree.tag_configure("evenrow", background="#f2f6fc")
-        j_tree.tag_configure("few_grades", background="#ffcccb")
+        j_tree.tag_configure("oddrow", background=ui_style.SURFACE)
+        j_tree.tag_configure("evenrow", background=ui_style.SURFACE_ALT)
+        j_tree.tag_configure("few_grades", background=ui_style.DANGER_SOFT)
 
         sorted_students = sorted(journal_data.keys())
 
@@ -1087,7 +1145,8 @@ class ClassSummaryPanel:
             dlg,
             text="Сформировать",
             command=start_generation,
-            fg_color="#4a90e2",
+            fg_color=ui_style.PRIMARY,
+            hover_color=ui_style.PRIMARY_HOVER,
             width=200,
             font=ctk.CTkFont(size=14, weight="bold"),
         ).pack(pady=10)

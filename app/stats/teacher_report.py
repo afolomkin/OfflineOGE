@@ -4,6 +4,8 @@ from app._deps import *  # noqa: F401,F403
 from app import _state
 
 from app.ui.theme import Theme
+from app.ui import icons as ui_icons
+from app.stats import ui_style, scope
 from app.core.utils import Utils
 from app.core import test_history_repo
 from app.skills.task_list import TaskListWindow
@@ -33,54 +35,74 @@ class ClassProgressPanel:
         self._create_widgets()
 
     def _create_widgets(self):
-        filter_frame = ttk.Frame(self.parent)
-        filter_frame.pack(fill=tk.X, padx=10, pady=10)
+        ui_style.page_header(
+            self.parent,
+            ui_icons.report,
+            "Прогресс класса",
+            "Понедельная динамика сформированности навыков",
+            badge_color=ui_style.SUCCESS_SOFT,
+            icon_color=ui_style.SUCCESS,
+        )
 
-        ttk.Label(filter_frame, text="Класс:").pack(side="left", padx=(0, 5))
+        filter_frame = ui_style.toolbar(self.parent)
+
+        ui_style.field_label(filter_frame, "Класс:").pack(side="left", padx=(0, 5))
         self.cb_class = ttk.Combobox(
             filter_frame, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None), width=14,
             state="readonly", font=(Theme.FONT_FAMILY_UI, 11)
         )
-        self.cb_class.pack(side="left", padx=5)
+        self.cb_class.pack(side="left", padx=(0, 10))
         classes = _state.utils.load_class_list(academic_year=_state.current_academic_year or None)
-        if classes:
-            self.cb_class.set(classes[0])
+        scope.set_default_class(self.cb_class, classes)
 
-        self.btn_build = ttk.Button(
-            filter_frame, text="Построить", command=self._build_data
+        self.btn_build = ui_style.primary_button(
+            filter_frame, "Построить", self._build_data, compact=True
         )
-        self.btn_build.pack(side="left", padx=10)
+        self.btn_build.pack(side="left", padx=(0, 12))
 
         self.info_var = tk.StringVar(value="")
-        ttk.Label(
-            filter_frame, textvariable=self.info_var,
-            font=(Theme.FONT_FAMILY_UI, 10)
+        tk.Label(
+            filter_frame,
+            textvariable=self.info_var,
+            bg=ui_style.SURFACE,
+            fg=ui_style.MUTED,
+            font=(Theme.FONT_FAMILY_UI, 10),
         ).pack(side="left", padx=10)
 
-        bottom_frame = ttk.Frame(self.parent)
-        bottom_frame.pack(side="bottom", fill=tk.X, padx=10, pady=(0, 10))
+        bottom_frame = ui_style.card(self.parent)
+        bottom_frame.pack(side="bottom", fill=tk.X, padx=12, pady=(0, 12))
 
-        ctrl_frame = ttk.Frame(bottom_frame)
-        ctrl_frame.pack(fill=tk.X)
+        ctrl_frame = tk.Frame(bottom_frame, bg=ui_style.SURFACE)
+        ctrl_frame.pack(fill=tk.X, padx=12, pady=9)
 
-        self.btn_play = ttk.Button(
-            ctrl_frame, text="▶ Воспроизвести", command=self._toggle_play, state="disabled"
+        self.btn_play = ui_style.secondary_button(
+            ctrl_frame, "▶ Воспроизвести", self._toggle_play, compact=True
         )
-        self.btn_play.pack(side="left", padx=5)
+        self.btn_play.configure(state="disabled")
+        self.btn_play.pack(side="left", padx=(0, 5))
 
-        self.btn_reset = ttk.Button(
-            ctrl_frame, text="◀ К началу", command=self._go_to_start, state="disabled"
+        self.btn_reset = ui_style.secondary_button(
+            ctrl_frame, "◀ К началу", self._go_to_start, compact=True
         )
+        self.btn_reset.configure(state="disabled")
         self.btn_reset.pack(side="left", padx=5)
 
-        ttk.Label(ctrl_frame, text="Неделя:").pack(side="left", padx=(20, 5))
+        ui_style.field_label(ctrl_frame, "Неделя:", bold=False).pack(
+            side="left", padx=(20, 5)
+        )
         self.week_var = tk.StringVar(value="—")
-        ttk.Label(
-            ctrl_frame, textvariable=self.week_var,
-            font=(Theme.FONT_FAMILY_UI, 11, "bold"), width=24
+        tk.Label(
+            ctrl_frame,
+            textvariable=self.week_var,
+            font=(Theme.FONT_FAMILY_UI, 11, "bold"),
+            width=24,
+            bg=ui_style.SURFACE,
+            fg=ui_style.TEXT,
         ).pack(side="left", padx=5)
 
-        ttk.Label(ctrl_frame, text="Скорость:").pack(side="left", padx=(20, 5))
+        ui_style.field_label(ctrl_frame, "Скорость:", bold=False).pack(
+            side="left", padx=(20, 5)
+        )
         self.speed_var = tk.StringVar(value="0.25 сек")
         self.speed_combo = ttk.Combobox(
             ctrl_frame, textvariable=self.speed_var,
@@ -96,21 +118,35 @@ class ClassProgressPanel:
         self.week_slider.pack(side="left", fill="x", expand=True, padx=(20, 5))
 
         self.stats_var = tk.StringVar(value="")
-        ttk.Label(
-            ctrl_frame, textvariable=self.stats_var,
-            font=(Theme.FONT_FAMILY_UI, 10), foreground="#555"
+        tk.Label(
+            ctrl_frame,
+            textvariable=self.stats_var,
+            font=(Theme.FONT_FAMILY_UI, 10),
+            bg=ui_style.SURFACE,
+            fg=ui_style.MUTED,
         ).pack(side="left", padx=5)
 
         self.detail_var = tk.StringVar(value="")
-        detail_frame = ttk.Frame(bottom_frame)
-        detail_frame.pack(fill=tk.X, pady=(5, 0))
-        ttk.Label(
-            detail_frame, textvariable=self.detail_var,
-            font=(Theme.FONT_FAMILY_UI, 11), foreground=Theme.PRIMARY
+        detail_frame = tk.Frame(bottom_frame, bg=ui_style.SURFACE)
+        detail_frame.pack(fill=tk.X, padx=12, pady=(0, 8))
+        tk.Label(
+            detail_frame,
+            textvariable=self.detail_var,
+            font=(Theme.FONT_FAMILY_UI, 11),
+            bg=ui_style.SURFACE,
+            fg=ui_style.PRIMARY,
         ).pack(side="left", padx=5)
 
-        self.chart_frame = ttk.Frame(self.parent)
-        self.chart_frame.pack(fill=BOTH, expand=True, padx=10, pady=5)
+        chart_card = ui_style.card(self.parent)
+        chart_card.pack(fill=BOTH, expand=True, padx=12, pady=(0, 8))
+
+        self.chart_frame = tk.Frame(chart_card, bg=ui_style.SURFACE)
+        self.chart_frame.pack(fill=BOTH, expand=True, padx=8, pady=8)
+
+    @staticmethod
+    def _admin_date_range():
+        """Вернуть период из «Администратор → Настройки → Даты»."""
+        return scope.admin_period_iso()
 
     def _load_weekly_data(self, selected_class):
         """Загрузить test_history и восстановить понедельную динамику навыков."""
@@ -137,11 +173,15 @@ class ClassProgressPanel:
                 task_skills_map.setdefault(task_id, []).append(str(skill_id))
             conn.close()
 
+            date_from, date_to = self._admin_date_range()
             records = list(test_history_repo.iter_records(
-                self.db_path, klass=selected_class
+                self.db_path,
+                klass=selected_class,
+                date_from=date_from,
+                date_to=date_to,
             ))
             if not records:
-                return None, "Нет записей тестов для этого класса"
+                return None, "Нет записей тестов для этого класса за выбранный период"
 
             student_progression = {}
 
@@ -292,7 +332,8 @@ class ClassProgressPanel:
         if err:
             self.info_var.set(err)
             tk.Label(self.chart_frame, text=err,
-                     font=(Theme.FONT_FAMILY_UI, 14), fg="#666", bg="white"
+                     font=(Theme.FONT_FAMILY_UI, 14), fg=ui_style.MUTED,
+                     bg=ui_style.SURFACE
                      ).pack(pady=50)
             self._disable_controls()
             return
@@ -311,11 +352,12 @@ class ClassProgressPanel:
         fig_h = max(4, n_students * 0.4)
 
         self.fig = Figure(figsize=(12, fig_h), dpi=100)
-        self.fig.patch.set_facecolor("white")
+        self.fig.patch.set_facecolor(ui_style.SURFACE)
         self.ax = self.fig.add_subplot(111)
+        self.ax.set_facecolor(ui_style.SURFACE)
 
         cmap = plt.cm.RdYlGn.copy()
-        cmap.set_bad("#f0f0f0")
+        cmap.set_bad(ui_style.SURFACE_ALT)
 
         first = matrices[0]
         self.im = self.ax.imshow(
@@ -330,22 +372,29 @@ class ClassProgressPanel:
                 avg_x, i, "",
                 ha="left", va="center",
                 fontsize=8, fontweight="bold",
-                color="#1e293b"
+                color=ui_style.TEXT
             )
             self._avg_labels.append(ann)
         self.ax.set_xlim(-0.5, data['skill_count'] + 1.5)
 
         self.ax.set_yticks(range(n_students))
         self.ax.set_yticklabels(data['students'], fontsize=9)
+        self.ax.tick_params(colors=ui_style.TEXT_SECONDARY)
+        for spine in self.ax.spines.values():
+            spine.set_color(ui_style.BORDER)
 
         title_ax = (
             f"Прогресс класса {sel_class}\n"
             f"Неделя 1/{n_weeks}: {data['week_labels'][0]}"
         )
-        self.ax.set_title(title_ax, fontsize=13, fontweight="bold", pad=12)
+        self.ax.set_title(title_ax, fontsize=13, fontweight="bold", pad=12,
+                          color=ui_style.TEXT)
 
         self.cbar = self.fig.colorbar(self.im, ax=self.ax, shrink=0.7, pad=0.02)
-        self.cbar.set_label("Сформированность навыка", fontsize=9)
+        self.cbar.set_label("Сформированность навыка", fontsize=9,
+                            color=ui_style.TEXT_SECONDARY)
+        self.cbar.ax.tick_params(colors=ui_style.TEXT_SECONDARY)
+        self.cbar.outline.set_edgecolor(ui_style.BORDER)
 
         self.fig.tight_layout()
 
@@ -388,7 +437,8 @@ class ClassProgressPanel:
             f"Прогресс класса {self.cb_class.get().strip()}\n"
             f"Неделя {idx + 1}/{n}: {d['week_labels'][idx]}"
         )
-        self.ax.set_title(title_text, fontsize=13, fontweight="bold", pad=12)
+        self.ax.set_title(title_text, fontsize=13, fontweight="bold", pad=12,
+                          color=ui_style.TEXT)
 
         self.canvas.draw_idle()
         self._current_week = idx

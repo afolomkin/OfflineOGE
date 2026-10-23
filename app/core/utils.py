@@ -292,25 +292,37 @@ class Utils:
 
     @staticmethod
     def setup_treeview_style(style=None):
-        """Настраивает стиль Stats.Treeview (общий для всей программы)."""
+        """Настраивает стиль Stats.Treeview в палитре раздела «Администратор»."""
         if style is None:
             style = ttk.Style()
         style.theme_use("clam")
         style.configure(
             "Stats.Treeview",
-            background="white",
-            fieldbackground="white",
-            foreground="black",
+            background="#FFFFFF",
+            fieldbackground="#FFFFFF",
+            foreground="#0F172A",
             rowheight=34,
+            borderwidth=0,
             font=Theme.FONT_NORMAL,
         )
         style.configure(
             "Stats.Treeview.Heading",
-            background=Theme.PRIMARY,
+            background="#2563EB",
             foreground="white",
+            relief="flat",
+            borderwidth=0,
+            padding=(5, 6),
             font=Theme.FONT_NORMAL_BOLD,
         )
-        style.map("Stats.Treeview", background=[("selected", Theme.PRIMARY_PRESSED)])
+        style.map(
+            "Stats.Treeview.Heading",
+            background=[("active", "#1D4ED8")],
+        )
+        style.map(
+            "Stats.Treeview",
+            background=[("selected", "#DBEAFE")],
+            foreground=[("selected", "#1D4ED8")],
+        )
         return style
 
     @staticmethod

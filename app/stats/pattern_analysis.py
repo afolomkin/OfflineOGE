@@ -1,12 +1,18 @@
-"""Анализ повторяющихся ошибок и аномалий времени по заданиям с графикой."""
+"""Анализ повторяющихся ошибок и аномалий времени по заданиям с графикой.
+
+Отчёт фильтруется по учебному году и диапазону дат, чтобы не смешивать
+учеников разных учебных периодов.
+"""
 
 from app._deps import *  # noqa: F401,F403
 from app import _state
 
 from app.ui.theme import Theme
-from app.core import test_history_repo
+from app.ui import icons as ui_icons
+from app.stats import ui_style, scope
+from app.core import settings_repo, test_history_repo
 
-from datetime import datetime, timedelta
+from datetime import datetime
 
 
 class PatternAnalysisPanel:
@@ -14,49 +20,106 @@ class PatternAnalysisPanel:
     а также аномалии времени (слишком быстро — угадывание, слишком медленно —
     затруднения). Результат — сводный график и карточки."""
 
+    ALL_YEARS = "Все годы"
+
     def __init__(self, parent_frame):
         self.parent = parent_frame
         self.filepath = _state.filepath
         self.db_path = os.path.join(self.filepath, "database.db")
         self._results = None
         self._sel_class = ""
+        self._period_label = ""
+        self._years = []
         self._create_widgets()
 
     def _create_widgets(self):
-        filter_frame = ttk.Frame(self.parent)
-        filter_frame.pack(fill=tk.X, padx=10, pady=10)
+        ui_style.page_header(
+            self.parent,
+            ui_icons.warning_icon,
+            "Повторяющиеся ошибки",
+            "Паттерны ошибок и аномалии времени по заданиям",
+            badge_color=ui_style.WARNING_SOFT,
+            icon_color=ui_style.WARNING,
+        )
 
-        ttk.Label(filter_frame, text="Класс:").pack(side="left", padx=(0, 5))
+        filter_frame = ui_style.toolbar(self.parent)
+
+        controls = tk.Frame(filter_frame, bg=ui_style.SURFACE)
+        controls.pack(fill=tk.X)
+
+        self._years = self._get_available_years()
+        current_year = self._current_academic_year()
+        if current_year not in self._years:
+            current_year = self._years[0] if self._years else self.ALL_YEARS
+
+        ui_style.field_label(controls, "Уч. год:").pack(side="left", padx=(0, 5))
+        self.cb_year = ttk.Combobox(
+            controls,
+            values=[self.ALL_YEARS] + self._years,
+            width=12,
+            state="readonly",
+            font=(Theme.FONT_FAMILY_UI, 11),
+        )
+        self.cb_year.set(current_year)
+        self.cb_year.pack(side="left", padx=5)
+        self.cb_year.bind("<<ComboboxSelected>>", self._on_year_changed)
+
+        ui_style.field_label(controls, "Класс:").pack(side="left", padx=(8, 5))
+        classes = self._classes_for_year(current_year)
         self.cb_class = ttk.Combobox(
-            filter_frame, values=_state.utils.load_class_list(academic_year=_state.current_academic_year or None), width=14,
+            controls, values=classes, width=14,
             state="readonly", font=(Theme.FONT_FAMILY_UI, 11)
         )
         self.cb_class.pack(side="left", padx=5)
-        classes = _state.utils.load_class_list(academic_year=_state.current_academic_year or None)
-        if classes:
-            self.cb_class.set(classes[0])
+        scope.set_default_class(self.cb_class, classes)
 
-        self.btn_analyze = ttk.Button(
-            filter_frame, text="Анализировать", command=self._run_analysis
+        ui_style.field_label(controls, "С:").pack(side="left", padx=(8, 2))
+        self.date_from = DateEntry(
+            controls,
+            width=12,
+            background=ui_style.PRIMARY,
+            foreground="white",
+            borderwidth=2,
+            date_pattern="yyyy-mm-dd",
+        )
+        self.date_from.pack(side="left", padx=2)
+
+        ui_style.field_label(controls, "По:").pack(side="left", padx=(5, 2))
+        self.date_to = DateEntry(
+            controls,
+            width=12,
+            background=ui_style.PRIMARY,
+            foreground="white",
+            borderwidth=2,
+            date_pattern="yyyy-mm-dd",
+        )
+        self.date_to.pack(side="left", padx=2)
+        self._set_admin_period()
+
+        self.btn_analyze = ui_style.primary_button(
+            controls, "Анализировать", self._run_analysis, compact=True
         )
         self.btn_analyze.pack(side="left", padx=10)
 
         self.info_var = tk.StringVar(value="")
-        ttk.Label(
-            filter_frame, textvariable=self.info_var,
-            font=(Theme.FONT_FAMILY_UI, 10)
-        ).pack(side="left", padx=10)
+        tk.Label(
+            filter_frame,
+            textvariable=self.info_var,
+            bg=ui_style.SURFACE,
+            fg=ui_style.MUTED,
+            font=(Theme.FONT_FAMILY_UI, 10),
+        ).pack(anchor="w", pady=(4, 0))
 
-        outer = ttk.Frame(self.parent)
-        outer.pack(fill=BOTH, expand=True, padx=10, pady=5)
+        outer = tk.Frame(self.parent, bg=ui_style.PAGE_BG)
+        outer.pack(fill=BOTH, expand=True, padx=12, pady=(0, 12))
 
-        self.chart_summary_frame = ttk.Frame(outer)
-        self.chart_summary_frame.pack(fill=tk.X, pady=(0, 5))
+        self.chart_summary_frame = ui_style.card(outer)
+        self.chart_summary_frame.pack(fill=tk.X, pady=(0, 8))
 
-        canvas_outer = tk.Canvas(outer, bg="white", highlightthickness=0)
+        canvas_outer = tk.Canvas(outer, bg=ui_style.PAGE_BG, highlightthickness=0)
         scrollbar = ttk.Scrollbar(outer, orient="vertical",
                                   command=canvas_outer.yview)
-        self.scroll_inner = tk.Frame(canvas_outer, bg="white")
+        self.scroll_inner = tk.Frame(canvas_outer, bg=ui_style.PAGE_BG)
 
         self.scroll_inner.bind(
             "<Configure>",
@@ -82,13 +145,185 @@ class PatternAnalysisPanel:
 
         self._canvas_outer = canvas_outer
 
-    def _load_pattern_data(self, sel_class):
+    # ------------------------------------------------------------------
+    # Фильтры периода
+    # ------------------------------------------------------------------
+
+    def _current_academic_year(self):
+        """Текущий учебный год из настроек активной базы."""
+        try:
+            year = settings_repo.get_current_academic_year(self.filepath)
+        except Exception:
+            year = ""
+        year = str(year or "").strip()
+        if year:
+            return year
+        return str(getattr(_state, "current_academic_year", "") or "").strip()
+
+    def _get_available_years(self):
+        """Учебные годы, которые есть в активной базе."""
+        years: set[str] = set()
+        if os.path.exists(self.db_path):
+            try:
+                conn = sqlite3.connect(self.db_path)
+                try:
+                    for table in ("students", "test_history"):
+                        try:
+                            rows = conn.execute(
+                                f"SELECT DISTINCT academic_year FROM {table} "
+                                "WHERE COALESCE(TRIM(academic_year), '') <> ''"
+                            ).fetchall()
+                        except sqlite3.Error:
+                            continue
+                        for (value,) in rows:
+                            value = str(value or "").strip()
+                            if value:
+                                years.add(value)
+                finally:
+                    conn.close()
+            except sqlite3.Error:
+                pass
+
+        current = self._current_academic_year()
+        if current:
+            years.add(current)
+        return sorted(years, reverse=True)
+
+    def _classes_for_year(self, year):
+        """Список классов, по которым есть тесты за выбранный год."""
+        utils = getattr(_state, "utils", None)
+        academic_year = None if year == self.ALL_YEARS else (year or None)
+
+        classes = []
+        try:
+            classes = test_history_repo.existing_classes(
+                self.db_path, academic_year=academic_year
+            )
+        except Exception:
+            classes = []
+
+        if not classes and utils is not None:
+            try:
+                classes = utils.load_class_list(academic_year=academic_year)
+            except Exception:
+                classes = []
+
+        return [c for c in classes if c and c != "Нет данных"]
+
+    def _configured_period(self):
+        """Период из настроек активной базы (запасной вариант)."""
+        return scope.admin_period()
+
+    def _set_admin_period(self):
+        """Подставить в поля период из «Администратор → Настройки»."""
+        start, end = scope.admin_period()
+        try:
+            self.date_from.set_date(start)
+            self.date_to.set_date(end)
+        except Exception:
+            pass
+
+    def _all_years_period(self):
+        """Диапазон дат, покрывающий всю историю тестов."""
+        if os.path.exists(self.db_path):
+            try:
+                conn = sqlite3.connect(self.db_path)
+                try:
+                    row = conn.execute(
+                        "SELECT MIN(test_date), MAX(test_date) FROM test_history "
+                        "WHERE COALESCE(TRIM(test_date), '') <> ''"
+                    ).fetchone()
+                finally:
+                    conn.close()
+            except sqlite3.Error:
+                row = None
+            if row and row[0] and row[1]:
+                try:
+                    return (
+                        datetime.strptime(str(row[0]), "%Y-%m-%d").date(),
+                        datetime.strptime(str(row[1]), "%Y-%m-%d").date(),
+                    )
+                except (TypeError, ValueError):
+                    pass
+        return self._configured_period()
+
+    def _apply_year_dates(self, year=None):
+        """Подставляет даты выбранного учебного года в поля периода."""
+        year = (year if year is not None else self.cb_year.get()).strip()
+        if year and year != self.ALL_YEARS:
+            try:
+                start_s, end_s = settings_repo.academic_year_to_date_range(year)
+                start = datetime.strptime(start_s, "%Y-%m-%d").date()
+                end = datetime.strptime(end_s, "%Y-%m-%d").date()
+            except (TypeError, ValueError):
+                start, end = self._configured_period()
+        else:
+            start, end = self._all_years_period()
+
+        try:
+            self.date_from.set_date(start)
+            self.date_to.set_date(end)
+        except Exception:
+            pass
+
+    def _on_year_changed(self, _event=None):
+        """Обновляет классы и даты при смене учебного года."""
+        year = self.cb_year.get().strip()
+        classes = self._classes_for_year(year)
+        self.cb_class.configure(values=classes)
+        if classes:
+            scope.set_default_class(self.cb_class, classes)
+        else:
+            self.cb_class.set("")
+        self._apply_year_dates(year)
+
+    def _parse_period(self):
+        """Читает и проверяет даты периода."""
+        try:
+            d_from = datetime.strptime(
+                self.date_from.get().strip(), "%Y-%m-%d"
+            ).date()
+            d_to = datetime.strptime(
+                self.date_to.get().strip(), "%Y-%m-%d"
+            ).date()
+        except (ValueError, AttributeError):
+            messagebox.showerror("Ошибка", "Некорректный формат даты")
+            return None
+        if d_from > d_to:
+            messagebox.showerror(
+                "Ошибка", "Дата начала больше даты окончания"
+            )
+            return None
+        return d_from, d_to
+
+    def _format_period_label(self, year, d_from, d_to):
+        """Подпись периода для заголовков отчёта."""
+        parts = []
+        if year and year != self.ALL_YEARS:
+            parts.append(year)
+        if d_from and d_to:
+            parts.append(
+                f"{d_from.strftime('%d.%m.%Y')}–{d_to.strftime('%d.%m.%Y')}"
+            )
+        return " • ".join(parts)
+
+    def _load_pattern_data(
+        self,
+        sel_class,
+        academic_year=None,
+        date_from=None,
+        date_to=None,
+    ):
         try:
             records = list(test_history_repo.iter_records(
-                self.db_path, klass=sel_class
+                self.db_path,
+                klass=sel_class,
+                academic_year=academic_year,
+                date_from=date_from,
+                date_to=date_to,
             ))
             if not records:
-                return None, "Нет записей тестов для этого класса"
+                return None, "Нет записей за выбранный период"
 
             student_data = {}
             task_time_pool = {}
@@ -250,8 +485,11 @@ class PatternAnalysisPanel:
         }
 
         window = tk.Toplevel(self.parent)
-        window.title(f"{titles[chart_key]} — {sel_class} класс")
-        window.configure(bg="white")
+        title = f"{titles[chart_key]} — {sel_class} класс"
+        if self._period_label:
+            title += f" • {self._period_label}"
+        window.title(title)
+        window.configure(bg=ui_style.PAGE_BG)
         window.transient(self.parent)
         window.grab_set()
         try:
@@ -265,19 +503,24 @@ class PatternAnalysisPanel:
                   for r in with_issues]
 
         fig = Figure(figsize=(14, 9), dpi=120)
-        fig.patch.set_facecolor("white")
+        fig.patch.set_facecolor(ui_style.SURFACE)
         ax = fig.add_subplot(111)
+        ax.set_facecolor(ui_style.SURFACE)
 
         y_pos = range(len(names))
-        bars = ax.barh(y_pos, values, color=colors_map[chart_key], alpha=0.8,
+        bars = ax.barh(y_pos, values, color=colors_map[chart_key], alpha=0.9,
                        edgecolor='white', height=0.6)
 
         ax.set_yticks(y_pos)
         ax.set_yticklabels(names, fontsize=10)
         ax.invert_yaxis()
-        ax.set_xlabel(xlabels[chart_key], fontsize=12, fontweight="bold")
-        ax.set_title(f"{titles[chart_key]}\n{sel_class} класс",
-                     fontsize=16, fontweight="bold", pad=12)
+        ax.set_xlabel(xlabels[chart_key], fontsize=12, fontweight="bold",
+                      color=ui_style.TEXT_SECONDARY)
+        chart_title = f"{titles[chart_key]}\n{sel_class} класс"
+        if self._period_label:
+            chart_title += f"\n{self._period_label}"
+        ax.set_title(chart_title, fontsize=16, fontweight="bold", pad=12,
+                     color=ui_style.TEXT)
 
         if values:
             ax.set_xlim(0, max(max(values), 0.5) + 1)
@@ -286,7 +529,15 @@ class PatternAnalysisPanel:
             if v > 0:
                 ax.text(v + 0.1, bar.get_y() + bar.get_height() / 2,
                         str(v), va='center', fontsize=10, fontweight='bold',
-                        color=Theme.TEXT_PRIMARY)
+                        color=ui_style.TEXT)
+
+        ax.tick_params(colors=ui_style.TEXT_SECONDARY)
+        ax.grid(True, axis="x", color=ui_style.BORDER, linestyle="--", alpha=0.7)
+        ax.set_axisbelow(True)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.spines["left"].set_color(ui_style.BORDER)
+        ax.spines["bottom"].set_color(ui_style.BORDER)
 
         fig.tight_layout()
         canvas = FigureCanvasTkAgg(fig, master=window)
@@ -301,17 +552,19 @@ class PatternAnalysisPanel:
                   for r in with_issues]
 
         fig = Figure(figsize=(4.2, 3), dpi=100)
-        fig.patch.set_facecolor("white")
+        fig.patch.set_facecolor(ui_style.SURFACE)
         ax = fig.add_subplot(111)
+        ax.set_facecolor(ui_style.SURFACE)
 
         y_pos = range(len(names))
-        bars = ax.barh(y_pos, values, color=color, alpha=0.8,
+        bars = ax.barh(y_pos, values, color=color, alpha=0.9,
                        edgecolor='white', height=0.6)
 
         ax.set_yticks(y_pos)
         ax.set_yticklabels(short_names, fontsize=6)
         ax.invert_yaxis()
-        ax.tick_params(axis='x', labelsize=7)
+        ax.tick_params(axis='x', labelsize=7, colors=ui_style.TEXT_SECONDARY)
+        ax.tick_params(axis='y', colors=ui_style.TEXT_SECONDARY)
 
         if values:
             ax.set_xlim(0, max(max(values), 0.5) + 1)
@@ -319,7 +572,13 @@ class PatternAnalysisPanel:
         for bar, v in zip(bars, values):
             if v > 0:
                 ax.text(v + 0.1, bar.get_y() + bar.get_height() / 2,
-                        str(v), va='center', fontsize=7, fontweight='bold')
+                        str(v), va='center', fontsize=7, fontweight='bold',
+                        color=ui_style.TEXT)
+
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.spines["left"].set_color(ui_style.BORDER)
+        ax.spines["bottom"].set_color(ui_style.BORDER)
 
         fig.tight_layout()
         canvas = FigureCanvasTkAgg(fig, master=parent_frame)
@@ -343,37 +602,41 @@ class PatternAnalysisPanel:
             return
 
         charts_def = [
-            ('recurring_error', "Повторяющиеся\nошибки", Theme.DANGER),
-            ('too_slow', "Слишком\nдолго", Theme.PRIMARY),
-            ('too_fast', "Слишком\nбыстро", Theme.WARNING),
+            ('recurring_error', "Повторяющиеся\nошибки", ui_style.DANGER),
+            ('too_slow', "Слишком\nдолго", ui_style.PRIMARY),
+            ('too_fast', "Слишком\nбыстро", ui_style.WARNING),
         ]
 
-        top_label = ttk.Label(
+        top_text = "📊 Нажмите на график для детального просмотра"
+        if self._period_label:
+            top_text += f" • {self._period_label}"
+        top_label = tk.Label(
             self.chart_summary_frame,
-            text="📊 Нажмите на график для детального просмотра",
+            text=top_text,
             font=(Theme.FONT_FAMILY_UI, 10),
-            background="white", foreground=Theme.TEXT_TERTIARY
+            bg=ui_style.SURFACE, fg=ui_style.MUTED
         )
-        top_label.pack(pady=(0, 4))
+        top_label.pack(pady=(8, 4))
 
-        row = ttk.Frame(self.chart_summary_frame)
-        row.pack(fill=tk.X)
+        row = tk.Frame(self.chart_summary_frame, bg=ui_style.SURFACE)
+        row.pack(fill=tk.X, padx=8, pady=(0, 8))
 
         for chart_key, title, color in charts_def:
-            col = ttk.Frame(row)
+            col = ui_style.card(row)
             col.pack(side="left", fill="both", expand=True, padx=3)
 
-            lbl = ttk.Label(col, text=title, font=(Theme.FONT_FAMILY_UI, 10, "bold"),
-                            background="white", foreground=color, anchor="center")
-            lbl.pack(pady=(0, 2))
+            lbl = tk.Label(col, text=title, font=(Theme.FONT_FAMILY_UI, 10, "bold"),
+                            bg=ui_style.SURFACE, fg=color, anchor="center")
+            lbl.pack(pady=(6, 2))
 
             self._make_mini_chart(col, chart_key, color, results, sel_class)
 
     def _draw_student_chart(self, parent, error_rates, issues):
         fig = Figure(figsize=(10, 1.8), dpi=100)
-        fig.patch.set_facecolor("white")
+        fig.patch.set_facecolor(ui_style.SURFACE)
 
         ax = fig.add_subplot(111)
+        ax.set_facecolor(ui_style.SURFACE)
 
         pos_labels = [str(i) for i in range(1, 11)]
         rates = [error_rates.get(p, 0) * 100 for p in pos_labels]
@@ -385,22 +648,27 @@ class PatternAnalysisPanel:
             has_time = any(i['pos'] == p and i['type'] in ('too_fast', 'too_slow')
                            for i in issues)
             if has_recurring:
-                colors_bar.append(Theme.DANGER)
+                colors_bar.append(ui_style.DANGER)
             elif has_time:
-                colors_bar.append(Theme.WARNING)
+                colors_bar.append(ui_style.WARNING)
             elif error_rates.get(p, 0) >= 0.5:
-                colors_bar.append("#e67e22")
+                colors_bar.append(ui_style.WARNING)
             else:
-                colors_bar.append("#bdc3c7")
+                colors_bar.append(ui_style.BORDER)
 
-        ax.bar(pos_labels, rates, color=colors_bar, alpha=0.85, edgecolor='white',
+        ax.bar(pos_labels, rates, color=colors_bar, alpha=0.9, edgecolor='white',
                linewidth=0.5)
-        ax.axhline(y=60, color=Theme.DANGER, linestyle='--', linewidth=0.8, alpha=0.6)
-        ax.set_ylabel("% ошибок", fontsize=8)
-        ax.set_xlabel("Номер задания", fontsize=8)
-        ax.tick_params(axis='both', labelsize=8)
+        ax.axhline(y=60, color=ui_style.DANGER, linestyle='--', linewidth=0.8, alpha=0.6)
+        ax.set_ylabel("% ошибок", fontsize=8, color=ui_style.TEXT_SECONDARY)
+        ax.set_xlabel("Номер задания", fontsize=8, color=ui_style.TEXT_SECONDARY)
+        ax.tick_params(axis='both', labelsize=8, colors=ui_style.TEXT_SECONDARY)
         ax.set_ylim(0, 105)
-        ax.set_title("Ошибки по заданиям", fontsize=10, fontweight="bold", pad=4)
+        ax.set_title("Ошибки по заданиям", fontsize=10, fontweight="bold",
+                     pad=4, color=ui_style.TEXT)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.spines["left"].set_color(ui_style.BORDER)
+        ax.spines["bottom"].set_color(ui_style.BORDER)
 
         fig.tight_layout(pad=1.5)
         canvas = FigureCanvasTkAgg(fig, master=parent)
@@ -410,22 +678,38 @@ class PatternAnalysisPanel:
     def _run_analysis(self):
         sel_class = self.cb_class.get().strip()
         if not sel_class:
+            self.info_var.set("Нет классов для выбранного учебного года")
             return
+
+        year = self.cb_year.get().strip()
+        period = self._parse_period()
+        if period is None:
+            return
+        d_from, d_to = period
+        self._period_label = self._format_period_label(year, d_from, d_to)
 
         self.info_var.set("Анализирую...")
         self.btn_analyze.configure(state="disabled")
 
         for w in self.scroll_inner.winfo_children():
             w.destroy()
+        for w in self.chart_summary_frame.winfo_children():
+            w.destroy()
 
         self._canvas_outer.yview_moveto(0)
         self.parent.update_idletasks()
 
-        data, err = self._load_pattern_data(sel_class)
+        data, err = self._load_pattern_data(
+            sel_class,
+            academic_year=None if year == self.ALL_YEARS else (year or None),
+            date_from=d_from.isoformat(),
+            date_to=d_to.isoformat(),
+        )
         if err:
             self.info_var.set(err)
             tk.Label(self.scroll_inner, text=err,
-                     font=(Theme.FONT_FAMILY_UI, 14), fg="#666", bg="white"
+                     font=(Theme.FONT_FAMILY_UI, 14), fg=ui_style.MUTED,
+                     bg=ui_style.PAGE_BG
                      ).pack(pady=50)
             self.btn_analyze.configure(state="normal")
             return
@@ -436,19 +720,25 @@ class PatternAnalysisPanel:
         students_with_issues = [r for r in results if r['issues']]
         clean_count = data['total_students'] - len(students_with_issues)
 
-        self.info_var.set(
+        info = (
             f"Учеников: {data['total_students']}, "
             f"с паттернами: {len(students_with_issues)}, "
             f"без: {clean_count}"
         )
+        if self._period_label:
+            info += f" • {self._period_label}"
+        self.info_var.set(info)
 
         self._draw_summary_chart(results, sel_class)
 
+        header_text = f"Подробно по ученикам — {sel_class} класс"
+        if self._period_label:
+            header_text += f" • {self._period_label}"
         header = tk.Label(
             self.scroll_inner,
-            text=f"Подробно по ученикам — {sel_class} класс",
+            text=header_text,
             font=(Theme.FONT_FAMILY_UI, 16, "bold"),
-            bg="white", fg=Theme.TEXT_PRIMARY, anchor="w"
+            bg=ui_style.PAGE_BG, fg=ui_style.TEXT, anchor="w"
         )
         header.pack(fill="x", padx=10, pady=(10, 5))
 
@@ -457,7 +747,7 @@ class PatternAnalysisPanel:
                 self.scroll_inner,
                 text="✓ Паттернов не выявлено. Все ученики решают стабильно.",
                 font=(Theme.FONT_FAMILY_UI, 14),
-                bg="white", fg=Theme.SUCCESS, pady=30
+                bg=ui_style.PAGE_BG, fg=ui_style.SUCCESS, pady=30
             ).pack()
             self.btn_analyze.configure(state="normal")
             return
@@ -465,17 +755,16 @@ class PatternAnalysisPanel:
         for res in students_with_issues:
             severity = res['severity']
             if severity >= 5:
-                color = Theme.DANGER
+                color = ui_style.DANGER
                 level = "Высокий риск"
             elif severity >= 3:
-                color = Theme.WARNING
+                color = ui_style.WARNING
                 level = "Средний риск"
             else:
-                color = Theme.PRIMARY
+                color = ui_style.PRIMARY
                 level = "Низкий риск"
 
-            card = tk.Frame(self.scroll_inner, bg="white", bd=1, relief="solid",
-                            highlightbackground=Theme.BORDER, highlightthickness=1)
+            card = ui_style.card(self.scroll_inner)
             card.pack(fill="x", padx=10, pady=6)
 
             header_bar = tk.Frame(card, bg=color, height=36)
@@ -490,20 +779,20 @@ class PatternAnalysisPanel:
                 bg=color, fg="white"
             ).pack(side="left", padx=15, pady=5)
 
-            chart_area = tk.Frame(card, bg="white")
+            chart_area = tk.Frame(card, bg=ui_style.SURFACE)
             chart_area.pack(fill="x", padx=10, pady=(8, 4))
 
             self._draw_student_chart(chart_area, res['error_rates'], res['issues'])
 
-            text_area = tk.Frame(card, bg="white")
+            text_area = tk.Frame(card, bg=ui_style.SURFACE)
             text_area.pack(fill="x", padx=15, pady=(0, 8))
 
             for iss in res['issues']:
                 issue_color = {
-                    'recurring_error': Theme.DANGER,
-                    'too_fast': Theme.WARNING,
-                    'too_slow': Theme.PRIMARY,
-                }.get(iss['type'], Theme.TEXT_SECONDARY)
+                    'recurring_error': ui_style.DANGER,
+                    'too_fast': ui_style.WARNING,
+                    'too_slow': ui_style.PRIMARY,
+                }.get(iss['type'], ui_style.TEXT_SECONDARY)
 
                 if iss['type'] == 'recurring_error':
                     icon = "🔄 "
@@ -512,14 +801,14 @@ class PatternAnalysisPanel:
                 else:
                     icon = "🐢 "
 
-                row = tk.Frame(text_area, bg="white")
+                row = tk.Frame(text_area, bg=ui_style.SURFACE)
                 row.pack(fill="x", pady=1)
 
                 tk.Label(
                     row,
                     text=icon + iss['detail'],
                     font=(Theme.FONT_FAMILY_UI, 10),
-                    bg="white", fg=issue_color, anchor="w", wraplength=900
+                    bg=ui_style.SURFACE, fg=issue_color, anchor="w", wraplength=900
                 ).pack(side="left")
 
         self.btn_analyze.configure(state="normal")
