@@ -83,6 +83,7 @@ class StudentSkillsPage(QWidget):
         )
 
         filter_card, filters = QFrame(), QHBoxLayout()
+        filter_card.setLayout(filters)
         apply_card(filter_card, 12)
         filters.setContentsMargins(16, 10, 16, 10)
         filters.setSpacing(8)

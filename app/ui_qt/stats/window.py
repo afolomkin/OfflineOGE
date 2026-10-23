@@ -446,6 +446,14 @@ class StatisticsWindow(QMainWindow):
             from app.ui_qt.stats.class_skills import ClassSkillsPage
 
             page = ClassSkillsPage()
+        elif section == "theory_analysis":
+            from app.ui_qt.stats.theory import TheoryAnalysisPage
+
+            page = TheoryAnalysisPage()
+        elif section == "theory_graph":
+            from app.ui_qt.stats.theory import TheoryGraphPage
+
+            page = TheoryGraphPage()
         else:
             item = next(
                 (entry for entry in NAV_ITEMS if entry[0] == section), None
