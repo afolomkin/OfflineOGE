@@ -1,0 +1,223 @@
+"""Данные для разделов «Навыки ученика» и «Навыки класса».
+
+Повторяет выборку legacy-панелей ``app/skills/student_panel.py`` и
+``app/skills/class_panel.py``: прогресс микронавыков из JSON-поля
+``students.skills`` вместе с метаданными из таблицы ``skills``.
+
+Пороги статусов как в ``SkillReports._get_report_data``:
+>= 0.85 — «Освоен», >= 0.4 — «В процессе», иначе «Не начат».
+В панели класса порог «Освоено» — 0.8 (так в legacy).
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+
+from app.core.data_manager import read_students_from_db
+
+STATUS_MASTERED = "Освоен"
+STATUS_IN_PROGRESS = "В процессе"
+STATUS_NOT_STARTED = "Не начат"
+
+
+def status_for(value: float) -> str:
+    if value >= 0.85:
+        return STATUS_MASTERED
+    if value >= 0.4:
+        return STATUS_IN_PROGRESS
+    return STATUS_NOT_STARTED
+
+
+@dataclass(frozen=True)
+class SkillInfo:
+    """Микронавык с прогрессом ученика."""
+
+    skill_id: str
+    task_type: int
+    skill_name: str
+    priority: str
+    value: float
+    percent: float
+    status: str
+
+
+@dataclass(frozen=True)
+class StudentSkillsReport:
+    """Полный отчёт по навыкам одного ученика."""
+
+    student_id: int
+    lname: str
+    fname: str
+    och: str
+    avg: float
+    level: int
+    skills: dict[str, SkillInfo]
+
+
+def read_classes(db_path: str, academic_year: str | None = None) -> dict:
+    """Классы → фамилии → [(имя, отчество, id)], как в SkillReports."""
+    classes: dict[str, dict[str, list[tuple[str, str, int]]]] = {}
+    for student in read_students_from_db(db_path, academic_year=academic_year):
+        klass = str(student.get("klass", "") or "")
+        lname = str(student.get("lname", "") or "")
+        if not klass or not lname:
+            continue
+        classes.setdefault(klass, {}).setdefault(lname, []).append(
+            (
+                str(student.get("fname", "") or ""),
+                str(student.get("och", "") or ""),
+                int(student.get("id") or 0),
+            )
+        )
+    return classes
+
+
+def load_student_skills(db_path: str, student_id: int) -> StudentSkillsReport | None:
+    """Отчёт по навыкам ученика: его JSON + метаданные всех навыков."""
+    conn = sqlite3.connect(db_path)
+    try:
+        row = conn.execute(
+            "SELECT id, lname, fname, och, avg, level, skills FROM students WHERE id=?",
+            (student_id,),
+        ).fetchone()
+        if not row:
+            return None
+        sid, lname, fname, och, avg, level, skills_json = row
+        try:
+            raw_skills = json.loads(skills_json or "{}")
+        except (json.JSONDecodeError, TypeError):
+            raw_skills = {}
+
+        meta_rows = conn.execute(
+            "SELECT skill_id, skill_name, task_type, priority FROM skills"
+        ).fetchall()
+    finally:
+        conn.close()
+
+    meta = {
+        str(r[0]): {"skill_name": r[1], "task_type": r[2], "priority": r[3]}
+        for r in meta_rows
+    }
+
+    skills: dict[str, SkillInfo] = {}
+    for sk_id, value in raw_skills.items():
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            value = 0.0
+        info = meta.get(
+            str(sk_id),
+            {"skill_name": f"Навык {sk_id}", "task_type": 0, "priority": "средний"},
+        )
+        skills[str(sk_id)] = SkillInfo(
+            skill_id=str(sk_id),
+            task_type=int(info.get("task_type") or 0),
+            skill_name=str(info.get("skill_name") or ""),
+            priority=str(info.get("priority") or ""),
+            value=value,
+            percent=round(value * 100, 1),
+            status=status_for(value),
+        )
+
+    for sk_id, info in meta.items():
+        if sk_id not in skills:
+            skills[sk_id] = SkillInfo(
+                skill_id=sk_id,
+                task_type=int(info.get("task_type") or 0),
+                skill_name=str(info.get("skill_name") or ""),
+                priority=str(info.get("priority") or ""),
+                value=0.0,
+                percent=0.0,
+                status=STATUS_NOT_STARTED,
+            )
+
+    return StudentSkillsReport(
+        student_id=int(sid or 0),
+        lname=str(lname or ""),
+        fname=str(fname or ""),
+        och=str(och or ""),
+        avg=float(avg or 0.0),
+        level=int(level or 0),
+        skills=skills,
+    )
+
+
+@dataclass(frozen=True)
+class ClassSkillsRow:
+    """Строка таблицы «Навыки класса» по одному ученику."""
+
+    fio: str
+    level: int
+    avg_grade: float
+    mastered: int
+    in_progress: int
+    avg_percent: float
+    skills: dict[str, float]
+
+
+def load_class_skills(db_path: str, klass: str) -> list[ClassSkillsRow]:
+    """Сводка по навыкам учеников класса (только начавшие навыки)."""
+    conn = sqlite3.connect(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT lname, fname, skills, level, avg FROM students "
+            "WHERE klass = ? ORDER BY lname, fname",
+            (klass,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    result: list[ClassSkillsRow] = []
+    for lname, fname, skills_json, level, avg in rows:
+        try:
+            raw = json.loads(skills_json) if skills_json else {}
+        except (json.JSONDecodeError, TypeError):
+            raw = {}
+        active = {k: v for k, v in raw.items() if isinstance(v, (int, float)) and v > 0}
+        if not active:
+            continue
+
+        mastered = sum(1 for p in active.values() if p >= 0.8)
+        in_progress = sum(1 for p in active.values() if 0 < p < 0.8)
+        avg_percent = sum(active.values()) / len(active) * 100
+        result.append(
+            ClassSkillsRow(
+                fio=f"{str(lname or '')} {str(fname or '')}".strip(),
+                level=int(level or 0),
+                avg_grade=float(avg or 0.0),
+                mastered=mastered,
+                in_progress=in_progress,
+                avg_percent=avg_percent,
+                skills=active,
+            )
+        )
+    return result
+
+
+def load_skill_names(db_path: str) -> dict[str, str]:
+    """Имена всех навыков: skill_id → skill_name."""
+    conn = sqlite3.connect(db_path)
+    try:
+        rows = conn.execute(
+            "SELECT skill_id, skill_name FROM skills"
+        ).fetchall()
+    finally:
+        conn.close()
+    return {str(r[0]): str(r[1] or f"Навык {r[0]}") for r in rows}
+
+
+__all__ = [
+    "STATUS_IN_PROGRESS",
+    "STATUS_MASTERED",
+    "STATUS_NOT_STARTED",
+    "ClassSkillsRow",
+    "SkillInfo",
+    "StudentSkillsReport",
+    "load_class_skills",
+    "load_skill_names",
+    "load_student_skills",
+    "read_classes",
+    "status_for",
+]

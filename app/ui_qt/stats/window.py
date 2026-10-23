@@ -438,6 +438,14 @@ class StatisticsWindow(QMainWindow):
             from app.ui_qt.stats.student_summary import StudentSummaryPage
 
             page = StudentSummaryPage()
+        elif section == "student_skills":
+            from app.ui_qt.stats.student_skills import StudentSkillsPage
+
+            page = StudentSkillsPage()
+        elif section == "class_skills":
+            from app.ui_qt.stats.class_skills import ClassSkillsPage
+
+            page = ClassSkillsPage()
         else:
             item = next(
                 (entry for entry in NAV_ITEMS if entry[0] == section), None

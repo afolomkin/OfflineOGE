@@ -1,0 +1,317 @@
+"""Qt-страница «Навыки класса».
+
+Повторяет Tk-панель ``app/skills/class_panel.py`` в объёме MVP:
+таблица освоения микронавыков учениками класса и столбчатая
+диаграмма среднего прогресса. Сортировка кликом и CSV — позже.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QStackedWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app import _state
+from app.stats import scope
+from app.stats.data.skills import ClassSkillsRow, load_class_skills, load_skill_names
+from app.ui_qt.common import apply_card, btn_style, set_icon
+from app.ui_qt.stats.common import (
+    build_header,
+    combo_style,
+    db_path,
+    empty_state,
+    filter_label,
+    load_class_list,
+    make_figure,
+    stats_table,
+)
+from app.ui_qt.theme import Theme
+
+TABLE_HEADERS = [
+    "Фамилия Имя",
+    "Уровень",
+    "Оценка",
+    "Освоено",
+    "В процессе",
+    "Средний процент прогресса",
+]
+
+
+class ClassSkillsPage(QWidget):
+    """Повторяет Tk-панель `ClassSkillsPanel` на Qt (MVP)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._rows: list[ClassSkillsRow] = []
+        self._skill_names: dict[str, str] = {}
+        self._build_ui()
+        QTimer.singleShot(0, self._init_defaults)
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self) -> None:
+        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(20, 18, 20, 18)
+        outer.setSpacing(12)
+
+        outer.addWidget(
+            build_header(
+                "Навыки класса",
+                "Освоение микронавыков учениками класса",
+                "fa5s.users",
+            )
+        )
+
+        filter_card, filters = QFrame(), QHBoxLayout()
+        apply_card(filter_card, 12)
+        filters.setContentsMargins(16, 10, 16, 10)
+        filters.setSpacing(8)
+
+        filters.addWidget(filter_label("Класс:"))
+        self.class_combo = QComboBox()
+        self.class_combo.setMinimumWidth(100)
+        self.class_combo.setFixedHeight(34)
+        self.class_combo.setStyleSheet(combo_style())
+        self.class_combo.currentTextChanged.connect(self.refresh)
+        filters.addWidget(self.class_combo)
+
+        filters.addStretch()
+        refresh_btn = QPushButton("Обновить")
+        refresh_btn.setCursor(Qt.PointingHandCursor)
+        refresh_btn.setFixedHeight(34)
+        refresh_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
+        set_icon(refresh_btn, "fa5s.sync-alt", Theme.TEXT_SECONDARY, 14)
+        refresh_btn.clicked.connect(self.refresh)
+        filters.addWidget(refresh_btn)
+
+        self.graphs_btn = QPushButton("График")
+        self.graphs_btn.setCursor(Qt.PointingHandCursor)
+        self.graphs_btn.setFixedHeight(34)
+        self.graphs_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        set_icon(self.graphs_btn, "fa5s.chart-bar", "white", 14)
+        self.graphs_btn.clicked.connect(self._toggle_view)
+        filters.addWidget(self.graphs_btn)
+        outer.addWidget(filter_card)
+
+        self.body = QStackedWidget()
+        outer.addWidget(self.body, 1)
+
+        # Вид 0: таблица
+        table_page = QWidget()
+        table_page.setStyleSheet("background: transparent;")
+        table_layout = QVBoxLayout(table_page)
+        table_layout.setContentsMargins(0, 0, 0, 0)
+        table_layout.setSpacing(6)
+        self.table = stats_table(TABLE_HEADERS)
+        self.table.setColumnWidth(0, 250)
+        self.table.setColumnWidth(1, 90)
+        self.table.setColumnWidth(2, 90)
+        self.table.setColumnWidth(3, 110)
+        self.table.setColumnWidth(4, 110)
+        self.table.setColumnWidth(5, 200)
+        table_layout.addWidget(self.table, 1)
+        self.summary_label = QLabel("")
+        self.summary_label.setStyleSheet(
+            f"font-size: 12px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+        )
+        table_layout.addWidget(self.summary_label)
+        self.body.addWidget(table_page)
+
+        # Вид 1: гистограмма по навыкам
+        graphs_page = QWidget()
+        graphs_page.setStyleSheet("background: transparent;")
+        graphs_layout = QVBoxLayout(graphs_page)
+        graphs_layout.setContentsMargins(0, 0, 0, 0)
+        graphs_layout.setSpacing(8)
+        self.graphs_scroll = QScrollArea()
+        self.graphs_scroll.setWidgetResizable(True)
+        self.graphs_scroll.setFrameShape(QFrame.NoFrame)
+        self.graphs_scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+        )
+        self.graphs_holder = QWidget()
+        self.graphs_holder.setStyleSheet("background: transparent;")
+        self.graphs_layout = QVBoxLayout(self.graphs_holder)
+        self.graphs_layout.setContentsMargins(0, 0, 0, 0)
+        self.graphs_layout.setSpacing(10)
+        self.graphs_scroll.setWidget(self.graphs_holder)
+        graphs_layout.addWidget(self.graphs_scroll, 1)
+        self.body.addWidget(graphs_page)
+
+    # ---------------------------------------------------------------- data
+    def _init_defaults(self) -> None:
+        values = load_class_list()
+        self.class_combo.blockSignals(True)
+        self.class_combo.clear()
+        self.class_combo.addItems(values)
+        selected = scope.pick_default_class(values)
+        if selected:
+            index = self.class_combo.findText(selected)
+            if index >= 0:
+                self.class_combo.setCurrentIndex(index)
+        self.class_combo.blockSignals(False)
+        self.refresh()
+
+    def refresh(self) -> None:
+        klass = self.class_combo.currentText().strip()
+        if not klass or klass == "Нет данных":
+            self._set_empty("Класс не выбран")
+            return
+        try:
+            self._rows = load_class_skills(db_path(), klass)
+            self._skill_names = load_skill_names(db_path())
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить навыки:\n{exc}")
+            return
+
+        if not self._rows:
+            self._set_empty("В классе нет учеников с начатыми навыками")
+            return
+        self._fill_table()
+        self._draw_histogram()
+
+    def _set_empty(self, text: str) -> None:
+        self._rows = []
+        self.table.setRowCount(0)
+        self.summary_label.setText(text)
+        self._clear(self.graphs_layout)
+        self.graphs_layout.addWidget(empty_state(text))
+        self.graphs_layout.addStretch()
+
+    def _clear(self, layout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+    # --------------------------------------------------------------- render
+    def _fill_table(self) -> None:
+        table = self.table
+        table.setRowCount(len(self._rows))
+        for row_index, row in enumerate(self._rows):
+            values = (
+                row.fio,
+                str(row.level),
+                f"{row.avg_grade:.1f}",
+                str(row.mastered),
+                str(row.in_progress),
+                f"{row.avg_percent:.1f}%",
+            )
+            for column, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                if column == 0:
+                    item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+                table.setItem(row_index, column, item)
+        table.resizeRowsToContents()
+        self.summary_label.setText(
+            f"Всего учеников с начатыми навыками: {len(self._rows)}"
+        )
+
+    def _toggle_view(self) -> None:
+        if self.body.currentIndex() == 0:
+            self.body.setCurrentIndex(1)
+            self.graphs_btn.setText("Показать таблицу")
+        else:
+            self.body.setCurrentIndex(0)
+            self.graphs_btn.setText("График")
+
+    def _draw_histogram(self) -> None:
+        self._clear(self.graphs_layout)
+
+        # Средний прогресс по каждому навыку (только ученики с прогрессом > 0).
+        skill_data = []
+        for skill_id in sorted(self._skill_names.keys()):
+            total = 0.0
+            count = 0
+            for row in self._rows:
+                value = row.skills.get(skill_id)
+                if value is not None and value > 0:
+                    total += value
+                    count += 1
+            if count > 0:
+                skill_data.append(
+                    {
+                        "id": skill_id,
+                        "name": self._skill_names[skill_id],
+                        "progress": total / count * 100,
+                        "count": count,
+                    }
+                )
+        if not skill_data:
+            self.graphs_layout.addWidget(empty_state("Нет навыков с прогрессом > 0"))
+            self.graphs_layout.addStretch()
+            return
+
+        progress_values = [item["progress"] for item in skill_data]
+        colormap = None
+        try:
+            import matplotlib.cm as cm
+
+            colormap = cm.get_cmap("RdYlGn")
+        except Exception:
+            colormap = None
+        colors = (
+            [colormap(p / 100) for p in progress_values]
+            if colormap is not None
+            else Theme.PRIMARY
+        )
+
+        fig, canvas = make_figure()
+        fig_height = max(5.0, len(skill_data) * 0.22 + 1.5)
+        fig.set_size_inches(11, fig_height)
+        ax = fig.add_subplot(111)
+        bars = ax.barh(
+            range(len(skill_data)),
+            progress_values,
+            height=0.8,
+            color=colors,
+            edgecolor="white",
+            linewidth=0.5,
+        )
+        ax.set_yticks(range(len(skill_data)))
+        ax.set_yticklabels([f"#{i + 1}" for i in range(len(skill_data))], fontsize=8)
+        ax.set_xlabel("Средний прогресс (%)", fontsize=10, fontweight="bold")
+        ax.set_title(
+            f"Прогресс по микронавыкам класса ({len(skill_data)} навыков)",
+            fontsize=12,
+            fontweight="bold",
+        )
+        ax.set_xlim(0, 100)
+        for index, (bar, value, item) in enumerate(
+            zip(bars, progress_values, skill_data)
+        ):
+            ax.text(
+                value + 1,
+                index,
+                f"{value:.1f}% ({item['count']} уч.)",
+                va="center",
+                fontsize=7,
+                fontweight="bold",
+            )
+        ax.grid(axis="x", alpha=0.7, linestyle="--", color=Theme.BORDER)
+        ax.set_axisbelow(True)
+        fig.tight_layout(pad=1.0)
+
+        card = QFrame()
+        apply_card(card, 12)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(8, 8, 8, 8)
+        card_layout.addWidget(canvas)
+        canvas.setFixedHeight(int(fig_height * 100) + 20)
+        self.graphs_layout.addWidget(card)
+        self.graphs_layout.addStretch()
+
+
+__all__ = ["ClassSkillsPage"]
