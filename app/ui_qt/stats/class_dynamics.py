@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import test_history_repo
 from app.core.utils import Utils
 from app.stats import scope
 from app.stats.data.class_dynamics import StudentDynamics, load_class_dynamics
@@ -28,8 +27,10 @@ from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
     chart_color,
+    combo_style,
     empty_state,
     filter_label,
+    load_class_list,
     make_figure,
     summary_chip,
 )
@@ -40,37 +41,12 @@ def _qdate_to_date(value: QDate) -> datetime.date:
     return datetime.date(value.year(), value.month(), value.day())
 
 
-def _db_path() -> str:
-    return f"{_state.filepath}/database.db"
-
-
 def _grade(score: float) -> int:
     """Оценка по настраиваемой шкале (та же, что в Tk-панелях)."""
     try:
         return _state.utils.calculate_grade(score)
     except Exception:
         return Utils.calculate_grade(score)
-
-
-def _combo_style() -> str:
-    return f"""
-        QComboBox, QDateEdit {{
-            background-color: {Theme.BG_PANEL};
-            border: 1px solid {Theme.BORDER};
-            border-radius: 8px;
-            padding: 4px 10px;
-            font-size: 13px;
-            color: {Theme.TEXT_PRIMARY};
-            min-height: 26px;
-        }}
-        QComboBox:hover, QDateEdit:hover {{ border-color: {Theme.PRIMARY}; }}
-        QComboBox QAbstractItemView {{
-            background-color: {Theme.BG_PANEL};
-            border: 1px solid {Theme.BORDER};
-            selection-background-color: {Theme.PRIMARY_LIGHT};
-            selection-color: {Theme.TEXT_PRIMARY};
-        }}
-    """
 
 
 class ClassDynamicsPage(QWidget):
@@ -107,7 +83,7 @@ class ClassDynamicsPage(QWidget):
         self.class_combo = QComboBox()
         self.class_combo.setMinimumWidth(120)
         self.class_combo.setFixedHeight(34)
-        self.class_combo.setStyleSheet(_combo_style())
+        self.class_combo.setStyleSheet(combo_style())
         filters.addWidget(self.class_combo)
 
         filters.addSpacing(8)
@@ -116,7 +92,7 @@ class ClassDynamicsPage(QWidget):
         self.start_edit.setCalendarPopup(True)
         self.start_edit.setDisplayFormat("yyyy-MM-dd")
         self.start_edit.setFixedHeight(34)
-        self.start_edit.setStyleSheet(_combo_style())
+        self.start_edit.setStyleSheet(combo_style())
         filters.addWidget(self.start_edit)
 
         filters.addWidget(filter_label("по:"))
@@ -124,7 +100,7 @@ class ClassDynamicsPage(QWidget):
         self.end_edit.setCalendarPopup(True)
         self.end_edit.setDisplayFormat("yyyy-MM-dd")
         self.end_edit.setFixedHeight(34)
-        self.end_edit.setStyleSheet(_combo_style())
+        self.end_edit.setStyleSheet(combo_style())
         filters.addWidget(self.end_edit)
 
         filters.addStretch()
@@ -165,26 +141,7 @@ class ClassDynamicsPage(QWidget):
 
     # -------------------------------------------------------------- filters
     def _load_classes(self) -> None:
-        values: list[str] = []
-        try:
-            if _state.utils is not None:
-                values = list(
-                    _state.utils.load_class_list(
-                        academic_year=_state.current_academic_year or None
-                    )
-                )
-        except Exception:
-            values = []
-        if not values or values == ["Нет данных"]:
-            try:
-                values = test_history_repo.existing_classes(
-                    _db_path(), _state.current_academic_year or None
-                )
-            except Exception:
-                values = []
-        if not values:
-            values = ["Нет данных"]
-
+        values = load_class_list()
         self.class_combo.addItems(values)
         selected = scope.pick_default_class(values)
         if selected:
@@ -211,7 +168,7 @@ class ClassDynamicsPage(QWidget):
             return
 
         try:
-            data = load_class_dynamics(_db_path(), klass, start, end)
+            data = load_class_dynamics(db_path(), klass, start, end)
         except Exception as ex:
             QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить данные:\n{ex}")
             return

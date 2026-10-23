@@ -16,14 +16,67 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QSizePolicy,
+    QTableWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from app import _state
+from app.core import test_history_repo
 from app.ui_qt.common import apply_card
 from app.ui_qt.theme import Theme
+
+
+def db_path() -> str:
+    return f"{_state.filepath}/database.db"
+
+
+def combo_style() -> str:
+    return f"""
+        QComboBox, QDateEdit {{
+            background-color: {Theme.BG_PANEL};
+            border: 1px solid {Theme.BORDER};
+            border-radius: 8px;
+            padding: 4px 10px;
+            font-size: 13px;
+            color: {Theme.TEXT_PRIMARY};
+            min-height: 26px;
+        }}
+        QComboBox:hover, QDateEdit:hover {{ border-color: {Theme.PRIMARY}; }}
+        QComboBox QAbstractItemView {{
+            background-color: {Theme.BG_PANEL};
+            border: 1px solid {Theme.BORDER};
+            selection-background-color: {Theme.PRIMARY_LIGHT};
+            selection-color: {Theme.TEXT_PRIMARY};
+        }}
+    """
+
+
+def load_class_list() -> list[str]:
+    """Список классов для фильтров (ученики, затем — из записей тестов)."""
+    try:
+        if _state.utils is not None:
+            values = list(
+                _state.utils.load_class_list(
+                    academic_year=_state.current_academic_year or None
+                )
+            )
+        else:
+            values = []
+    except Exception:
+        values = []
+    if not values or values == ["Нет данных"]:
+        try:
+            values = test_history_repo.existing_classes(
+                f"{_state.filepath}/database.db",
+                _state.current_academic_year or None,
+            )
+        except Exception:
+            values = []
+    return values or ["Нет данных"]
 
 
 # Синхронно с app/stats/ui_style.py: те же цвета серий, что в Tk-панелях.
@@ -171,15 +224,87 @@ def page_background(widget: QWidget) -> None:
     widget.setStyleSheet(f"background-color: {Theme.BG_BASE};")
 
 
+TABLE_STYLE = f"""
+    QTableWidget {{
+        background-color: {Theme.BG_PANEL};
+        alternate-background-color: {Theme.BG_CARD};
+        border: none;
+        gridline-color: {Theme.DIVIDER};
+        color: {Theme.TEXT_PRIMARY};
+        font-size: 12px;
+    }}
+    QTableWidget::item {{ padding: 4px 8px; }}
+    QTableWidget::item:selected {{
+        background-color: {Theme.PRIMARY_LIGHT};
+        color: {Theme.TEXT_PRIMARY};
+    }}
+    QHeaderView::section {{
+        background-color: {Theme.BG_CARD};
+        color: {Theme.TEXT_SECONDARY};
+        border: none;
+        border-bottom: 1px solid {Theme.BORDER};
+        padding: 6px 8px;
+        font-size: 12px;
+        font-weight: bold;
+    }}
+"""
+
+
+def stats_table(headers: list[str]) -> QTableWidget:
+    """Единый вид таблиц разделов: чередование строк, фиксированная шапка."""
+    table = QTableWidget()
+    table.setColumnCount(len(headers))
+    table.setHorizontalHeaderLabels(headers)
+    table.setStyleSheet(TABLE_STYLE)
+    table.setAlternatingRowColors(True)
+    table.verticalHeader().setVisible(False)
+    table.verticalHeader().setDefaultSectionSize(30)
+    table.setSelectionBehavior(QTableWidget.SelectRows)
+    table.setEditTriggers(QTableWidget.NoEditTriggers)
+    table.setWordWrap(False)
+    header = table.horizontalHeader()
+    header.setSectionResizeMode(QHeaderView.Interactive)
+    header.setDefaultAlignment(Qt.AlignCenter)
+    header.setHighlightSections(False)
+    return table
+
+
+def checkbox_style() -> str:
+    return f"""
+        QCheckBox {{
+            color: {Theme.TEXT_SECONDARY};
+            font-size: 12px;
+            spacing: 6px;
+            background: transparent;
+        }}
+        QCheckBox::indicator {{
+            width: 16px; height: 16px;
+            border: 1px solid {Theme.BORDER};
+            border-radius: 4px;
+            background: {Theme.BG_PANEL};
+        }}
+        QCheckBox::indicator:checked {{
+            background-color: {Theme.PRIMARY};
+            border-color: {Theme.PRIMARY};
+            image: url(none);
+        }}
+    """
+
+
 __all__ = [
     "CHART_COLORS",
     "ChartCanvas",
     "build_filter_card",
     "build_header",
     "chart_color",
+    "checkbox_style",
+    "combo_style",
+    "db_path",
     "empty_state",
     "filter_label",
+    "load_class_list",
     "make_figure",
     "page_background",
+    "stats_table",
     "summary_chip",
 ]

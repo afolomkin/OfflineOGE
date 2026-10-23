@@ -426,6 +426,10 @@ class StatisticsWindow(QMainWindow):
 
         if section == "class_dynamics":
             page = ClassDynamicsPage()
+        elif section == "class_stats":
+            from app.ui_qt.stats.class_summary import ClassSummaryPage
+
+            page = ClassSummaryPage()
         else:
             item = next(
                 (entry for entry in NAV_ITEMS if entry[0] == section), None
