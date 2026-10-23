@@ -430,6 +430,10 @@ class StatisticsWindow(QMainWindow):
             from app.ui_qt.stats.class_summary import ClassSummaryPage
 
             page = ClassSummaryPage()
+        elif section == "task_stats":
+            from app.ui_qt.stats.task_summary import TaskSummaryPage
+
+            page = TaskSummaryPage()
         else:
             item = next(
                 (entry for entry in NAV_ITEMS if entry[0] == section), None
