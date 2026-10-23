@@ -13,7 +13,6 @@ from PySide6.QtGui import QMouseEvent, QIcon, QFont, QColor, QPainter, QPainterP
 
 from app import _state
 from app.core import settings_repo
-from app.stats.hub import StatisticsHubWindow
 from app.admin.panel import AdminPanelWindow
 from app.ui_qt.theme import Theme
 from app.ui_qt.main_charts import ChartPanel
@@ -496,7 +495,7 @@ class MainWindow(QMainWindow):
             self.stacked.setCurrentWidget(self.testing_panel)
             self.testing_panel._load_students()
             return
-        if idx == 1 and os.environ.get("OGE_QT_STATS") == "1":
+        if idx == 1:
             self._open_stats_window()
             return
         if _state.nachalo is None:
@@ -504,16 +503,13 @@ class MainWindow(QMainWindow):
             return
         def _create():
             try:
-                if idx == 1:
-                    StatisticsHubWindow(_state.nachalo)
-                elif idx == 2:
-                    AdminPanelWindow()
+                AdminPanelWindow()
             except Exception as ex:
                 print(f"[Qt] Tk window error: {ex}")
         _state.nachalo.after(0, _create)
 
     def _open_stats_window(self):
-        """Открыть Qt-статистику (временный вход по OGE_QT_STATS=1)."""
+        """Открыть Qt-статистику (основной вход по клику на вкладку)."""
         from app.ui_qt.stats.window import StatisticsWindow
 
         if self._stats_window is not None:
