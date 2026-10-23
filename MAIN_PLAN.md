@@ -1,3 +1,64 @@
+## ТЕКУЩАЯ ЗАДАЧА: полный паритет статистики и удаление Tk-кода
+
+Решение владельца (2026-10-23, вечер): довести статистику до полного
+функционального паритета и **удалить весь старый Tk-код статистики**.
+Этот чат делает только статистику; следующие чаты: тестирование,
+запуск на Qt, графики на главной.
+
+### Аудит зависимостей (выполнен, важно для удаления)
+
+- `app/stats/scope.py` — НУЖЕН Qt-страницам, НЕ удалять.
+- `app/stats/ui_style.py` — после удаления панелей остаётся нужен только
+  `app/stats/theory_report.py`, а тот импортируется Тк-админкой
+  (`app/admin/panel.py:38`) → ui_style и theory_report НЕ удалять до порта админки.
+- `app/stats/hub.py` — мёртвые импорты в `app/admin/panel.py:37`
+  (не вызывается) и живой в `app/_main_body.py:10` (легаси-вход, кнопка 2).
+- `app/editors/time_check.py` — только мёртвый импорт в админке → удалять.
+- `app/skills/class_panel.py`, `student_panel.py` — только хаб → удалять.
+- `app/skills/reports.py` — нужен админке и `_state.skill_manager` → НЕ удалять.
+- `app/skills/task_list.py` (Tk TaskListWindow) — нужен `app/skills/usage_report.py`
+  (админка) → НЕ удалять до порта админки; для Qt написать свой пикер.
+- `_state.skill_manager` читается только удаляемой student_panel — после
+  удаления читателей не остаётся.
+
+### Пробелы паритета (закрыть ДО удаления легаси)
+
+1. **class_summary (Статистика класса)**: CSV-экспорт; Excel журнала;
+   «Сформировать вариант по проблемам» (PDF); «Подбор варианта» (пакет
+   вариантов с прогрессом).
+2. **student_summary (Индивидуальный)**: CSV-экспорт; кнопка «Очистить фильтры».
+3. **class_skills (Навыки класса)**: CSV-экспорт; сортировка кликом
+   (QTableWidget.setSortingEnabled).
+4. **student_skills (Навыки ученика)** — самое большое: колонка-чекбокс ДЗ,
+   «ДЗ по умолчанию» (автоподбор), «Выбрать задание» (Qt-пикер вместо
+   TaskListWindow: список заданий навыка + превью), «По почте»
+   (MessageManager), «Сформировать PDF».
+5. **theory_graph**: кнопка «Сохранить PNG» (fig.savefig).
+6. **error_analysis**: «Сформировать вариант» для группы — собрать вариант
+   (build_group_variant) и открыть через Qt DraftReviewWindow
+   (он работает без test_id: tasks с картинками, черновиков не будет).
+7. **pattern_analysis**: детальные окна по типу сигнала (barh-график в диалоге).
+8. **teacher_report**: кнопка Play анимации недель (QTimer двигает слайдер).
+
+### Готово к этому этапу
+
+- [x] `app/stats/data/homework.py` — find_task_image, default_homework_skills,
+  load_skill_tasks, build_group_variant (коммит b06f6bb).
+- [x] `app/stats/data/pdf_reports.py` — generate_problem_variant_pdf,
+  generate_batch_variants (прогресс через колбэк), generate_homework_pdf.
+
+### Удаление (после закрытия пробелов)
+
+- Удалить: `app/stats/{hub,class_summary,task_summary,student_summary,
+  class_dynamics,error_analysis,fatigue_analysis,pattern_analysis,
+  teacher_report,theory}.py`, `app/skills/{class_panel,student_panel}.py`,
+  `app/editors/time_check.py`.
+- Заплатки: убрать из `app/ui_qt/stats/window.py` PlaceholderPage/open_legacy;
+  из `app/admin/panel.py` мёртвые импорты hub/time_check; в
+  `app/_main_body.py` убрать импорт хаба (кнопка 2 легаси-меню — сообщение).
+- После удаления проверить: `python -c "import app.main_qt"`, все 13
+  разделов headless, запуск приложения.
+
 # MAIN_PLAN.md — перенос статистики на PySide6
 
 План работы ведётся в этой ветке: `feature/qt-statistics`.
@@ -113,3 +174,17 @@
 - Экспорт и генерация отчётов Word/PDF (`teacher_report.py`, `theory_report.py`).
 - Мелкие фильтры/сортировки/контекстные меню из Tk-версии.
 - Слияние `feature/qt-statistics` → `main` (после проверки владельцем), пуш.
+
+## План следующих чатов (после статистики)
+
+1. **Тестирование**: перепроверить функциональный паритет Qt-потока
+   (app/ui_qt/testing/) с легаси и удалить Tk-тестирование
+   (app/testing/, TrainingWindow и пр.).
+2. **Запуск на Qt**: убрать скрытый Tk-рут (app/main_qt.py:185-198),
+   удалить app/main.py + app/_main_body.py, перевести matplotlib-бэкенд
+   в _deps.py на Qt/Agg, выход из приложения без root.destroy.
+3. **Графики на главной**: app/ui_qt/main_charts.py перевести с
+   iter_legacy_lines на iter_records (app/stats/data/).
+4. **Админка** (после запуска): порт app/admin/ на Qt; тогда же удалить
+   app/stats/theory_report.py, app/stats/ui_style.py,
+   app/skills/usage_report.py + task_list.py (Tk).
