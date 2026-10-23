@@ -454,6 +454,10 @@ class StatisticsWindow(QMainWindow):
             from app.ui_qt.stats.theory import TheoryGraphPage
 
             page = TheoryGraphPage()
+        elif section == "time_check":
+            from app.ui_qt.stats.time_check import TimeCheckPage
+
+            page = TimeCheckPage()
         else:
             item = next(
                 (entry for entry in NAV_ITEMS if entry[0] == section), None
