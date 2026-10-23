@@ -30,6 +30,7 @@ from app.stats.data.teacher_reports import load_fatigue_data
 from app.ui_qt.common import apply_card, btn_style, set_icon
 from app.ui_qt.stats.common import (
     build_header,
+    checkbox_style,
     combo_style,
     db_path,
     empty_state,
@@ -191,9 +192,7 @@ class FatigueAnalysisPage(QWidget):
             students = []
         for name in sorted(set(students)):
             check = QCheckBox(name)
-            check.setStyleSheet(
-                f"color: {Theme.TEXT_SECONDARY}; font-size: 12px; background: transparent;"
-            )
+            check.setStyleSheet(checkbox_style())
             self.students_layout.addWidget(check)
         self.students_layout.addStretch()
 

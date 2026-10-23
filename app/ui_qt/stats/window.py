@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.ui_qt.bridge import app_bridge
 from app.ui_qt.common import TitleBar, apply_card, btn_style, set_icon
+from app.ui_qt.stats.common import SCROLLBAR_STYLE
 from app.ui_qt.stats.class_dynamics import ClassDynamicsPage
 from app.ui_qt.theme import Theme
 
@@ -217,7 +218,7 @@ class StatisticsWindow(QMainWindow):
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
         central = QWidget()
-        central.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        central.setStyleSheet(f"background-color: {Theme.BG_BASE}; {SCROLLBAR_STYLE}")
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)

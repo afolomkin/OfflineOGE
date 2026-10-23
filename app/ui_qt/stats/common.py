@@ -34,25 +34,144 @@ def db_path() -> str:
     return f"{_state.filepath}/database.db"
 
 
+# ------------------------------------------------------------------ #
+# Ассеты для QSS: qtawesome-иконки, отрендеренные в PNG, чтобы
+# использовать их в стилях (стрелка комбобокса, галочка чекбокса).
+# ------------------------------------------------------------------ #
+
+import os
+import tempfile
+
+
+def _icon_asset(name: str, color: str, size: int = 16) -> str:
+    """PNG-файл иконки в кэше; путь можно подставлять в QSS url()."""
+    asset_dir = os.path.join(tempfile.gettempdir(), "oge_qt_assets")
+    os.makedirs(asset_dir, exist_ok=True)
+    path = os.path.join(asset_dir, f"{name.replace('/', '_')}_{color.strip('#')}_{size}.png")
+    if not os.path.exists(path):
+        try:
+            qta.icon(name, color=color).pixmap(size, size).save(path, "PNG")
+        except Exception:
+            return ""
+    return path.replace("\\", "/")
+
+
 def combo_style() -> str:
+    """Стиль выпадающих списков и дат: кастомная стрелка и меню."""
+    arrow = _icon_asset("fa5s.chevron-down", Theme.TEXT_SECONDARY)
+    arrow_qss = f"image: url({arrow}); width: 14px; height: 14px;" if arrow else ""
     return f"""
         QComboBox, QDateEdit {{
             background-color: {Theme.BG_PANEL};
             border: 1px solid {Theme.BORDER};
             border-radius: 8px;
-            padding: 4px 10px;
+            padding: 4px 12px;
             font-size: 13px;
             color: {Theme.TEXT_PRIMARY};
             min-height: 26px;
         }}
         QComboBox:hover, QDateEdit:hover {{ border-color: {Theme.PRIMARY}; }}
+        QComboBox:focus, QDateEdit:focus {{ border-color: {Theme.PRIMARY}; }}
+        QComboBox::drop-down, QDateEdit::drop-down {{
+            border: none; width: 26px;
+        }}
+        QComboBox::down-arrow, QDateEdit::down-arrow {{ {arrow_qss} }}
         QComboBox QAbstractItemView {{
             background-color: {Theme.BG_PANEL};
             border: 1px solid {Theme.BORDER};
+            border-radius: 8px;
+            padding: 4px;
+            outline: none;
             selection-background-color: {Theme.PRIMARY_LIGHT};
             selection-color: {Theme.TEXT_PRIMARY};
         }}
+        QComboBox QAbstractItemView::item {{
+            min-height: 30px;
+            padding: 2px 10px;
+            border-radius: 6px;
+            color: {Theme.TEXT_PRIMARY};
+        }}
+        QComboBox QAbstractItemView::item:hover {{
+            background-color: {Theme.PRIMARY_LIGHT};
+        }}
     """
+
+
+def checkbox_style() -> str:
+    """Стиль чекбоксов: заметный индикатор с белой галочкой."""
+    check = _icon_asset("fa5s.check", "#FFFFFF", 14)
+    check_qss = f"image: url({check});" if check else ""
+    return f"""
+        QCheckBox {{
+            color: {Theme.TEXT_SECONDARY};
+            font-size: 12px;
+            spacing: 8px;
+            background: transparent;
+        }}
+        QCheckBox::indicator {{
+            width: 18px; height: 18px;
+            border: 1.5px solid {Theme.TEXT_TERTIARY};
+            border-radius: 5px;
+            background: {Theme.BG_PANEL};
+        }}
+        QCheckBox::indicator:hover {{ border-color: {Theme.PRIMARY}; }}
+        QCheckBox::indicator:checked {{
+            background-color: {Theme.PRIMARY};
+            border-color: {Theme.PRIMARY};
+            {check_qss}
+        }}
+        QCheckBox::indicator:disabled {{
+            border-color: {Theme.BORDER};
+            background: {Theme.BG_CARD};
+        }}
+    """
+
+
+def radio_style() -> str:
+    """Стиль радиокнопок в той же системе, что и чекбоксы."""
+    dot = _icon_asset("fa5s.circle", Theme.PRIMARY, 10)
+    dot_qss = f"image: url({dot});" if dot else ""
+    return f"""
+        QRadioButton {{
+            color: {Theme.TEXT_SECONDARY};
+            font-size: 12px;
+            spacing: 8px;
+            background: transparent;
+        }}
+        QRadioButton::indicator {{
+            width: 18px; height: 18px;
+            border: 1.5px solid {Theme.TEXT_TERTIARY};
+            border-radius: 9px;
+            background: {Theme.BG_PANEL};
+        }}
+        QRadioButton::indicator:hover {{ border-color: {Theme.PRIMARY}; }}
+        QRadioButton::indicator:checked {{
+            border-color: {Theme.PRIMARY};
+            {dot_qss}
+        }}
+    """
+
+
+SCROLLBAR_STYLE = f"""
+    QScrollBar:vertical {{
+        background: transparent; width: 10px; margin: 2px;
+    }}
+    QScrollBar::handle:vertical {{
+        background: {Theme.TEXT_MUTED}; border-radius: 4px; min-height: 30px;
+    }}
+    QScrollBar::handle:vertical:hover {{ background: {Theme.TEXT_TERTIARY}; }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+    QScrollBar:horizontal {{
+        background: transparent; height: 10px; margin: 2px;
+    }}
+    QScrollBar::handle:horizontal {{
+        background: {Theme.TEXT_MUTED}; border-radius: 4px; min-width: 30px;
+    }}
+    QScrollBar::handle:horizontal:hover {{ background: {Theme.TEXT_TERTIARY}; }}
+    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
+    QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}
+"""
 
 
 def load_class_list() -> list[str]:
@@ -269,30 +388,9 @@ def stats_table(headers: list[str]) -> QTableWidget:
     return table
 
 
-def checkbox_style() -> str:
-    return f"""
-        QCheckBox {{
-            color: {Theme.TEXT_SECONDARY};
-            font-size: 12px;
-            spacing: 6px;
-            background: transparent;
-        }}
-        QCheckBox::indicator {{
-            width: 16px; height: 16px;
-            border: 1px solid {Theme.BORDER};
-            border-radius: 4px;
-            background: {Theme.BG_PANEL};
-        }}
-        QCheckBox::indicator:checked {{
-            background-color: {Theme.PRIMARY};
-            border-color: {Theme.PRIMARY};
-            image: url(none);
-        }}
-    """
-
-
 __all__ = [
     "CHART_COLORS",
+    "SCROLLBAR_STYLE",
     "ChartCanvas",
     "build_filter_card",
     "build_header",
@@ -305,6 +403,7 @@ __all__ = [
     "load_class_list",
     "make_figure",
     "page_background",
+    "radio_style",
     "stats_table",
     "summary_chip",
 ]

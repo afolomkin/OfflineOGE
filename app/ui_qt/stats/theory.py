@@ -34,11 +34,13 @@ from app.stats.data.theory import load_theory_daily, load_theory_summary
 from app.ui_qt.common import apply_card, btn_style, set_icon
 from app.ui_qt.stats.common import (
     build_header,
+    checkbox_style,
     combo_style,
     db_path,
     empty_state,
     filter_label,
     make_figure,
+    radio_style,
     stats_table,
 )
 from app.ui_qt.theme import Theme
@@ -290,10 +292,10 @@ class TheoryGraphPage(QWidget):
         self.smooth_radio.setChecked(True)
         self.show_sum = QCheckBox("Сумма нажатий")
         self.show_sum.setChecked(True)
+        self.smooth_radio.setStyleSheet(radio_style())
+        self.bar_radio.setStyleSheet(radio_style())
+        self.show_sum.setStyleSheet(checkbox_style())
         for widget in (self.smooth_radio, self.bar_radio, self.show_sum):
-            widget.setStyleSheet(
-                f"color: {Theme.TEXT_SECONDARY}; font-size: 12px; background: transparent;"
-            )
             controls_row.addWidget(widget)
         controls_row.addStretch()
         build_btn = QPushButton("Построить график")
@@ -327,9 +329,7 @@ class TheoryGraphPage(QWidget):
             classes = []
         for cls in classes[:10]:
             check = QCheckBox(f"Класс {cls}")
-            check.setStyleSheet(
-                f"color: {Theme.TEXT_SECONDARY}; font-size: 12px; background: transparent;"
-            )
+            check.setStyleSheet(checkbox_style())
             self.classes_holder.addWidget(check)
             self._class_checks[cls] = check
         default = scope.pick_default_class(classes)
