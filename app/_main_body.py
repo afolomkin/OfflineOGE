@@ -7,7 +7,6 @@ from app.ui.theme import Theme
 from app.ui.main_panel import MainPanel
 from app.core.network_guard import NetworkGuard
 from app.core import settings_repo
-from app.stats.hub import StatisticsHubWindow
 from app.testing.training import TrainingWindow
 from app.admin.panel import AdminPanelWindow
 from app.skills.reports import SkillReports
@@ -268,7 +267,13 @@ def main():
         if number == 1:
             TrainingWindow()
         elif number == 2:
-            StatisticsHubWindow(_state.nachalo)
+            import tkinter.messagebox as mb
+
+            mb.showinfo(
+                "Статистика",
+                "Статистика перенесена в Qt: главное окно → вкладка "
+                "«Статистика».",
+            )
         elif number == 3:
             AdminPanelWindow()
 

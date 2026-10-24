@@ -1,8 +1,7 @@
 """Qt-окно «Центр статистики».
 
-Повторяет структуру Tk-хаба `app/stats/hub.py`: слева меню разделов,
-справа страница. Пока перенесена только «Динамика класса»; остальные
-разделы показывают заглушку с переходом в старый Tk-хаб.
+Слева меню разделов, справа страница; все разделы — страницы Qt.
+Меню исторически повторяет перенесённый Tk-хаб `app/stats/hub.py`.
 """
 
 from __future__ import annotations
@@ -16,7 +15,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
-    QMessageBox,
     QPushButton,
     QScrollArea,
     QStackedWidget,
@@ -24,9 +22,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import _state
 from app.ui_qt.bridge import app_bridge
-from app.ui_qt.common import TitleBar, apply_card, btn_style, set_icon
+from app.ui_qt.common import TitleBar, btn_style, set_icon
 from app.ui_qt.stats.common import SCROLLBAR_STYLE
 from app.ui_qt.stats.class_dynamics import ClassDynamicsPage
 from app.ui_qt.theme import Theme
@@ -98,102 +95,6 @@ class _NavButton(QPushButton):
             self.setIconSize(QSize(16, 16))
         except Exception:
             pass
-
-
-class PlaceholderPage(QWidget):
-    """Аккуратная заглушка для ещё не перенесённого раздела."""
-
-    def __init__(
-        self,
-        section: str,
-        title: str,
-        hub_callback: str,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self.section = section
-        self._hub_callback = hub_callback
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
-
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(20, 18, 20, 18)
-        outer.setSpacing(12)
-
-        card = QFrame()
-        apply_card(card, 16)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(40, 40, 40, 40)
-        layout.setSpacing(12)
-        layout.setAlignment(Qt.AlignCenter)
-
-        icon = QLabel()
-        icon.setFixedSize(64, 64)
-        icon.setAlignment(Qt.AlignCenter)
-        icon.setStyleSheet(
-            f"background-color: {Theme.PRIMARY_LIGHT}; border-radius: 18px;"
-        )
-        try:
-            icon.setPixmap(qta.icon("fa5s.hourglass-half", color=Theme.PRIMARY).pixmap(28, 28))
-        except Exception:
-            pass
-        layout.addWidget(icon, alignment=Qt.AlignCenter)
-
-        title_label = QLabel(title)
-        title_label.setAlignment(Qt.AlignCenter)
-        title_label.setStyleSheet(
-            f"font-size: 22px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
-            "background: transparent;"
-        )
-        layout.addWidget(title_label)
-
-        subtitle = QLabel(
-            "Раздел ещё не перенесён на Qt.\n"
-            "Пока он открывается в старом центре статистики — цифры, "
-            "фильтры и экспорт там остаются прежними."
-        )
-        subtitle.setAlignment(Qt.AlignCenter)
-        subtitle.setWordWrap(True)
-        subtitle.setStyleSheet(
-            f"font-size: 13px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
-        )
-        layout.addWidget(subtitle)
-
-        button = QPushButton("Открыть в старой статистике")
-        button.setCursor(Qt.PointingHandCursor)
-        button.setFixedHeight(38)
-        button.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(button, "fa5s.external-link-alt", "white", 14)
-        button.clicked.connect(self.open_legacy)
-        layout.addWidget(button, alignment=Qt.AlignCenter)
-
-        outer.addWidget(card, 1)
-
-    def open_legacy(self) -> None:
-        """Открывает Tk-хаб на этом же разделе (fallback до паритета)."""
-        root = _state.nachalo
-        if root is None:
-            QMessageBox.warning(
-                self,
-                "Старая статистика недоступна",
-                "Tk-корень приложения не найден — окно статистики не открыть.",
-            )
-            return
-
-        section = self.section
-        callback_name = self._hub_callback
-
-        def _create() -> None:
-            try:
-                from app.stats.hub import StatisticsHubWindow
-
-                hub = StatisticsHubWindow(root)
-                callback = getattr(hub, callback_name, None)
-                if callback is not None:
-                    hub._navigate(section, callback)
-            except Exception as ex:
-                print(f"[Qt stats] Tk window error: {ex}")
-
-        root.after(0, _create)
 
 
 class StatisticsWindow(QMainWindow):
@@ -476,12 +377,7 @@ class StatisticsWindow(QMainWindow):
 
             page = PatternAnalysisPage()
         else:
-            item = next(
-                (entry for entry in NAV_ITEMS if entry[0] == section), None
-            )
-            if item is None:
-                return None
-            page = PlaceholderPage(section, item[1], item[4])
+            return None
 
         self._pages[section] = page
         self.stack.addWidget(page)

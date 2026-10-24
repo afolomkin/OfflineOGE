@@ -16,25 +16,21 @@ from app.ui import icons as ui_icons
 from app.core.messaging import MessageManager
 from app.skills.labeler import SkillLabeler
 from app.skills.reports import SkillReports
-from app.skills.class_panel import ClassSkillsPanel
 from app.skills.dynamics import SkillDynamicsWindow
 from app.skills.analytics import SkillAnalyticsWindow
 from app.chat.student_picker import StudentPickerWindow
 from app.chat.teacher_messages import TeacherMessagesPanel
 from app.chat.student_chat import StudentChatWindow
 from app.editors.students_editor import StudentsEditorWindow
-from app.editors.time_check import TimeCheckWindow
 from app.editors.tasks_editor_panel import TasksEditorPanel
 from app.skills.usage_report import SkillsUsageReportPanel
 from app.skills.low_coverage import LowCoverageSkillsReportPanel
 from app.skills.priority_panel import SkillPriorityPanel
 from app.skills.task_list import TaskListWindow
-from app.skills.student_panel import StudentSkillsPanel
 from app.admin.level_recalc import LevelRecalcPanel
 from app.admin.level_reset import LevelResetPanel
 from app.testing.oge_variant import OgeVariantWindow
 from app.testing.training import TrainingWindow
-from app.stats.hub import StatisticsHubWindow
 from app.stats.theory_report import TheoryUsageReportPanel
 from app.admin.drafts_panel import DraftsListPanel
 from app.testing.draft_review import DraftReviewWindow
@@ -1687,10 +1683,13 @@ class AdminPanelWindow:
 
             def _show_skills_panel_view(self):
                 container = self._make_other_view_container()
-                try:
-                    StudentSkillsPanel(container)
-                except Exception as e:
-                    self._show_view_error(container, "Навыки ученика", e)
+                self._show_view_message(
+                    container,
+                    "Навыки ученика",
+                    "Раздел перенесён в центр статистики: главное окно → "
+                    "вкладка «Статистика» → «Навыки ученика». Там же доступна "
+                    "домашняя работа (подбор, почта, PDF).",
+                )
                 self._set_active_section("skills")
 
             def _show_skills_usage_view(self):
