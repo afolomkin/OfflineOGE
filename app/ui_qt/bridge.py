@@ -9,5 +9,7 @@ class _AppBridge(QObject):
     open_skills_editor = Signal()
     skills_editor_saved = Signal()
     charts_refresh = Signal()
+    # (test_info, initial_task_idx) — открыть Qt-окно черновиков из Tk-админки
+    open_draft_review = Signal(dict, int)
 
 app_bridge = _AppBridge()

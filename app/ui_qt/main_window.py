@@ -403,6 +403,25 @@ class MainWindow(QMainWindow):
 
         from app.ui_qt.bridge import app_bridge
         app_bridge.charts_refresh.connect(self._on_charts_refresh)
+        app_bridge.open_draft_review.connect(
+            self._on_open_draft_review, Qt.QueuedConnection
+        )
+
+    def _on_open_draft_review(self, test_info, initial_task_idx):
+        """Открывает Qt-окно черновиков по сигналу из Tk-админки (мост)."""
+        try:
+            from app.ui_qt.testing.draft_review import DraftReviewWindow
+
+            window = DraftReviewWindow(
+                None,
+                test_info=dict(test_info or {}),
+                initial_task_idx=int(initial_task_idx or 0),
+            )
+            window.showMaximized()
+            window.raise_()
+            window.activateWindow()
+        except Exception as e:
+            print(f"[MainWindow] ошибка открытия черновика: {e}")
 
     def _on_charts_refresh(self):
         self.chart_panel.refresh()

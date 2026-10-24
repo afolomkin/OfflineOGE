@@ -7,7 +7,6 @@ from app.ui.theme import Theme
 from app.ui.main_panel import MainPanel
 from app.core.network_guard import NetworkGuard
 from app.core import settings_repo
-from app.testing.training import TrainingWindow
 from app.admin.panel import AdminPanelWindow
 from app.skills.reports import SkillReports
 
@@ -265,7 +264,13 @@ def main():
 
     def on_button_click(number):
         if number == 1:
-            TrainingWindow()
+            import tkinter.messagebox as mb
+
+            mb.showinfo(
+                "Тестирование",
+                "Тестирование перенесено в Qt: главное окно → вкладка "
+                "«Тестирование».",
+            )
         elif number == 2:
             import tkinter.messagebox as mb
 

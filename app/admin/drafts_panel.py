@@ -5,7 +5,6 @@ from app import _state
 from app.ui.theme import Theme
 from app.core import drafts_repo
 from app.core import test_history_repo
-from app.testing.draft_review import DraftReviewWindow
 
 
 class DraftsListPanel:
@@ -219,8 +218,10 @@ class DraftsListPanel:
             except Exception as ex:
                 print(f"[DraftsListPanel] error loading tasks details: {ex}")
 
-        # Открываем DraftReviewWindow
-        DraftReviewWindow(self.parent, session_info)
+        # Tk-окно черновиков удалено: открываем Qt-версию через мост
+        from app.ui_qt.bridge import app_bridge
+
+        app_bridge.open_draft_review.emit(dict(session_info), 0)
 
     def _delete_selected_draft(self):
         """Удаление сохранённых черновиков для выбранного теста."""

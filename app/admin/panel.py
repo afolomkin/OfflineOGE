@@ -18,9 +18,7 @@ from app.skills.labeler import SkillLabeler
 from app.skills.reports import SkillReports
 from app.skills.dynamics import SkillDynamicsWindow
 from app.skills.analytics import SkillAnalyticsWindow
-from app.chat.student_picker import StudentPickerWindow
 from app.chat.teacher_messages import TeacherMessagesPanel
-from app.chat.student_chat import StudentChatWindow
 from app.editors.students_editor import StudentsEditorWindow
 from app.editors.tasks_editor_panel import TasksEditorPanel
 from app.skills.usage_report import SkillsUsageReportPanel
@@ -29,11 +27,8 @@ from app.skills.priority_panel import SkillPriorityPanel
 from app.skills.task_list import TaskListWindow
 from app.admin.level_recalc import LevelRecalcPanel
 from app.admin.level_reset import LevelResetPanel
-from app.testing.oge_variant import OgeVariantWindow
-from app.testing.training import TrainingWindow
 from app.stats.theory_report import TheoryUsageReportPanel
 from app.admin.drafts_panel import DraftsListPanel
-from app.testing.draft_review import DraftReviewWindow
 
 
 class AdminPanelWindow:
@@ -2391,10 +2386,11 @@ class AdminPanelWindow:
                     except (IndexError, ValueError):
                         initial_task_idx = 0
                 try:
-                    DraftReviewWindow(
-                        self.root,
-                        session_info,
-                        initial_task_idx=initial_task_idx,
+                    # Tk-окно черновиков удалено: открываем Qt-версию через мост
+                    from app.ui_qt.bridge import app_bridge
+
+                    app_bridge.open_draft_review.emit(
+                        dict(session_info), int(initial_task_idx)
                     )
                 except Exception as exc:
                     _state.utils.filelog(
