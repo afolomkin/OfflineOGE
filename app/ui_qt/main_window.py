@@ -13,7 +13,6 @@ from PySide6.QtGui import QMouseEvent, QIcon, QFont, QColor, QPainter, QPainterP
 
 from app import _state
 from app.core import settings_repo
-from app.admin.panel import AdminPanelWindow
 from app.ui_qt.theme import Theme
 from app.ui_qt.main_charts import ChartPanel
 from app.ui_qt.testing_view import TestingView
@@ -518,21 +517,12 @@ class MainWindow(QMainWindow):
         if idx == 1:
             self._open_stats_window()
             return
-        if idx == 2 and os.environ.get("OGE_TK_ADMIN") != "1":
+        if idx == 2:
             self._open_admin_window()
             return
-        if _state.nachalo is None:
-            print("[Qt] _state.nachalo not set — skipping")
-            return
-        def _create():
-            try:
-                AdminPanelWindow()
-            except Exception as ex:
-                print(f"[Qt] Tk window error: {ex}")
-        _state.nachalo.after(0, _create)
 
     def _open_admin_window(self):
-        """Открыть Qt-админку (основной вход; OGE_TK_ADMIN=1 — легаси Tk)."""
+        """Открыть Qt-админку."""
         from app.ui_qt.admin.window import open_admin_window
 
         if self._admin_window is not None:
