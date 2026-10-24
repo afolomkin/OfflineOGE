@@ -400,6 +400,7 @@ class MainWindow(QMainWindow):
 
         self._update_top_bar_stats()
         self._stats_window = None
+        self._admin_window = None
 
         from app.ui_qt.bridge import app_bridge
         app_bridge.charts_refresh.connect(self._on_charts_refresh)
@@ -517,6 +518,9 @@ class MainWindow(QMainWindow):
         if idx == 1:
             self._open_stats_window()
             return
+        if idx == 2 and os.environ.get("OGE_TK_ADMIN") != "1":
+            self._open_admin_window()
+            return
         if _state.nachalo is None:
             print("[Qt] _state.nachalo not set — skipping")
             return
@@ -526,6 +530,29 @@ class MainWindow(QMainWindow):
             except Exception as ex:
                 print(f"[Qt] Tk window error: {ex}")
         _state.nachalo.after(0, _create)
+
+    def _open_admin_window(self):
+        """Открыть Qt-админку (основной вход; OGE_TK_ADMIN=1 — легаси Tk)."""
+        from app.ui_qt.admin.window import open_admin_window
+
+        if self._admin_window is not None:
+            self._admin_window.showMaximized()
+            self._admin_window.raise_()
+            self._admin_window.activateWindow()
+            return
+
+        window = open_admin_window(self)
+        if window is None:
+            return
+        self._admin_window = window
+        window.closed.connect(self._on_admin_closed)
+        window.exit_requested.connect(self._exit_app)
+        window.showMaximized()
+        window.raise_()
+        window.activateWindow()
+
+    def _on_admin_closed(self):
+        self._admin_window = None
 
     def _open_stats_window(self):
         """Открыть Qt-статистику (основной вход по клику на вкладку)."""
