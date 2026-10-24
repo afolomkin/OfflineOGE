@@ -462,10 +462,13 @@ Qt-поток (`app/ui_qt/testing_view.py` + `app/ui_qt/testing/`) покрыв�
 Приложение полностью работает на PySide6: запуск без Tk-рута (QApplication.exec
 в главном потоке, сегфолт кросс-поточности устранён), статистика/тестирование/
 админка — Qt, легаси-UI удалено. Осознанные хвосты (не Tk-UI, не блокируют):
-- `app/_deps.py` — Tk-реэкспорты в звёздном импорте; потребители (core/*) Tk-имён
-  не используют, чистка возможна при рефакторинге _deps.
-- `app/ui/theme.py` + `app/ui/icons.py` — Tk-тема/CTkImage; держат мёртвую
-  Tk-ветку labeler и импорты core/utils (шрифты).
+- `app/ui/theme.py` + `app/ui/icons.py` — Tk-тема/CTkImage: константы шрифтов
+  нужны core/utils, градиент — двум Qt-страницам админки; функции Tk-стилей мертвы.
+- `app/skills/labeler.py` — Tk-ветка UI мертва (nachalo всегда None), жив только
+  headless/plotly-путь для Qt-редактора навыков; прямые импорты tkinter оставлены
+  ради этой мёртвой ветки (чистка = отдельная хирургия на 2900 строк).
+- `_deps.py` почищен (3467874): tkinter/customtkinter/tkcalendar/pandastable
+  убраны, потребители импортируют напрямую.
 - `app/skills/labeler.py` — Tk-ветка UI мертва (nachalo всегда None),
   жив только headless/plotly-путь для Qt-редактора навыков.
 - `app/editors/import_preview.py` — не используется (оставлен сознательно).
@@ -496,10 +499,13 @@ Qt-поток (`app/ui_qt/testing_view.py` + `app/ui_qt/testing/`) покрыв�
 Приложение полностью работает на PySide6: запуск без Tk-рута (QApplication.exec
 в главном потоке, сегфолт кросс-поточности устранён), статистика/тестирование/
 админка — Qt, легаси-UI удалено. Осознанные хвосты (не Tk-UI, не блокируют):
-- `app/_deps.py` — Tk-реэкспорты в звёздном импорте; потребители (core/*) Tk-имён
-  не используют, чистка возможна при рефакторинге _deps.
-- `app/ui/theme.py` + `app/ui/icons.py` — Tk-тема/CTkImage; держат мёртвую
-  Tk-ветку labeler и импорты core/utils (шрифты).
+- `app/ui/theme.py` + `app/ui/icons.py` — Tk-тема/CTkImage: константы шрифтов
+  нужны core/utils, градиент — двум Qt-страницам админки; функции Tk-стилей мертвы.
+- `app/skills/labeler.py` — Tk-ветка UI мертва (nachalo всегда None), жив только
+  headless/plotly-путь для Qt-редактора навыков; прямые импорты tkinter оставлены
+  ради этой мёртвой ветки (чистка = отдельная хирургия на 2900 строк).
+- `_deps.py` почищен (3467874): tkinter/customtkinter/tkcalendar/pandastable
+  убраны, потребители импортируют напрямую.
 - `app/skills/labeler.py` — Tk-ветка UI мертва (nachalo всегда None),
   жив только headless/plotly-путь для Qt-редактора навыков.
 - `app/editors/import_preview.py` — не используется (оставлен сознательно).
