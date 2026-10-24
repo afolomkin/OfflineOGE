@@ -56,6 +56,20 @@ def _icon_asset(name: str, color: str, size: int = 16) -> str:
     return path.replace("\\", "/")
 
 
+def open_file(path: str) -> None:
+    """Открывает файл в системном просмотрщике, не блокируя GUI."""
+    import subprocess
+
+    if os.name == "nt":
+        os.startfile(path)  # noqa: S606
+    else:
+        subprocess.Popen(  # noqa: S606
+            ["xdg-open", path],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+
 def combo_style() -> str:
     """Стиль выпадающих списков и дат: кастомная стрелка и меню."""
     arrow = _icon_asset("fa5s.chevron-down", Theme.TEXT_SECONDARY)
@@ -402,6 +416,7 @@ __all__ = [
     "filter_label",
     "load_class_list",
     "make_figure",
+    "open_file",
     "page_background",
     "radio_style",
     "stats_table",

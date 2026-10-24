@@ -158,6 +158,21 @@ class StudentSummaryPage(QWidget):
         refresh_btn.clicked.connect(self.refresh)
         row2.addWidget(refresh_btn)
 
+        clear_btn = QPushButton("Очистить фильтры")
+        clear_btn.setCursor(Qt.PointingHandCursor)
+        clear_btn.setFixedHeight(34)
+        clear_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
+        clear_btn.clicked.connect(self._clear_filters)
+        row2.addWidget(clear_btn)
+
+        csv_btn = QPushButton("Экспорт в CSV")
+        csv_btn.setCursor(Qt.PointingHandCursor)
+        csv_btn.setFixedHeight(34)
+        csv_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#059669"))
+        set_icon(csv_btn, "fa5s.file-csv", "white", 14)
+        csv_btn.clicked.connect(self._export_csv)
+        row2.addWidget(csv_btn)
+
         self.count1 = QLabel("П1: 0")
         self.count2 = QLabel("П2: 0")
         for label in (self.count1, self.count2):
@@ -293,6 +308,58 @@ class StudentSummaryPage(QWidget):
     def _on_class_changed(self) -> None:
         self._fill_surnames()
         self.refresh()
+
+    def _clear_filters(self) -> None:
+        """Сбросить каскад фильтров (как в legacy-панели)."""
+        self.surname_combo.blockSignals(True)
+        self.surname_combo.setCurrentIndex(-1)
+        self.surname_combo.blockSignals(False)
+        self.name_combo.blockSignals(True)
+        self.name_combo.setCurrentIndex(-1)
+        self.name_combo.blockSignals(False)
+        self.patronymic_combo.blockSignals(True)
+        self.patronymic_combo.setCurrentIndex(-1)
+        self.patronymic_combo.blockSignals(False)
+        self.refresh()
+
+    def _export_csv(self) -> None:
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+        if not self._data.combined:
+            QMessageBox.warning(self, "Внимание", "Сначала загрузите данные")
+            return
+        import csv
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Сохранить CSV", "student_statistica.csv", "CSV files (*.csv)"
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.writer(f)
+                writer.writerow(TABLE_HEADERS)
+                for index, record in enumerate(self._data.combined, 1):
+                    cells = [
+                        index,
+                        record.test_id,
+                        record.fio,
+                        record.record_date.strftime("%Y-%m-%d"),
+                        record.klass,
+                        record.grade,
+                    ]
+                    for task_index in range(NUM_TASKS):
+                        time_part = record.times[task_index]
+                        cells.append(
+                            f"{record.scores[task_index]} ({time_part})"
+                            if time_part
+                            else str(record.scores[task_index])
+                        )
+                    cells.extend([record.total, record.theory_total])
+                    writer.writerow(cells)
+            QMessageBox.information(self, "Успех", f"Данные экспортированы в:\n{path}")
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Ошибка экспорта:\n{exc}")
 
     def _on_surname_changed(self) -> None:
         self._fill_names()

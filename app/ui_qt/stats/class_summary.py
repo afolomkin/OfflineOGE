@@ -17,11 +17,14 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QMessageBox,
+    QProgressBar,
     QPushButton,
+    QSpinBox,
     QSplitter,
     QTableWidgetItem,
     QVBoxLayout,
@@ -40,6 +43,7 @@ from app.stats.data.class_summary import (
 from app.ui_qt.common import apply_card, btn_style, set_icon
 from app.ui_qt.stats.common import (
     build_filter_card,
+    open_file,
     build_header,
     checkbox_style,
     combo_style,
@@ -146,6 +150,29 @@ class ClassSummaryPage(QWidget):
         set_icon(journal_btn, "fa5s.table", "white", 14)
         journal_btn.clicked.connect(self._open_journal)
         filters.addWidget(journal_btn)
+
+        csv_btn = QPushButton("CSV")
+        csv_btn.setCursor(Qt.PointingHandCursor)
+        csv_btn.setFixedHeight(34)
+        csv_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
+        csv_btn.clicked.connect(self._export_csv)
+        filters.addWidget(csv_btn)
+
+        variant_btn = QPushButton("Вариант по проблемам")
+        variant_btn.setCursor(Qt.PointingHandCursor)
+        variant_btn.setFixedHeight(34)
+        variant_btn.setStyleSheet(btn_style(Theme.WARNING, "#DD6B20"))
+        set_icon(variant_btn, "fa5s.file-pdf", "white", 14)
+        variant_btn.clicked.connect(self._generate_problem_variant)
+        filters.addWidget(variant_btn)
+
+        batch_btn = QPushButton("Подбор варианта")
+        batch_btn.setCursor(Qt.PointingHandCursor)
+        batch_btn.setFixedHeight(34)
+        batch_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
+        set_icon(batch_btn, "fa5s.layer-group", Theme.TEXT_SECONDARY, 14)
+        batch_btn.clicked.connect(self._open_batch_dialog)
+        filters.addWidget(batch_btn)
 
         outer.addWidget(filter_card)
 
@@ -350,6 +377,104 @@ class ClassSummaryPage(QWidget):
         self.chart_layout.addWidget(card)
         self.chart_layout.addStretch()
 
+    # -------------------------------------------------------------- exports
+    def _export_csv(self) -> None:
+        if not self._records:
+            QMessageBox.warning(self, "Внимание", "Сначала загрузите данные")
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Сохранить CSV", "statistica_classa.csv", "CSV files (*.csv)"
+        )
+        if not path:
+            return
+        import csv
+
+        try:
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.writer(f)
+                writer.writerow(TABLE_HEADERS)
+                for index, record in enumerate(self._records, 1):
+                    writer.writerow(
+                        [
+                            index,
+                            record.test_id,
+                            f"{record.fio} *".strip() if record.is_exam else record.fio,
+                            record.grade,
+                            record.record_date.strftime("%Y-%m-%d"),
+                            *record.scores,
+                            record.total,
+                            record.theory_total,
+                        ]
+                    )
+            QMessageBox.information(self, "OK", f"Сохранено в CSV:\n{path}")
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Ошибка сохранения CSV:\n{exc}")
+
+    def _generate_problem_variant(self) -> None:
+        """PDF «вариант для работы над ошибками» по слабым заданиям."""
+        if not self._records:
+            QMessageBox.warning(self, "Внимание", "Сначала загрузите данные")
+            return
+
+        import os
+        import random
+        import subprocess
+
+        from app import _state
+        from app.stats.data.pdf_reports import generate_problem_variant_pdf
+
+        task_sums = [0] * NUM_TASKS
+        for record in self._records:
+            for index in range(NUM_TASKS):
+                try:
+                    task_sums[index] += int(record.scores[index])
+                except (IndexError, ValueError):
+                    pass
+        average = sum(task_sums) / NUM_TASKS
+        weak = [i for i, value in enumerate(task_sums) if value < average]
+        if not weak:
+            weak = sorted(range(NUM_TASKS), key=lambda i: task_sums[i])[:3]
+
+        tasks_to_print: list[tuple[int, str]] = []
+        for task_index in weak:
+            images = list(
+                {
+                    (record.tasks.get(str(task_index + 1)) or {}).get("image", "")
+                    for record in self._records
+                    if (record.tasks.get(str(task_index + 1)) or {}).get("image")
+                }
+            )
+            random.shuffle(images)
+            for image in images[:3]:
+                full = os.path.join(_state.filepath, str(task_index + 1), image)
+                if os.path.exists(full):
+                    tasks_to_print.append((task_index + 1, full))
+
+        if not tasks_to_print:
+            QMessageBox.information(
+                self, "Инфо", "Не удалось найти файлы изображений для выбранных заданий"
+            )
+            return
+
+        try:
+            pdf_path = generate_problem_variant_pdf(
+                _state.filepath,
+                self.class_combo.currentText().strip(),
+                tasks_to_print,
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Ошибка генерации PDF:\n{exc}")
+            return
+
+        open_file(pdf_path)
+
+    def _open_batch_dialog(self) -> None:
+        if not self._records:
+            QMessageBox.warning(self, "Внимание", "Сначала загрузите данные")
+            return
+        dialog = BatchVariantDialog(self)
+        dialog.exec()
+
     # -------------------------------------------------------------- journal
     def _open_journal(self) -> None:
         klass = self.class_combo.currentText().strip()
@@ -426,6 +551,18 @@ class JournalDialog(QDialog):
         layout.addWidget(self.table, 1)
 
         self._data = data
+        self._klass = klass
+        self._start = start
+        self._end = end
+
+        excel_btn = QPushButton("Скачать Excel")
+        excel_btn.setCursor(Qt.PointingHandCursor)
+        excel_btn.setFixedHeight(32)
+        excel_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#059669"))
+        set_icon(excel_btn, "fa5s.file-excel", "white", 14)
+        excel_btn.clicked.connect(self._export_excel)
+        toolbar.insertWidget(toolbar.indexOf(close_btn), excel_btn)
+
         self._fill()
 
     def _fill(self) -> None:
@@ -454,6 +591,188 @@ class JournalDialog(QDialog):
                 row_index, len(self._data.dates) + 1, QTableWidgetItem(average)
             )
         self.table.resizeRowsToContents()
+
+    def _export_excel(self) -> None:
+        import pandas as pd
+
+        default_name = (
+            f"{self._klass}_{self._start.strftime('%d.%m')}-"
+            f"{self._end.strftime('%d.%m')}.xlsx"
+        )
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Сохранить журнал", default_name, "Excel files (*.xlsx)"
+        )
+        if not path:
+            return
+        try:
+            only_exam = self.only_exam.isChecked()
+            rows = [row for row in self._data.rows if row.is_exam or not only_exam]
+            excel_data = []
+            date_headers = [d.strftime("%d.%m") for d in self._data.dates]
+            for row in rows:
+                display = f"{row.fio} *".strip() if row.is_exam else row.fio
+                row_dict = {"ФИО": display}
+                total_sum, total_count = 0, 0
+                for record_date, header in zip(self._data.dates, date_headers):
+                    grades = row.grades.get(record_date, [])
+                    row_dict[header] = ", ".join(str(g) for g in grades)
+                    for grade in grades:
+                        try:
+                            total_sum += int(grade)
+                            total_count += 1
+                        except (TypeError, ValueError):
+                            pass
+                row_dict["Ср. оценка"] = (
+                    round(total_sum / total_count, 2) if total_count else "-"
+                )
+                excel_data.append(row_dict)
+
+            frame = pd.DataFrame(excel_data)
+            frame = frame[["ФИО"] + date_headers + ["Ср. оценка"]]
+            with pd.ExcelWriter(path, engine="openpyxl") as writer:
+                frame.to_excel(
+                    writer, sheet_name=f"Журнал {self._klass}", index=False
+                )
+            QMessageBox.information(self, "Успех", f"Файл сохранен:\n{path}")
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Ошибка Excel:\n{exc}")
+
+
+class BatchVariantDialog(QDialog):
+    """Диалог «Подбор варианта»: пакет вариантов по выбранным заданиям."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Подбор варианта")
+        self.setFixedWidth(420)
+        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(10)
+
+        title = QLabel("Пакетное формирование вариантов")
+        title.setStyleSheet(
+            f"font-size: 17px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+            "background: transparent;"
+        )
+        layout.addWidget(title)
+
+        grid = QVBoxLayout()
+        grid.setSpacing(4)
+        self.counts: list[QSpinBox] = []
+        for task_num in range(1, 11):
+            row = QHBoxLayout()
+            label = QLabel(f"Задание {task_num}")
+            label.setFixedWidth(90)
+            label.setStyleSheet(
+                f"font-size: 13px; color: {Theme.TEXT_PRIMARY}; background: transparent;"
+            )
+            spin = QSpinBox()
+            spin.setRange(0, 20)
+            spin.setValue(0)
+            spin.setFixedHeight(30)
+            self.counts.append(spin)
+            row.addWidget(label)
+            row.addWidget(spin)
+            row.addStretch()
+            grid.addLayout(row)
+        layout.addLayout(grid)
+
+        buttons = QHBoxLayout()
+        all_btn = QPushButton("Заполнить всё (по 1)")
+        all_btn.setCursor(Qt.PointingHandCursor)
+        all_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#059669"))
+        all_btn.clicked.connect(lambda: self._fill_all(1))
+        clear_btn = QPushButton("Убрать всё")
+        clear_btn.setCursor(Qt.PointingHandCursor)
+        clear_btn.setStyleSheet(btn_style(Theme.DANGER, "#BE123C"))
+        clear_btn.clicked.connect(lambda: self._fill_all(0))
+        buttons.addWidget(all_btn)
+        buttons.addWidget(clear_btn)
+        buttons.addStretch()
+        layout.addLayout(buttons)
+
+        count_row = QHBoxLayout()
+        count_row.addWidget(filter_label("Количество вариантов:"))
+        self.num_edit = QSpinBox()
+        self.num_edit.setRange(1, 50)
+        self.num_edit.setValue(1)
+        self.num_edit.setFixedHeight(30)
+        count_row.addWidget(self.num_edit)
+        count_row.addStretch()
+        layout.addLayout(count_row)
+
+        self.progress = QProgressBar()
+        self.progress.setVisible(False)
+        layout.addWidget(self.progress)
+
+        self.status_label = QLabel("")
+        self.status_label.setStyleSheet(
+            f"font-size: 12px; color: {Theme.TEXT_SECONDARY}; background: transparent;"
+        )
+        layout.addWidget(self.status_label)
+
+        actions = QHBoxLayout()
+        actions.addStretch()
+        generate_btn = QPushButton("Сформировать")
+        generate_btn.setCursor(Qt.PointingHandCursor)
+        generate_btn.setFixedHeight(36)
+        generate_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        generate_btn.clicked.connect(self._generate)
+        actions.addWidget(generate_btn)
+        close_btn = QPushButton("Закрыть")
+        close_btn.setCursor(Qt.PointingHandCursor)
+        close_btn.setFixedHeight(36)
+        close_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
+        close_btn.clicked.connect(self.reject)
+        actions.addWidget(close_btn)
+        layout.addLayout(actions)
+
+    def _fill_all(self, value: int) -> None:
+        for spin in self.counts:
+            spin.setValue(value)
+
+    def _generate(self) -> None:
+        import os
+        import subprocess
+
+        from PySide6.QtWidgets import QApplication
+
+        from app import _state
+        from app.stats.data.pdf_reports import generate_batch_variants
+
+        counts = [spin.value() for spin in self.counts]
+        num_variants = self.num_edit.value()
+        if sum(counts) == 0:
+            QMessageBox.warning(self, "Внимание", "Выберите хотя бы одно задание")
+            return
+
+        self.progress.setVisible(True)
+        self.progress.setRange(0, 100)
+
+        def on_progress(done: float, text: str) -> None:
+            self.progress.setValue(int(done * 100))
+            self.status_label.setText(text)
+            QApplication.processEvents()
+
+        try:
+            created = generate_batch_variants(
+                _state.filepath, counts, num_variants, progress=on_progress
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Ошибка генерации:\n{exc}")
+            self.progress.setVisible(False)
+            return
+
+        self.progress.setVisible(False)
+        if not created:
+            self.status_label.setText("Не найдено изображений!")
+            return
+        self.status_label.setText(f"Создано вариантов: {len(created)}")
+        first = created[0] if created else ""
+        if first:
+            open_file(first)
 
 
 __all__ = ["ClassSummaryPage"]

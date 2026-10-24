@@ -96,6 +96,14 @@ class ClassSkillsPage(QWidget):
         refresh_btn.clicked.connect(self.refresh)
         filters.addWidget(refresh_btn)
 
+        csv_btn = QPushButton("Экспорт CSV")
+        csv_btn.setCursor(Qt.PointingHandCursor)
+        csv_btn.setFixedHeight(34)
+        csv_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#059669"))
+        set_icon(csv_btn, "fa5s.file-csv", "white", 14)
+        csv_btn.clicked.connect(self._export_csv)
+        filters.addWidget(csv_btn)
+
         self.graphs_btn = QPushButton("График")
         self.graphs_btn.setCursor(Qt.PointingHandCursor)
         self.graphs_btn.setFixedHeight(34)
@@ -200,25 +208,64 @@ class ClassSkillsPage(QWidget):
     # --------------------------------------------------------------- render
     def _fill_table(self) -> None:
         table = self.table
+        table.setSortingEnabled(False)
         table.setRowCount(len(self._rows))
         for row_index, row in enumerate(self._rows):
             values = (
-                row.fio,
-                str(row.level),
-                f"{row.avg_grade:.1f}",
-                str(row.mastered),
-                str(row.in_progress),
-                f"{row.avg_percent:.1f}%",
+                (row.fio, None),
+                (str(row.level), row.level),
+                (f"{row.avg_grade:.1f}", row.avg_grade),
+                (str(row.mastered), row.mastered),
+                (str(row.in_progress), row.in_progress),
+                (f"{row.avg_percent:.1f}%", row.avg_percent),
             )
-            for column, text in enumerate(values):
+            for column, (text, numeric) in enumerate(values):
                 item = QTableWidgetItem(text)
+                if numeric is not None:
+                    item.setData(Qt.EditRole, numeric)
                 if column == 0:
                     item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
                 table.setItem(row_index, column, item)
         table.resizeRowsToContents()
+        table.setSortingEnabled(True)
         self.summary_label.setText(
             f"Всего учеников с начатыми навыками: {len(self._rows)}"
         )
+
+    def _export_csv(self) -> None:
+        """Экспорт сводки навыков в CSV (как в legacy-панели)."""
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+        if not self._rows:
+            QMessageBox.warning(self, "Внимание", "Нет данных для экспорта")
+            return
+        import csv
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Сохранить CSV",
+            f"class_skills_{self.class_combo.currentText().strip()}.csv",
+            "CSV files (*.csv)",
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.writer(f)
+                writer.writerow(TABLE_HEADERS)
+                for row in self._rows:
+                    writer.writerow(
+                        [
+                            row.fio,
+                            row.level,
+                            f"{row.avg_grade:.1f}",
+                            row.mastered,
+                            row.in_progress,
+                            f"{row.avg_percent:.1f}%",
+                        ]
+                    )
+            QMessageBox.information(self, "Успех", f"Данные экспортированы в:\n{path}")
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Ошибка экспорта:\n{exc}")
 
     def _toggle_view(self) -> None:
         if self.body.currentIndex() == 0:
