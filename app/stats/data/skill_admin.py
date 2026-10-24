@@ -1,0 +1,149 @@
+"""Слой данных для Qt-разделов «Динамика» и «Аналитика навыков».
+
+Портирован из Tk-окон `app/skills/dynamics.py` и `app/skills/analytics.py`
+(логика без Tk, вынесена сюда для переиспользования).
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+
+from app.core import test_history_repo
+
+
+def load_task_to_skills(db_path: str) -> dict[int, list[str]]:
+    """Карта «номер задания → [skill_id, …]» из task_skills."""
+    result: dict[int, list[str]] = {}
+    try:
+        conn = sqlite3.connect(db_path)
+        cur = conn.cursor()
+        cur.execute("SELECT ts.task_id, ts.skill_id FROM task_skills ts")
+        for task_id, skill_id in cur.fetchall():
+            try:
+                task_num = int(str(task_id).split("/")[0])
+            except (TypeError, ValueError):
+                continue
+            result.setdefault(task_num, []).append(str(skill_id))
+        conn.close()
+    except Exception as exc:
+        print(f"[skill_admin] ошибка чтения task_skills: {exc}")
+    return result
+
+
+def load_skill_names(db_path: str) -> dict[str, str]:
+    try:
+        conn = sqlite3.connect(db_path)
+        cur = conn.cursor()
+        cur.execute("SELECT skill_id, skill_name FROM skills")
+        names = {str(r[0]): r[1] for r in cur.fetchall()}
+        conn.close()
+        return names
+    except Exception:
+        return {}
+
+
+def load_skill_info(db_path: str) -> dict[str, dict]:
+    """skill_id → {name, priority}."""
+    try:
+        conn = sqlite3.connect(db_path)
+        cur = conn.cursor()
+        cur.execute("SELECT skill_id, skill_name, priority FROM skills")
+        info = {
+            str(r[0]): {"name": r[1], "priority": r[2]} for r in cur.fetchall()
+        }
+        conn.close()
+        return info
+    except Exception:
+        return {}
+
+
+def load_student_tests(db_path: str) -> dict[tuple, list[dict]]:
+    """Все тесты всех учеников из test_history.
+
+    Ключ — (класс, фамилия, имя); значение — список тестов по датам:
+    {date, tasks: {num: 0/1}, theory_used: set, score}.
+    """
+    students: dict[tuple, list[dict]] = {}
+    if not os.path.exists(db_path):
+        return students
+    try:
+        for line in test_history_repo.iter_legacy_lines(db_path):
+            parts = line.strip().split("|")
+            if len(parts) < 50 or parts[0].startswith("#"):
+                continue
+            key = (parts[3].strip(), parts[4].strip(), parts[5].strip())
+            test_date = parts[2].strip()
+            task_results = {}
+            for i in range(10):
+                val = parts[27 + i].strip()
+                task_results[i + 1] = int(val) if val in ("0", "1") else 0
+            theory_used = set()
+            if len(parts) > 51:
+                theory_field = parts[51].strip()
+                if theory_field:
+                    for sep in (",", ";", " "):
+                        if sep in theory_field:
+                            try:
+                                theory_used = {
+                                    int(x.strip())
+                                    for x in theory_field.split(sep)
+                                    if x.strip().isdigit()
+                                }
+                                break
+                            except Exception:
+                                pass
+                    if not theory_used and theory_field.isdigit():
+                        theory_used.add(int(theory_field))
+            students.setdefault(key, []).append(
+                {
+                    "date": test_date,
+                    "tasks": task_results,
+                    "theory_used": theory_used,
+                    "score": parts[48].strip() if len(parts) > 48 else "0",
+                }
+            )
+        for key in students:
+            students[key].sort(key=lambda x: x["date"])
+    except Exception as exc:
+        print(f"[skill_admin] ошибка чтения test_history: {exc}")
+    return students
+
+
+def calculate_student_skills(
+    tests: list[dict], task_to_skills: dict[int, list[str]]
+) -> dict[str, float]:
+    """Кумулятивное освоение навыков по списку тестов (+0.2/+0.15, кап 1.0)."""
+    running: dict[str, float] = {}
+    for test in tests:
+        theory_used = test.get("theory_used", set())
+        for task_num, is_solved in test["tasks"].items():
+            for skill_id in task_to_skills.get(task_num, []):
+                if is_solved == 1:
+                    delta = 0.15 if task_num in theory_used else 0.2
+                else:
+                    delta = 0.0
+                current = running.get(skill_id, 0.0)
+                running[skill_id] = max(0.0, min(1.0, current + delta))
+    return running
+
+
+def calculate_skills_timeline(
+    tests: list[dict], task_to_skills: dict[int, list[str]]
+) -> dict[str, list[tuple[str, float]]]:
+    """Хронология освоения навыков: skill_id → [(дата, значение), …]."""
+    timeline: dict[str, list[tuple[str, float]]] = {}
+    running: dict[str, float] = {}
+    for test in tests:
+        theory_used = test.get("theory_used", set())
+        for task_num, is_solved in test["tasks"].items():
+            for skill_id in task_to_skills.get(task_num, []):
+                if is_solved == 1:
+                    delta = 0.15 if task_num in theory_used else 0.2
+                else:
+                    delta = 0.0
+                current = running.get(skill_id, 0.0)
+                running[skill_id] = max(0.0, min(1.0, current + delta))
+        for sid, value in running.items():
+            timeline.setdefault(sid, []).append((test["date"], round(value, 2)))
+    return timeline
