@@ -1,6 +1,10 @@
 """Auto-split from start.py (classes: Utils)."""
 
 from app._deps import *  # noqa: F401,F403
+import tkinter as tk
+import tkinter.ttk as ttk
+from tkinter import messagebox
+
 from app import _state
 
 from app.ui.theme import Theme

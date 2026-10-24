@@ -11,8 +11,6 @@ selection happens before ``pyplot`` is imported.
 from __future__ import annotations
 
 
-import tkinter as tk
-from tkinter import Tk, Label, Canvas, LabelFrame
 import textwrap
 import sys
 import ctypes
@@ -31,48 +29,9 @@ import getpass
 
 from datetime import datetime, timedelta
 from collections import Counter, defaultdict
-from tkinter import (
-    Toplevel,
-    Frame,
-    Button,
-    Entry,
-    StringVar,
-    BooleanVar,
-    IntVar,
-    PhotoImage,
-    NW,
-    CENTER,
-    END,
-    LEFT,
-    RIGHT,
-    TOP,
-    BOTTOM,
-    BOTH,
-    X,
-    Y,
-    VERTICAL,
-    HORIZONTAL,
-    EW,
-    NS,
-    N,
-    S,
-    E,
-    W,
-    INSERT,
-    FLAT,
-    SOLID,
-    messagebox,
-    simpledialog,
-    scrolledtext,
-    ttk,
-    filedialog,
-    Scrollbar,
-)
 
 
 from PIL import Image, ImageTk, ImageGrab
-from tkcalendar import DateEntry
-from pandastable import Table
 
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas as pdf_canvas
@@ -92,7 +51,6 @@ from scipy.ndimage import gaussian_filter
 import pandas as pd
 import seaborn as sns
 
-import customtkinter as ctk
 
 import plotly.graph_objects as go
 from plotly.offline import plot

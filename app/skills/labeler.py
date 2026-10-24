@@ -1,6 +1,11 @@
 """Auto-split from start.py (classes: SkillLabeler)."""
 
 from app._deps import *  # noqa: F401,F403
+import tkinter as tk
+import tkinter.ttk as ttk
+import customtkinter as ctk
+from tkinter import messagebox
+
 from app.ui.theme import Theme
 from app.ui import icons as ui_icons
 from app import _state

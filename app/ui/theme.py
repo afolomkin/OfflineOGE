@@ -20,6 +20,10 @@ Windows 11) для всего приложения. Все остальные м
 """
 
 from app._deps import *  # noqa: F401,F403
+import tkinter as tk
+import tkinter.ttk as ttk
+import customtkinter as ctk
+
 from app import _state
 
 

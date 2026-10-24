@@ -32,6 +32,10 @@ from pandastable import Table
 
 from app import _state
 from app._deps import *  # noqa: F401,F403
+import tkinter as tk
+import tkinter.ttk as ttk
+from tkinter import Entry, Frame, Label, Toplevel, messagebox, filedialog
+
 from app.core.utils import Utils
 from app.ui.theme import Theme
 from app.editors.student_import import (
