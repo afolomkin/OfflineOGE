@@ -1,0 +1,174 @@
+"""Раздел «Отчёт навыков» Qt-админки.
+
+Порт Tk-панели `app/skills/usage_report.py`: использование микронавыков
+в базе (сколько заданий привязано), цветовая индикация по отношению к
+максимуму, сортировка, экспорт CSV, двойной клик — задания навыка.
+"""
+
+from __future__ import annotations
+
+import csv
+import os
+import sqlite3
+from datetime import datetime
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app import _state
+from app.ui.theme import Theme as TkTheme
+from app.ui_qt.admin.skill_tasks_dialog import SkillTasksDialog
+from app.ui_qt.common import btn_style
+from app.ui_qt.stats.common import db_path, stats_table
+from app.ui_qt.theme import Theme
+
+
+QUERY = """
+    SELECT s.skill_id, s.skill_name, s.task_type, s.priority,
+           COUNT(ts.task_id) as usage_count,
+           COALESCE(MIN(t.level), -1) as task_level
+    FROM skills s
+    LEFT JOIN task_skills ts ON s.skill_id = ts.skill_id
+    LEFT JOIN tasks t ON ts.task_id = t.image_path
+    GROUP BY s.skill_id, s.skill_name, s.task_type, s.priority
+    ORDER BY usage_count ASC, s.skill_id ASC
+"""
+
+HEADERS = ["ID", "Тип задания", "Название навыка", "Уровень", "Кол-во использований"]
+
+
+class SkillsUsagePage(QWidget):
+    """Отчёт по использованию микронавыков."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.db = db_path()
+        self._max_count = 1
+        self._rows: list[tuple] = []
+        self._build_ui()
+        self._load_report()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 12)
+        layout.setSpacing(10)
+
+        top = QHBoxLayout()
+        title = QLabel("Отчёт по использованию микронавыков")
+        title.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
+        top.addWidget(title, 1)
+        csv_btn = QPushButton("Экспорт CSV")
+        csv_btn.setStyleSheet(btn_style("#34D399", "#10B981"))
+        csv_btn.clicked.connect(self._export_csv)
+        top.addWidget(csv_btn)
+        refresh_btn = QPushButton("Обновить")
+        refresh_btn.setStyleSheet(btn_style("#60A5FA", "#3B82F6"))
+        refresh_btn.clicked.connect(self._load_report)
+        top.addWidget(refresh_btn)
+        layout.addLayout(top)
+
+        hint = QLabel("Двойной клик по навыку — список его заданий")
+        hint.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
+        layout.addWidget(hint)
+
+        self.table = stats_table(HEADERS)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.setSortingEnabled(True)
+        self.table.doubleClicked.connect(self._on_double_click)
+        layout.addWidget(self.table, 1)
+
+    def _load_report(self) -> None:
+        try:
+            conn = sqlite3.connect(self.db)
+            cur = conn.cursor()
+            cur.execute(QUERY)
+            self._rows = cur.fetchall()
+            conn.close()
+        except Exception as exc:
+            self._rows = []
+            QMessageBox.critical(self, "Ошибка", f"Ошибка загрузки данных: {exc}")
+
+        self._max_count = max((row[4] for row in self._rows), default=1) or 1
+        self.table.setSortingEnabled(False)
+        self.table.setRowCount(len(self._rows))
+        for row_idx, row in enumerate(self._rows):
+            skill_id, skill_name, task_type, _priority, usage_count, task_level = row
+            values = (
+                str(skill_id),
+                str(task_type) if task_type else "-",
+                skill_name,
+                str(task_level) if task_level >= 0 else "-",
+                str(usage_count),
+            )
+            ratio = min(max(usage_count, 0) / max(self._max_count, 1), 1.0)
+            bg = QColor(TkTheme.gray_blue_gradient(ratio))
+            for col, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                if col != 2:
+                    item.setTextAlignment(Qt.AlignCenter)
+                item.setBackground(bg)
+                self.table.setItem(row_idx, col, item)
+        self.table.setSortingEnabled(True)
+
+    def _on_double_click(self, index) -> None:
+        row = index.row()
+        id_item = self.table.item(row, 0)
+        if id_item is None:
+            return
+        try:
+            skill_id = int(id_item.text())
+        except (TypeError, ValueError):
+            QMessageBox.warning(self, "Внимание", f"Некорректный ID навыка: {id_item.text()}")
+            return
+        dialog = SkillTasksDialog(
+            skill_id,
+            self.table.item(row, 1).text(),
+            self.table.item(row, 2).text(),
+            self,
+            _state.filepath,
+        )
+        dialog.exec()
+
+    def _export_csv(self) -> None:
+        filename, _ = QFileDialog.getSaveFileName(
+            self, "Экспорт отчёта", f"skills_usage_report_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+            "CSV files (*.csv);;All files (*.*)",
+        )
+        if not filename:
+            return
+        try:
+            conn = sqlite3.connect(self.db)
+            cur = conn.cursor()
+            cur.execute(QUERY)
+            rows = cur.fetchall()
+            conn.close()
+            with open(filename, "w", encoding="utf-8-sig", newline="") as f:
+                writer = csv.writer(f)
+                writer.writerow(
+                    ["ID навыка", "Название", "Тип задания", "Уровень", "Приоритет",
+                     "Кол-во использований"]
+                )
+                for skill_id, skill_name, task_type, priority, usage_count, task_level in rows:
+                    writer.writerow(
+                        [
+                            skill_id, skill_name, task_type,
+                            str(task_level) if task_level >= 0 else "-",
+                            priority if priority else "-",
+                            usage_count,
+                        ]
+                    )
+            QMessageBox.information(self, "Успех", f"Отчёт экспортирован в:\n{filename}")
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Ошибка экспорта: {exc}")
