@@ -1,3 +1,88 @@
+## ТЕКУЩИЙ ЭТАП (2026-10-24): паритет тестирования и удаление Tk-тестирования
+
+### ВЫПОЛНЕНО (2026-10-24)
+
+- [x] Аудит паритета (описан ниже): Qt-поток покрывал легаси почти полностью.
+- [x] **Чат ученика перенесён на Qt**: `app/ui_qt/testing/chat_window.py`
+  (пузыри учитель/ученик, разделитель «— Новые сообщения —», реплаи с цитатой,
+  вложения-картинки с превью и удалением, Enter/Shift+Enter, автообновление 5 с,
+  отметка прочтения, кнопка ⟳) + `app/ui_qt/testing/image_dialogs.py`
+  (TaskImagePickerDialog — выбор задания из активного варианта или истории,
+  ImageZoomDialog — полный просмотр с рисованием/стиранием/сохранением PNG).
+  Tk-мост из `test_window.py` (_state.nachalo.after) удалён — окно чата
+  открывается напрямую в Qt-потоке; бейдж «Почта (N)» обновляется по закрытию.
+- [x] Дата теста на экране «Тестирование» снова редактируемая (календарный
+  popup), как в легаси.
+- [x] Мост Tk→Qt для черновиков: сигнал `open_draft_review(dict, int)` в
+  `app/ui_qt/bridge.py`, слот подключён в `MainWindow` (QueuedConnection);
+  `admin/panel.py` (история ученика) и `admin/drafts_panel.py` (список
+  черновиков) открывают Qt-`DraftReviewWindow` через мост вместо Tk-окна.
+- [x] Заплатки: `_main_body.py` — кнопка 1 «Тестирование» теперь
+  сообщение-направление в Qt; `admin/panel.py` — убраны мёртвые импорты
+  TrainingWindow/OgeVariantWindow/StudentChatWindow/StudentPickerWindow.
+- [x] Удалены: `app/testing/{training,oge_variant,draft_review}.py`,
+  `app/chat/student_chat.py`.
+- [x] Проверки: импорт app.main_qt, app._main_body, app.admin.panel,
+  app.admin.drafts_panel — ОК; headless-прогон на копии БД (/tmp/opencode,
+  QT_QPA_PLATFORM=offscreen, ресурсы заданий — симлинки на fle/) — 28/28:
+  выбор ученика → адаптивный вариант → заполнение ответов → теория → чат
+  (отправка, пикер, вложение) → сдача (test_history + drafts.db + навыки +
+  комплимент/рекомендации) → DraftReviewWindow → «Отложить» → возобновление →
+  повторная сдача → просмотрщик изображения. В app/ui_qt/testing нет tkinter/ctk.
+- Нюанс для проверки владельцем: просмотр черновиков в Тк-админке теперь
+  открывается как Qt-окно (через мост) — поведение то же, внешний вид Qt.
+- Оставлены (живые в Тк-админке, порт админки — отдельный этап):
+  app/chat/{teacher_messages,student_picker}.py, app/ui/image_viewer.py,
+  app/core/messaging.py; логика app/testing/{adaptive_variant,
+  recommendations,compliments}.py используется Qt-сессией.
+
+### Аудит паритета (выполнен 2026-10-24)
+
+Qt-поток (`app/ui_qt/testing_view.py` + `app/ui_qt/testing/`) покрывает легаси
+(`app/testing/{training,oge_variant,draft_review}.py`) почти полностью:
+каскадный выбор ученика, адаптивный вариант, возобновление отложенного теста,
+таймер с порогами 1800/3000 с, per-task время, теория с уровнем доступа и
+счётчиком, черновик (рисование/ластик/бэкап стёртого, `was_erased_by_student`),
+компакт-режим, голосовой ввод, «Отложить», сдача (навыки → история →
+ошибки → черновики → прогресс → автокоррекция уровней → растение),
+экран результата (оценка/график/комплимент/рекомендации/переход в черновики),
+окно просмотра черновиков с заметками учителя.
+
+### Пробелы паритета (закрыть ДО удаления легаси)
+
+1. **Чат ученика** (`StudentChatWindow`, Tk, `app/chat/student_chat.py`) —
+   единственный живой Tk-след в потоке тестирования: пузыри учитель слева /
+   ученик справа, разделитель «— Новые сообщения —», вложения-картинки заданий
+   (выбор из текущего варианта и истории, клик → полный просмотр), реплаи
+   с цитатой, Enter отправляет / Shift+Enter перенос, автообновление 5 с,
+   отметка прочтения, бейдж «Почта (N)». → Порт на Qt
+   (`app/ui_qt/testing/chat_window.py`), TestWindow открывает напрямую
+   (Qt-поток), Tk-мост из test_window.py:851–877 удалить.
+2. **Дата теста**: легаси — редактируемое поле (по умолчанию сегодня),
+   Qt — read-only «сегодня». → Сделать редактируемой.
+3. **Тк-админка**: живые использования Tk-`DraftReviewWindow`
+   (`admin/panel.py:2394` история ученика, `admin/drafts_panel.py:223`
+   список черновиков). Qt крутится в другом потоке → открыть через мост:
+   сигнал `open_draft_review(dict, int)` в `app/ui_qt/bridge.py`, слот
+   подключается в Qt-потоке (MainWindow) и показывает Qt-`DraftReviewWindow`.
+   Формат `session_info` обеих Тк-панелей уже совместим с `test_info` Qt-окна.
+4. **`_main_body.py`**: кнопка 1 «Тестирование» открывает `TrainingWindow` →
+   сообщение-направление в Qt (как у статистики).
+5. Мёртвые импорты `admin/panel.py`: `TrainingWindow`, `OgeVariantWindow`,
+   `StudentChatWindow` — убрать.
+
+### Удаление (после закрытия пробелов)
+
+- Удалить: `app/testing/{training,oge_variant,draft_review}.py`,
+  `app/chat/student_chat.py`.
+- НЕ удалять (используются Qt): `app/testing/{adaptive_variant,
+  recommendations,compliments}.py`.
+- НЕ удалять (живые в Тк-админке — порт админки отдельным этапом):
+  `app/chat/{teacher_messages,student_picker}.py`, `app/ui/image_viewer.py`
+  (ImageViewer/TaskImageSelector), `app/core/messaging.py`.
+- После удаления проверить: `python -c "import app.main_qt"`,
+  `python -c "import app.admin.panel"`, headless-прогон потока тестирования.
+
 ## ВЫПОЛНЕНО (2026-10-24): полный паритет статистики и удаление Tk-кода
 
 Решение владельца (2026-10-23, вечер): довести статистику до полного
