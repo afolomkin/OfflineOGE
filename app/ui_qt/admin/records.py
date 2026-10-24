@@ -1,0 +1,1401 @@
+"""Раздел «Записи» Qt-админки — рабочее пространство учителя.
+
+Порт Tk-рабочей области `app/admin/panel.py` (RecordEditor): список
+попыток (test_history) с фильтрами, детали записи (задания с картинками,
+все поля), блокировка/удаление записей, каскадная правка баллов,
+отправка задания ученику по почте, черновики через мост.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from datetime import datetime
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor, QShortcut, QKeySequence, QPixmap
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from PIL import Image
+
+from app import _state
+from app.core import drafts_repo
+from app.core import test_history_repo
+from app.core.messaging import MessageManager
+from app.core.tasks_repository import get_answer_map, resolve_existing_task_path
+from app.ui_qt.common import (
+    ScaledImageLabel,
+    ask_yes_no,
+    btn_style,
+    pil_to_pixmap,
+    set_icon,
+)
+from app.ui_qt.stats.common import (
+    build_filter_card,
+    build_header,
+    checkbox_style,
+    combo_style,
+    db_path,
+    empty_state,
+    page_background,
+    summary_chip,
+)
+from app.ui_qt.theme import Theme
+
+
+FIELD_DESCRIPTIONS = [
+    "1. Номер варианта",
+    "2. Время записи (ЧЧ:ММ)",
+    "3. Дата записи (ГГГГ-ММ-ДД)",
+    "4. Класс",
+    "5. Фамилия",
+    "6. Имя",
+    "7. Отчество",
+    *[f"{8 + i}. Файл задания {i + 1}" for i in range(10)],
+    *[f"{18 + i}. Ответ на задание {i + 1}" for i in range(10)],
+    *[f"{28 + i}. Балл за задание {i + 1}" for i in range(10)],
+    "38. Всего баллов",
+    *[f"{39 + i}. Время задания {i + 1}" for i in range(10)],
+    "49. Оценка",
+    "50. Имя компьютера",
+    "51. Подсказки",
+    "52. Пустое поле 3",
+    "53. Учебный год",
+    *[f"{54 + i}. Пустое поле {5 + i}" for i in range(5)],
+]
+
+TABLE_QSS = f"""
+    QTableWidget {{
+        background-color: {Theme.BG_PANEL};
+        alternate-background-color: #F8FAFC;
+        border: none;
+        gridline-color: {Theme.DIVIDER};
+        color: {Theme.TEXT_PRIMARY};
+        font-size: 12px;
+    }}
+    QTableWidget::item {{ padding: 3px 7px; }}
+    QTableWidget::item:selected {{
+        background-color: {Theme.PRIMARY_LIGHT}; color: #1D4ED8;
+    }}
+    QHeaderView::section {{
+        background-color: {Theme.PRIMARY}; color: white;
+        border: none; border-right: 1px solid #93C5FD;
+        padding: 6px 7px; font-size: 12px; font-weight: bold;
+    }}
+"""
+
+
+def _button(text: str, bg: str, hover: str, compact: bool = False) -> QPushButton:
+    button = QPushButton(text)
+    button.setCursor(Qt.PointingHandCursor)
+    style = btn_style(bg, hover)
+    if compact:
+        style = style.replace("padding: 8px 14px", "padding: 5px 10px").replace(
+            "font-size: 14px", "font-size: 13px"
+        )
+    button.setStyleSheet(style)
+    return button
+
+
+class CascadeDialog(QDialog):
+    """Каскадное обновление: кого затронет правка балла."""
+
+    def __init__(self, affected: list[dict], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Подтверждение каскадного обновления")
+        self.resize(820, 440)
+        layout = QVBoxLayout(self)
+
+        total = sum(len(d["changes"]) for d in affected)
+        label = QLabel(
+            f"Найдено {len(affected)} совпадений ({total} правок) у других "
+            "учеников. Применить изменения ко всем?"
+        )
+        label.setStyleSheet(f"font-weight: bold; font-size: 13px;")
+        layout.addWidget(label)
+
+        table = QTableWidget(0, 6)
+        table.setHorizontalHeaderLabels(
+            ["Ученик", "Класс", "Дата", "Задание", "Был балл", "Станет балл"]
+        )
+        table.verticalHeader().setVisible(False)
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        for data in affected:
+            for change in data["changes"]:
+                row = table.rowCount()
+                table.insertRow(row)
+                values = (
+                    data["name"], data["class"], data["date"],
+                    f"№{change['num']}", str(change["old"]), str(change["val"]),
+                )
+                for col, value in enumerate(values):
+                    item = QTableWidgetItem(value)
+                    if col > 0:
+                        item.setTextAlignment(Qt.AlignCenter)
+                    table.setItem(row, col, item)
+        layout.addWidget(table, 1)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        yes = QPushButton("Применить ко всем найденным")
+        yes.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        yes.clicked.connect(self.accept)
+        buttons.addWidget(yes)
+        no = QPushButton("Отмена (изменить только текущего)")
+        no.setStyleSheet(
+            f"QPushButton {{ background-color: {Theme.BG_CARD}; color:"
+            f" {Theme.TEXT_PRIMARY}; border: 1px solid {Theme.BORDER};"
+            f" border-radius: 9px; padding: 8px 14px; font-size: 14px; }}"
+            f" QPushButton:hover {{ background-color: {Theme.BORDER}; }}"
+        )
+        no.clicked.connect(self.reject)
+        buttons.addWidget(no)
+        layout.addLayout(buttons)
+
+
+class RecordsPage(QWidget):
+    """Записи тестирований: попытки учеников, задания, ответы, черновики."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        page_background(self)
+        self.filepath = _state.filepath
+        self.db_path = db_path()
+        self.delimiter = "|"
+        self.records: list[list[str]] = []
+        self.current_record_index = -1
+        self.edited = False
+        self.filtered_indices: list[int] | None = None
+        self._session_cache: dict = {}
+        self._task_answer_map = None
+        self._current_tasks: list[dict] = []
+        self._current_image_path: str | None = None
+        self._current_task_number: int | None = None
+        self._loading = False
+
+        self._filter_timer = QTimer(self)
+        self._filter_timer.setSingleShot(True)
+        self._filter_timer.setInterval(220)
+        self._filter_timer.timeout.connect(self.apply_filter)
+
+        self._build_ui()
+        self._load_records()
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 12)
+        layout.setSpacing(10)
+
+        # Шапка.
+        header_card = build_header(
+            "Записи тестирований",
+            "Попытки учеников, задания, ответы и черновики",
+            "fa5s.table",
+        )
+        h = header_card.layout()
+        self.chip_total, self.chip_total_val = summary_chip("Всего", "0")
+        self.chip_visible, self.chip_visible_val = summary_chip("Показано", "0")
+        self.chip_avg, self.chip_avg_val = summary_chip("Средний балл", "0.0", "#F59E0B")
+        self.chip_problem, self.chip_problem_val = summary_chip("Проблемные", "0", "#EF4444")
+        for chip in (self.chip_total, self.chip_visible, self.chip_avg, self.chip_problem):
+            h.addWidget(chip)
+        self.save_btn = _button("Сохранить", Theme.PRIMARY, Theme.PRIMARY_HOVER)
+        set_icon(self.save_btn, "fa5s.save", "white", 13)
+        self.save_btn.clicked.connect(self.save_to_file)
+        self.save_btn.setEnabled(False)
+        h.addWidget(self.save_btn)
+        layout.addWidget(header_card)
+
+        # Фильтры.
+        filter_frame, frow = build_filter_card()
+        frow.addWidget(QLabel("Поиск:"))
+        self.search_entry = QLineEdit()
+        self.search_entry.setPlaceholderText("ФИО, класс, вариант…")
+        self.search_entry.setClearButtonEnabled(True)
+        self.search_entry.setFixedWidth(210)
+        self.search_entry.setStyleSheet(
+            f"QLineEdit {{ background-color: {Theme.BG_PANEL}; border: 1px solid"
+            f" {Theme.BORDER}; border-radius: 8px; padding: 4px 12px; font-size: 13px;"
+            f" color: {Theme.TEXT_PRIMARY}; }} QLineEdit:focus {{ border-color:"
+            f" {Theme.PRIMARY}; }}"
+        )
+        self.search_entry.textChanged.connect(lambda _t: self._filter_timer.start())
+        frow.addWidget(self.search_entry)
+
+        frow.addWidget(QLabel("Класс:"))
+        self.class_filter = QComboBox()
+        self.class_filter.setStyleSheet(combo_style())
+        self.class_filter.currentTextChanged.connect(lambda _t: self.apply_filter())
+        frow.addWidget(self.class_filter)
+
+        frow.addWidget(QLabel("Учебный год:"))
+        self.year_filter = QComboBox()
+        self.year_filter.setStyleSheet(combo_style())
+        self.year_filter.currentTextChanged.connect(lambda _t: self.apply_filter())
+        frow.addWidget(self.year_filter)
+
+        self.problem_check = QCheckBox("Только проблемные")
+        self.problem_check.setStyleSheet(checkbox_style())
+        self.problem_check.toggled.connect(lambda _v: self.apply_filter())
+        frow.addWidget(self.problem_check)
+        frow.addStretch()
+        clear_btn = _button("Сбросить", Theme.BG_CARD, Theme.BORDER, compact=True)
+        clear_btn.setStyleSheet(_SECONDARY_QSS)
+        clear_btn.clicked.connect(self.clear_filter)
+        frow.addWidget(clear_btn)
+        layout.addWidget(filter_frame)
+
+        # Действия.
+        actions = QHBoxLayout()
+        hint = QLabel("Ctrl+S — сохранить · Ctrl+F — поиск · F5 — обновить")
+        hint.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
+        actions.addWidget(hint, 1)
+        recalc_btn = _button("Пересчитать ср. балл", Theme.BG_CARD, Theme.BORDER, True)
+        recalc_btn.setStyleSheet(_SECONDARY_QSS)
+        recalc_btn.clicked.connect(self._recalculate_averages)
+        actions.addWidget(recalc_btn)
+        self.cancel_btn = _button("Отмена", Theme.BG_CARD, Theme.BORDER, True)
+        self.cancel_btn.setStyleSheet(_SECONDARY_QSS)
+        self.cancel_btn.clicked.connect(self.cancel_changes)
+        self.cancel_btn.setEnabled(False)
+        actions.addWidget(self.cancel_btn)
+        self.block_btn = _button("Подозрительная", Theme.BG_CARD, Theme.BORDER, True)
+        self.block_btn.setStyleSheet(_SECONDARY_QSS)
+        self.block_btn.clicked.connect(self.toggle_block)
+        self.block_btn.setEnabled(False)
+        actions.addWidget(self.block_btn)
+        self.delete_btn = _button("Удалить", "#EF4444", "#DC2626", True)
+        self.delete_btn.clicked.connect(self.delete_record)
+        self.delete_btn.setEnabled(False)
+        actions.addWidget(self.delete_btn)
+        layout.addLayout(actions)
+
+        # Рабочая область: список слева, детали справа.
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.setStyleSheet(
+            f"QSplitter::handle {{ background-color: {Theme.BG_BASE}; width: 6px; }}"
+        )
+
+        # Левая карточка: таблица записей.
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(6)
+        left_head = QHBoxLayout()
+        left_title = QLabel("Ученики и попытки")
+        left_title.setStyleSheet(f"font-weight: bold; font-size: 13px;")
+        left_head.addWidget(left_title, 1)
+        self.records_count_label = QLabel("0 записей")
+        self.records_count_label.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
+        left_head.addWidget(self.records_count_label)
+        left_layout.addLayout(left_head)
+
+        self.table = QTableWidget(0, 8)
+        self.table.setHorizontalHeaderLabels(
+            ["Дата", "Время", "Класс", "Ученик", "Вариант", "Баллы", "Оценка", "Статус"]
+        )
+        self.table.setStyleSheet(TABLE_QSS)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(30)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setWordWrap(False)
+        self.table.setSortingEnabled(False)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(3, QHeaderView.Stretch)
+        for col, width in ((0, 85), (1, 50), (2, 55), (4, 80), (5, 55), (6, 55), (7, 60)):
+            self.table.setColumnWidth(col, width)
+        self.table.itemSelectionChanged.connect(self._on_record_select)
+        self.table.doubleClicked.connect(lambda _i: self._open_selected_draft())
+        left_layout.addWidget(self.table, 1)
+        self.empty_label = empty_state("Записи не найдены\nИзмените фильтры или обновите данные")
+        left_layout.addWidget(self.empty_label)
+        self.empty_label.hide()
+        splitter.addWidget(left)
+
+        # Правая карточка: детали записи.
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(6)
+
+        right_head = QHBoxLayout()
+        detail_box = QVBoxLayout()
+        self.detail_name_label = QLabel("Выберите запись")
+        self.detail_name_label.setStyleSheet(
+            f"font-size: 15px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+        )
+        self.detail_meta_label = QLabel("Слева выберите попытку ученика")
+        self.detail_meta_label.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
+        self.detail_status_label = QLabel("")
+        self.detail_status_label.setStyleSheet(f"font-size: 11px; font-weight: bold;")
+        detail_box.addWidget(self.detail_name_label)
+        detail_box.addWidget(self.detail_meta_label)
+        detail_box.addWidget(self.detail_status_label)
+        right_head.addLayout(detail_box, 1)
+        score_box = QVBoxLayout()
+        self.detail_score_label = QLabel("—")
+        self.detail_score_label.setAlignment(Qt.AlignRight)
+        self.detail_score_label.setStyleSheet(
+            f"font-size: 22px; font-weight: bold; color: {Theme.PRIMARY};"
+        )
+        self.detail_grade_label = QLabel("")
+        self.detail_grade_label.setAlignment(Qt.AlignRight)
+        self.detail_grade_label.setStyleSheet(f"font-size: 11px; font-weight: bold; color: {Theme.TEXT_TERTIARY};")
+        score_box.addWidget(self.detail_score_label)
+        score_box.addWidget(self.detail_grade_label)
+        right_head.addLayout(score_box)
+        right_layout.addLayout(right_head)
+
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self._build_tasks_tab(), "Задания")
+        self.tabs.addTab(self._build_fields_tab(), "Все поля")
+        right_layout.addWidget(self.tabs, 1)
+        splitter.addWidget(right)
+        splitter.setSizes([690, 620])
+        layout.addWidget(splitter, 1)
+
+        self.notif_label = QLabel("")
+        self.notif_label.setAlignment(Qt.AlignCenter)
+        self.notif_label.setStyleSheet(
+            "border-radius: 8px; padding: 8px; font-weight: bold; font-size: 12px; color: white;"
+        )
+        self.notif_label.hide()
+        self._notif_timer = QTimer(self)
+        self._notif_timer.setSingleShot(True)
+        self._notif_timer.setInterval(3000)
+        self._notif_timer.timeout.connect(self.notif_label.hide)
+        layout.addWidget(self.notif_label)
+
+        QShortcut(QKeySequence("Ctrl+S"), self, self._hotkey_save)
+        QShortcut(QKeySequence("Ctrl+F"), self, self._hotkey_search)
+        QShortcut(QKeySequence("F5"), self, self._hotkey_refresh)
+
+    def _build_tasks_tab(self) -> QWidget:
+        widget = QWidget()
+        layout = QHBoxLayout(widget)
+        layout.setContentsMargins(8, 8, 8, 8)
+
+        left_box = QVBoxLayout()
+        toolbar = QHBoxLayout()
+        self.task_count_label = QLabel("Выберите запись, чтобы увидеть задания")
+        self.task_count_label.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
+        toolbar.addWidget(self.task_count_label, 1)
+        self.open_draft_btn = _button("Открыть черновик", Theme.PRIMARY, Theme.PRIMARY_HOVER, True)
+        self.open_draft_btn.clicked.connect(self._open_selected_draft)
+        self.open_draft_btn.setEnabled(False)
+        toolbar.addWidget(self.open_draft_btn)
+        self.view_task_btn = _button("Показать задание", Theme.BG_CARD, Theme.BORDER, True)
+        self.view_task_btn.setStyleSheet(_SECONDARY_QSS)
+        self.view_task_btn.clicked.connect(self._preview_selected_task)
+        self.view_task_btn.setEnabled(False)
+        toolbar.addWidget(self.view_task_btn)
+        left_box.addLayout(toolbar)
+
+        self.tasks_table = QTableWidget(0, 7)
+        self.tasks_table.setHorizontalHeaderLabels(
+            ["№", "Файл", "Ответ", "Верно", "Балл", "Время", "Итог"]
+        )
+        self.tasks_table.setStyleSheet(TABLE_QSS)
+        self.tasks_table.verticalHeader().setVisible(False)
+        self.tasks_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.tasks_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.tasks_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.tasks_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        for col, width in ((0, 36), (2, 70), (3, 70), (4, 50), (5, 65), (6, 55)):
+            self.tasks_table.setColumnWidth(col, width)
+        self.tasks_table.itemSelectionChanged.connect(self._on_task_select)
+        self.tasks_table.doubleClicked.connect(lambda _i: self._open_selected_draft())
+        left_box.addWidget(self.tasks_table, 1)
+        layout.addLayout(left_box, 5)
+
+        right_box = QVBoxLayout()
+        image_head = QHBoxLayout()
+        self.image_title_label = QLabel("Просмотр задания")
+        self.image_title_label.setStyleSheet(f"font-weight: bold; font-size: 12px;")
+        image_head.addWidget(self.image_title_label, 1)
+        self.image_status_label = QLabel("")
+        self.image_status_label.setStyleSheet(f"font-size: 11px; font-weight: bold;")
+        image_head.addWidget(self.image_status_label)
+        right_box.addLayout(image_head)
+
+        info_row = QHBoxLayout()
+        self.correct_answer_label = self._info_cell(info_row, "Верный ответ")
+        self.student_answer_label = self._info_cell(info_row, "Ответ ученика")
+        self.score_label = self._info_cell(info_row, "Балл")
+        right_box.addLayout(info_row)
+
+        self.image_label = ScaledImageLabel(QPixmap())
+        self.image_label.setMinimumSize(260, 200)
+        image_scroll = QScrollArea()
+        image_scroll.setWidgetResizable(True)
+        image_scroll.setFrameShape(QScrollArea.NoFrame)
+        image_scroll.setStyleSheet("QScrollArea { background: #F8FAFC; border: none; }")
+        image_scroll.setWidget(self.image_label)
+        right_box.addWidget(image_scroll, 1)
+
+        self.send_image_btn = _button("Отправить изображение ученику", Theme.BG_CARD, Theme.BORDER, True)
+        self.send_image_btn.setStyleSheet(_SECONDARY_QSS)
+        self.send_image_btn.clicked.connect(self._send_current_image_to_student)
+        self.send_image_btn.setEnabled(False)
+        right_box.addWidget(self.send_image_btn)
+        layout.addLayout(right_box, 5)
+
+        self._show_image_placeholder("Выберите задание — изображение появится здесь")
+        return widget
+
+    def _info_cell(self, row: QHBoxLayout, title: str) -> QLabel:
+        box = QVBoxLayout()
+        box.setSpacing(0)
+        cap = QLabel(title)
+        cap.setStyleSheet(f"font-size: 10px; color: {Theme.TEXT_TERTIARY};")
+        value = QLabel("—")
+        value.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
+        box.addWidget(cap)
+        box.addWidget(value)
+        row.addLayout(box, 1)
+        return value
+
+    def _build_fields_tab(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        inner = QWidget()
+        grid = QHBoxLayout(inner)
+        grid.setContentsMargins(4, 4, 4, 4)
+        grid.setSpacing(10)
+
+        self.field_entries: list[QLineEdit] = []
+        columns = [QVBoxLayout(), QVBoxLayout()]
+        for column in columns:
+            column.setSpacing(4)
+        for i in range(58):
+            field_frame = QWidget()
+            row = QHBoxLayout(field_frame)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(6)
+            lbl = QLabel(FIELD_DESCRIPTIONS[i])
+            lbl.setFixedWidth(190)
+            lbl.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
+            row.addWidget(lbl)
+            ent = QLineEdit()
+            ent.setStyleSheet(
+                f"QLineEdit {{ border: 1px solid {Theme.BORDER}; border-radius: 6px;"
+                f" padding: 3px 7px; font-size: 11px; color: {Theme.TEXT_PRIMARY};"
+                f" background: white; }} QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
+            )
+            ent.textEdited.connect(self._mark_edited)
+            if 7 <= i <= 16:
+                ent.mouseDoubleClickEvent = lambda _e, idx=i: self.show_image_for_task(idx)
+            row.addWidget(ent, 1)
+            columns[i % 2].addWidget(field_frame)
+            self.field_entries.append(ent)
+        grid.addLayout(columns[0], 1)
+        grid.addLayout(columns[1], 1)
+        scroll.setWidget(inner)
+
+        wrapper = QVBoxLayout()
+        top = QHBoxLayout()
+        title = QLabel("Все поля записи")
+        title.setStyleSheet(f"font-weight: bold; font-size: 12px;")
+        top.addWidget(title, 1)
+        self.fields_changed_label = QLabel("Изменения применяются кнопкой «Сохранить»")
+        self.fields_changed_label.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
+        top.addWidget(self.fields_changed_label)
+        wrapper.addLayout(top)
+        wrapper.addWidget(scroll, 1)
+        widget = QWidget()
+        widget.setLayout(wrapper)
+        return widget
+
+    # ---------------------------------------------------------------- data
+    def refresh(self) -> None:
+        self._load_records()
+
+    def _load_records(self) -> None:
+        self.records = []
+        try:
+            for line in test_history_repo.iter_legacy_lines(self.db_path):
+                record = [field.strip() for field in line.strip().split(self.delimiter)]
+                if record:
+                    self.records.append(record)
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить test_history: {exc}")
+        self._session_cache = {}
+        self._task_answer_map = None
+        self._refresh_filter_options()
+        self.apply_filter()
+
+    def _refresh_filter_options(self) -> None:
+        classes = sorted(
+            {r[3].strip() for r in self.records if len(r) > 3 and r[3].strip()}
+        )
+        years = sorted(
+            {
+                self._record_academic_year(r)
+                for r in self.records
+                if self._record_academic_year(r)
+            },
+            reverse=True,
+        )
+        for combo, values in ((self.class_filter, classes), (self.year_filter, years)):
+            current = combo.currentText()
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItem("Все")
+            combo.addItems(values)
+            if current and (current == "Все" or current in values):
+                combo.setCurrentText(current)
+            combo.blockSignals(False)
+
+    @staticmethod
+    def _record_academic_year(record: list[str]) -> str:
+        if len(record) > 52 and record[52].strip():
+            return record[52].strip()
+        if len(record) > 2 and record[2].strip():
+            for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d-%m-%Y", "%Y.%m.%d"):
+                try:
+                    dt = datetime.strptime(record[2].strip(), fmt)
+                    if dt.month >= 9:
+                        return f"{dt.year}-{dt.year + 1}"
+                    return f"{dt.year - 1}-{dt.year}"
+                except ValueError:
+                    continue
+        return ""
+
+    @staticmethod
+    def _record_total(record: list[str]) -> int:
+        if len(record) > 37:
+            value = str(record[37]).strip()
+            if value:
+                try:
+                    return int(value)
+                except (TypeError, ValueError):
+                    pass
+        total = 0
+        for index in range(27, min(37, len(record))):
+            try:
+                total += int(record[index])
+            except (TypeError, ValueError):
+                pass
+        return total
+
+    @staticmethod
+    def _record_grade(record: list[str]) -> str:
+        if len(record) > 48 and str(record[48]).strip():
+            return str(record[48]).strip()
+        total = RecordsPage._record_total(record)
+        if total >= 9:
+            return "5"
+        if total >= 6:
+            return "4"
+        if total >= 4:
+            return "3"
+        return "2"
+
+    def _is_problem_record(self, record: list[str]) -> bool:
+        variant = str(record[0]).strip() if record else ""
+        if variant.startswith("#"):
+            return True
+        return self._record_grade(record) == "2"
+
+    def _recalculate_single_row(self, row: list[str]) -> None:
+        try:
+            total = sum(
+                int(row[i])
+                for i in range(27, 37)
+                if i < len(row) and row[i].isdigit()
+            )
+            if len(row) > 37:
+                row[37] = str(total)
+            if len(row) > 48:
+                row[48] = str(_state.utils.calculate_grade(total))
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------- фильтры
+    def apply_filter(self) -> None:
+        query = self.search_entry.text().strip().lower()
+        selected_class = self.class_filter.currentText().strip()
+        selected_year = self.year_filter.currentText().strip()
+        only_problem = self.problem_check.isChecked()
+
+        filtered: list[int] = []
+        for index, record in enumerate(self.records):
+            if selected_year and selected_year != "Все":
+                if self._record_academic_year(record) != selected_year:
+                    continue
+            if selected_class and selected_class != "Все" and (
+                len(record) <= 3 or record[3].strip() != selected_class
+            ):
+                continue
+            if only_problem and not self._is_problem_record(record):
+                continue
+            if query:
+                haystack = " ".join(str(v) for v in record[:7]).lower()
+                haystack += " " + " ".join(str(v) for v in record[48:53]).lower()
+                if query not in haystack:
+                    continue
+            filtered.append(index)
+
+        self.filtered_indices = filtered
+        self.update_display(filtered)
+
+    def clear_filter(self) -> None:
+        self.search_entry.clear()
+        self.class_filter.setCurrentText("Все")
+        self.year_filter.setCurrentText("Все")
+        self.problem_check.setChecked(False)
+        self.filtered_indices = None
+        self.update_display()
+
+    # ------------------------------------------------------------- список
+    def update_display(self, filtered_indices: list[int] | None = None) -> None:
+        if filtered_indices is not None:
+            display = [(i, self.records[i]) for i in filtered_indices]
+        else:
+            display = list(enumerate(self.records))
+        display.reverse()
+
+        total_sum = 0
+        problem_count = 0
+        self._loading = True
+        self.table.setRowCount(len(display))
+        for row_idx, (original_idx, record) in enumerate(display):
+            variant = record[0] if len(record) > 0 else ""
+            is_blocked = variant.startswith("#")
+            student = (
+                f"{record[4] if len(record) > 4 else ''} "
+                f"{record[5] if len(record) > 5 else ''}"
+            ).strip() or "—"
+            total = self._record_total(record)
+            grade = self._record_grade(record)
+            is_problem = self._is_problem_record(record)
+            total_sum += total
+            if is_problem:
+                problem_count += 1
+
+            status = "⚠" if is_blocked else ("!" if is_problem else "✓")
+            values = (
+                record[2] if len(record) > 2 else "",
+                record[1] if len(record) > 1 else "",
+                record[3] if len(record) > 3 else "",
+                student,
+                variant.lstrip("#"),
+                str(total),
+                grade,
+                status,
+            )
+            for col, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                if col != 3:
+                    item.setTextAlignment(Qt.AlignCenter)
+                if is_blocked:
+                    item.setBackground(Qt.GlobalColor.white)
+                    item.setForeground(Qt.GlobalColor.darkRed)
+                elif is_problem:
+                    item.setBackground(Qt.GlobalColor.white)
+                    item.setForeground(QColor("#9A3412"))
+                if col == 0:
+                    item.setData(Qt.UserRole, original_idx)
+                self.table.setItem(row_idx, col, item)
+        self._loading = False
+
+        average = total_sum / len(display) if display else 0
+        self.chip_total_val.setText(str(len(self.records)))
+        self.chip_visible_val.setText(str(len(display)))
+        self.chip_avg_val.setText(f"{average:.1f}")
+        self.chip_problem_val.setText(str(problem_count))
+        self.records_count_label.setText(
+            f"{len(display)} из {len(self.records)} записей"
+        )
+        self.empty_label.setVisible(not display)
+        self.table.setVisible(bool(display))
+
+        if display:
+            visible_indices = {i for i, _ in display}
+            if self.current_record_index not in visible_indices:
+                self._select_row(0)
+        else:
+            self.current_record_index = -1
+            self._clear_details()
+
+    def _select_row(self, row_idx: int) -> None:
+        if 0 <= row_idx < self.table.rowCount():
+            self.table.selectRow(row_idx)
+            self.table.scrollToTop()
+
+    def _current_display_index(self) -> int:
+        """Строка таблицы → индекс в self.records."""
+        row = self.table.currentRow()
+        if row < 0:
+            return -1
+        item = self.table.item(row, 0)
+        if item is None:
+            return -1
+        return int(item.data(Qt.UserRole))
+
+    def _on_record_select(self) -> None:
+        if self._loading:
+            return
+        index = self._current_display_index()
+        if index < 0 or index >= len(self.records):
+            return
+        self.current_record_index = index
+        self.display_record(index)
+        for button in (
+            self.save_btn,
+            self.delete_btn,
+            self.block_btn,
+            self.cancel_btn,
+            self.open_draft_btn,
+        ):
+            button.setEnabled(True)
+        self.save_btn.setEnabled(self.edited)
+
+    # ------------------------------------------------------------- детали
+    def display_record(self, record_index: int) -> None:
+        if record_index < 0 or record_index >= len(self.records):
+            self._clear_details()
+            return
+        record = self.records[record_index]
+
+        self._loading = True
+        for pos, entry in enumerate(self.field_entries):
+            entry.setStyleSheet(
+                f"QLineEdit {{ border: 1px solid {Theme.BORDER}; border-radius: 6px;"
+                f" padding: 3px 7px; font-size: 11px; color: {Theme.TEXT_PRIMARY};"
+                f" background: white; }} QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
+            )
+            entry.setText(record[pos] if pos < len(record) else "")
+        for task_num in range(10):
+            image_index = 7 + task_num
+            score_index = 27 + task_num
+            if score_index < len(record):
+                try:
+                    score = int(record[score_index].strip())
+                except (TypeError, ValueError):
+                    continue
+                if score == 0:
+                    self.field_entries[image_index].setStyleSheet(
+                        f"QLineEdit {{ border: 1px solid {Theme.BORDER}; border-radius: 6px;"
+                        f" padding: 3px 7px; font-size: 11px; color: #DC2626;"
+                        f" font-weight: bold; background: white; }}"
+                        f" QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
+                    )
+        self._loading = False
+
+        variant = record[0].lstrip("#") if len(record) > 0 else ""
+        class_name = record[3] if len(record) > 3 else ""
+        fio = (
+            f"{record[4] if len(record) > 4 else ''} "
+            f"{record[5] if len(record) > 5 else ''} "
+            f"{record[6] if len(record) > 6 else ''}"
+        ).strip() or "Без имени"
+        self.detail_name_label.setText(fio)
+        self.detail_meta_label.setText(
+            f"{class_name} класс · "
+            f"{record[2] if len(record) > 2 else ''} "
+            f"{record[1] if len(record) > 1 else ''} · "
+            f"Вариант №{variant or '—'}"
+        )
+        total = self._record_total(record)
+        grade = self._record_grade(record)
+        self.detail_score_label.setText(f"{total} б.")
+        self.detail_grade_label.setText(f"Оценка {grade}" if grade else "")
+        if record[0].startswith("#"):
+            self.detail_status_label.setText("⚠ Запись заблокирована")
+            self.detail_status_label.setStyleSheet("font-size: 11px; font-weight: bold; color: #DC2626;")
+        elif self._is_problem_record(record):
+            self.detail_status_label.setText("! Проблемная запись")
+            self.detail_status_label.setStyleSheet("font-size: 11px; font-weight: bold; color: #EA580C;")
+        else:
+            self.detail_status_label.setText("✓ Активная запись")
+            self.detail_status_label.setStyleSheet("font-size: 11px; font-weight: bold; color: #16A34A;")
+
+        self._populate_tasks(record)
+
+    def _clear_details(self) -> None:
+        self.detail_name_label.setText("Выберите запись")
+        self.detail_meta_label.setText("Слева выберите попытку ученика")
+        self.detail_status_label.setText("")
+        self.detail_score_label.setText("—")
+        self.detail_grade_label.setText("")
+        self.tasks_table.setRowCount(0)
+        self._current_tasks = []
+        self.task_count_label.setText("Выберите запись, чтобы увидеть задания")
+        self._show_image_placeholder("Выберите задание — изображение появится здесь")
+        for entry in self.field_entries:
+            entry.clear()
+        for button in (
+            self.delete_btn,
+            self.block_btn,
+            self.cancel_btn,
+            self.open_draft_btn,
+            self.view_task_btn,
+            self.send_image_btn,
+        ):
+            button.setEnabled(False)
+        self.save_btn.setEnabled(False)
+
+    # ------------------------------------------------------------- задания
+    def _build_session_info(self, record: list[str]) -> dict:
+        variant_str = record[0].strip() if len(record) > 0 else ""
+        test_id = None
+        try:
+            test_id = int(variant_str.lstrip("#"))
+        except (TypeError, ValueError):
+            pass
+
+        cache_key = f"test:{test_id}" if test_id else f"record:{id(record)}"
+        cached = self._session_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        tasks_dict: dict = {}
+        total_score = self._record_total(record)
+        grade = self._record_grade(record)
+        student_id = None
+
+        if test_id:
+            try:
+                conn = sqlite3.connect(self.db_path)
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT tasks, total_score, grade, student_id "
+                    "FROM test_history WHERE id = ?",
+                    (test_id,),
+                )
+                row = cur.fetchone()
+                conn.close()
+                if row:
+                    if row[0]:
+                        try:
+                            tasks_dict = json.loads(row[0])
+                        except Exception:
+                            tasks_dict = {}
+                    if row[1] is not None:
+                        total_score = row[1]
+                    if row[2] is not None:
+                        grade = row[2]
+                    student_id = row[3]
+            except Exception as exc:
+                if _state.utils is not None:
+                    _state.utils.filelog(f"[AdminPanel] ошибка загрузки заданий: {exc}")
+
+        if not tasks_dict:
+            for index in range(10):
+                image = record[7 + index].strip() if 7 + index < len(record) else ""
+                answer = record[17 + index].strip() if 17 + index < len(record) else ""
+                score_value = record[27 + index].strip() if 27 + index < len(record) else "0"
+                try:
+                    is_solved = int(score_value)
+                except (TypeError, ValueError):
+                    is_solved = 0
+                tasks_dict[str(index + 1)] = {
+                    "image": image, "answer": answer, "is_solved": is_solved,
+                }
+
+        info = {
+            "test_id": test_id,
+            "variant_num": variant_str.lstrip("#"),
+            "student_name": (
+                f"{record[4] if len(record) > 4 else ''} "
+                f"{record[5] if len(record) > 5 else ''} "
+                f"{record[6] if len(record) > 6 else ''}"
+            ).strip(),
+            "klass": record[3].strip() if len(record) > 3 else "",
+            "test_date": record[2].strip() if len(record) > 2 else "",
+            "total_score": total_score,
+            "grade": grade,
+            "student_id": student_id,
+            "tasks": tasks_dict,
+        }
+        self._session_cache[cache_key] = info
+        return info
+
+    def _ensure_answer_map(self) -> dict:
+        if self._task_answer_map is None:
+            try:
+                self._task_answer_map = get_answer_map(self.filepath)
+            except Exception:
+                self._task_answer_map = {}
+        return self._task_answer_map
+
+    def _populate_tasks(self, record: list[str]) -> None:
+        self._current_tasks = []
+        info = self._build_session_info(record)
+        tasks_dict = info.get("tasks", {}) or {}
+        task_count = max(10, len(tasks_dict))
+        answer_map = self._ensure_answer_map()
+        solved_count = 0
+
+        rows = []
+        for task_num in range(1, task_count + 1):
+            data = tasks_dict.get(str(task_num), {}) or {}
+            image = data.get("image_path") or data.get("image") or ""
+            image_index = 7 + task_num - 1
+            if not image and image_index < len(record):
+                image = record[image_index].strip()
+
+            student_answer = data.get("answer")
+            if student_answer is None:
+                answer_index = 17 + task_num - 1
+                student_answer = (
+                    record[answer_index].strip()
+                    if answer_index < len(record) else ""
+                )
+
+            correct_answer = data.get("correct_answer") or ""
+            if not correct_answer and image:
+                correct_answer = answer_map.get(os.path.basename(image), "")
+
+            if "is_solved" in data:
+                score_raw = data.get("is_solved")
+            elif "score" in data:
+                score_raw = data.get("score")
+            else:
+                score_index = 27 + task_num - 1
+                score_raw = (
+                    record[score_index].strip()
+                    if score_index < len(record) else "0"
+                )
+            try:
+                score = int(score_raw)
+            except (TypeError, ValueError):
+                score = 0
+
+            time_index = 38 + task_num - 1
+            time_value = data.get("time") or ""
+            if not time_value and time_index < len(record):
+                time_value = record[time_index].strip()
+
+            if score > 0:
+                solved_count += 1
+            rows.append((task_num, image, student_answer, correct_answer, score, time_value))
+            self._current_tasks.append(
+                {
+                    "num": task_num, "image": image,
+                    "student_answer": student_answer,
+                    "correct_answer": correct_answer,
+                    "score": score, "time": time_value,
+                }
+            )
+
+        self.tasks_table.setRowCount(len(rows))
+        for row_idx, (task_num, image, answer, correct, score, time_value) in enumerate(rows):
+            values = (
+                str(task_num), image or "—", answer or "—",
+                correct or "—", str(score), time_value or "—",
+                "✓" if score > 0 else "—",
+            )
+            for col, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                if col != 1:
+                    item.setTextAlignment(Qt.AlignCenter)
+                if col != 1:
+                    item.setForeground(QColor("#166534" if score > 0 else "#9A3412"))
+                self.tasks_table.setItem(row_idx, col, item)
+        self.task_count_label.setText(
+            f"Заданий: {task_count} · решено: {solved_count}"
+        )
+
+        if self._current_tasks:
+            self.tasks_table.selectRow(0)
+        else:
+            self._show_image_placeholder("В записи нет данных о заданиях")
+
+    def _on_task_select(self) -> None:
+        row = self.tasks_table.currentRow()
+        if row < 0 or row >= len(self._current_tasks):
+            return
+        self._preview_task(self._current_tasks[row]["num"])
+
+    def _preview_selected_task(self) -> None:
+        if self.tasks_table.currentRow() < 0:
+            QMessageBox.information(self, "Задание", "Сначала выберите задание в таблице.")
+            return
+        self._on_task_select()
+
+    def _show_image_placeholder(self, text: str) -> None:
+        self._current_image_path = None
+        self._current_task_number = None
+        self.image_label.clear()
+        self.image_label.setText(text)
+        self.image_label.setAlignment(Qt.AlignCenter)
+        self.image_label.setStyleSheet(
+            f"background: #F8FAFC; color: {Theme.TEXT_TERTIARY}; font-size: 12px;"
+            "padding: 30px;"
+        )
+        self.send_image_btn.setEnabled(False)
+        self.view_task_btn.setEnabled(False)
+
+    def _preview_task(self, task_num: int) -> None:
+        task = next(
+            (item for item in self._current_tasks if item["num"] == task_num), None
+        )
+        if task is None:
+            self._show_image_placeholder("Задание не найдено в записи")
+            return
+
+        self.image_title_label.setText(f"Задание {task_num}")
+        self.correct_answer_label.setText(task.get("correct_answer") or "—")
+        self.student_answer_label.setText(task.get("student_answer") or "—")
+        self.score_label.setText(str(task.get("score", 0)))
+        if task.get("score", 0) > 0:
+            self.image_status_label.setText("Решено")
+            self.image_status_label.setStyleSheet("font-size: 11px; font-weight: bold; color: #16A34A;")
+        else:
+            self.image_status_label.setText("Не решено")
+            self.image_status_label.setStyleSheet("font-size: 11px; font-weight: bold; color: #F97316;")
+
+        image_name = task.get("image") or ""
+        if not image_name:
+            self._show_image_placeholder("Файл задания не указан")
+            return
+
+        relative_path = resolve_existing_task_path(self.filepath, image_name)
+        if not relative_path:
+            self._show_image_placeholder(f"Файл не найден:\n{image_name}")
+            return
+
+        image_path = os.path.join(self.filepath, relative_path.replace("/", os.sep))
+        try:
+            image = Image.open(image_path)
+            self.image_label.setPixmap(pil_to_pixmap(image))
+            self.image_label.setStyleSheet("background: #F8FAFC;")
+            self._current_image_path = image_path
+            self._current_task_number = task_num
+            self.send_image_btn.setEnabled(True)
+            self.view_task_btn.setEnabled(True)
+        except Exception as exc:
+            self._show_image_placeholder(f"Не удалось открыть изображение:\n{exc}")
+
+    def show_image_for_task(self, field_index: int) -> None:
+        if self.current_record_index == -1:
+            QMessageBox.warning(self, "Внимание", "Сначала выберите запись!")
+            return
+        task_num = field_index - 6
+        if task_num < 1:
+            return
+        self.tabs.setCurrentIndex(0)
+        for row, task in enumerate(self._current_tasks):
+            if task["num"] == task_num:
+                self.tasks_table.selectRow(row)
+                break
+
+    # ------------------------------------------------------------- черновик
+    def _open_selected_draft(self) -> None:
+        if self.current_record_index < 0:
+            QMessageBox.information(self, "Черновик", "Сначала выберите запись ученика.")
+            return
+        if self.current_record_index >= len(self.records):
+            return
+
+        record = self.records[self.current_record_index]
+        session_info = self._build_session_info(record)
+        initial_task_idx = 0
+        row = self.tasks_table.currentRow()
+        if 0 <= row < len(self._current_tasks):
+            initial_task_idx = max(0, self._current_tasks[row]["num"] - 1)
+        try:
+            from app.ui_qt.bridge import app_bridge
+
+            app_bridge.open_draft_review.emit(dict(session_info), int(initial_task_idx))
+        except Exception as exc:
+            if _state.utils is not None:
+                _state.utils.filelog(f"[AdminPanel] ошибка открытия черновика: {exc}")
+            QMessageBox.critical(self, "Черновик", f"Не удалось открыть окно черновика:\n{exc}")
+
+    # ------------------------------------------------------------- действия
+    def _mark_edited(self, _event=None) -> None:
+        if self._loading:
+            return
+        self.edited = True
+        self.save_btn.setEnabled(True)
+        self.fields_changed_label.setText("Есть несохранённые изменения")
+        self.fields_changed_label.setStyleSheet("font-size: 11px; color: #EA580C;")
+
+    def _reset_edited_marker(self) -> None:
+        self.fields_changed_label.setText("Изменения применяются кнопкой «Сохранить»")
+        self.fields_changed_label.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
+
+    def toggle_block(self) -> None:
+        if self.current_record_index == -1:
+            return
+        record = self.records[self.current_record_index]
+        if record[0].startswith("#"):
+            record[0] = record[0].lstrip("#")
+            QMessageBox.information(self, "Инфо", "Запись разблокирована")
+        else:
+            record[0] = "#" + record[0]
+            QMessageBox.information(
+                self, "Инфо", "Запись заблокирована (не учитывается в статистике)"
+            )
+        self.edited = True
+        self.save_btn.setEnabled(True)
+        self._session_cache.clear()
+        self.update_display(self.filtered_indices)
+        self._reselect_current_record()
+
+    def delete_record(self) -> None:
+        if self.current_record_index == -1:
+            return
+        del self.records[self.current_record_index]
+        self.edited = True
+        self.current_record_index = -1
+        self.save_btn.setEnabled(True)
+        self.delete_btn.setEnabled(False)
+        self.block_btn.setEnabled(False)
+        self.cancel_btn.setEnabled(False)
+        self._clear_details()
+        self.apply_filter()
+
+    def cancel_changes(self) -> None:
+        if self.current_record_index != -1:
+            self.display_record(self.current_record_index)
+        self.save_btn.setEnabled(False)
+        self.delete_btn.setEnabled(False)
+        self.block_btn.setEnabled(False)
+        self.cancel_btn.setEnabled(False)
+        self.edited = False
+        self._reset_edited_marker()
+
+    def _collect_field_changes(self) -> list[dict]:
+        """Синхронизирует поля заданий в запись и возвращает правки баллов.
+
+        Решение владельца (2026-10-24): правки файлов/ответов/баллов/времени
+        (поля 8–48) сохраняются с каскадом; ФИО/класс/дата и прочие
+        служебные поля не применяются — они живут в таблице students
+        (student_id ищется по ФИО, правка оторвала бы запись от ученика).
+        """
+        if self.current_record_index == -1:
+            return []
+        record = self.records[self.current_record_index]
+        changes_for_cascade = []
+        for idx in range(27, 37):
+            old_score = record[idx] if idx < len(record) else "0"
+            new_score = self.field_entries[idx].text()
+            if old_score != new_score:
+                changes_for_cascade.append(
+                    {
+                        "task_idx": idx,
+                        "task_num": idx - 26,
+                        "image": self.field_entries[idx - 20].text(),
+                        "answer": self.field_entries[idx - 10].text(),
+                        "new_score": new_score,
+                    }
+                )
+        for idx in range(7, 48):
+            value = self.field_entries[idx].text()
+            while len(record) <= idx:
+                record.append("")
+            record[idx] = value
+        self._recalculate_single_row(record)
+        return changes_for_cascade
+
+    def save_to_file(self) -> None:
+        if not self.records:
+            return
+        changes_for_cascade = self._collect_field_changes()
+
+        if changes_for_cascade:
+            affected = []
+            for r in self.records:
+                if r is self.records[self.current_record_index]:
+                    continue
+                student_changes = []
+                for c in changes_for_cascade:
+                    if (
+                        len(r) > c["task_idx"]
+                        and r[c["task_idx"] - 20] == c["image"]
+                        and r[c["task_idx"] - 10] == c["answer"]
+                        and r[c["task_idx"]] != c["new_score"]
+                    ):
+                        student_changes.append(
+                            {
+                                "idx": c["task_idx"],
+                                "val": c["new_score"],
+                                "num": c["task_num"],
+                                "old": r[c["task_idx"]],
+                            }
+                        )
+                if student_changes:
+                    affected.append(
+                        {
+                            "record": r,
+                            "name": f"{r[4] if len(r) > 4 else ''} {r[5] if len(r) > 5 else ''}",
+                            "class": r[3] if len(r) > 3 else "",
+                            "date": r[2] if len(r) > 2 else "",
+                            "changes": student_changes,
+                        }
+                    )
+            if affected:
+                dialog = CascadeDialog(affected, self)
+                if dialog.exec() == QDialog.Accepted:
+                    for data in affected:
+                        for change in data["changes"]:
+                            data["record"][change["idx"]] = change["val"]
+                        self._recalculate_single_row(data["record"])
+                    QMessageBox.information(
+                        self, "Каскад", f"Обновлено записей: {len(affected)}"
+                    )
+
+        try:
+            test_history_repo.replace_all_from_legacy_lines(self.db_path, self.records)
+            try:
+                drafts_repo.cleanup_orphan_drafts(self.filepath)
+            except Exception:
+                pass
+            self.edited = False
+            self.save_btn.setEnabled(False)
+            self._reset_edited_marker()
+            self._session_cache.clear()
+            QMessageBox.information(self, "Сохранение", "Записи успешно сохранены")
+            self._load_records()
+            self._reselect_current_record()
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить записи: {exc}")
+
+    def _reselect_current_record(self) -> None:
+        index = self.current_record_index
+        if index is None or index < 0 or index >= len(self.records):
+            return
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if item is not None and int(item.data(Qt.UserRole)) == index:
+                self.table.selectRow(row)
+                self.table.scrollToItem(item)
+                return
+
+    def _recalculate_averages(self) -> None:
+        try:
+            if _state.utils is None:
+                from app.core.utils import Utils
+                utils = Utils(_state.filepath)
+            else:
+                utils = _state.utils
+            utils.refresh_student_progress()
+        except Exception as exc:
+            self._show_notification(f"Ошибка: {exc}", is_error=True)
+            return
+        self._show_notification("Средний балл и уровни учеников пересчитаны")
+
+    def _show_notification(self, msg: str, is_error: bool = False) -> None:
+        self.notif_label.setText(msg)
+        self.notif_label.setStyleSheet(
+            f"border-radius: 8px; padding: 8px; font-weight: bold; font-size: 12px;"
+            f" color: white; background-color: {Theme.DANGER if is_error else Theme.SUCCESS};"
+        )
+        self.notif_label.show()
+        self._notif_timer.start()
+
+    # ------------------------------------------------- отправка изображения
+    def _send_current_image_to_student(self) -> None:
+        if self.current_record_index == -1 or not self._current_image_path:
+            return
+        record = self.records[self.current_record_index]
+        if len(record) < 7:
+            return
+        class_name = record[3].strip()
+        lname = record[4].strip()
+        fname = record[5].strip()
+        och = record[6].strip()
+
+        student_id = None
+        try:
+            conn = sqlite3.connect(self.db_path)
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT id FROM students WHERE COALESCE(klass, '') = ? AND lname = ?"
+                " AND fname = ? AND COALESCE(och, '') = ? LIMIT 1",
+                (class_name, lname, fname, och),
+            )
+            row = cur.fetchone()
+            conn.close()
+            if row:
+                student_id = int(row[0])
+        except Exception as exc:
+            print(f"Ошибка поиска student_id: {exc}")
+
+        if student_id is None:
+            QMessageBox.warning(
+                self, "Отправка", "Ученик не найден в базе. Проверьте класс и ФИО."
+            )
+            return
+
+        try:
+            relative_path = os.path.relpath(self._current_image_path, self.filepath).replace("\\", "/")
+        except ValueError:
+            relative_path = (
+                f"{self._current_task_number}/{os.path.basename(self._current_image_path)}"
+            )
+
+        try:
+            msg_manager = MessageManager(self.db_path)
+            msg_manager.send_message(
+                student_id=student_id,
+                sender_type="teacher",
+                message_text=f"Задание {self._current_task_number}",
+                task_image=relative_path,
+            )
+            msg_manager.send_message(
+                student_id=student_id,
+                sender_type="teacher",
+                message_text=(
+                    f"Здравствуй, {fname}. Перерешай это задание и отправь мне "
+                    "письмо с новым ответом."
+                ),
+                task_image=None,
+            )
+            self._show_notification(f"Изображение отправлено: {lname} {fname}")
+        except Exception as exc:
+            print(f"Ошибка отправки изображения: {exc}")
+            self._show_notification(f"Ошибка отправки: {exc}", is_error=True)
+
+    # ------------------------------------------------------------- hotkeys
+    def _hotkey_save(self) -> None:
+        if self.save_btn.isEnabled():
+            self.save_to_file()
+
+    def _hotkey_search(self) -> None:
+        self.search_entry.setFocus()
+        self.search_entry.selectAll()
+
+    def _hotkey_refresh(self) -> None:
+        self._load_records()
+
+
+_SECONDARY_QSS = f"""
+    QPushButton {{
+        background-color: {Theme.BG_CARD}; color: {Theme.TEXT_SECONDARY};
+        border: 1px solid {Theme.BORDER}; border-radius: 8px;
+        padding: 5px 10px; font-size: 13px;
+    }}
+    QPushButton:hover {{ background-color: {Theme.BORDER}; }}
+    QPushButton:disabled {{ color: #94A3B8; }}
+"""
