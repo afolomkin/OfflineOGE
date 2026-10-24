@@ -454,8 +454,22 @@ Qt-поток (`app/ui_qt/testing_view.py` + `app/ui_qt/testing/`) покрыв�
    коммит 6521122).
 3. ~~Запуск на Qt~~ ✅ (коммит 01d8772: главный цикл — QApplication.exec()
    в главном потоке, Tk-рут/легаси-вход удалены, QtAgg).
-4. **Графики на главной**: app/ui_qt/main_charts.py перевести с
-   iter_legacy_lines на iter_records (app/stats/data/).
+4. ~~Графики на главной~~ ✅ (2026-10-24, f56572d): слой
+   app/stats/data/main_charts.py, все 6 циклов переведены, цифры сверены с SQL.
+
+## ИТОГ МИГРАЦИИ (2026-10-24): ПЕРЕХОД ЗАВЕРШЁН
+
+Приложение полностью работает на PySide6: запуск без Tk-рута (QApplication.exec
+в главном потоке, сегфолт кросс-поточности устранён), статистика/тестирование/
+админка — Qt, легаси-UI удалено. Осознанные хвосты (не Tk-UI, не блокируют):
+- `app/_deps.py` — Tk-реэкспорты в звёздном импорте; потребители (core/*) Tk-имён
+  не используют, чистка возможна при рефакторинге _deps.
+- `app/ui/theme.py` + `app/ui/icons.py` — Tk-тема/CTkImage; держат мёртвую
+  Tk-ветку labeler и импорты core/utils (шрифты).
+- `app/skills/labeler.py` — Tk-ветка UI мертва (nachalo всегда None),
+  жив только headless/plotly-путь для Qt-редактора навыков.
+- `app/editors/import_preview.py` — не используется (оставлен сознательно).
+- `fle/*.db` висят изменёнными — посев от запусков, не трогать (AGENTS.md).
 5. **Хвосты Tk** (после графиков, при желании): порт Tk-ветки labeler
    (ui/icons.py + ui/theme.py), import_preview, чистка реэкспортов _deps.
 
@@ -474,5 +488,19 @@ Qt-поток (`app/ui_qt/testing_view.py` + `app/ui_qt/testing/`) покрыв�
    skills_editor_qt), app/editors/old_tk_dialogs.py (нужен tasks_editor_qt —
    перенести его диалоги на Qt на этом же этапе!), app/stats/scope.py,
    app/editors/student_import.py + import_preview.py.
-4. **Графики на главной**: app/ui_qt/main_charts.py перевести с
-   iter_legacy_lines на iter_records (app/stats/data/).
+4. ~~Графики на главной~~ ✅ (2026-10-24, f56572d): слой
+   app/stats/data/main_charts.py, все 6 циклов переведены, цифры сверены с SQL.
+
+## ИТОГ МИГРАЦИИ (2026-10-24): ПЕРЕХОД ЗАВЕРШЁН
+
+Приложение полностью работает на PySide6: запуск без Tk-рута (QApplication.exec
+в главном потоке, сегфолт кросс-поточности устранён), статистика/тестирование/
+админка — Qt, легаси-UI удалено. Осознанные хвосты (не Tk-UI, не блокируют):
+- `app/_deps.py` — Tk-реэкспорты в звёздном импорте; потребители (core/*) Tk-имён
+  не используют, чистка возможна при рефакторинге _deps.
+- `app/ui/theme.py` + `app/ui/icons.py` — Tk-тема/CTkImage; держат мёртвую
+  Tk-ветку labeler и импорты core/utils (шрифты).
+- `app/skills/labeler.py` — Tk-ветка UI мертва (nachalo всегда None),
+  жив только headless/plotly-путь для Qt-редактора навыков.
+- `app/editors/import_preview.py` — не используется (оставлен сознательно).
+- `fle/*.db` висят изменёнными — посев от запусков, не трогать (AGENTS.md).
