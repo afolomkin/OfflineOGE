@@ -313,8 +313,6 @@ class AdminWindow(QMainWindow):
     """Отдельное frameless-окно администратора (порт Тк-админки)."""
 
     closed = Signal()
-    # Пункт «Выход» — завершение всего приложения, как в Тк-админке.
-    exit_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -513,7 +511,9 @@ class AdminWindow(QMainWindow):
             """
         )
         set_icon(exit_button, "fa5s.sign-out-alt", Theme.DANGER, 16)
-        exit_button.clicked.connect(self.exit_requested.emit)
+        # «Выход» закрывает админку и возвращает в главное окно;
+        # выход из приложения — кнопка «Выход» в главном окне.
+        exit_button.clicked.connect(self.close)
         footer_layout.addWidget(exit_button)
         layout.addWidget(footer)
 

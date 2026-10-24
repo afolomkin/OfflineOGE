@@ -536,7 +536,6 @@ class MainWindow(QMainWindow):
             return
         self._admin_window = window
         window.closed.connect(self._on_admin_closed)
-        window.exit_requested.connect(self._exit_app)
         window.showMaximized()
         window.raise_()
         window.activateWindow()
