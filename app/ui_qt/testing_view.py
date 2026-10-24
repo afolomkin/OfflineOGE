@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
     QPushButton, QFrame, QGraphicsDropShadowEffect, QDateEdit,
-    QMessageBox, QAbstractSpinBox
+    QMessageBox
 )
 from PySide6.QtGui import QColor
 
@@ -95,8 +95,7 @@ class TestingView(QWidget):
         self.date_edit = QDateEdit()
         self.date_edit.setDate(datetime.now())
         self.date_edit.setDisplayFormat("yyyy-MM-dd")
-        self.date_edit.setReadOnly(True)
-        self.date_edit.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.date_edit.setCalendarPopup(True)
         self.date_edit.setStyleSheet(f"""
             QDateEdit {{
                 background-color: {Theme.BG_BASE}; border: 1px solid {Theme.BORDER};

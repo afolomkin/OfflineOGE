@@ -311,6 +311,7 @@ class TestWindow(QMainWindow):
         self._closed_emitted = False
         self._result: TestResult | None = None
         self._review_win: DraftReviewWindow | None = None
+        self._chat_win = None
 
         self.speech_done.connect(self._apply_speech)
         self.speech_error.connect(self._speech_failed)
@@ -848,35 +849,30 @@ class TestWindow(QMainWindow):
         if not self.session.student_id:
             QMessageBox.showerror("Ошибка", "Не удалось определить ученика")
             return
-        if _state.nachalo is None:
-            QMessageBox.information(
-                "Почта", "Окно чата доступно только в полной версии приложения."
-            )
-            return
-
-        student_info = [
-            self.session.klass,
-            self.session.lname,
-            self.session.fname,
-            self.session.och,
-            self.session.variant,
-            self.session.test_date,
-        ]
-        student_id = self.session.student_id
-        filepath = self.session.filepath
-
-        def _create() -> None:
-            try:
-                from app.chat.student_chat import StudentChatWindow
-
-                StudentChatWindow(_state.nachalo, student_id, student_info, filepath)
-            except Exception as ex:
-                print(f"[TestWindow] Ошибка открытия чата: {ex}")
 
         try:
-            _state.nachalo.after(0, _create)
+            from app.ui_qt.testing.chat_window import StudentChatWindow
+
+            student_info = [
+                self.session.klass,
+                self.session.lname,
+                self.session.fname,
+                self.session.och,
+                self.session.variant,
+                self.session.test_date,
+            ]
+            self._chat_win = StudentChatWindow(
+                self.session.student_id,
+                student_info,
+                self.session.filepath,
+                parent=self,
+            )
+            self._chat_win.closed.connect(self._update_badge)
+            self._chat_win.show()
+            self._chat_win.raise_()
+            self._chat_win.activateWindow()
         except Exception as ex:
-            print(f"[TestWindow] Не удалось запланировать открытие чата: {ex}")
+            print(f"[TestWindow] Ошибка открытия чата: {ex}")
             QMessageBox.warning(
                 self,
                 "Почта",
@@ -1055,6 +1051,12 @@ class TestWindow(QMainWindow):
             except Exception:
                 pass
             self._review_win = None
+        if self._chat_win is not None:
+            try:
+                self._chat_win.close()
+            except Exception:
+                pass
+            self._chat_win = None
         if not self._closed_emitted:
             self._closed_emitted = True
             self.closed.emit()
