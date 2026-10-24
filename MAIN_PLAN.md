@@ -1,4 +1,74 @@
-## ТЕКУЩИЙ ЭТАП (2026-10-24): перенос Тк-админки на Qt
+## ЭТАП ВЫПОЛНЕН (2026-10-24): удаление Тк-админки и запуск на Qt
+
+Коммиты: 6521122 (удаление Тк-админки + хвостов), 1c74218 (CTk-диалоги
+редактора заданий → Qt), 383bfb5 (headless-режим SkillLabeler),
+01d8772 (запуск без Tk-рута, QtAgg, удаление легаси-входа).
+
+### Что сделано
+
+- [x] Удалена Тк-админка: `app/admin/` целиком, `app/chat/`,
+  `app/editors/{students_editor,tasks_editor_panel,answers_editor}.py`,
+  `app/skills/{usage_report,low_coverage,priority_panel,task_list}.py`,
+  `app/ui/image_viewer.py`, `app/stats/{ui_style,theory_report}.py`.
+- [x] Удалены осиротевшие Tk-модули (согласовано с владельцем):
+  `app/skills/{reports,dynamics,analytics}.py`, `app/ui/toplevel_mixin.py`,
+  `app/ui/theme.py` — ОСТАВЛЕН (импортируют `core/utils`, `labeler`,
+  `import_preview` и Qt-страницы admin/low_coverage+skills_usage ради
+  палитры/gray_blue_gradient). Легаси-вход: `app/main.py`,
+  `app/_main_body.py`, `app/splash.py`, `app/ui/main_panel.py`.
+- [x] `main_window.py`: вкладка «Администратор» всегда открывает Qt-админку,
+  `OGE_TK_ADMIN` и импорт AdminPanelWindow убраны; выход — чисто
+  `QApplication.quit()`.
+- [x] Последние CTk-диалоги (`old_tk_dialogs.py`: добавление задачи,
+  управление ошибками с каскадным пересчётом) перенесены на Qt в
+  `app/editors/task_dialogs_qt.py`, сигнатуры сохранены. tasks_editor_qt
+  переключён.
+- [x] `app/skills/labeler.py` (НЕ удалён — нужен skills_editor_qt ради
+  plotly-`visualize_statistics`): конструктор получил headless-режим — при
+  parent=None и отсутствии Tk-рута Tk-UI не строится; 4 диалога
+  visualize-пути идут через Qt. Tk-UI-ветка сохранена.
+- [x] `main_qt.py`: **QApplication.exec() — главный цикл в главном потоке**;
+  скрытый ctk-рут, threading.Thread и root.mainloop() убраны. Лечит
+  причину сегфолтов (killTimer из чужого потока). Масштаб — из геометрии
+  экрана Qt (`_compute_scale()` без Tk).
+- [x] `_deps.py`: `matplotlib.use("QtAgg")`, FigureCanvasTkAgg убран;
+  локальные `matplotlib.use("Agg")` в ui_qt удалены (бэкенд задаётся один
+  раз). Tk-реэкспорты в _deps оставлены — нужны labeler/import_preview/
+  ui.theme.
+- [x] `_state.nachalo` удалено (labeler/import_preview — через getattr).
+
+### Проверки (headless, копия БД /tmp/opencode, offscreen)
+
+- Импорты всех живых модулей — ОК; boot-прогон: MainWindow, Qt-статистика,
+  Qt-админка создаются; Tk default root = None; `_exit_app` без nachalo — ОК.
+- Драйвер Qt-админки — 16/16 разделов; драйвер потока тестирования — все
+  проверки пройдены.
+- Симуляция «запуск → выход» (exec в главном потоке, _exit_app по таймеру):
+  процесс завершается чисто, exit=0.
+- Новый `app/editors/task_dialogs_qt.py`: диалог ошибок на реальных данных
+  (471 строка), каскад-анализ, валидация — ОК.
+
+### Остатки Tk (осознанные, для будущих этапов)
+
+`grep -rEn "tkinter|ctk|CTk|nachalo" app/` даёт: `_deps.py` (реэкспорты),
+`ui/theme.py` + `ui/icons.py` (Tk-тема/CTkImage для labeler-UI),
+`skills/labeler.py` (Tk-ветка UI), `editors/import_preview.py` (Tk-окно,
+никем не импортируется — сохранён по решению владельца), докстринги
+(`stats/scope.py`, `core/utils.py`, `ui_qt/bridge.py`, `ui_qt/common.py`,
+`stats/data/__init__.py`). Ноль Tk-рутов при запуске.
+
+### Нюансы для ручной проверки владельцем
+
+- `python start.py` → Qt в главном потоке; покликать админку, статистику,
+  тестирование и закрыть приложение несколько раз — сегфолтов быть не
+  должно.
+- Редактор заданий: «Добавить задачу» (буфер обмена → изображение) и
+  «Ошибки» (каскадный пересчёт) теперь Qt-диалоги — внешний вид Qt,
+  поведение как в легаси.
+- Редактор навыков → «Построить график»: Tk-окно labeler больше не
+  открывается, только plotly-HTML + Qt-вопрос «Открыть в браузере?».
+
+## ЭТАП ЗАВЕРШЁН (2026-10-24): перенос Тк-админки на Qt
 
 Аудит выполнен 2026-10-24. Тк-админка = `app/admin/panel.py` (5715 строк: пароль,
 меню-сайдбар, раздел «Записи» + встроенная «Настройка») + 13 Tk-модулей,
@@ -380,16 +450,14 @@ Qt-поток (`app/ui_qt/testing_view.py` + `app/ui_qt/testing/`) покрыв�
 ## План следующих чатов (обновлено 2026-10-24, поздний вечер)
 
 1. ~~Тестирование~~ ✅ (коммиты 1b6ff15, 5f82aad, df57466).
-2. **Админка на Qt (была №4, идёт СЕЙЧАС)**: порт app/admin/ на Qt
-   по разделам, коммит на раздел; Тк-админку не удалять до проверки
-   владельцем. После проверки — удаление Тк-админки и её Tk-хвостов:
-   app/stats/ui_style.py, theory_report.py, app/skills/usage_report.py,
-   task_list.py, app/chat/teacher_messages.py, student_picker.py,
-   Tk-image_viewer.
-3. **Запуск на Qt (была №2, ПОСЛЕ админки — упрощается)**: убрать скрытый
-   Tk-рут (app/main_qt.py), удалить app/main.py + app/_main_body.py,
-   matplotlib TkAgg → QtAgg в _deps.py, выход через Qt. Ленивый Tk-сервис
-   НЕ нужен — рут не нужен никому.
+2. ~~Админка на Qt~~ ✅ (порт + проверка владельцем; удаление Тк-админки —
+   коммит 6521122).
+3. ~~Запуск на Qt~~ ✅ (коммит 01d8772: главный цикл — QApplication.exec()
+   в главном потоке, Tk-рут/легаси-вход удалены, QtAgg).
+4. **Графики на главной**: app/ui_qt/main_charts.py перевести с
+   iter_legacy_lines на iter_records (app/stats/data/).
+5. **Хвосты Tk** (после графиков, при желании): порт Tk-ветки labeler
+   (ui/icons.py + ui/theme.py), import_preview, чистка реэкспортов _deps.
 
    ⚠️ ВАЖНО (2026-10-24, лог реального запуска с faulthandler):
    `QObject::killTimer: Timers cannot be stopped from another thread` →
