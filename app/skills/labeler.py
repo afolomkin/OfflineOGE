@@ -9,6 +9,27 @@ from app.core.utils import Utils
 from app.core import test_history_repo
 
 
+def _message(kind, title, text):
+    """Диалог сообщения: Tk в UI-режиме, Qt — когда Tk-рут недоступен."""
+    if getattr(_state, "nachalo", None) is not None:
+        {"showinfo": messagebox.showinfo,
+         "showwarning": messagebox.showwarning,
+         "showerror": messagebox.showerror}[kind](title, text)
+        return
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    parent = QApplication.activeWindow()
+    if kind == "askyesno":
+        box = QMessageBox(parent)
+        box.setWindowTitle(title)
+        box.setText(text)
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        return box.exec() == QMessageBox.Yes
+    qt_kind = {"showinfo": QMessageBox.information,
+               "showwarning": QMessageBox.warning,
+               "showerror": QMessageBox.critical}[kind]
+    qt_kind(parent, title, text)
+
+
 class SkillLabeler:
     """Редактор для маркировки навыков заданий с визуальной аналитикой."""
 
@@ -83,6 +104,19 @@ class SkillLabeler:
                 self.root.configure(bg="#EEF2FF")
             except Exception:
                 pass
+        elif parent is None and getattr(_state, "nachalo", None) is None:
+            # Headless-режим (Qt-приложение): Tk-рут не создаётся, класс
+            # используется только ради visualize_statistics (plotly → HTML).
+            self.root = None
+            self.is_standalone = False
+            self.current_task_type = None
+            self.current_file = None
+            self.task_files = []
+            self.file_index = -1
+            self.unsaved_changes = False
+            self.auto_copy = None
+            self.init_db()
+            return
         else:
             if parent is not None:
                 self.root = tk.Toplevel(parent)
@@ -1031,7 +1065,7 @@ class SkillLabeler:
             with open(self.skill_stats_output, "r", encoding="utf-8") as f:
                 data = json.load(f)
         except Exception as e:
-            messagebox.showerror("Ошибка", f"Не удалось загрузить статистику: {e}")
+            _message("showerror", "Ошибка", f"Не удалось загрузить статистику: {e}")
             return
 
 
@@ -1392,7 +1426,7 @@ class SkillLabeler:
 
                 self._save_and_show_html(fig, f"task_{task_type}_sunburst.html")
 
-        messagebox.showinfo("Готово", f"Создано sunburst графиков: {len(task_types)}")
+        _message("showinfo", "Готово", f"Создано sunburst графиков: {len(task_types)}")
 
     def _create_skills_heatmap(
         self, data, task_types, skills, skill_names, show_percent
@@ -1861,13 +1895,13 @@ class SkillLabeler:
         try:
             plot(fig, filename=filename, auto_open=False, include_plotlyjs="cdn")
 
-            result = messagebox.askyesno(
-                "Готово", f"График сохранён: {filename}\n\nОткрыть в браузере?"
+            result = _message(
+                "askyesno", "Готово", f"График сохранён: {filename}\n\nОткрыть в браузере?"
             )
             if result:
                 webbrowser.open(filename)
         except Exception as e:
-            messagebox.showerror("Ошибка", f"Не удалось создать график: {e}")
+            _message("showerror", "Ошибка", f"Не удалось создать график: {e}")
 
     def update_status(self):
         """Обновление статусной строки и сводки в шапке."""
