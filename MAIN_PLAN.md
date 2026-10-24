@@ -274,16 +274,18 @@ Qt-поток (`app/ui_qt/testing_view.py` + `app/ui_qt/testing/`) покрыв�
 - Мелкие фильтры/сортировки/контекстные меню из Tk-версии.
 - Слияние `feature/qt-statistics` → `main` (после проверки владельцем), пуш.
 
-## План следующих чатов (после статистики)
+## План следующих чатов (обновлено 2026-10-24, поздний вечер)
 
-1. **Тестирование**: перепроверить функциональный паритет Qt-потока
-   (app/ui_qt/testing/) с легаси и удалить Tk-тестирование
-   (app/testing/, TrainingWindow и пр.).
-2. **Запуск на Qt**: убрать скрытый Tk-рут (app/main_qt.py:185-198),
-   удалить app/main.py + app/_main_body.py, перевести matplotlib-бэкенд
-   в _deps.py на Qt/Agg, выход из приложения без root.destroy.
-3. **Графики на главной**: app/ui_qt/main_charts.py перевести с
+1. ~~Тестирование~~ ✅ (коммиты 1b6ff15, 5f82aad, df57466).
+2. **Админка на Qt (была №4, идёт СЕЙЧАС)**: порт app/admin/ на Qt
+   по разделам, коммит на раздел; Тк-админку не удалять до проверки
+   владельцем. После проверки — удаление Тк-админки и её Tk-хвостов:
+   app/stats/ui_style.py, theory_report.py, app/skills/usage_report.py,
+   task_list.py, app/chat/teacher_messages.py, student_picker.py,
+   Tk-image_viewer.
+3. **Запуск на Qt (была №2, ПОСЛЕ админки — упрощается)**: убрать скрытый
+   Tk-рут (app/main_qt.py), удалить app/main.py + app/_main_body.py,
+   matplotlib TkAgg → QtAgg в _deps.py, выход через Qt. Ленивый Tk-сервис
+   НЕ нужен — рут не нужен никому.
+4. **Графики на главной**: app/ui_qt/main_charts.py перевести с
    iter_legacy_lines на iter_records (app/stats/data/).
-4. **Админка** (после запуска): порт app/admin/ на Qt; тогда же удалить
-   app/stats/theory_report.py, app/stats/ui_style.py,
-   app/skills/usage_report.py + task_list.py (Tk).
