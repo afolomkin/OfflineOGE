@@ -254,7 +254,47 @@ class ErrorAnalysisPage(QWidget):
         skills_col.addStretch()
         body_layout.addLayout(skills_col, 1)
         card_layout.addWidget(body)
+
+        if cluster.problem_skills:
+            btn_row = QHBoxLayout()
+            btn_row.setContentsMargins(15, 0, 15, 10)
+            btn_row.addStretch()
+            variant_btn = QPushButton("Сформировать вариант")
+            variant_btn.setCursor(Qt.PointingHandCursor)
+            variant_btn.setFixedHeight(32)
+            variant_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+            set_icon(variant_btn, "fa5s.file-pdf", "white", 13)
+            problem_sids = [sid for _n, _r, sid in cluster.problem_skills]
+            variant_btn.clicked.connect(
+                lambda _checked=False, sids=problem_sids: self._open_group_variant(sids, klass)
+            )
+            btn_row.addWidget(variant_btn)
+            card_layout.addLayout(btn_row)
+
         self.holder_layout.addWidget(card)
+
+    def _open_group_variant(self, problem_sids: list[str], klass: str) -> None:
+        """Собрать вариант по проблемным навыкам группы и открыть просмотр."""
+        from app import _state
+        from app.stats.data.homework import build_group_variant
+        from app.ui_qt.testing.draft_review import DraftReviewWindow
+
+        images = build_group_variant(_state.filepath, db_path(), problem_sids)
+        if not images:
+            QMessageBox.warning(self, "Ошибка", "Не удалось собрать вариант")
+            return
+        tasks = {
+            str(index + 1): {"image": image_path}
+            for index, image_path in enumerate(images)
+        }
+        test_info = {
+            "variant_num": "0",
+            "student_name": f"Вариант для группы — {klass}",
+            "klass": klass,
+            "tasks": tasks,
+        }
+        window = DraftReviewWindow(self.window(), test_info=test_info)
+        window.show()
 
 
 __all__ = ["ErrorAnalysisPage"]

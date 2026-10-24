@@ -186,6 +186,7 @@ class PatternAnalysisPage(QWidget):
             return
 
         results = data["results"]
+        self._results = results
         with_issues = [r for r in results if r.issues]
         clean = data["total_students"] - len(with_issues)
         self.info_label.setText(
@@ -271,7 +272,69 @@ class PatternAnalysisPage(QWidget):
         card_layout.setContentsMargins(8, 8, 8, 8)
         card_layout.addWidget(canvas)
         canvas.setFixedHeight(280)
+
+        detail_row = QHBoxLayout()
+        detail_row.setContentsMargins(8, 0, 8, 8)
+        detail_row.addWidget(QLabel("Детализация по типу сигнала:"))
+        for issue_type in types:
+            btn = QPushButton(titles[issue_type])
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setFixedHeight(28)
+            btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
+            btn.clicked.connect(
+                lambda _checked=False, t=issue_type: self._open_detail(results, t, klass)
+            )
+            detail_row.addWidget(btn)
+        detail_row.addStretch()
+        card_layout.addLayout(detail_row)
+
         self.chart_layout.addWidget(card)
+
+    def _open_detail(self, results, chart_key: str, klass: str) -> None:
+        """Диалог с горизонтальной гистограммой по типу сигнала (как в legacy)."""
+        from PySide6.QtWidgets import QDialog
+
+        titles = {
+            'recurring_error': "Повторяющиеся ошибки по заданиям",
+            'too_slow': "Аномально долгое решение",
+            'too_fast': "Подозрительно быстрое решение",
+        }
+        colors_map = {
+            'recurring_error': Theme.DANGER,
+            'too_slow': Theme.PRIMARY,
+            'too_fast': Theme.WARNING,
+        }
+        with_issues = [r for r in results if r.issues]
+        names = [r.fio for r in with_issues]
+        values = [sum(1 for i in r.issues if i.type == chart_key) for r in with_issues]
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"{titles[chart_key]} — {klass} класс")
+        dialog.resize(900, 600)
+        dialog.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        layout = QVBoxLayout(dialog)
+        fig, canvas = make_figure()
+        fig.set_size_inches(9, max(4.0, len(names) * 0.35 + 1.0))
+        ax = fig.add_subplot(111)
+        y_pos = range(len(names))
+        bars = ax.barh(y_pos, values, color=colors_map[chart_key], alpha=0.9,
+                       edgecolor="white", height=0.6)
+        ax.set_yticks(list(y_pos))
+        ax.set_yticklabels(names, fontsize=9)
+        ax.invert_yaxis()
+        ax.set_xlabel("Количество случаев", fontsize=11, fontweight="bold")
+        ax.set_title(f"{titles[chart_key]}\n{klass} класс", fontsize=13, fontweight="bold")
+        if values:
+            ax.set_xlim(0, max(max(values), 0.5) + 1)
+        for bar, value in zip(bars, values):
+            if value > 0:
+                ax.text(value + 0.1, bar.get_y() + bar.get_height() / 2,
+                        str(value), va="center", fontsize=9, fontweight="bold")
+        for spine in ("top", "right"):
+            ax.spines[spine].set_visible(False)
+        fig.tight_layout()
+        layout.addWidget(canvas)
+        dialog.exec()
 
     def _add_student_card(self, result) -> None:
         level, color = _risk(result.severity)

@@ -100,6 +100,16 @@ class ClassProgressPage(QWidget):
         outer.addWidget(self.chart_holder, 1)
 
         controls = QHBoxLayout()
+        self.play_btn = QPushButton("Пуск")
+        self.play_btn.setCursor(Qt.PointingHandCursor)
+        self.play_btn.setFixedHeight(30)
+        self.play_btn.setFixedWidth(90)
+        self.play_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#059669"))
+        set_icon(self.play_btn, "fa5s.play", "white", 12)
+        self.play_btn.clicked.connect(self._toggle_play)
+        self.play_btn.setEnabled(False)
+        controls.addWidget(self.play_btn)
+
         self.slider_label = QLabel("")
         self.slider_label.setStyleSheet(
             f"font-size: 12px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
@@ -153,12 +163,15 @@ class ClassProgressPage(QWidget):
         )
         self.slider.setMaximum(max(0, len(data.matrices) - 1))
         self.slider.setValue(0)
+        self.play_btn.setEnabled(len(data.matrices) > 1)
         self._draw_week(0)
 
     def _show_empty(self, text: str) -> None:
         self._data = None
         self.info_label.setText(text)
         self.slider.setMaximum(0)
+        self.play_btn.setEnabled(False)
+        self._stop_play()
         while self.chart_layout.count():
             item = self.chart_layout.takeAt(0)
             widget = item.widget()
@@ -170,6 +183,41 @@ class ClassProgressPage(QWidget):
     def _on_slider(self, value: int) -> None:
         if self._data is not None:
             self._draw_week(value)
+
+    def _toggle_play(self) -> None:
+        """Анимация понедельной динамики (как «плей» в legacy-панели)."""
+        from PySide6.QtCore import QTimer
+
+        if getattr(self, "_play_timer", None) is not None:
+            self._stop_play()
+            return
+        if self._data is None or len(self._data.matrices) < 2:
+            return
+        self.play_btn.setText("Стоп")
+        set_icon(self.play_btn, "fa5s.pause", "white", 12)
+        timer = QTimer(self)
+        timer.setInterval(1200)
+        timer.timeout.connect(self._play_step)
+        self._play_timer = timer
+        timer.start()
+
+    def _play_step(self) -> None:
+        maximum = self.slider.maximum()
+        if maximum <= 0:
+            self._stop_play()
+            return
+        nxt = self.slider.value() + 1
+        if nxt > maximum:
+            nxt = 0
+        self.slider.setValue(nxt)
+
+    def _stop_play(self) -> None:
+        timer = getattr(self, "_play_timer", None)
+        if timer is not None:
+            timer.stop()
+            self._play_timer = None
+        self.play_btn.setText("Пуск")
+        set_icon(self.play_btn, "fa5s.play", "white", 12)
 
     def _clear_chart(self) -> None:
         while self.chart_layout.count():

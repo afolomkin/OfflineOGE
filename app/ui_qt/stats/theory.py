@@ -297,6 +297,14 @@ class TheoryGraphPage(QWidget):
         self.show_sum.setStyleSheet(checkbox_style())
         for widget in (self.smooth_radio, self.bar_radio, self.show_sum):
             controls_row.addWidget(widget)
+        save_btn = QPushButton("Сохранить PNG")
+        save_btn.setCursor(Qt.PointingHandCursor)
+        save_btn.setFixedHeight(34)
+        save_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
+        set_icon(save_btn, "fa5s.download", Theme.TEXT_SECONDARY, 14)
+        save_btn.clicked.connect(self._save_png)
+        controls_row.addWidget(save_btn)
+
         controls_row.addStretch()
         build_btn = QPushButton("Построить график")
         build_btn.setCursor(Qt.PointingHandCursor)
@@ -346,6 +354,55 @@ class TheoryGraphPage(QWidget):
             edit.setDate(QDate(value.year, value.month, value.day))
 
         self.refresh()
+
+    def _save_png(self) -> None:
+        """Сохранить текущие графики в PNG (как кнопка в legacy-панели)."""
+        from PySide6.QtWidgets import QFileDialog
+
+        selected_classes = [
+            cls for cls, check in self._class_checks.items() if check.isChecked()
+        ]
+        if not selected_classes:
+            QMessageBox.information(self, "Инфо", "Выбери классы!")
+            return
+        count = len(selected_classes)
+        default_name = f"2периода_{count}_классов.png"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Сохранить PNG", default_name, "PNG files (*.png)"
+        )
+        if not path:
+            return
+        try:
+            self._export_figures(path)
+            QMessageBox.information(self, "Успех", f"Сохранено:\n{path}")
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Ошибка сохранения:\n{exc}")
+
+    def _export_figures(self, path: str) -> None:
+        """Отрисовать выбранные классы в PNG-файл."""
+        start1 = _qdate_to_date(self.start1.date())
+        end1 = _qdate_to_date(self.end1.date())
+        start2 = _qdate_to_date(self.start2.date())
+        end2 = _qdate_to_date(self.end2.date())
+        use_smooth = self.smooth_radio.isChecked()
+        show_sum = self.show_sum.isChecked()
+        periods = (
+            (start1, end1, f"Период 1: {start1.strftime('%d.%m')}-{end1.strftime('%d.%m')}"),
+            (start2, end2, f"Период 2: {start2.strftime('%d.%m')}-{end2.strftime('%d.%m')}"),
+        )
+        selected_classes = [
+            cls for cls, check in self._class_checks.items() if check.isChecked()
+        ]
+        fig, _canvas = make_figure()
+        fig.set_size_inches(5 * len(periods), 4.8 * len(selected_classes))
+        for row, klass in enumerate(selected_classes, 1):
+            for col, (period_start, period_end, title) in enumerate(periods, 1):
+                ax = fig.add_subplot(len(selected_classes), len(periods), (row - 1) * len(periods) + col)
+                self._draw_class_data(
+                    ax, klass, period_start, period_end, title, use_smooth, show_sum
+                )
+        fig.tight_layout()
+        fig.savefig(path, dpi=300, bbox_inches="tight")
 
     def refresh(self) -> None:
         while self.chart_layout.count():
