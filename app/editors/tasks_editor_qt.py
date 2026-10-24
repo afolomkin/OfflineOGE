@@ -26,7 +26,7 @@ from app.core.tasks_repository import (
 )
 from app.ui_qt.theme import Theme
 from app.ui_qt.bridge import app_bridge
-from app.editors.old_tk_dialogs import show_add_task_dialog, show_error_management_dialog
+from app.editors.task_dialogs_qt import show_add_task_dialog, show_error_management_dialog
 
 
 class TaskListItemDelegate(QStyledItemDelegate):
