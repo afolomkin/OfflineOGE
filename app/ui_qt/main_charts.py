@@ -142,6 +142,9 @@ def _add_bar_gradient(bars, ax, strength=0.35):
 
 
 
+from app.stats.data.main_charts import load_chart_records
+
+
 class _ChartData:
     def collect(self):
         self.stats_db = os.path.join(_state.filepath, "database.db") if _state.filepath else ""
@@ -190,18 +193,12 @@ class _ChartData:
             return set()
         active_names = set()
         try:
-            for line in test_history_repo.iter_legacy_lines(self.stats_db, academic_year=self.academic_year or None):
-                parts = line.strip().split("|")
-                if len(parts) > 6 and not parts[0].startswith("#"):
-                    if self.filter_start or self.filter_end:
-                        try:
-                            d = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
-                            if self.filter_start and d < self.filter_start: continue
-                            if self.filter_end and d > self.filter_end: continue
-                        except: continue
-                    name = f"{parts[4].strip()} {parts[5].strip()} {parts[6].strip()}".strip()
-                    if name:
-                        active_names.add(name)
+            for record in load_chart_records(self.stats_db):
+                if self.filter_start or self.filter_end:
+                    if not record.in_period(self.filter_start, self.filter_end):
+                        continue
+                if record.fio_full:
+                    active_names.add(record.fio_full)
         except: pass
         if not active_names:
             return set()
@@ -223,18 +220,16 @@ class _ChartData:
         if not self.stats_db or not os.path.exists(self.stats_db):
             return list(range(1, 11)), [0]*10
         try:
-            for line in test_history_repo.iter_legacy_lines(self.stats_db, academic_year=self.academic_year or None):
-                parts = line.strip().split("|")
-                if len(parts) > 37 and not parts[0].startswith("#"):
-                    if date_from or date_to:
-                        try:
-                            d = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
-                            if date_from and d < date_from: continue
-                            if date_to and d > date_to: continue
-                        except: continue
-                    for i, a in enumerate(parts[27:37]):
-                        if a.strip(): total[i] += 1
-                        if a == "1": solved[i] += 1
+            for record in load_chart_records(self.stats_db):
+                if date_from or date_to:
+                    if not record.in_period(date_from, date_to):
+                        continue
+                for i, value in enumerate(record.scores):
+                    if value is None:
+                        continue
+                    total[i] += 1
+                    if value == 1:
+                        solved[i] += 1
         except: pass
         return list(range(1, 11)), [round(s/t*100, 1) if t else 0 for s, t in zip(solved, total)]
 
@@ -247,18 +242,12 @@ class _ChartData:
         if not self.stats_db: return
         try:
             tc = Counter()
-            for line in test_history_repo.iter_legacy_lines(self.stats_db, academic_year=self.academic_year or None):
-                parts = line.strip().split("|")
-                if len(parts) > 6 and not parts[0].startswith("#"):
-                        if self.filter_start or self.filter_end:
-                            try:
-                                d = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
-                                if self.filter_start and d < self.filter_start: continue
-                                if self.filter_end and d > self.filter_end: continue
-                            except: continue
-                        key = f"{parts[4].strip()} {parts[5].strip()} {parts[6].strip()}".strip()
-                        if not key: continue
-                        tc[key] += 1
+            for record in load_chart_records(self.stats_db):
+                if self.filter_start or self.filter_end:
+                    if not record.in_period(self.filter_start, self.filter_end):
+                        continue
+                if not record.fio_full: continue
+                tc[record.fio_full] += 1
             for s in read_students_from_db(self.stats_db, academic_year=self.academic_year or None):
                 sid = int(s["id"])
                 if (self.filter_start or self.filter_end) and sid not in self._active_student_ids:
@@ -355,18 +344,15 @@ class _ChartData:
             theory = {}
             dyn_start = self.filter_start or (self.today - timedelta(days=29))
             dyn_end = self.filter_end or self.today
-            for line in test_history_repo.iter_legacy_lines(self.stats_db, academic_year=self.academic_year or None):
-                parts = line.strip().split("|")
-                if len(parts) > 50 and not parts[0].startswith("#"):
-                    try:
-                        d = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
-                        cn = parts[3].strip()
-                        if dyn_start <= d <= dyn_end:
-                            ds = d.strftime("%d.%m")
-                            daily[ds] = daily.get(ds, 0) + 1
-                            tc = int(parts[50].strip()) if parts[50].strip().isdigit() else 0
-                            theory[cn] = theory.get(cn, 0) + tc
-                    except: pass
+            for record in load_chart_records(self.stats_db):
+                if (
+                    record.record_date is not None
+                    and dyn_start <= record.record_date <= dyn_end
+                ):
+                    ds = record.record_date.strftime("%d.%m")
+                    daily[ds] = daily.get(ds, 0) + 1
+                    if record.klass:
+                        theory[record.klass] = theory.get(record.klass, 0) + record.theory_total
             total_days = (dyn_end - dyn_start).days + 1
             step = max(1, total_days // 10)
             dates, cnts = [], []
@@ -392,31 +378,17 @@ class _ChartData:
         if not self.stats_db: return
         try:
             counts = {}
-            for line in test_history_repo.iter_legacy_lines(self.stats_db, academic_year=self.academic_year or None):
-                s = line.strip()
-                if s and not s.startswith("#"):
-                    parts = s.split("|")
-                    if len(parts) > 6:
-                        if self.filter_start or self.filter_end:
-                            try:
-                                d = datetime.strptime(parts[2].strip(), "%Y-%m-%d").date()
-                                if self.filter_start and d < self.filter_start: continue
-                                if self.filter_end and d > self.filter_end: continue
-                            except: continue
-                        key = f"{parts[4].strip()} {parts[5].strip()} {parts[6].strip()}".strip()
-                        if key: counts[key] = counts.get(key, 0) + 1
+            total_all = 0
+            for record in load_chart_records(self.stats_db):
+                total_all += 1
+                if self.filter_start or self.filter_end:
+                    if not record.in_period(self.filter_start, self.filter_end):
+                        continue
+                if record.fio_full:
+                    counts[record.fio_full] = counts.get(record.fio_full, 0) + 1
             if counts:
                 top = max(counts.items(), key=lambda x: x[1])
                 self.top_student, self.top_tests = top
-        except: pass
-        try:
-            total_all = 0
-            for line in test_history_repo.iter_legacy_lines(self.stats_db):
-                s = line.strip()
-                if s and not s.startswith("#"):
-                    parts = s.split("|")
-                    if len(parts) > 6:
-                        total_all += 1
             self.total_tests = total_all
         except: pass
 
