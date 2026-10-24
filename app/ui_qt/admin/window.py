@@ -73,6 +73,7 @@ WINDOW_SECTIONS = {
 PAGE_MODULES = {
     "records": ("app.ui_qt.admin.records", "RecordsPage"),
     "students": ("app.ui_qt.admin.students", "StudentsPage"),
+    "students": ("app.ui_qt.admin.students", "StudentsPage"),
     "drafts": ("app.ui_qt.admin.drafts", "DraftsPage"),
     "skills_report": ("app.ui_qt.admin.skills_usage", "SkillsUsagePage"),
     "problem_skills": ("app.ui_qt.admin.low_coverage", "LowCoveragePage"),
