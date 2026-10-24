@@ -390,5 +390,21 @@ Qt-поток (`app/ui_qt/testing_view.py` + `app/ui_qt/testing/`) покрыв�
    Tk-рут (app/main_qt.py), удалить app/main.py + app/_main_body.py,
    matplotlib TkAgg → QtAgg в _deps.py, выход через Qt. Ленивый Tk-сервис
    НЕ нужен — рут не нужен никому.
+
+   ⚠️ ВАЖНО (2026-10-24, лог реального запуска с faulthandler):
+   `QObject::killTimer: Timers cannot be stopped from another thread` →
+   `Fatal Python error: Segmentation fault` — Qt живёт во вторичном потоке
+   (main_qt.py запускает Qt в threading.Thread, главный поток — Tk mainloop),
+   при закрытии объектов из чужого потока приложение падает в нативе.
+   Это причина «вылетов» (в т.ч. при открытии админки). Этап запуска
+   устраняет проблему в корне: главный цикл — QApplication.exec().
+   Также в _deps.py TkAgg: Qt-графики (ChartCanvas = FigureCanvasQTAgg)
+   работают при включённом TkAgg-бэкенде, но это смешение бэкендов —
+   уйдёт вместе с этапом.
+   Паритет админки владелец принял (проверка 2026-10-24, «вроде норм»);
+   при удалении Тк-админки НЕ удалять: app/skills/labeler.py (нужен
+   skills_editor_qt), app/editors/old_tk_dialogs.py (нужен tasks_editor_qt —
+   перенести его диалоги на Qt на этом же этапе!), app/stats/scope.py,
+   app/editors/student_import.py + import_preview.py.
 4. **Графики на главной**: app/ui_qt/main_charts.py перевести с
    iter_legacy_lines на iter_records (app/stats/data/).
