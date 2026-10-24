@@ -7,9 +7,6 @@
 
 from __future__ import annotations
 
-import matplotlib
-
-matplotlib.use("Agg")
 
 import numpy as np
 from PySide6.QtCore import Qt, QTimer

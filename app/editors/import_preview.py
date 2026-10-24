@@ -75,8 +75,7 @@ class ImportPreviewWindow:
         self.students = list(students)
 
         # Создаем окно Toplevel
-        parent_root = getattr(_state, "nachalo", None) or parent
-        self.root = Toplevel(parent_root)
+        self.root = Toplevel(parent)
         self.root.title(f"Предпросмотр — {source_title}")
         Utils.maximize_window(self.root)
 

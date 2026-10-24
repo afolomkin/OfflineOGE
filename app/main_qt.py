@@ -1,6 +1,5 @@
 import os
 import sys
-import threading
 import sqlite3
 
 PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -140,9 +139,11 @@ def _bootstrap_state():
 
 
 def _run_qt():
-    """Запускает Qt-приложение в фоновом потоке."""
+    """Создаёт QApplication и главное окно в главном потоке."""
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)
+
+    _compute_scale()
 
     font = QFont()
     font.setFamilies([Theme.FONT_FAMILY])
@@ -162,16 +163,14 @@ def _run_qt():
     win = MainWindow()
     win.showMaximized()
 
-    app.exec()
+    return app
 
 
-def _compute_scale(root):
-    """Повторяет логику легаси-ветки: масштаб относительно 1920×1080."""
+def _compute_scale():
+    """Масштаб относительно 1920×1080 — из геометрии экрана Qt (без Tk)."""
     try:
-        scale = min(
-            root.winfo_screenwidth() / 1920,
-            root.winfo_screenheight() / 1080,
-        )
+        screen = QApplication.primaryScreen().geometry()
+        scale = min(screen.width() / 1920, screen.height() / 1080)
         _state.SCALE_FACTOR = max(0.7, min(scale, 1.5))
     except Exception:
         _state.SCALE_FACTOR = 1.0
@@ -182,24 +181,9 @@ def main(ver=""):
     if ver:
         _state.vers = _state.vers or f"Версия {ver}"
 
-    import customtkinter as ctk
-    from app.ui.theme import Theme as TkTheme
-
-    root = ctk.CTk()
-    _state.nachalo = root
-
-    # Единый стиль для всех легаси-окон (статистика, админка, тест):
-    # шрифты, ttk-тема, цвета customtkinter, шрифты matplotlib.
-    _compute_scale(root)
-    TkTheme.apply_global_style(root)
-    root.configure(fg_color=TkTheme.BG_BASE)
-
-    root.withdraw()
-
-    t = threading.Thread(target=_run_qt, daemon=True)
-    t.start()
-
-    root.mainloop()
+    # QApplication.exec() — главный цикл процесса; Qt живёт в главном потоке.
+    app = _run_qt()
+    app.exec()
 
 
 if __name__ == "__main__":

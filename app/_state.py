@@ -1,17 +1,16 @@
 """Shared mutable module-level state for the app package.
 
 The original start.py kept a lot of module-level globals (``filepath``,
-``utils``, ``nachalo``, ``SCALE_FACTOR``, ``task_elapsed_time`` …). After
+``utils``, ``SCALE_FACTOR``, ``task_elapsed_time`` …). After
 the split, every module that reads or writes those values references them
 through this module:
 
     from app import _state
     ...
     _state.utils.filelog("hello")
-    _state.nachalo.mainloop()
 
 All names start out with safe defaults (``None`` / empty container). They
-are populated during application startup by ``app/main.py``.
+are populated during application startup by ``app/main_qt.py``.
 
 Splitting storage this way keeps the behaviour identical to start.py: a
 single attribute on the ``_state`` module is shared by every importer.
@@ -46,7 +45,6 @@ CYRILLIC_KEYSYM_TO_CHAR: dict = {}
 
 
 utils = None
-nachalo = None
 skill_manager = None
 logo_photo = None
 logo_photo_small = None

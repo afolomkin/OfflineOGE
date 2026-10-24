@@ -598,8 +598,6 @@ class MainWindow(QMainWindow):
             from app.core.network_guard import NetworkGuard
             NetworkGuard.unblock_internet()
         except: pass
-        if _state.nachalo is not None:
-            _state.nachalo.after(0, _state.nachalo.destroy)
         QApplication.quit()
 
     def _show_about(self):

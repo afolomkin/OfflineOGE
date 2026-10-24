@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import os
 
-import matplotlib
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -41,8 +40,6 @@ from app.ui_qt.stats.common import (
     page_background,
 )
 from app.ui_qt.theme import Theme
-
-matplotlib.use("Agg")
 
 SECONDARY_QSS = f"""
     QPushButton {{

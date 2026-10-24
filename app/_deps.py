@@ -80,10 +80,10 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 
 from matplotlib.figure import Figure
-from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 import matplotlib
 
-matplotlib.use("TkAgg")
+matplotlib.use("QtAgg")
 import matplotlib.pyplot as plt
 
 import numpy as np
