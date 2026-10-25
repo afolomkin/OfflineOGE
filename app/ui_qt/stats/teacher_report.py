@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 from app.stats.data.teacher_reports import load_weekly_progress
 from app.ui_qt.design.charts import ChartCard, polish_axes
 from app.ui_qt.design.icons import set_icon
-from app.ui_qt.design.widgets import make_button
+from app.ui_qt.design.widgets import page_background, make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -45,7 +45,7 @@ class ClassProgressPage(QWidget):
         QTimer.singleShot(0, self._init_defaults)
 
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)

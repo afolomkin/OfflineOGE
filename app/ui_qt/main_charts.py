@@ -24,7 +24,7 @@ from app.ui_qt.design.charts import (
     truncate_label,
 )
 from app.ui_qt.design.flow import ResponsiveGrid
-from app.ui_qt.design.widgets import KpiCard
+from app.ui_qt.design.widgets import page_background, KpiCard
 from app.ui_qt.theme import Theme
 
 from app.stats.data.main_charts import load_chart_records
@@ -341,7 +341,7 @@ class KpiRow(QWidget):
 class ChartPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         self.data = _ChartData()
         self.data.collect()
         self._setup_ui()

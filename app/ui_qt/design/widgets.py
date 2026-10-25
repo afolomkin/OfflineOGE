@@ -57,7 +57,13 @@ class Card(QFrame):
 
 
 def page_background(widget: QWidget) -> None:
-    widget.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+    """Фон только у самого контейнера: без селектора правило красит всех потомков."""
+    name = widget.objectName() or f"pageRoot{id(widget):x}"
+    widget.setObjectName(name)
+    widget.setAttribute(Qt.WA_StyledBackground, True)
+    widget.setStyleSheet(
+        f"QWidget#{name} {{ background-color: {Theme.BG_BASE}; }}"
+    )
 
 
 # ---------------------------------------------------------------------- #

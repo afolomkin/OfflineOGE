@@ -14,6 +14,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QLinearGradie
 from app import _state
 from app.core import settings_repo
 from app.ui_qt.design.shell import LightTitleBar, Sidebar
+from app.ui_qt.design.widgets import page_background
 from app.ui_qt.theme import Theme
 from app.ui_qt.main_charts import ChartPanel
 from app.ui_qt.testing_view import TestingView
@@ -445,7 +446,7 @@ class MainWindow(QMainWindow):
         self.stacked.addWidget(self.testing_panel)
 
         panel = QWidget()
-        panel.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(panel)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)

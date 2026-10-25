@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 from app.stats import scope
 from app.stats.data.teacher_reports import load_fatigue_data
 from app.ui_qt.design.charts import ChartCard, polish_axes
-from app.ui_qt.design.widgets import apply_card, make_button
+from app.ui_qt.design.widgets import page_background, apply_card, make_button
 from app.ui_qt.stats.common import (
     build_header,
     checkbox_style,
@@ -55,7 +55,7 @@ class FatigueAnalysisPage(QWidget):
         QTimer.singleShot(0, self._init_defaults)
 
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)

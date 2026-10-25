@@ -27,7 +27,7 @@ from app.stats.data.teacher_reports import (
     load_error_matrix,
 )
 from app.ui_qt.common import apply_card
-from app.ui_qt.design.widgets import make_button
+from app.ui_qt.design.widgets import page_background, make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -59,7 +59,7 @@ class ErrorAnalysisPage(QWidget):
         QTimer.singleShot(0, self._init_defaults)
 
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)

@@ -31,7 +31,7 @@ from app import _state
 from app.stats import scope
 from app.stats.data.theory import load_theory_daily, load_theory_summary
 from app.ui_qt.design.charts import ChartCard, polish_axes, show_empty
-from app.ui_qt.design.widgets import make_button
+from app.ui_qt.design.widgets import page_background, make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -75,7 +75,7 @@ class TheoryAnalysisPage(QWidget):
         QTimer.singleShot(0, self._init_defaults)
 
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
@@ -229,7 +229,7 @@ class TheoryGraphPage(QWidget):
         QTimer.singleShot(0, self._init_defaults)
 
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)

@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from app.stats import scope
 from app.stats.data.skills import ClassSkillsRow, load_class_skills, load_skill_names
 from app.ui_qt.design.charts import ChartCard, polish_axes, truncate_label
-from app.ui_qt.design.widgets import make_button
+from app.ui_qt.design.widgets import page_background, make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -60,7 +60,7 @@ class ClassSkillsPage(QWidget):
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)

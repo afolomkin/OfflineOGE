@@ -21,7 +21,7 @@ from app.core.utils import Utils
 from app.stats import scope
 from app.stats.data.class_dynamics import StudentDynamics, load_class_dynamics
 from app.ui_qt.design.charts import ChartCard, polish_axes
-from app.ui_qt.design.widgets import make_button
+from app.ui_qt.design.widgets import page_background, make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -65,7 +65,7 @@ class ClassDynamicsPage(QWidget):
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)

@@ -36,7 +36,7 @@ from app.stats.data.student_summary import (
 )
 from app.ui_qt.common import apply_card
 from app.ui_qt.design.charts import ChartCard, polish_axes
-from app.ui_qt.design.widgets import make_button
+from app.ui_qt.design.widgets import page_background, make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -78,7 +78,7 @@ class StudentSummaryPage(QWidget):
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)

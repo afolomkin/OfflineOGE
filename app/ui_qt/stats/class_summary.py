@@ -43,7 +43,7 @@ from app.stats.data.class_summary import (
 )
 from app.ui_qt.common import apply_card
 from app.ui_qt.design.charts import ChartCard, polish_axes
-from app.ui_qt.design.widgets import make_button
+from app.ui_qt.design.widgets import page_background, make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     open_file,
@@ -87,7 +87,7 @@ class ClassSummaryPage(QWidget):
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
@@ -504,7 +504,7 @@ class JournalDialog(QDialog):
             f"Журнал: {klass} ({start.strftime('%d.%m')} - {end.strftime('%d.%m')})"
         )
         self.resize(1100, 600)
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
 
         # День недели урока: как в legacy — 8-е классы чт, 9-е вт.
         lesson_day = None
@@ -627,7 +627,7 @@ class BatchVariantDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Подбор варианта")
         self.setFixedWidth(420)
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)

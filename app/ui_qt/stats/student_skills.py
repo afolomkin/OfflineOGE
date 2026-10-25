@@ -45,7 +45,7 @@ from app.stats.data.skills import (
     read_classes,
 )
 from app.ui_qt.design.charts import ChartCard
-from app.ui_qt.design.widgets import make_button
+from app.ui_qt.design.widgets import page_background, make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -85,7 +85,7 @@ class StudentSkillsPage(QWidget):
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
@@ -695,7 +695,7 @@ class TaskPickerDialog(QDialog):
         self.selected_task: str | None = None
         self.setWindowTitle(f"Задания навыка: {skill.skill_name}")
         self.resize(1000, 640)
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)

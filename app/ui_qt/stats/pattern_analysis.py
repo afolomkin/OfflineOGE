@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 from app.stats import scope
 from app.stats.data.teacher_reports import load_pattern_data
 from app.ui_qt.design.charts import ChartCard, polish_axes, show_empty
-from app.ui_qt.design.widgets import apply_card, make_button
+from app.ui_qt.design.widgets import page_background, apply_card, make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -68,7 +68,7 @@ class PatternAnalysisPage(QWidget):
         QTimer.singleShot(0, self._init_defaults)
 
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
@@ -296,7 +296,7 @@ class PatternAnalysisPage(QWidget):
         dialog = QDialog(self)
         dialog.setWindowTitle(f"{titles[chart_key]} — {klass} класс")
         dialog.resize(900, 600)
-        dialog.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(dialog)
         layout = QVBoxLayout(dialog)
         fig, canvas = make_figure()
         fig.set_size_inches(9, max(4.0, len(names) * 0.35 + 1.0))
