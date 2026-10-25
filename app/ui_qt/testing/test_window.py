@@ -297,8 +297,6 @@ class TestWindow(QMainWindow):
     """Полноэкранное окно теста: задания, ответы, теория, черновики, результат."""
 
     closed = Signal()
-    speech_done = Signal(int, str)
-    speech_error = Signal(int)
 
     def __init__(self, pending: dict | None = None) -> None:
         super().__init__()
@@ -312,9 +310,6 @@ class TestWindow(QMainWindow):
         self._result: TestResult | None = None
         self._review_win: DraftReviewWindow | None = None
         self._chat_win = None
-
-        self.speech_done.connect(self._apply_speech)
-        self.speech_error.connect(self._speech_failed)
 
         title = _state.oge_title or "Тестирование"
         self.setWindowTitle(f"{title} | Вариант №{self.session.variant}")
@@ -550,8 +545,6 @@ class TestWindow(QMainWindow):
 
         self.entries: list[QLineEdit] = []
         self.task_buttons: list[QPushButton] = []
-        self.mic_buttons: list[QPushButton | None] = []
-        voice_enabled = self._voice_enabled()
 
         for i in range(self.session.total_tasks):
             row = QFrame()
@@ -583,23 +576,6 @@ class TestWindow(QMainWindow):
             rl.addWidget(entry, 1)
             self.entries.append(entry)
 
-            mic = None
-            if voice_enabled:
-                mic = QPushButton("")
-                mic.setFixedSize(36, 34)
-                mic.setCursor(Qt.PointingHandCursor)
-                mic.setToolTip("Голосовой ввод")
-                mic.setStyleSheet(
-                    "QPushButton { background-color: #DBEAFE; border: none;"
-                    "border-radius: 7px; padding: 0; }"
-                    "QPushButton:hover { background-color: #BFDBFE; }"
-                    "QPushButton:disabled { background-color: #E2E8F0; }"
-                )
-                _set_icon(mic, "fa5s.microphone", Theme.PRIMARY, 14)
-                mic.clicked.connect(lambda checked=False, i=i: self._start_speech(i))
-                rl.addWidget(mic)
-            self.mic_buttons.append(mic)
-
             rows.addWidget(row)
 
         rows.addStretch()
@@ -629,14 +605,6 @@ class TestWindow(QMainWindow):
         self._update_task_buttons()
         self._update_badge()
         return sidebar
-
-    def _voice_enabled(self) -> bool:
-        try:
-            from app.core import settings_repo
-
-            return settings_repo.get_int_setting(_state.filepath, "voice_input", 0) == 1
-        except Exception:
-            return False
 
     # ------------------------------------------------------------------ plant
     def _load_plant(self) -> None:
@@ -817,9 +785,10 @@ class TestWindow(QMainWindow):
     def _tick(self) -> None:
         elapsed = self.session.elapsed_total()
         self.timer_label.setText(self.session.elapsed_text())
-        if elapsed >= 3000:
+        total = max(1, int(self.session.duration_minutes) * 60)
+        if elapsed >= total / 3:
             color = Theme.DANGER
-        elif elapsed >= 1800:
+        elif elapsed >= total / 5:
             color = Theme.WARNING
         else:
             color = Theme.TEXT_PRIMARY
@@ -890,41 +859,6 @@ class TestWindow(QMainWindow):
             self.chat_btn.setText(f"Почта ({unread})" if unread else "Почта")
         except Exception:
             pass
-
-    # ------------------------------------------------------------------ speech
-    def _start_speech(self, index: int) -> None:
-        mic = self.mic_buttons[index] if index < len(self.mic_buttons) else None
-        if mic is None:
-            return
-        mic.setEnabled(False)
-        _set_icon(mic, "fa5s.spinner", Theme.PRIMARY, 14)
-
-        def _done(text: str) -> None:
-            self.speech_done.emit(index, text)
-
-        def _error() -> None:
-            self.speech_error.emit(index)
-
-        try:
-            from app.core.speech_input import start_recording
-
-            start_recording(_done, _error)
-        except Exception:
-            self._speech_failed(index)
-
-    def _apply_speech(self, index: int, text: str) -> None:
-        if 0 <= index < len(self.entries):
-            self.entries[index].setText(text)
-        mic = self.mic_buttons[index] if index < len(self.mic_buttons) else None
-        if mic is not None:
-            mic.setEnabled(True)
-            _set_icon(mic, "fa5s.microphone", Theme.PRIMARY, 14)
-
-    def _speech_failed(self, index: int) -> None:
-        mic = self.mic_buttons[index] if index < len(self.mic_buttons) else None
-        if mic is not None:
-            mic.setEnabled(True)
-            _set_icon(mic, "fa5s.microphone", Theme.PRIMARY, 14)
 
     # ------------------------------------------------------------------ finish
     def _save_for_later(self) -> None:

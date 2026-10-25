@@ -267,16 +267,6 @@ def get_current_school(base_path: str) -> str:
     return get_setting(base_path, "current_school", "")
 
 
-def get_voice_input_enabled(base_path: str) -> bool:
-    """Голосовой ввод включён?"""
-    return get_int_setting(base_path, "voice_input", 0) == 1
-
-
-def set_voice_input_enabled(base_path: str, enabled: bool) -> None:
-    """Включить/отключить голосовой ввод."""
-    set_setting(base_path, "voice_input", "1" if enabled else "0")
-
-
 def set_current_school(base_path: str, school: str) -> None:
     """Сохраняет название школы."""
     set_setting(base_path, "current_school", school)
