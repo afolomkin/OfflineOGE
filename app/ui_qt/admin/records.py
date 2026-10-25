@@ -27,10 +27,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
     QScrollArea,
     QSplitter,
-    QTableWidget,
     QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
@@ -49,15 +47,17 @@ from app.core.tasks_repository import get_answer_map
 from app.ui_qt.common import (
     ScaledImageLabel,
     ask_yes_no,
-    btn_style,
     pil_to_pixmap,
-    set_icon,
+)
+from app.ui_qt.design.widgets import (
+    Card,
+    filter_label,
+    make_button,
+    make_table,
 )
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
-    checkbox_style,
-    combo_style,
     db_path,
     empty_state,
     page_background,
@@ -88,37 +88,16 @@ FIELD_DESCRIPTIONS = [
     *[f"{55 + i}. Пустое поле {6 + i}" for i in range(4)],
 ]
 
-TABLE_QSS = f"""
-    QTableWidget {{
-        background-color: {Theme.BG_PANEL};
-        alternate-background-color: #F8FAFC;
-        border: none;
-        gridline-color: {Theme.DIVIDER};
-        color: {Theme.TEXT_PRIMARY};
-        font-size: 12px;
-    }}
-    QTableWidget::item {{ padding: 3px 7px; }}
-    QTableWidget::item:selected {{
-        background-color: {Theme.PRIMARY_LIGHT}; color: #1D4ED8;
-    }}
-    QHeaderView::section {{
-        background-color: {Theme.PRIMARY}; color: white;
-        border: none; border-right: 1px solid #93C5FD;
-        padding: 6px 7px; font-size: 12px; font-weight: bold;
-    }}
-"""
-
-
-def _button(text: str, bg: str, hover: str, compact: bool = False) -> QPushButton:
-    button = QPushButton(text)
-    button.setCursor(Qt.PointingHandCursor)
-    style = btn_style(bg, hover)
-    if compact:
-        style = style.replace("padding: 8px 14px", "padding: 5px 10px").replace(
-            "font-size: 14px", "font-size: 13px"
-        )
-    button.setStyleSheet(style)
-    return button
+TABLE_HEADERS = [
+    "Дата",
+    "Время",
+    "Класс",
+    "Ученик",
+    "Вариант",
+    "Баллы",
+    "Оценка",
+    "Статус",
+]
 
 
 class CascadeDialog(QDialog):
@@ -129,21 +108,23 @@ class CascadeDialog(QDialog):
         self.setWindowTitle("Подтверждение каскадного обновления")
         self.resize(820, 440)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 16)
+        layout.setSpacing(12)
 
         total = sum(len(d["changes"]) for d in affected)
         label = QLabel(
             f"Найдено {len(affected)} совпадений ({total} правок) у других "
             "учеников. Применить изменения ко всем?"
         )
-        label.setStyleSheet(f"font-weight: bold; font-size: 13px;")
+        label.setWordWrap(True)
+        label.setStyleSheet(
+            f"font-weight: bold; font-size: {Theme.FONT_SIZE_BODY}px;"
+        )
         layout.addWidget(label)
 
-        table = QTableWidget(0, 6)
-        table.setHorizontalHeaderLabels(
+        table = make_table(
             ["Ученик", "Класс", "Дата", "Задание", "Был балл", "Станет балл"]
         )
-        table.verticalHeader().setVisible(False)
-        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         for data in affected:
             for change in data["changes"]:
@@ -161,20 +142,14 @@ class CascadeDialog(QDialog):
         layout.addWidget(table, 1)
 
         buttons = QHBoxLayout()
+        buttons.setSpacing(8)
         buttons.addStretch()
-        yes = QPushButton("Применить ко всем найденным")
-        yes.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        yes.clicked.connect(self.accept)
-        buttons.addWidget(yes)
-        no = QPushButton("Отмена (изменить только текущего)")
-        no.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.BG_CARD}; color:"
-            f" {Theme.TEXT_PRIMARY}; border: 1px solid {Theme.BORDER};"
-            f" border-radius: 9px; padding: 8px 14px; font-size: 14px; }}"
-            f" QPushButton:hover {{ background-color: {Theme.BORDER}; }}"
-        )
+        no = make_button("Отмена (изменить только текущего)", "secondary")
         no.clicked.connect(self.reject)
         buttons.addWidget(no)
+        yes = make_button("Применить ко всем найденным", "primary", icon="fa5s.check")
+        yes.clicked.connect(self.accept)
+        buttons.addWidget(yes)
         layout.addLayout(buttons)
 
 
@@ -225,8 +200,7 @@ class RecordsPage(QWidget):
         self.chip_problem, self.chip_problem_val = summary_chip("Проблемные", "0", "#EF4444")
         for chip in (self.chip_total, self.chip_visible, self.chip_avg, self.chip_problem):
             h.addWidget(chip)
-        self.save_btn = _button("Сохранить", Theme.PRIMARY, Theme.PRIMARY_HOVER)
-        set_icon(self.save_btn, "fa5s.save", "white", 13)
+        self.save_btn = make_button("Сохранить", "primary", icon="fa5s.save")
         self.save_btn.clicked.connect(self.save_to_file)
         self.save_btn.setEnabled(False)
         h.addWidget(self.save_btn)
@@ -234,39 +208,31 @@ class RecordsPage(QWidget):
 
         # Фильтры.
         filter_frame, frow = build_filter_card()
-        frow.addWidget(QLabel("Поиск:"))
+        frow.addWidget(filter_label("Поиск:"))
         self.search_entry = QLineEdit()
         self.search_entry.setPlaceholderText("ФИО, класс, вариант…")
         self.search_entry.setClearButtonEnabled(True)
         self.search_entry.setFixedWidth(210)
-        self.search_entry.setStyleSheet(
-            f"QLineEdit {{ background-color: {Theme.BG_PANEL}; border: 1px solid"
-            f" {Theme.BORDER}; border-radius: 8px; padding: 4px 12px; font-size: 13px;"
-            f" color: {Theme.TEXT_PRIMARY}; }} QLineEdit:focus {{ border-color:"
-            f" {Theme.PRIMARY}; }}"
-        )
         self.search_entry.textChanged.connect(lambda _t: self._filter_timer.start())
         frow.addWidget(self.search_entry)
 
-        frow.addWidget(QLabel("Класс:"))
+        frow.addWidget(filter_label("Класс:"))
         self.class_filter = QComboBox()
-        self.class_filter.setStyleSheet(combo_style())
+        self.class_filter.setMinimumWidth(110)
         self.class_filter.currentTextChanged.connect(lambda _t: self.apply_filter())
         frow.addWidget(self.class_filter)
 
-        frow.addWidget(QLabel("Учебный год:"))
+        frow.addWidget(filter_label("Учебный год:"))
         self.year_filter = QComboBox()
-        self.year_filter.setStyleSheet(combo_style())
+        self.year_filter.setMinimumWidth(130)
         self.year_filter.currentTextChanged.connect(lambda _t: self.apply_filter())
         frow.addWidget(self.year_filter)
 
         self.problem_check = QCheckBox("Только проблемные")
-        self.problem_check.setStyleSheet(checkbox_style())
         self.problem_check.toggled.connect(lambda _v: self.apply_filter())
         frow.addWidget(self.problem_check)
         frow.addStretch()
-        clear_btn = _button("Сбросить", Theme.BG_CARD, Theme.BORDER, compact=True)
-        clear_btn.setStyleSheet(_SECONDARY_QSS)
+        clear_btn = make_button("Сбросить", "secondary", icon="fa5s.undo", height=30)
         clear_btn.clicked.connect(self.clear_filter)
         frow.addWidget(clear_btn)
         layout.addWidget(filter_frame)
@@ -274,23 +240,28 @@ class RecordsPage(QWidget):
         # Действия.
         actions = QHBoxLayout()
         hint = QLabel("Ctrl+S — сохранить · Ctrl+F — поиск · F5 — обновить")
-        hint.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
+        hint.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+        )
         actions.addWidget(hint, 1)
-        recalc_btn = _button("Пересчитать ср. балл", Theme.BG_CARD, Theme.BORDER, True)
-        recalc_btn.setStyleSheet(_SECONDARY_QSS)
+        recalc_btn = make_button(
+            "Пересчитать ср. балл", "secondary", icon="fa5s.calculator", height=30
+        )
         recalc_btn.clicked.connect(self._recalculate_averages)
         actions.addWidget(recalc_btn)
-        self.cancel_btn = _button("Отмена", Theme.BG_CARD, Theme.BORDER, True)
-        self.cancel_btn.setStyleSheet(_SECONDARY_QSS)
+        self.cancel_btn = make_button("Отмена", "secondary", height=30)
         self.cancel_btn.clicked.connect(self.cancel_changes)
         self.cancel_btn.setEnabled(False)
         actions.addWidget(self.cancel_btn)
-        self.block_btn = _button("Подозрительная", Theme.BG_CARD, Theme.BORDER, True)
-        self.block_btn.setStyleSheet(_SECONDARY_QSS)
+        self.block_btn = make_button(
+            "Подозрительная", "warning", icon="fa5s.exclamation-triangle", height=30
+        )
         self.block_btn.clicked.connect(self.toggle_block)
         self.block_btn.setEnabled(False)
         actions.addWidget(self.block_btn)
-        self.delete_btn = _button("Удалить", "#EF4444", "#DC2626", True)
+        self.delete_btn = make_button(
+            "Удалить", "danger", icon="fa5s.trash-alt", height=30
+        )
         self.delete_btn.clicked.connect(self.delete_record)
         self.delete_btn.setEnabled(False)
         actions.addWidget(self.delete_btn)
@@ -303,34 +274,26 @@ class RecordsPage(QWidget):
         )
 
         # Левая карточка: таблица записей.
-        left = QWidget()
-        left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(6)
+        left = Card(margins=(12, 10, 12, 10), spacing=8)
+        left.setMinimumWidth(380)
+        left_layout = left.body
         left_head = QHBoxLayout()
         left_title = QLabel("Ученики и попытки")
-        left_title.setStyleSheet(f"font-weight: bold; font-size: 13px;")
+        left_title.setStyleSheet(f"font-weight: bold; font-size: {Theme.FONT_SIZE_BODY}px;")
         left_head.addWidget(left_title, 1)
         self.records_count_label = QLabel("0 записей")
-        self.records_count_label.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
+        self.records_count_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+        )
         left_head.addWidget(self.records_count_label)
         left_layout.addLayout(left_head)
 
-        self.table = QTableWidget(0, 8)
-        self.table.setHorizontalHeaderLabels(
-            ["Дата", "Время", "Класс", "Ученик", "Вариант", "Баллы", "Оценка", "Статус"]
-        )
-        self.table.setStyleSheet(TABLE_QSS)
-        self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(30)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table = make_table(TABLE_HEADERS)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setWordWrap(False)
         self.table.setSortingEnabled(False)
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(3, QHeaderView.Stretch)
-        for col, width in ((0, 85), (1, 50), (2, 55), (4, 80), (5, 55), (6, 55), (7, 60)):
+        for col, width in ((0, 88), (1, 55), (2, 48), (4, 68), (5, 52), (6, 60), (7, 58)):
             self.table.setColumnWidth(col, width)
         self.table.itemSelectionChanged.connect(self._on_record_select)
         self.table.doubleClicked.connect(lambda _i: self._open_selected_draft())
@@ -341,21 +304,25 @@ class RecordsPage(QWidget):
         splitter.addWidget(left)
 
         # Правая карточка: детали записи.
-        right = QWidget()
-        right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(6)
+        right = Card(margins=(12, 10, 12, 10), spacing=8)
+        right.setMinimumWidth(500)
+        right_layout = right.body
 
         right_head = QHBoxLayout()
         detail_box = QVBoxLayout()
         self.detail_name_label = QLabel("Выберите запись")
         self.detail_name_label.setStyleSheet(
-            f"font-size: 15px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+            f"font-size: 16px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY};"
         )
         self.detail_meta_label = QLabel("Слева выберите попытку ученика")
-        self.detail_meta_label.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
+        self.detail_meta_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+        )
         self.detail_status_label = QLabel("")
-        self.detail_status_label.setStyleSheet(f"font-size: 11px; font-weight: bold;")
+        self.detail_status_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
+        )
         detail_box.addWidget(self.detail_name_label)
         detail_box.addWidget(self.detail_meta_label)
         detail_box.addWidget(self.detail_status_label)
@@ -363,12 +330,18 @@ class RecordsPage(QWidget):
         score_box = QVBoxLayout()
         self.detail_score_label = QLabel("—")
         self.detail_score_label.setAlignment(Qt.AlignRight)
+        self.detail_score_label.setWordWrap(False)
+        self.detail_score_label.setMinimumWidth(64)
         self.detail_score_label.setStyleSheet(
             f"font-size: 22px; font-weight: bold; color: {Theme.PRIMARY};"
         )
         self.detail_grade_label = QLabel("")
         self.detail_grade_label.setAlignment(Qt.AlignRight)
-        self.detail_grade_label.setStyleSheet(f"font-size: 11px; font-weight: bold; color: {Theme.TEXT_TERTIARY};")
+        self.detail_grade_label.setMinimumWidth(64)
+        self.detail_grade_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
+            f"color: {Theme.TEXT_TERTIARY};"
+        )
         score_box.addWidget(self.detail_score_label)
         score_box.addWidget(self.detail_grade_label)
         right_head.addLayout(score_box)
@@ -379,7 +352,10 @@ class RecordsPage(QWidget):
         self.tabs.addTab(self._build_fields_tab(), "Все поля")
         right_layout.addWidget(self.tabs, 1)
         splitter.addWidget(right)
-        splitter.setSizes([690, 620])
+        splitter.setChildrenCollapsible(False)
+        splitter.setSizes([520, 554])
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 1)
         layout.addWidget(splitter, 1)
 
         self.notif_label = QLabel("")
@@ -400,73 +376,91 @@ class RecordsPage(QWidget):
 
     def _build_tasks_tab(self) -> QWidget:
         widget = QWidget()
-        layout = QHBoxLayout(widget)
+        layout = QVBoxLayout(widget)
         layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(6)
 
-        left_box = QVBoxLayout()
-        toolbar = QHBoxLayout()
         self.task_count_label = QLabel("Выберите запись, чтобы увидеть задания")
-        self.task_count_label.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
-        toolbar.addWidget(self.task_count_label, 1)
-        self.open_draft_btn = _button("Открыть черновик", Theme.PRIMARY, Theme.PRIMARY_HOVER, True)
+        self.task_count_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+        )
+        layout.addWidget(self.task_count_label)
+
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
+        self.open_draft_btn = make_button(
+            "Открыть черновик", "primary", icon="fa5s.edit", height=30
+        )
         self.open_draft_btn.clicked.connect(self._open_selected_draft)
         self.open_draft_btn.setEnabled(False)
         toolbar.addWidget(self.open_draft_btn)
-        self.view_task_btn = _button("Показать задание", Theme.BG_CARD, Theme.BORDER, True)
-        self.view_task_btn.setStyleSheet(_SECONDARY_QSS)
+        self.view_task_btn = make_button("Показать задание", "secondary", height=30)
         self.view_task_btn.clicked.connect(self._preview_selected_task)
         self.view_task_btn.setEnabled(False)
         toolbar.addWidget(self.view_task_btn)
-        left_box.addLayout(toolbar)
+        toolbar.addStretch()
+        layout.addLayout(toolbar)
 
-        self.tasks_table = QTableWidget(0, 7)
-        self.tasks_table.setHorizontalHeaderLabels(
+        self.tasks_table = make_table(
             ["№", "Файл", "Ответ", "Верно", "Балл", "Время", "Итог"]
         )
-        self.tasks_table.setStyleSheet(TABLE_QSS)
-        self.tasks_table.verticalHeader().setVisible(False)
-        self.tasks_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tasks_table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.tasks_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.tasks_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        for col, width in ((0, 36), (2, 70), (3, 70), (4, 50), (5, 65), (6, 55)):
+        for col, width in ((0, 26), (2, 50), (3, 52), (4, 42), (5, 48), (6, 41)):
             self.tasks_table.setColumnWidth(col, width)
         self.tasks_table.itemSelectionChanged.connect(self._on_task_select)
         self.tasks_table.doubleClicked.connect(lambda _i: self._open_selected_draft())
-        left_box.addWidget(self.tasks_table, 1)
-        layout.addLayout(left_box, 5)
 
-        right_box = QVBoxLayout()
+        preview_box = QVBoxLayout()
         image_head = QHBoxLayout()
         self.image_title_label = QLabel("Просмотр задания")
-        self.image_title_label.setStyleSheet(f"font-weight: bold; font-size: 12px;")
+        self.image_title_label.setStyleSheet(
+            f"font-weight: bold; font-size: {Theme.FONT_SIZE_BODY}px;"
+        )
         image_head.addWidget(self.image_title_label, 1)
         self.image_status_label = QLabel("")
-        self.image_status_label.setStyleSheet(f"font-size: 11px; font-weight: bold;")
+        self.image_status_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
+        )
         image_head.addWidget(self.image_status_label)
-        right_box.addLayout(image_head)
+        preview_box.addLayout(image_head)
 
         info_row = QHBoxLayout()
-        self.correct_answer_label = self._info_cell(info_row, "Верный ответ")
-        self.student_answer_label = self._info_cell(info_row, "Ответ ученика")
+        self.correct_answer_label = self._info_cell(info_row, "Верно")
+        self.student_answer_label = self._info_cell(info_row, "Ответ")
         self.score_label = self._info_cell(info_row, "Балл")
-        right_box.addLayout(info_row)
+        preview_box.addLayout(info_row)
 
         self.image_label = ScaledImageLabel(QPixmap())
-        self.image_label.setMinimumSize(260, 200)
+        self.image_label.setMinimumSize(160, 120)
+        self.image_label.setWordWrap(True)
         image_scroll = QScrollArea()
         image_scroll.setWidgetResizable(True)
         image_scroll.setFrameShape(QScrollArea.NoFrame)
-        image_scroll.setStyleSheet("QScrollArea { background: #F8FAFC; border: none; }")
+        image_scroll.setMinimumWidth(160)
+        image_scroll.setStyleSheet(
+            f"QScrollArea {{ background-color: {Theme.BG_CARD}; border-radius:"
+            f" {Theme.RADIUS_SM}px; border: none; }}"
+        )
         image_scroll.setWidget(self.image_label)
-        right_box.addWidget(image_scroll, 1)
+        preview_box.addWidget(image_scroll, 1)
 
-        self.send_image_btn = _button("Отправить изображение ученику", Theme.BG_CARD, Theme.BORDER, True)
-        self.send_image_btn.setStyleSheet(_SECONDARY_QSS)
+        self.send_image_btn = make_button(
+            "Отправить ученику",
+            "secondary",
+            icon="fa5s.paper-plane",
+            height=32,
+        )
+        self.send_image_btn.setToolTip("Отправить изображение выбранного задания ученику")
         self.send_image_btn.clicked.connect(self._send_current_image_to_student)
         self.send_image_btn.setEnabled(False)
-        right_box.addWidget(self.send_image_btn)
-        layout.addLayout(right_box, 5)
+        preview_box.addWidget(self.send_image_btn)
+
+        body = QHBoxLayout()
+        body.setSpacing(8)
+        body.addWidget(self.tasks_table, 7)
+        body.addLayout(preview_box, 3)
+        layout.addLayout(body, 1)
 
         self._show_image_placeholder("Выберите задание — изображение появится здесь")
         return widget
@@ -475,9 +469,14 @@ class RecordsPage(QWidget):
         box = QVBoxLayout()
         box.setSpacing(0)
         cap = QLabel(title)
-        cap.setStyleSheet(f"font-size: 10px; color: {Theme.TEXT_TERTIARY};")
+        cap.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+        )
         value = QLabel("—")
-        value.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
+        value.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_BODY}px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY};"
+        )
         box.addWidget(cap)
         box.addWidget(value)
         row.addLayout(box, 1)
@@ -501,26 +500,22 @@ class RecordsPage(QWidget):
             column.setSpacing(4)
         for i in range(58):
             field_frame = QWidget()
-            row = QHBoxLayout(field_frame)
+            row = QVBoxLayout(field_frame)
             row.setContentsMargins(0, 0, 0, 0)
-            row.setSpacing(6)
+            row.setSpacing(2)
             lbl = QLabel(FIELD_DESCRIPTIONS[i])
-            lbl.setFixedWidth(190)
-            lbl.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
+            lbl.setStyleSheet(
+                f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            )
             row.addWidget(lbl)
             ent = QLineEdit()
-            ent.setStyleSheet(
-                f"QLineEdit {{ border: 1px solid {Theme.BORDER}; border-radius: 6px;"
-                f" padding: 3px 7px; font-size: 11px; color: {Theme.TEXT_PRIMARY};"
-                f" background: white; }} QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
-            )
             ent.textEdited.connect(self._mark_edited)
             if i == 53:
                 ent.setReadOnly(True)
                 ent.setToolTip("Дополнительные задания редактируются ниже.")
             if 7 <= i <= 16:
                 ent.mouseDoubleClickEvent = lambda _e, idx=i: self.show_image_for_task(idx)
-            row.addWidget(ent, 1)
+            row.addWidget(ent)
             columns[i % 2].addWidget(field_frame)
             self.field_entries.append(ent)
         grid.addLayout(columns[0], 1)
@@ -532,8 +527,8 @@ class RecordsPage(QWidget):
         if extra_numbers:
             extra_title = QLabel("Дополнительные задания")
             extra_title.setStyleSheet(
-                f"font-size: 12px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
-                " margin-top: 6px;"
+                f"font-size: {Theme.FONT_SIZE_BODY}px; font-weight: bold;"
+                f"color: {Theme.TEXT_PRIMARY}; margin-top: 6px;"
             )
             outer.addWidget(extra_title)
             extra_grid = QGridLayout()
@@ -544,23 +539,20 @@ class RecordsPage(QWidget):
             ):
                 header = QLabel(text)
                 header.setStyleSheet(
-                    f"font-size: 11px; font-weight: bold; color: {Theme.TEXT_TERTIARY};"
+                    f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
+                    f"color: {Theme.TEXT_TERTIARY};"
                 )
                 extra_grid.addWidget(header, 0, col)
             for row_idx, num in enumerate(extra_numbers, start=1):
                 num_label = QLabel(f"№{num}")
                 num_label.setStyleSheet(
-                    f"font-size: 11px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+                    f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
+                    f"color: {Theme.TEXT_PRIMARY};"
                 )
                 extra_grid.addWidget(num_label, row_idx, 0)
                 entries: dict[str, QLineEdit] = {}
                 for col, key in enumerate(("image", "answer", "score", "time"), start=1):
                     ent = QLineEdit()
-                    ent.setStyleSheet(
-                        f"QLineEdit {{ border: 1px solid {Theme.BORDER}; border-radius: 6px;"
-                        f" padding: 3px 7px; font-size: 11px; color: {Theme.TEXT_PRIMARY};"
-                        f" background: white; }} QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
-                    )
                     ent.textEdited.connect(self._mark_edited)
                     if key == "image":
                         ent.mouseDoubleClickEvent = (
@@ -581,10 +573,14 @@ class RecordsPage(QWidget):
         wrapper = QVBoxLayout()
         top = QHBoxLayout()
         title = QLabel("Все поля записи")
-        title.setStyleSheet(f"font-weight: bold; font-size: 12px;")
+        title.setStyleSheet(
+            f"font-weight: bold; font-size: {Theme.FONT_SIZE_BODY}px;"
+        )
         top.addWidget(title, 1)
         self.fields_changed_label = QLabel("Изменения применяются кнопкой «Сохранить»")
-        self.fields_changed_label.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
+        self.fields_changed_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+        )
         top.addWidget(self.fields_changed_label)
         wrapper.addLayout(top)
         wrapper.addWidget(scroll, 1)
@@ -920,6 +916,7 @@ class RecordsPage(QWidget):
             )
             for col, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
+                item.setToolTip(str(value))
                 if col != 3:
                     item.setTextAlignment(Qt.AlignCenter)
                 if is_blocked:
@@ -994,11 +991,7 @@ class RecordsPage(QWidget):
 
         self._loading = True
         for pos, entry in enumerate(self.field_entries):
-            entry.setStyleSheet(
-                f"QLineEdit {{ border: 1px solid {Theme.BORDER}; border-radius: 6px;"
-                f" padding: 3px 7px; font-size: 11px; color: {Theme.TEXT_PRIMARY};"
-                f" background: white; }} QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
-            )
+            entry.setStyleSheet("")
             entry.setText(record[pos] if pos < len(record) else "")
         self._load_extra_fields(record)
         for task_num in range(10):
@@ -1011,10 +1004,7 @@ class RecordsPage(QWidget):
                     continue
                 if score == 0:
                     self.field_entries[image_index].setStyleSheet(
-                        f"QLineEdit {{ border: 1px solid {Theme.BORDER}; border-radius: 6px;"
-                        f" padding: 3px 7px; font-size: 11px; color: #DC2626;"
-                        f" font-weight: bold; background: white; }}"
-                        f" QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
+                        f"QLineEdit {{ color: {Theme.DANGER}; font-weight: bold; }}"
                     )
         self._loading = False
 
@@ -1630,14 +1620,3 @@ class RecordsPage(QWidget):
 
     def _hotkey_refresh(self) -> None:
         self._load_records()
-
-
-_SECONDARY_QSS = f"""
-    QPushButton {{
-        background-color: {Theme.BG_CARD}; color: {Theme.TEXT_SECONDARY};
-        border: 1px solid {Theme.BORDER}; border-radius: 8px;
-        padding: 5px 10px; font-size: 13px;
-    }}
-    QPushButton:hover {{ background-color: {Theme.BORDER}; }}
-    QPushButton:disabled {{ color: #94A3B8; }}
-"""
