@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core.data_manager import read_students_from_db
 from app.core.messaging import MessageManager
+from app.core.task_storage import TaskStorage
 from app.ui_qt.testing.common import btn_style, set_icon
 from app.ui_qt.testing.image_dialogs import ImageZoomDialog, TaskImagePickerDialog
 from app.ui_qt.theme import Theme
@@ -531,8 +532,9 @@ class MessagesPage(QWidget):
         bl.addLayout(delete_row)
 
         if msg.get("task_image"):
+            image_file = TaskStorage(self.filepath).resolve_abs(msg["task_image"])
             image_widget = self._make_message_image(
-                os.path.join(self.filepath, msg["task_image"]), is_teacher
+                image_file or "", is_teacher
             )
             if image_widget is not None:
                 bl.addWidget(image_widget)
@@ -638,8 +640,8 @@ class MessagesPage(QWidget):
         )
         pv = QHBoxLayout(preview)
         pv.setContentsMargins(8, 4, 8, 4)
-        image_path = os.path.join(self.filepath, self.selected_task_image)
-        if os.path.exists(image_path):
+        image_path = TaskStorage(self.filepath).resolve_abs(self.selected_task_image)
+        if image_path:
             thumb = QLabel()
             pixmap = QPixmap(image_path)
             if not pixmap.isNull():

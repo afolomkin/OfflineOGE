@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core import drafts_repo
+from app.core.subject_profile import current_profile
 from app.ui_qt.common import ask_yes_no, btn_style, set_icon
 from app.ui_qt.stats.common import (
     build_filter_card,
@@ -170,6 +171,7 @@ class DraftsPage(QWidget):
 
     def _populate(self) -> None:
         rows = self._visible_rows()
+        task_count = current_profile().task_count
 
         self.table.setRowCount(len(rows))
         for row_idx, session in enumerate(rows):
@@ -179,7 +181,7 @@ class DraftsPage(QWidget):
                 str(session.get("klass") or ""),
                 str(session.get("student_name") or ""),
                 f"Вариант №{session.get('variant_num', '—')}",
-                f"✏ {count} из 10 заданий",
+                f"✏ {count} из {task_count} заданий",
             )
             for col, value in enumerate(values):
                 item = QTableWidgetItem(value)

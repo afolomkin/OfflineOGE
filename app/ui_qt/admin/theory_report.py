@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core import test_history_repo
 from app.stats import scope
+from app.stats.data.task_slots import task_count_for_records
 from app.ui_qt.common import btn_style
 from app.ui_qt.stats.common import (
     build_filter_card,
@@ -41,8 +42,6 @@ from app.ui_qt.stats.common import (
 )
 from app.ui_qt.theme import Theme
 
-
-TASK_COUNT = 10
 
 INTENSITY_COLORS = {
     "high": QColor("#BE123C"),
@@ -235,10 +234,10 @@ class TheoryReportPage(QWidget):
         self._last_headers = []
 
     @staticmethod
-    def _extract_per_task_theory(rec: dict) -> dict[int, int]:
+    def _extract_per_task_theory(rec: dict, task_count: int) -> dict[int, int]:
         tasks = rec.get("tasks") or {}
         per_task: dict[int, int] = {}
-        for i in range(1, TASK_COUNT + 1):
+        for i in range(1, task_count + 1):
             slot = tasks.get(str(i)) or {}
             if not isinstance(slot, dict):
                 per_task[i] = 0
@@ -250,10 +249,14 @@ class TheoryReportPage(QWidget):
         per_task_sum = sum(per_task.values())
         theory_total = int(rec.get("theory_total", 0) or 0)
         if per_task_sum == 0 and theory_total > 0:
-            base, extra = divmod(theory_total, TASK_COUNT)
-            for i in range(1, TASK_COUNT + 1):
+            base, extra = divmod(theory_total, task_count)
+            for i in range(1, task_count + 1):
                 per_task[i] = base + (1 if i <= extra else 0)
         return per_task
+
+    def _task_count(self) -> int:
+        """Число заданий профиля, расширенное номерами из самих записей."""
+        return task_count_for_records(self._records)
 
     def _period(self) -> tuple | None:
         return (
@@ -282,8 +285,9 @@ class TheoryReportPage(QWidget):
         if not klass:
             return
         d_from, d_to = self._period()
+        task_count = self._task_count()
 
-        agg = {i: {"total": 0, "students": set(), "sessions": 0} for i in range(1, TASK_COUNT + 1)}
+        agg = {i: {"total": 0, "students": set(), "sessions": 0} for i in range(1, task_count + 1)}
         total_theory = 0
         total_sessions = 0
 
@@ -295,8 +299,8 @@ class TheoryReportPage(QWidget):
             fio = f"{rec.get('lname', '')} {rec.get('fname', '')}".strip()
             total_sessions += 1
             total_theory += int(rec.get("theory_total", 0) or 0)
-            per_task = self._extract_per_task_theory(rec)
-            for i in range(1, TASK_COUNT + 1):
+            per_task = self._extract_per_task_theory(rec, task_count)
+            for i in range(1, task_count + 1):
                 if per_task[i] > 0:
                     agg[i]["total"] += per_task[i]
                     agg[i]["students"].add(fio)
@@ -304,7 +308,7 @@ class TheoryReportPage(QWidget):
 
         headers = ["Задание", "Всего открытий", "Уч-ков", "Сессий", "Среднее на уч-ка"]
         rows = []
-        for i in range(1, TASK_COUNT + 1):
+        for i in range(1, task_count + 1):
             d = agg[i]
             n_students = len(d["students"])
             avg = f"{d['total'] / n_students:.1f}" if n_students else "0"
@@ -323,8 +327,9 @@ class TheoryReportPage(QWidget):
         if not klass or not fio:
             return
         d_from, d_to = self._period()
+        task_count = self._task_count()
 
-        agg = {i: {"total": 0, "sessions": 0} for i in range(1, TASK_COUNT + 1)}
+        agg = {i: {"total": 0, "sessions": 0} for i in range(1, task_count + 1)}
         total_theory = 0
         total_sessions = 0
 
@@ -337,15 +342,15 @@ class TheoryReportPage(QWidget):
                 continue
             total_sessions += 1
             total_theory += int(rec.get("theory_total", 0) or 0)
-            per_task = self._extract_per_task_theory(rec)
-            for i in range(1, TASK_COUNT + 1):
+            per_task = self._extract_per_task_theory(rec, task_count)
+            for i in range(1, task_count + 1):
                 if per_task[i] > 0:
                     agg[i]["total"] += per_task[i]
                     agg[i]["sessions"] += 1
 
         headers = ["Задание", "Всего открытий", "Тестов с открытием", "Среднее на тест"]
         rows = []
-        for i in range(1, TASK_COUNT + 1):
+        for i in range(1, task_count + 1):
             d = agg[i]
             avg = f"{d['total'] / total_sessions:.1f}" if total_sessions else "0"
             rows.append([f"Задание {i}", str(d["total"]), str(d["sessions"]), avg])

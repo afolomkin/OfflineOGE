@@ -32,9 +32,10 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
+from app.core.subject_profile import current_profile
+from app.core.task_storage import TaskStorage
 from app.stats import scope
 from app.stats.data.class_summary import (
-    NUM_TASKS,
     ClassSummaryRecord,
     JournalData,
     load_class_summary,
@@ -58,11 +59,12 @@ from app.ui_qt.theme import Theme
 
 DANGER_SOFT = "#FEF2F2"
 
-TABLE_HEADERS = (
-    ["№", "Вариант", "ФИО", "Оценка", "Дата"]
-    + [f"Зад.{index}" for index in range(1, NUM_TASKS + 1)]
-    + ["Сумма", "Теория"]
-)
+def _table_headers(num_tasks: int) -> list[str]:
+    return (
+        ["№", "Вариант", "ФИО", "Оценка", "Дата"]
+        + [f"Зад.{index}" for index in range(1, num_tasks + 1)]
+        + ["Сумма", "Теория"]
+    )
 
 
 def _qdate_to_date(value: QDate) -> datetime.date:
@@ -75,6 +77,7 @@ class ClassSummaryPage(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._records: list[ClassSummaryRecord] = []
+        self._num_tasks = current_profile().task_count
         self._build_ui()
         self._load_classes()
         self._apply_period()
@@ -186,18 +189,10 @@ class ClassSummaryPage(QWidget):
         apply_card(table_card, 12)
         table_layout = QVBoxLayout(table_card)
         table_layout.setContentsMargins(8, 8, 8, 8)
-        self.table = stats_table(TABLE_HEADERS)
+        self.table = stats_table(_table_headers(self._num_tasks))
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.doubleClicked.connect(self._on_row_double_click)
-        self.table.setColumnWidth(0, 40)   # №
-        self.table.setColumnWidth(1, 70)   # Вариант
-        self.table.setColumnWidth(2, 230)  # ФИО
-        self.table.setColumnWidth(3, 64)   # Оценка
-        self.table.setColumnWidth(4, 90)   # Дата
-        for column in range(5, 5 + NUM_TASKS):
-            self.table.setColumnWidth(column, 48)
-        self.table.setColumnWidth(15, 60)  # Сумма
-        self.table.setColumnWidth(16, 64)  # Теория
+        self._apply_table_layout()
         table_layout.addWidget(self.table)
         splitter.addWidget(table_card)
 
@@ -266,6 +261,11 @@ class ClassSummaryPage(QWidget):
         prefix = "Сдают ОГЭ" if only_exam else "Учеников"
         self.count_label.setText(f"{prefix}: {len(self._records)}")
 
+        if self._records:
+            self._num_tasks = len(self._records[0].scores)
+        else:
+            self._num_tasks = current_profile().task_count
+        self._apply_table_layout()
         self._fill_table()
         self._draw_chart()
 
@@ -285,6 +285,20 @@ class ClassSummaryPage(QWidget):
                 widget.deleteLater()
 
     # ---------------------------------------------------------------- table
+    def _apply_table_layout(self) -> None:
+        table = self.table
+        table.setColumnCount(5 + self._num_tasks + 2)
+        table.setHorizontalHeaderLabels(_table_headers(self._num_tasks))
+        table.setColumnWidth(0, 40)   # №
+        table.setColumnWidth(1, 70)   # Вариант
+        table.setColumnWidth(2, 230)  # ФИО
+        table.setColumnWidth(3, 64)   # Оценка
+        table.setColumnWidth(4, 90)   # Дата
+        for column in range(5, 5 + self._num_tasks):
+            table.setColumnWidth(column, 48)
+        table.setColumnWidth(5 + self._num_tasks, 60)      # Сумма
+        table.setColumnWidth(5 + self._num_tasks + 1, 64)  # Теория
+
     def _fill_table(self) -> None:
         table = self.table
         table.setRowCount(len(self._records))
@@ -339,9 +353,9 @@ class ClassSummaryPage(QWidget):
             self.chart_layout.addStretch()
             return
 
-        sums = [0] * NUM_TASKS
+        sums = [0] * self._num_tasks
         for record in self._records:
-            for index in range(NUM_TASKS):
+            for index in range(self._num_tasks):
                 try:
                     sums[index] += int(record.scores[index])
                 except (IndexError, ValueError):
@@ -350,8 +364,10 @@ class ClassSummaryPage(QWidget):
         fig, canvas = make_figure()
         fig.set_size_inches(12, 2.8)
         ax = fig.add_subplot(111)
-        bars = ax.bar(range(1, NUM_TASKS + 1), sums, color=Theme.PRIMARY, alpha=0.9)
-        ax.set_xticks(range(1, NUM_TASKS + 1))
+        bars = ax.bar(
+            range(1, self._num_tasks + 1), sums, color=Theme.PRIMARY, alpha=0.9
+        )
+        ax.set_xticks(range(1, self._num_tasks + 1))
         ax.set_title("Сумма баллов по заданиям", fontsize=11, color=Theme.TEXT_PRIMARY)
         for spine in ("top", "right"):
             ax.spines[spine].set_visible(False)
@@ -392,7 +408,7 @@ class ClassSummaryPage(QWidget):
         try:
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 writer = csv.writer(f)
-                writer.writerow(TABLE_HEADERS)
+                writer.writerow(_table_headers(self._num_tasks))
                 for index, record in enumerate(self._records, 1):
                     writer.writerow(
                         [
@@ -423,19 +439,22 @@ class ClassSummaryPage(QWidget):
         from app import _state
         from app.stats.data.pdf_reports import generate_problem_variant_pdf
 
-        task_sums = [0] * NUM_TASKS
+        task_sums = [0] * self._num_tasks
         for record in self._records:
-            for index in range(NUM_TASKS):
+            for index in range(self._num_tasks):
                 try:
                     task_sums[index] += int(record.scores[index])
                 except (IndexError, ValueError):
                     pass
-        average = sum(task_sums) / NUM_TASKS
+        average = sum(task_sums) / self._num_tasks if self._num_tasks else 0
         weak = [i for i, value in enumerate(task_sums) if value < average]
         if not weak:
-            weak = sorted(range(NUM_TASKS), key=lambda i: task_sums[i])[:3]
+            weak = sorted(
+                range(self._num_tasks), key=lambda i: task_sums[i]
+            )[:3]
 
         tasks_to_print: list[tuple[int, str]] = []
+        storage = TaskStorage(_state.filepath)
         for task_index in weak:
             images = list(
                 {
@@ -446,8 +465,8 @@ class ClassSummaryPage(QWidget):
             )
             random.shuffle(images)
             for image in images[:3]:
-                full = os.path.join(_state.filepath, str(task_index + 1), image)
-                if os.path.exists(full):
+                full = storage.resolve_abs(f"{task_index + 1}/{image}")
+                if full:
                     tasks_to_print.append((task_index + 1, full))
 
         if not tasks_to_print:
@@ -661,7 +680,7 @@ class BatchVariantDialog(QDialog):
         grid = QVBoxLayout()
         grid.setSpacing(4)
         self.counts: list[QSpinBox] = []
-        for task_num in range(1, 11):
+        for task_num in current_profile().task_numbers():
             row = QHBoxLayout()
             label = QLabel(f"Задание {task_num}")
             label.setFixedWidth(90)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import glob
 import os
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
@@ -19,6 +18,8 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core import drafts_repo
+from app.core.subject_profile import current_profile
+from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import get_answer_map
 from app.ui_qt.theme import Theme
 from app.ui_qt.testing.canvas import TaskCanvas
@@ -90,12 +91,16 @@ class DraftReviewWindow(QMainWindow):
                 continue
 
         tasks = self.test_info.get("tasks") or {}
-        if tasks:
-            self.total_tasks = max(1, min(10, len(tasks)))
-        elif self.drafts:
-            self.total_tasks = max(1, min(10, max(self.drafts)))
-        else:
-            self.total_tasks = 10
+        numbers = []
+        for key in tasks:
+            try:
+                numbers.append(int(key))
+            except (TypeError, ValueError):
+                continue
+        numbers.extend(self.drafts)
+        self.total_tasks = (
+            max(numbers) if numbers else current_profile().task_count
+        )
 
     def _draft(self, task_num: int) -> dict | None:
         return self.drafts.get(task_num)
@@ -448,19 +453,14 @@ class DraftReviewWindow(QMainWindow):
             image_name = f"{task_num}_1.jpg"
         clean = os.path.basename(image_name)
 
-        candidate = os.path.join(self.filepath, str(task_num), clean)
-        if os.path.isfile(candidate):
-            return candidate
-        candidate = os.path.join(self.filepath, image_name)
-        if os.path.isfile(candidate):
-            return candidate
+        storage = TaskStorage(self.filepath)
+        found = storage.resolve_abs(f"{task_num}/{clean}") or storage.resolve_abs(clean)
+        if found:
+            return found
 
-        task_dir = os.path.join(self.filepath, str(task_num))
-        if os.path.isdir(task_dir):
-            for ext in ("*.jpg", "*.jpeg", "*.png"):
-                found = glob.glob(os.path.join(task_dir, ext))
-                if found:
-                    return found[0]
+        for _logical, full in storage.task_files(task_num):
+            if full.lower().endswith((".jpg", ".jpeg", ".png")):
+                return full
         return ""
 
     def _update_task_buttons(self) -> None:

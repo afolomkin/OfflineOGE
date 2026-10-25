@@ -11,6 +11,7 @@ from app.ui.theme import Theme
 from app.core.data_manager import read_students_from_db
 from app.core import test_history_repo
 from app.core import log_repo
+from app.core.task_storage import TaskStorage
 
 
 class Utils:
@@ -459,7 +460,7 @@ class Utils:
         counts, num_variants, progress_bar, progress_label, done_btn, dlg
     ):
         """Формирует пакет вариантов с прогрессом"""
-        num_tasks = 10
+        num_tasks = len(counts)
         all_images = []
         current_date = datetime.now().strftime("%d.%m.%Y")
 
@@ -468,18 +469,17 @@ class Utils:
         progress_label.configure(text="Загрузка изображений...")
         dlg.update()
 
+        storage = TaskStorage(_state.filepath)
         for task_num in range(1, num_tasks + 1):
             need_per_variant = counts[task_num - 1]
             if need_per_variant == 0:
                 continue
 
-            task_dir = os.path.join(_state.filepath, str(task_num))
-            if not os.path.isdir(task_dir):
-                continue
-
-            images = []
-            for ext in ("*.png", "*.jpg", "*.jpeg"):
-                images.extend(glob.glob(os.path.join(task_dir, ext)))
+            images = [
+                full
+                for _logical, full in storage.task_files(task_num)
+                if full.lower().endswith((".png", ".jpg", ".jpeg"))
+            ]
 
             if images:
                 all_images.append((task_num, images))

@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
+from app.core.task_storage import TaskStorage
 from app.stats import scope
 from app.stats.data.homework import (
     default_homework_skills,
@@ -799,11 +800,12 @@ class TaskPickerDialog(QDialog):
         from PIL.ImageQt import ImageQt
 
         tasks = load_skill_tasks(db_path(), self.skill.skill_id)
+        storage = TaskStorage(_state.filepath)
         for task in tasks:
             item = QListWidgetItem(f"{task['task_id']}")
             pixmap = QPixmap()
-            full = os.path.join(_state.filepath, task["task_id"])
-            if os.path.isfile(full):
+            full = storage.resolve_abs(task["task_id"])
+            if full:
                 try:
                     from PIL import Image as PILImage
 
@@ -829,7 +831,7 @@ class TaskPickerDialog(QDialog):
         if item is None:
             return
         task = item.data(Qt.UserRole)
-        full = os.path.join(_state.filepath, task["task_id"])
+        full = TaskStorage(_state.filepath).resolve_abs(task["task_id"]) or ""
         pixmap = QPixmap(full)
         if pixmap.isNull():
             self.preview.setText("Изображение недоступно")

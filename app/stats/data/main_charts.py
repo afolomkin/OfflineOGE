@@ -11,8 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from app.core import test_history_repo
-
-NUM_TASKS = 10
+from app.stats.data.task_slots import task_count_for_records
 
 
 @dataclass(frozen=True)
@@ -43,8 +42,10 @@ def load_chart_records(
     date_to: date | None = None,
 ) -> list[ChartRecord]:
     """Записи тестов для панелей графиков (фильтр по датам опционален)."""
+    raw_records = list(test_history_repo.iter_records(db_path))
+    num_tasks = task_count_for_records(raw_records)
     result: list[ChartRecord] = []
-    for record in test_history_repo.iter_records(db_path):
+    for record in raw_records:
         try:
             record_date = datetime.strptime(
                 str(record.get("test_date", "")).strip(), "%Y-%m-%d"
@@ -54,7 +55,7 @@ def load_chart_records(
 
         tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
         scores: list[int | None] = []
-        for index in range(NUM_TASKS):
+        for index in range(num_tasks):
             slot = tasks.get(str(index + 1))
             if not isinstance(slot, dict):
                 scores.append(None)

@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.core.tasks_repository import resolve_existing_task_path
+from app.core.task_storage import TaskStorage
 from app.ui_qt.stats.common import db_path, stats_table
 from app.ui_qt.theme import Theme
 
@@ -134,11 +134,8 @@ class SkillTasksDialog(QDialog):
         self.info_label.setText(f"task_id: {task['task_id']} · уровень {task['level']}")
         self.answer_value.setText(task["answer"] or "—")
 
-        relative = resolve_existing_task_path(self.filepath, str(task["task_id"]))
-        pixmap = QPixmap()
-        if relative:
-            image_path = os.path.join(self.filepath, relative.replace("/", os.sep))
-            pixmap = QPixmap(image_path)
+        image_path = TaskStorage(self.filepath).resolve_abs(str(task["task_id"]))
+        pixmap = QPixmap(image_path) if image_path else QPixmap()
         if not pixmap.isNull():
             self.preview.setPixmap(
                 pixmap.scaled(

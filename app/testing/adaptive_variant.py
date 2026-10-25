@@ -7,6 +7,8 @@ import random
 import sqlite3
 from dataclasses import dataclass
 
+from app.core.subject_profile import current_profile
+from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import get_task_filenames_by_level_and_task_number
 
 
@@ -129,20 +131,6 @@ def _score_task(
     return max(MIN_TASK_WEIGHT, mixed_score), tuple(weak_skills)
 
 
-def _list_files(directory: str) -> list[str]:
-    """Возвращает файлы в каталоге, не падая на отсутствующей папке."""
-    if not os.path.isdir(directory):
-        return []
-    try:
-        return [
-            name
-            for name in os.listdir(directory)
-            if os.path.isfile(os.path.join(directory, name))
-        ]
-    except OSError:
-        return []
-
-
 def _load_positions(
     base_path: str,
     level: int,
@@ -151,24 +139,28 @@ def _load_positions(
     task_count: int,
 ) -> dict[int, tuple[str, list[_Candidate], list[str]]]:
     """Готовит кандидатов по каждой позиции варианта."""
-    raw_positions: list[tuple[int, str, list[str], list[str]]] = []
+    raw_positions: list[tuple[int, str, list[str], list[str], dict[str, str]]] = []
     task_ids: list[str] = []
+    storage = TaskStorage(base_path, task_numbers=range(1, task_count + 1))
 
     for task_num in range(1, task_count + 1):
-        directory = os.path.join(base_path, str(task_num))
-        all_files = _list_files(directory)
+        entries = storage.task_files(task_num)
+        all_files = [name for name, _full in entries]
+        files_by_name = {name: full for name, full in entries}
         all_files_set = set(all_files)
         level_files = get_task_filenames_by_level_and_task_number(
             base_path, level, task_num
         )
         filenames = [name for name in level_files if name in all_files_set]
-        raw_positions.append((task_num, directory, filenames, all_files))
+        raw_positions.append(
+            (task_num, storage.existing_task_dir(task_num), filenames, all_files, files_by_name)
+        )
         task_ids.extend(f"{task_num}/{name}" for name in filenames)
 
     skills_by_task = load_task_skills(db_path, task_ids)
     positions: dict[int, tuple[str, list[_Candidate], list[str]]] = {}
 
-    for task_num, directory, filenames, all_files in raw_positions:
+    for task_num, directory, filenames, all_files, files_by_name in raw_positions:
         candidates: list[_Candidate] = []
         for filename in filenames:
             task_id = f"{task_num}/{filename}"
@@ -178,7 +170,7 @@ def _load_positions(
             candidates.append(
                 _Candidate(
                     task_num=task_num,
-                    filepath=os.path.join(directory, filename),
+                    filepath=files_by_name[filename],
                     filename=filename,
                     base_score=base_score,
                     weak_skills=weak_skills,
@@ -278,7 +270,7 @@ def build_adaptive_variant(
     level: int,
     student_skills: dict,
     db_path: str | None = None,
-    task_count: int = 10,
+    task_count: int | None = None,
 ) -> list[str]:
     """Собирает список изображений варианта под уровень и слабые навыки.
 
@@ -287,10 +279,13 @@ def build_adaptive_variant(
     нужного уровня, используется прежний резервный выбор из всех файлов
     позиции.
     """
+    if task_count is None:
+        task_count = current_profile().task_count
     if task_count <= 0:
         return []
 
     db_path = db_path or os.path.join(base_path, "database.db")
+    storage = TaskStorage(base_path, task_numbers=range(1, task_count + 1))
     positions = _load_positions(base_path, level, db_path, student_skills, task_count)
 
     selected: dict[int, _Candidate] = {}
@@ -323,7 +318,10 @@ def build_adaptive_variant(
             filename = random.choice(all_files)
             selected[task_num] = _Candidate(
                 task_num=task_num,
-                filepath=os.path.join(directory, filename),
+                filepath=(
+                    storage.resolve_abs(f"{task_num}/{filename}")
+                    or os.path.join(directory, filename)
+                ),
                 filename=filename,
                 base_score=MIN_TASK_WEIGHT,
                 weak_skills=(),

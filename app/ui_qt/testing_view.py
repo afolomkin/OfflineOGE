@@ -411,6 +411,9 @@ class TestingView(QWidget):
                 level=uch_level,
                 student_skills=student_skills,
                 db_path=db_path,
+                task_count=_state.subject_profile.task_count
+                if getattr(_state, "subject_profile", None)
+                else None,
             )
             _state.pending_test_data = {
                 "student": [cn, sn, fn, pt, str(variant_number), date_str],

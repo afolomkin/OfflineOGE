@@ -11,8 +11,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from app.core import test_history_repo
-
-NUM_TASKS = 10
+from app.stats.data.task_slots import task_count_for_records
 
 
 @dataclass(frozen=True)
@@ -52,16 +51,21 @@ def load_time_check(
     date_to: date,
     *,
     academic_year: str | None = None,
+    task_count: int | None = None,
 ) -> list[TimeCheckRow]:
     """Записи класса за период с временем по каждому заданию."""
+    raw_records = list(
+        test_history_repo.iter_records(
+            db_path,
+            klass=klass,
+            date_from=date_from.isoformat(),
+            date_to=date_to.isoformat(),
+            academic_year=academic_year or None,
+        )
+    )
+    num_tasks = task_count_for_records(raw_records, task_count)
     rows: list[TimeCheckRow] = []
-    for record in test_history_repo.iter_records(
-        db_path,
-        klass=klass,
-        date_from=date_from.isoformat(),
-        date_to=date_to.isoformat(),
-        academic_year=academic_year or None,
-    ):
+    for record in raw_records:
         try:
             record_date = datetime.strptime(
                 str(record.get("test_date", "")).strip(), "%Y-%m-%d"
@@ -72,7 +76,7 @@ def load_time_check(
         tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
         times = []
         solved = []
-        for index in range(NUM_TASKS):
+        for index in range(num_tasks):
             task = tasks.get(str(index + 1)) or {}
             times.append(_parse_time(task.get("time", "")))
             try:
@@ -100,4 +104,4 @@ def load_time_check(
     return rows
 
 
-__all__ = ["NUM_TASKS", "TimeCheckRow", "load_time_check"]
+__all__ = ["TimeCheckRow", "load_time_check"]

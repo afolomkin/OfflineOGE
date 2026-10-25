@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -42,7 +43,9 @@ from app import _state
 from app.core import drafts_repo
 from app.core import test_history_repo
 from app.core.messaging import MessageManager
-from app.core.tasks_repository import get_answer_map, resolve_existing_task_path
+from app.core.subject_profile import current_profile
+from app.core.task_storage import TaskStorage
+from app.core.tasks_repository import get_answer_map
 from app.ui_qt.common import (
     ScaledImageLabel,
     ask_yes_no,
@@ -81,7 +84,8 @@ FIELD_DESCRIPTIONS = [
     "51. Подсказки",
     "52. Пустое поле 3",
     "53. Учебный год",
-    *[f"{54 + i}. Пустое поле {5 + i}" for i in range(5)],
+    "54. Дополнительные задания 11+ (JSON)",
+    *[f"{55 + i}. Пустое поле {6 + i}" for i in range(4)],
 ]
 
 TABLE_QSS = f"""
@@ -485,10 +489,12 @@ class RecordsPage(QWidget):
         scroll.setFrameShape(QScrollArea.NoFrame)
         scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         inner = QWidget()
-        grid = QHBoxLayout(inner)
-        grid.setContentsMargins(4, 4, 4, 4)
-        grid.setSpacing(10)
+        outer = QVBoxLayout(inner)
+        outer.setContentsMargins(4, 4, 4, 4)
+        outer.setSpacing(10)
 
+        grid = QHBoxLayout()
+        grid.setSpacing(10)
         self.field_entries: list[QLineEdit] = []
         columns = [QVBoxLayout(), QVBoxLayout()]
         for column in columns:
@@ -509,6 +515,9 @@ class RecordsPage(QWidget):
                 f" background: white; }} QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
             )
             ent.textEdited.connect(self._mark_edited)
+            if i == 53:
+                ent.setReadOnly(True)
+                ent.setToolTip("Дополнительные задания редактируются ниже.")
             if 7 <= i <= 16:
                 ent.mouseDoubleClickEvent = lambda _e, idx=i: self.show_image_for_task(idx)
             row.addWidget(ent, 1)
@@ -516,6 +525,57 @@ class RecordsPage(QWidget):
             self.field_entries.append(ent)
         grid.addLayout(columns[0], 1)
         grid.addLayout(columns[1], 1)
+        outer.addLayout(grid)
+
+        self.extra_field_entries: dict[int, dict[str, QLineEdit]] = {}
+        extra_numbers = list(range(11, current_profile().task_count + 1))
+        if extra_numbers:
+            extra_title = QLabel("Дополнительные задания")
+            extra_title.setStyleSheet(
+                f"font-size: 12px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+                " margin-top: 6px;"
+            )
+            outer.addWidget(extra_title)
+            extra_grid = QGridLayout()
+            extra_grid.setHorizontalSpacing(8)
+            extra_grid.setVerticalSpacing(4)
+            for col, text in enumerate(
+                ("Задание", "Файл задания", "Ответ", "Балл", "Время")
+            ):
+                header = QLabel(text)
+                header.setStyleSheet(
+                    f"font-size: 11px; font-weight: bold; color: {Theme.TEXT_TERTIARY};"
+                )
+                extra_grid.addWidget(header, 0, col)
+            for row_idx, num in enumerate(extra_numbers, start=1):
+                num_label = QLabel(f"№{num}")
+                num_label.setStyleSheet(
+                    f"font-size: 11px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+                )
+                extra_grid.addWidget(num_label, row_idx, 0)
+                entries: dict[str, QLineEdit] = {}
+                for col, key in enumerate(("image", "answer", "score", "time"), start=1):
+                    ent = QLineEdit()
+                    ent.setStyleSheet(
+                        f"QLineEdit {{ border: 1px solid {Theme.BORDER}; border-radius: 6px;"
+                        f" padding: 3px 7px; font-size: 11px; color: {Theme.TEXT_PRIMARY};"
+                        f" background: white; }} QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
+                    )
+                    ent.textEdited.connect(self._mark_edited)
+                    if key == "image":
+                        ent.mouseDoubleClickEvent = (
+                            lambda _e, n=num: self.show_image_for_task_num(n)
+                        )
+                    extra_grid.addWidget(ent, row_idx, col)
+                    entries[key] = ent
+                self.extra_field_entries[num] = entries
+            extra_grid.setColumnStretch(1, 3)
+            extra_grid.setColumnStretch(2, 2)
+            extra_grid.setColumnStretch(3, 1)
+            extra_grid.setColumnStretch(4, 1)
+            outer.addLayout(extra_grid)
+
+        outer.addStretch()
         scroll.setWidget(inner)
 
         wrapper = QVBoxLayout()
@@ -539,7 +599,9 @@ class RecordsPage(QWidget):
     def _load_records(self) -> None:
         self.records = []
         try:
-            for line in test_history_repo.iter_legacy_lines(self.db_path):
+            for line in test_history_repo.iter_legacy_lines(
+                self.db_path, include_blocked=True
+            ):
                 record = [field.strip() for field in line.strip().split(self.delimiter)]
                 if record:
                     self.records.append(record)
@@ -609,12 +671,22 @@ class RecordsPage(QWidget):
         if len(record) > 48 and str(record[48]).strip():
             return str(record[48]).strip()
         total = RecordsPage._record_total(record)
-        if total >= 9:
-            return "5"
-        if total >= 6:
-            return "4"
-        if total >= 4:
-            return "3"
+        try:
+            if _state.utils is not None:
+                return str(_state.utils.calculate_grade(total))
+        except Exception:
+            pass
+        try:
+            from app.core import settings_repo
+            thresholds = settings_repo.get_grade_thresholds(_state.filepath)
+            if total >= thresholds.get("grade_5_min", 9):
+                return "5"
+            if total >= thresholds.get("grade_4_min", 6):
+                return "4"
+            if total >= thresholds.get("grade_3_min", 4):
+                return "3"
+        except Exception:
+            pass
         return "2"
 
     def _is_problem_record(self, record: list[str]) -> bool:
@@ -623,6 +695,118 @@ class RecordsPage(QWidget):
             return True
         return self._record_grade(record) == "2"
 
+    # ------------------------------------------------- дополнительные задания
+    @staticmethod
+    def _extra_tasks_from_record(record: list[str]) -> dict:
+        index = test_history_repo.LEGACY_EXTRA_TASKS_FIELD
+        if len(record) <= index:
+            return {}
+        raw = str(record[index] or "").strip()
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+        except (TypeError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    @staticmethod
+    def _store_extra_tasks(record: list[str], extra: dict) -> None:
+        index = test_history_repo.LEGACY_EXTRA_TASKS_FIELD
+        while len(record) <= index:
+            record.append("")
+        record[index] = (
+            json.dumps(extra, ensure_ascii=False, separators=(",", ":"))
+            if extra else ""
+        )
+
+    def _load_extra_fields(self, record: list[str]) -> None:
+        entries_map = getattr(self, "extra_field_entries", None)
+        if not entries_map:
+            return
+        extra = self._extra_tasks_from_record(record)
+        for num, entries in entries_map.items():
+            slot = extra.get(str(num))
+            if not isinstance(slot, dict):
+                for entry in entries.values():
+                    entry.clear()
+                continue
+            image = slot.get("image") or slot.get("image_path") or ""
+            answer = slot.get("answer") or ""
+            score = slot.get("is_solved", slot.get("score", 0))
+            time_value = slot.get("time") or ""
+            entries["image"].setText(str(image))
+            entries["answer"].setText(str(answer))
+            entries["score"].setText(str(score if score not in (None, "") else 0))
+            entries["time"].setText(str(time_value))
+
+    def _sync_extra_fields(self, record: list[str]) -> list[dict]:
+        entries_map = getattr(self, "extra_field_entries", None)
+        if not entries_map:
+            return []
+        extra = self._extra_tasks_from_record(record)
+        changes: list[dict] = []
+        changed_any = False
+        for num, entries in entries_map.items():
+            key = str(num)
+            old = extra.get(key)
+            old = dict(old) if isinstance(old, dict) else {}
+            image = entries["image"].text().strip()
+            answer = entries["answer"].text().strip()
+            score_text = entries["score"].text().strip()
+            time_text = entries["time"].text().strip()
+            if not any((image, answer, score_text, time_text)) and not old:
+                continue
+            try:
+                score = 1 if int(score_text or 0) == 1 else 0
+            except (TypeError, ValueError):
+                score = 0
+            try:
+                old_score = 1 if int(old.get("is_solved", old.get("score", 0)) or 0) == 1 else 0
+            except (TypeError, ValueError):
+                old_score = 0
+            old_image = str(old.get("image") or old.get("image_path") or "")
+            old_answer = str(old.get("answer") or "")
+            old_time = str(old.get("time") or "")
+            if (
+                image == old_image and answer == old_answer
+                and score == old_score and time_text == old_time
+            ):
+                continue
+            slot = dict(old)
+            slot["image"] = image
+            slot.pop("image_path", None)
+            slot["answer"] = answer
+            slot["is_solved"] = score
+            slot["time"] = time_text
+            extra[key] = slot
+            changed_any = True
+            if score != old_score:
+                changes.append(
+                    {
+                        "task_num": num,
+                        "image": image,
+                        "answer": answer,
+                        "new_score": str(score),
+                        "extra": True,
+                    }
+                )
+        if changed_any:
+            self._store_extra_tasks(record, extra)
+        return changes
+
+    def _set_extra_score(self, record: list[str], num: int, value) -> None:
+        extra = self._extra_tasks_from_record(record)
+        slot = extra.get(str(num))
+        if not isinstance(slot, dict):
+            return
+        try:
+            score = 1 if int(value) == 1 else 0
+        except (TypeError, ValueError):
+            score = 0
+        slot["is_solved"] = score
+        self._store_extra_tasks(record, extra)
+
     def _recalculate_single_row(self, row: list[str]) -> None:
         try:
             total = sum(
@@ -630,12 +814,36 @@ class RecordsPage(QWidget):
                 for i in range(27, 37)
                 if i < len(row) and row[i].isdigit()
             )
+            for slot in self._extra_tasks_from_record(row).values():
+                if not isinstance(slot, dict):
+                    continue
+                try:
+                    total += 1 if int(slot.get("is_solved", 0) or 0) == 1 else 0
+                except (TypeError, ValueError):
+                    continue
             if len(row) > 37:
                 row[37] = str(total)
             if len(row) > 48:
-                row[48] = str(_state.utils.calculate_grade(total))
+                row[48] = self._grade_for_total(total)
         except Exception:
             pass
+
+    @staticmethod
+    def _grade_for_total(total: int) -> str:
+        if _state.utils is not None:
+            try:
+                return str(_state.utils.calculate_grade(total))
+            except Exception:
+                pass
+        from app.core import settings_repo
+        thresholds = settings_repo.get_grade_thresholds(_state.filepath)
+        if total >= thresholds.get("grade_5_min", 9):
+            return "5"
+        if total >= thresholds.get("grade_4_min", 6):
+            return "4"
+        if total >= thresholds.get("grade_3_min", 4):
+            return "3"
+        return "2"
 
     # ------------------------------------------------------------- фильтры
     def apply_filter(self) -> None:
@@ -792,6 +1000,7 @@ class RecordsPage(QWidget):
                 f" background: white; }} QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
             )
             entry.setText(record[pos] if pos < len(record) else "")
+        self._load_extra_fields(record)
         for task_num in range(10):
             image_index = 7 + task_num
             score_index = 27 + task_num
@@ -950,7 +1159,7 @@ class RecordsPage(QWidget):
         self._current_tasks = []
         info = self._build_session_info(record)
         tasks_dict = info.get("tasks", {}) or {}
-        task_count = max(10, len(tasks_dict))
+        task_count = max(10, current_profile().task_count, len(tasks_dict))
         answer_map = self._ensure_answer_map()
         solved_count = 0
 
@@ -1078,12 +1287,11 @@ class RecordsPage(QWidget):
             self._show_image_placeholder("Файл задания не указан")
             return
 
-        relative_path = resolve_existing_task_path(self.filepath, image_name)
-        if not relative_path:
+        image_path = TaskStorage(self.filepath).resolve_abs(image_name)
+        if not image_path:
             self._show_image_placeholder(f"Файл не найден:\n{image_name}")
             return
 
-        image_path = os.path.join(self.filepath, relative_path.replace("/", os.sep))
         try:
             image = Image.open(image_path)
             self.image_label.setPixmap(pil_to_pixmap(image))
@@ -1096,10 +1304,12 @@ class RecordsPage(QWidget):
             self._show_image_placeholder(f"Не удалось открыть изображение:\n{exc}")
 
     def show_image_for_task(self, field_index: int) -> None:
+        self.show_image_for_task_num(field_index - 6)
+
+    def show_image_for_task_num(self, task_num: int) -> None:
         if self.current_record_index == -1:
             QMessageBox.warning(self, "Внимание", "Сначала выберите запись!")
             return
-        task_num = field_index - 6
         if task_num < 1:
             return
         self.tabs.setCurrentIndex(0)
@@ -1215,6 +1425,7 @@ class RecordsPage(QWidget):
             while len(record) <= idx:
                 record.append("")
             record[idx] = value
+        changes_for_cascade.extend(self._sync_extra_fields(record))
         self._recalculate_single_row(record)
         return changes_for_cascade
 
@@ -1230,6 +1441,32 @@ class RecordsPage(QWidget):
                     continue
                 student_changes = []
                 for c in changes_for_cascade:
+                    if c.get("extra"):
+                        extra = self._extra_tasks_from_record(r)
+                        slot = extra.get(str(c["task_num"]))
+                        if not isinstance(slot, dict):
+                            continue
+                        r_image = str(slot.get("image") or slot.get("image_path") or "")
+                        r_answer = str(slot.get("answer") or "")
+                        if r_image != c["image"] or r_answer != c["answer"]:
+                            continue
+                        try:
+                            old_score = str(
+                                int(slot.get("is_solved", slot.get("score", 0)) or 0)
+                            )
+                        except (TypeError, ValueError):
+                            old_score = "0"
+                        if old_score != c["new_score"]:
+                            student_changes.append(
+                                {
+                                    "extra": True,
+                                    "task_num": c["task_num"],
+                                    "val": c["new_score"],
+                                    "num": c["task_num"],
+                                    "old": old_score,
+                                }
+                            )
+                        continue
                     if (
                         len(r) > c["task_idx"]
                         and r[c["task_idx"] - 20] == c["image"]
@@ -1259,14 +1496,19 @@ class RecordsPage(QWidget):
                 if dialog.exec() == QDialog.Accepted:
                     for data in affected:
                         for change in data["changes"]:
-                            data["record"][change["idx"]] = change["val"]
+                            if change.get("extra"):
+                                self._set_extra_score(
+                                    data["record"], change["task_num"], change["val"]
+                                )
+                            else:
+                                data["record"][change["idx"]] = change["val"]
                         self._recalculate_single_row(data["record"])
                     QMessageBox.information(
                         self, "Каскад", f"Обновлено записей: {len(affected)}"
                     )
 
         try:
-            test_history_repo.replace_all_from_legacy_lines(self.db_path, self.records)
+            test_history_repo.save_legacy_lines(self.db_path, self.records)
             try:
                 drafts_repo.cleanup_orphan_drafts(self.filepath)
             except Exception:

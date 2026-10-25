@@ -30,8 +30,9 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core.data_manager import read_students_from_db
+from app.core.subject_profile import current_profile
 from app.stats import scope
-from app.stats.data.task_summary import NUM_TASKS, TaskRecord, load_task_records
+from app.stats.data.task_summary import TaskRecord, load_task_records
 from app.ui_qt.common import apply_card, btn_style, set_icon
 from app.ui_qt.stats.common import (
     build_header,
@@ -247,8 +248,9 @@ class TaskSummaryPage(QWidget):
         image = ax.imshow(
             smoothed, aspect="auto", cmap="YlOrRd", interpolation="bicubic"
         )
-        ax.set_xticks(range(NUM_TASKS))
-        ax.set_xticklabels([f"#{i + 1}" for i in range(NUM_TASKS)])
+        num_tasks = matrix.shape[1] if matrix.ndim == 2 else 0
+        ax.set_xticks(range(num_tasks))
+        ax.set_xticklabels([f"#{i + 1}" for i in range(num_tasks)])
         ax.set_yticks(range(len(display_dates)))
         ax.set_yticklabels(display_dates, fontsize=8)
         ax.set_title(
@@ -376,14 +378,15 @@ class TaskSummaryPage(QWidget):
             self.student_layout.addStretch()
             return
 
+        num_tasks = current_profile().task_count
         tasks_text = self.tasks_edit.text().strip()
         if not tasks_text:
-            target_tasks = list(range(1, NUM_TASKS + 1))
+            target_tasks = list(range(1, num_tasks + 1))
         else:
             target_tasks = [
                 int(part.strip())
                 for part in tasks_text.split(",")
-                if part.strip().isdigit() and 1 <= int(part.strip()) <= NUM_TASKS
+                if part.strip().isdigit() and 1 <= int(part.strip()) <= num_tasks
             ]
 
         data = load_task_records(

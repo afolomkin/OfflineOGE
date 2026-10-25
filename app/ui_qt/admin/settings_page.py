@@ -1,10 +1,9 @@
 """Раздел «Настройка» Qt-админки.
 
 Порт Tk-настроек из `app/admin/panel.py` (_open_settings): разделы
-Организация, Путь к данным, Теория, Интернет (и голосовой ввод),
-Год и школа (уч. год, школа, период дат, импорт учеников), Предмет,
-Оценки (шкала перевода), Пароль администратора. Сохранение — одна
-кнопка на все разделы, как в Тк.
+Организация, Путь к данным, Теория, Интернет, Год и школа (уч. год,
+школа, период дат, импорт учеников), Предмет, Оценки (шкала перевода),
+Пароль администратора. Сохранение — одна кнопка на все разделы, как в Тк.
 """
 
 from __future__ import annotations
@@ -12,7 +11,6 @@ from __future__ import annotations
 import datetime
 import os
 import sqlite3
-import sys
 
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
@@ -37,6 +35,14 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core import settings_repo
+from app.core.app_paths import read_set_txt, write_set_txt
+from app.core.subject_profile import (
+    current_profile,
+    default_grade_thresholds,
+    load_subject_profile,
+    save_subject_profile,
+)
+from app.core.task_storage import TaskStorage, detect_layout
 from app.ui_qt.common import apply_card, btn_style, set_icon
 from app.ui_qt.stats.common import combo_style, page_background, radio_style, SCROLLBAR_STYLE
 from app.ui_qt.theme import Theme
@@ -361,21 +367,6 @@ class SettingsPage(QWidget):
             layout.addWidget(b, 0, Qt.AlignLeft)
         (self.internet_on if internet_control == 1 else self.internet_off).setChecked(True)
 
-        voice_title = QLabel("Голосовой ввод ответов")
-        voice_title.setStyleSheet(
-            f"font-size: 14px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
-        )
-        layout.addSpacing(10)
-        layout.addWidget(voice_title)
-
-        self.voice_group = QButtonGroup(self)
-        self.voice_off = QRadioButton("Отключен")
-        self.voice_on = QRadioButton("Включен (рядом с полем ответа появится кнопка Mic)")
-        for b in (self.voice_off, self.voice_on):
-            b.setStyleSheet(radio_style())
-            self.voice_group.addButton(b)
-            layout.addWidget(b, 0, Qt.AlignLeft)
-        (self.voice_on if self._load_int_setting("voice_input", 0) == 1 else self.voice_off).setChecked(True)
         layout.addStretch()
         return self._page_scroll(page)
 
@@ -485,13 +476,30 @@ class SettingsPage(QWidget):
         layout.addSpacing(8)
         layout.addWidget(cap)
         self.task_count_spin = QSpinBox()
-        self.task_count_spin.setRange(1, 100)
-        self.task_count_spin.setValue(settings_repo.get_task_count(self.filepath))
+        self.task_count_spin.setRange(4, 100)
+        self.task_count_spin.setValue(current_profile().task_count)
         self.task_count_spin.setStyleSheet(FIELD_QSS)
         self.task_count_spin.setFixedWidth(110)
         layout.addWidget(self.task_count_spin)
         note = QLabel(
-            "Количество вопросов — сколько заданий формируется в одном варианте (1–100)."
+            "Количество вопросов — сколько заданий формируется в одном варианте (4–100)."
+        )
+        note.setStyleSheet(NOTE_QSS)
+        layout.addWidget(note)
+
+        cap = QLabel("Длительность варианта:")
+        cap.setStyleSheet(CAPTION_QSS)
+        layout.addSpacing(8)
+        layout.addWidget(cap)
+        self.duration_spin = QSpinBox()
+        self.duration_spin.setRange(15, 600)
+        self.duration_spin.setValue(current_profile().duration_minutes)
+        self.duration_spin.setSuffix(" мин")
+        self.duration_spin.setStyleSheet(FIELD_QSS)
+        self.duration_spin.setFixedWidth(110)
+        layout.addWidget(self.duration_spin)
+        note = QLabel(
+            "Используется для цветовых порогов таймера и оценки темпа."
         )
         note.setStyleSheet(NOTE_QSS)
         layout.addWidget(note)
@@ -554,7 +562,7 @@ class SettingsPage(QWidget):
         layout.addWidget(self.scale_preview)
         self._update_scale_preview()
 
-        reset_btn = QPushButton("Сбросить шкалу по умолчанию (ОГЭ: 4 / 6 / 9)")
+        reset_btn = QPushButton("Сбросить шкалу по числу заданий")
         reset_btn.setCursor(Qt.PointingHandCursor)
         reset_btn.setStyleSheet(
             f"QPushButton {{ background-color: {Theme.BG_CARD}; color: {Theme.PRIMARY};"
@@ -645,7 +653,7 @@ class SettingsPage(QWidget):
         try:
             return settings_repo.get_grade_thresholds(self.filepath)
         except Exception:
-            return {"grade_2_min": 0, "grade_3_min": 4, "grade_4_min": 6, "grade_5_min": 9}
+            return default_grade_thresholds(current_profile().task_count)
 
     def _load_data_path(self) -> str:
         if self._pending_data_path:
@@ -654,30 +662,10 @@ class SettingsPage(QWidget):
         if current:
             return os.path.normpath(current)
         try:
-            set_path = self._set_txt_path()
-            with open(set_path, "r", encoding="utf-8") as f:
-                raw = f.read().strip()
-            if raw:
-                if not os.path.isabs(raw):
-                    raw = os.path.join(os.path.dirname(set_path), raw)
-                return os.path.normpath(raw)
+            return read_set_txt()
         except Exception as exc:
             print(f"Ошибка чтения set.txt: {exc}")
         return ""
-
-    def _set_txt_path(self) -> str:
-        candidates = []
-        if getattr(sys, "frozen", False):
-            candidates.append(os.path.join(os.path.dirname(sys.executable), "set.txt"))
-        else:
-            app_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            project_dir = os.path.dirname(app_dir)
-            candidates.append(os.path.join(project_dir, "set.txt"))
-            candidates.append(os.path.join(app_dir, "set.txt"))
-        for candidate in candidates:
-            if os.path.exists(candidate):
-                return os.path.normpath(candidate)
-        return os.path.normpath(candidates[0])
 
     # ------------------------------------------------------------ методы
     def _select(self, key: str) -> None:
@@ -711,10 +699,9 @@ class SettingsPage(QWidget):
             self.scale_preview.setText("Введите корректные числовые значения баллов.")
 
     def _reset_grades(self) -> None:
-        self.grade_spins["grade_2_min"].setValue(0)
-        self.grade_spins["grade_3_min"].setValue(4)
-        self.grade_spins["grade_4_min"].setValue(6)
-        self.grade_spins["grade_5_min"].setValue(9)
+        values = default_grade_thresholds(self.task_count_spin.value())
+        for key, spin in self.grade_spins.items():
+            spin.setValue(values[key])
 
     # -------------------------------------------------------- сохранение
     def _save(self) -> None:
@@ -767,9 +754,6 @@ class SettingsPage(QWidget):
             _state.GRAPH_END_DATE = end_date
             settings_repo.set_setting(self.filepath, "theory_perm_level", theory_level)
             settings_repo.set_setting(self.filepath, "internet_control", internet_control)
-            settings_repo.set_setting(
-                self.filepath, "voice_input", 1 if self.voice_on.isChecked() else 0
-            )
 
             ay = self.year_combo.currentText().strip()
             settings_repo.set_current_academic_year(self.filepath, ay)
@@ -784,8 +768,8 @@ class SettingsPage(QWidget):
             _state.oge_title = f"ОГЭ по {subject_name}"
 
             task_count = self.task_count_spin.value()
-            if task_count < 1 or task_count > 100:
-                raise Exception("Количество вопросов должно быть от 1 до 100!")
+            if task_count < 4 or task_count > 100:
+                raise Exception("Количество вопросов должно быть от 4 до 100!")
             settings_repo.set_task_count(self.filepath, task_count)
             _state.max_tasks = task_count
 
@@ -797,11 +781,35 @@ class SettingsPage(QWidget):
                 raise Exception(
                     "Пороги баллов должны строго возрастать (2 < 3 < 4 < 5)!"
                 )
+            if g5 > task_count:
+                raise Exception(
+                    f"Порог для оценки «5» не может превышать число заданий ({task_count})!"
+                )
             settings_repo.set_grade_thresholds(self.filepath, g3, g4, g5, g2)
-            _state.grade_thresholds = {
+            thresholds = {
                 "grade_2_min": g2, "grade_3_min": g3,
                 "grade_4_min": g4, "grade_5_min": g5,
             }
+            _state.grade_thresholds = thresholds
+
+            layout = detect_layout(self.filepath)
+            profile = load_subject_profile(self.filepath).updated(
+                name=subject_name,
+                task_count=task_count,
+                grade_thresholds=thresholds,
+                duration_minutes=self.duration_spin.value(),
+                layout=layout,
+            )
+            save_subject_profile(self.filepath, profile)
+            _state.subject_profile = profile
+
+            storage = TaskStorage(
+                self.filepath,
+                layout=layout,
+                task_numbers=range(1, task_count + 1),
+            )
+            for number in profile.task_numbers():
+                storage.ensure_task_dir(number)
 
             if new_admin_password is not None:
                 settings_repo.set_admin_password(self.filepath, new_admin_password)
@@ -840,10 +848,8 @@ class SettingsPage(QWidget):
         if not value:
             raise Exception("Путь к данным не может быть пустым!")
         value = os.path.normpath(os.path.abspath(os.path.expanduser(value)))
-        set_path = self._set_txt_path()
         try:
-            with open(set_path, "w", encoding="utf-8") as f:
-                f.write(value)
+            write_set_txt(value)
         except Exception as exc:
             raise Exception(f"Не удалось сохранить путь в set.txt: {exc}")
         return value

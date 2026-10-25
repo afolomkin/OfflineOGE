@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import glob
 import os
 
 from PySide6.QtCore import Qt
@@ -21,8 +20,10 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
+from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import get_answer_map
 from app.core import test_history_repo
+from app.stats.data.task_slots import task_count_for_records
 from app.ui_qt.theme import Theme
 from app.ui_qt.testing.canvas import TaskCanvas
 from app.ui_qt.testing.common import (
@@ -34,26 +35,21 @@ from app.ui_qt.testing.common import (
 
 
 def find_task_image(filepath: str, task_num: int, image_name: str) -> str:
-    """Ищет файл задания: полное имя → filepath/<n>/<имя> → filepath/<имя> → первый в папке."""
+    """Ищет файл задания в раскладках ``tasks/<n>`` и ``<n>``."""
     if image_name and os.path.isfile(image_name):
         return os.path.abspath(image_name)
     if not image_name:
         image_name = f"{task_num}_1.jpg"
     clean = os.path.basename(image_name)
 
-    candidate = os.path.join(filepath, str(task_num), clean)
-    if os.path.isfile(candidate):
-        return candidate
-    candidate = os.path.join(filepath, clean)
-    if os.path.isfile(candidate):
-        return candidate
+    storage = TaskStorage(filepath)
+    found = storage.resolve_abs(f"{task_num}/{clean}") or storage.resolve_abs(clean)
+    if found:
+        return found
 
-    task_dir = os.path.join(filepath, str(task_num))
-    if os.path.isdir(task_dir):
-        for ext in ("*.jpg", "*.jpeg", "*.png"):
-            found = glob.glob(os.path.join(task_dir, ext))
-            if found:
-                return found[0]
+    for _logical, full in storage.task_files(task_num):
+        if full.lower().endswith((".jpg", ".jpeg", ".png")):
+            return full
     return ""
 
 
@@ -336,15 +332,16 @@ class TaskImagePickerDialog(QDialog):
                     "test_date": str(record.get("test_date", "") or ""),
                     "tasks": tasks,
                 }
+                number_count = task_count_for_records([record])
                 self._scores[variant_number] = [
                     int((tasks.get(str(i)) or {}).get("is_solved", 0) or 0)
                     if isinstance(tasks.get(str(i)), dict) else 0
-                    for i in range(1, 11)
+                    for i in range(1, number_count + 1)
                 ]
                 self._student_answers[variant_number] = [
                     str((tasks.get(str(i)) or {}).get("answer", "") or "")
                     if isinstance(tasks.get(str(i)), dict) else ""
-                    for i in range(1, 11)
+                    for i in range(1, number_count + 1)
                 ]
                 tests.append(test)
         except Exception as e:
@@ -380,11 +377,12 @@ class TaskImagePickerDialog(QDialog):
         variant = test["variant_number"]
         self._tasks_title.setText(f"Задания варианта {variant}")
         self._clear_tasks()
-        scores = self._scores.get(variant, [0] * 10)
-        student_answers = self._student_answers.get(variant, [""] * 10)
         tasks = test.get("tasks") or {}
+        number_count = task_count_for_records([{"tasks": tasks}])
+        scores = self._scores.get(variant, [0] * number_count)
+        student_answers = self._student_answers.get(variant, [""] * number_count)
         shown = False
-        for i in range(1, 11):
+        for i in range(1, number_count + 1):
             slot = tasks.get(str(i)) or {}
             task_file = str(slot.get("image", "") or "") if isinstance(slot, dict) else ""
             if not task_file:

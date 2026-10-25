@@ -32,6 +32,8 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
+from app.core.subject_profile import current_profile
+from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import list_tasks, upsert_task
 from app.core import test_history_repo, log_repo
 from app.ui_qt.theme import Theme
@@ -131,9 +133,11 @@ class _AddTaskDialog(QDialog):
         self.difficulty_combo = QComboBox()
         self.difficulty_combo.addItems(["0", "1", "2"])
         form.addWidget(self.difficulty_combo, 2, 1)
-        form.addWidget(_field("Задание (1-10):"), 3, 0)
+        form.addWidget(_field("Задание:"), 3, 0)
         self.task_num_combo = QComboBox()
-        self.task_num_combo.addItems([str(i) for i in range(1, 11)])
+        self.task_num_combo.addItems(
+            [str(i) for i in current_profile().task_numbers()]
+        )
         self.task_num_combo.currentTextChanged.connect(self._refresh_skills_list)
         form.addWidget(self.task_num_combo, 3, 1)
         form.setColumnStretch(1, 1)
@@ -290,13 +294,17 @@ class _AddTaskDialog(QDialog):
         if difficulty not in ("0", "1", "2"):
             QMessageBox.warning(self, "Ошибка", "Сложность должна быть от 0 до 2!")
             return
-        if task_num not in [str(i) for i in range(1, 11)]:
-            QMessageBox.warning(self, "Ошибка", "Выберите задание от 1 до 10!")
+        valid_numbers = [str(i) for i in current_profile().task_numbers()]
+        if task_num not in valid_numbers:
+            QMessageBox.warning(
+                self,
+                "Ошибка",
+                f"Выберите задание от 1 до {current_profile().task_count}!",
+            )
             return
 
         task_filename = f"{prefix}_{random.randint(1000000, 9999999)}.jpg"
-        task_dir = os.path.join(_state.filepath, task_num)
-        os.makedirs(task_dir, exist_ok=True)
+        task_dir = TaskStorage(_state.filepath).ensure_task_dir(task_num)
         image_path = os.path.join(task_dir, task_filename)
         try:
             # как в легаси: градации серого, JPEG, качество 95
@@ -520,8 +528,8 @@ class _ErrorManagementDialog(QDialog):
                 break
         self.answer_edit.setText(answer)
         self.difficulty_spin.setValue(min(max(difficulty, 0), 3))
-        image_path = os.path.join(_state.filepath, filename_val.strip().replace("\\", "/").lstrip("/"))
-        if os.path.exists(image_path):
+        image_path = TaskStorage(_state.filepath).resolve_abs(filename_val.strip())
+        if image_path:
             pixmap = QPixmap(image_path)
             if not pixmap.isNull():
                 self._current_pixmap = pixmap
@@ -628,7 +636,9 @@ class _ErrorManagementDialog(QDialog):
         if not affected_update:
             return True
         try:
-            lines = test_history_repo.read_legacy_lines(db_path)
+            lines = test_history_repo.read_legacy_lines(
+                db_path, include_blocked=True
+            )
             new_lines = []
             base_name = os.path.basename(filename_val)
             for line in lines:

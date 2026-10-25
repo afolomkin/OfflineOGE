@@ -68,39 +68,41 @@ def load_student_tests(db_path: str) -> dict[tuple, list[dict]]:
     if not os.path.exists(db_path):
         return students
     try:
-        for line in test_history_repo.iter_legacy_lines(db_path):
-            parts = line.strip().split("|")
-            if len(parts) < 50 or parts[0].startswith("#"):
-                continue
-            key = (parts[3].strip(), parts[4].strip(), parts[5].strip())
-            test_date = parts[2].strip()
-            task_results = {}
-            for i in range(10):
-                val = parts[27 + i].strip()
-                task_results[i + 1] = int(val) if val in ("0", "1") else 0
-            theory_used = set()
-            if len(parts) > 51:
-                theory_field = parts[51].strip()
-                if theory_field:
-                    for sep in (",", ";", " "):
-                        if sep in theory_field:
-                            try:
-                                theory_used = {
-                                    int(x.strip())
-                                    for x in theory_field.split(sep)
-                                    if x.strip().isdigit()
-                                }
-                                break
-                            except Exception:
-                                pass
-                    if not theory_used and theory_field.isdigit():
-                        theory_used.add(int(theory_field))
+        for record in test_history_repo.iter_records(db_path):
+            key = (
+                str(record.get("klass", "")).strip(),
+                str(record.get("lname", "")).strip(),
+                str(record.get("fname", "")).strip(),
+            )
+            tasks = record.get("tasks")
+            if not isinstance(tasks, dict):
+                tasks = {}
+            task_results: dict[int, int] = {}
+            theory_used: set[int] = set()
+            for task_num, slot in tasks.items():
+                try:
+                    number = int(task_num)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(slot, dict):
+                    continue
+                try:
+                    solved = int(slot.get("is_solved", 0) or 0)
+                except (TypeError, ValueError):
+                    solved = 0
+                task_results[number] = 1 if solved == 1 else 0
+                try:
+                    used = int(slot.get("theory_used", 0) or 0)
+                except (TypeError, ValueError):
+                    used = 0
+                if used > 0:
+                    theory_used.add(number)
             students.setdefault(key, []).append(
                 {
-                    "date": test_date,
+                    "date": str(record.get("test_date", "")).strip(),
                     "tasks": task_results,
                     "theory_used": theory_used,
-                    "score": parts[48].strip() if len(parts) > 48 else "0",
+                    "score": str(record.get("total_score", 0) or 0),
                 }
             )
         for key in students:

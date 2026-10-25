@@ -35,6 +35,24 @@ _FALLBACK_SKILL_NAMES: dict[int, list[str]] = {
 }
 
 
+def _fallback_skill_names(task_num: int) -> list[str]:
+    """Имена-заглушки для заданий без привязки навыков.
+
+    Набор названий относится к информатике, поэтому для других предметов
+    используется нейтральное «Задание №N».
+    """
+    try:
+        from app.core.subject_profile import current_profile
+        subject = current_profile().name.strip().lower()
+    except Exception:
+        subject = ""
+    if not subject or subject.startswith("информатик"):
+        names = _FALLBACK_SKILL_NAMES.get(task_num, [])
+        if names:
+            return names
+    return [f"Задание №{task_num}"]
+
+
 # =====================================================================
 # Подготовка данных
 # =====================================================================
@@ -109,7 +127,7 @@ def _get_skill_name(
     """Возвращает имя навыка: из БД или fallback, без повторов."""
     if skill_id in skill_map:
         return skill_map[skill_id]
-    for fb in _FALLBACK_SKILL_NAMES.get(task_type, [f"Задание №{task_type}"]):
+    for fb in _fallback_skill_names(task_type):
         if fb not in used_names:
             return fb
     return f"Задание №{task_type}"
@@ -144,8 +162,8 @@ def _skill_analysis(
         solved_skills = task_skills.get(task_id, [])
 
         if not solved_skills:
-            # Нет привязки навыков — используем task_type fallback
-            fb_names = _FALLBACK_SKILL_NAMES.get(tn, [])
+            # Нет привязки навыков — используем названия-заглушки
+            fb_names = _fallback_skill_names(tn)
             for fb in fb_names:
                 if fb not in used_names:
                     used_names.add(fb)
@@ -236,8 +254,8 @@ def _improvement_feedback(
                 )
                 prev_tasks = prev.get("tasks", {})
                 improved_tasks = []
-                for i in range(10):
-                    cur = scores[i] if i < len(scores) else 0
+                for i in range(len(scores)):
+                    cur = scores[i]
                     prev_t = prev_tasks.get(str(i + 1), {})
                     prev_val = prev_t.get("is_solved", 0) if isinstance(prev_t, dict) else 0
                     if cur == 1 and prev_val == 0:
@@ -251,15 +269,15 @@ def _improvement_feedback(
                     f"📉 Результат ниже на {abs(diff)} балл(а), чем в прошлый раз. "
                     "Проанализируй ошибки!"
                 )
-            if current_score == 10:
+            if scores and current_score == len(scores):
                 recs.append("🏆 Идеальный результат! Все задания решены верно!")
     except Exception:
         pass
     return recs
 
 
-def _time_feedback(time_str: str) -> list[str]:
-    """По времени прохождения."""
+def _time_feedback(time_str: str, duration_minutes: int = 150) -> list[str]:
+    """По времени прохождения — пороги относительно длительности варианта."""
     recs: list[str] = []
     parts = time_str.split(":")
     if len(parts) == 2:
@@ -272,9 +290,11 @@ def _time_feedback(time_str: str) -> list[str]:
     else:
         minutes = 0
 
-    if minutes < 10:
+    fast_limit = max(1, round(int(duration_minutes) / 15))
+    slow_limit = max(1, round(int(duration_minutes) / 5))
+    if minutes < fast_limit:
         recs.append(f"⏱ Уложился(ась) в {time_str} — отличный темп!")
-    elif minutes > 30:
+    elif minutes > slow_limit:
         recs.append(f"⏱ Постарайся уложиться быстрее {time_str} — это сэкономит время на экзамене")
     return recs
 
@@ -325,6 +345,7 @@ def generate_recommendations(
     current_tasks: dict[str, dict],
     level: int = 0,
     theory_available: bool = False,
+    duration_minutes: int = 150,
 ) -> list[str]:
     """Генерирует список рекомендаций на основе данных теста.
 
@@ -351,7 +372,7 @@ def generate_recommendations(
         pass
 
     # 4. Время
-    recs.extend(_time_feedback(time_str))
+    recs.extend(_time_feedback(time_str, duration_minutes))
 
     # 5. Теория
     recs.extend(_theory_feedback(theory_used_tasks, theory_available))

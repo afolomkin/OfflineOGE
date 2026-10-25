@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.core.subject_profile import current_profile
 from app.stats import scope
 from app.stats.data.time_check import TimeCheckRow, load_time_check
 from app.ui_qt.common import apply_card, btn_style, set_icon
@@ -43,12 +44,12 @@ from app.ui_qt.theme import Theme
 FAST_WRONG_BG = "#E6B0AA"
 FAST_RIGHT_BG = Theme.DANGER
 
-NUM_TASKS = 10
-TABLE_HEADERS = (
-    ["№", "Вариант", "Фамилия Имя", "Оценка", "Дата"]
-    + [str(index) for index in range(1, NUM_TASKS + 1)]
-    + ["Общее время", "Сумма", "Теория"]
-)
+def _table_headers(num_tasks: int) -> list[str]:
+    return (
+        ["№", "Вариант", "Фамилия Имя", "Оценка", "Дата"]
+        + [str(index) for index in range(1, num_tasks + 1)]
+        + ["Общее время", "Сумма", "Теория"]
+    )
 
 
 def _qdate_to_date(value: QDate) -> datetime.date:
@@ -60,6 +61,7 @@ class TimeCheckPage(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._num_tasks = current_profile().task_count
         self._build_ui()
         QTimer.singleShot(0, self._init_defaults)
 
@@ -130,18 +132,24 @@ class TimeCheckPage(QWidget):
         filters.addWidget(legend)
         outer.addWidget(filter_card)
 
-        self.table = stats_table(TABLE_HEADERS)
-        self.table.setColumnWidth(0, 40)
-        self.table.setColumnWidth(1, 80)
-        self.table.setColumnWidth(2, 200)
-        self.table.setColumnWidth(3, 70)
-        self.table.setColumnWidth(4, 90)
-        for column in range(5, 5 + NUM_TASKS):
-            self.table.setColumnWidth(column, 55)
-        self.table.setColumnWidth(15, 90)
-        self.table.setColumnWidth(16, 60)
-        self.table.setColumnWidth(17, 64)
+        self.table = stats_table(_table_headers(self._num_tasks))
+        self._apply_table_layout()
         outer.addWidget(self.table, 1)
+
+    def _apply_table_layout(self) -> None:
+        table = self.table
+        table.setColumnCount(5 + self._num_tasks + 3)
+        table.setHorizontalHeaderLabels(_table_headers(self._num_tasks))
+        table.setColumnWidth(0, 40)
+        table.setColumnWidth(1, 80)
+        table.setColumnWidth(2, 200)
+        table.setColumnWidth(3, 70)
+        table.setColumnWidth(4, 90)
+        for column in range(5, 5 + self._num_tasks):
+            table.setColumnWidth(column, 55)
+        table.setColumnWidth(5 + self._num_tasks, 90)      # Общее время
+        table.setColumnWidth(5 + self._num_tasks + 1, 60)  # Сумма
+        table.setColumnWidth(5 + self._num_tasks + 2, 64)  # Теория
 
     def _init_defaults(self) -> None:
         values = load_class_list()
@@ -181,10 +189,12 @@ class TimeCheckPage(QWidget):
         if not rows:
             self.table.setRowCount(0)
             self.table.setRowCount(1)
-            self.table.setSpan(0, 0, 1, len(TABLE_HEADERS))
+            self.table.setSpan(0, 0, 1, self.table.columnCount())
             self.table.setItem(0, 0, QTableWidgetItem("Записей не найдено."))
             return
 
+        self._num_tasks = len(rows[0].times)
+        self._apply_table_layout()
         self.table.clearSpans()
         self.table.setRowCount(len(rows))
         for row_index, row in enumerate(rows):
@@ -201,7 +211,7 @@ class TimeCheckPage(QWidget):
                     item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
                 self.table.setItem(row_index, column, item)
 
-            for index in range(NUM_TASKS):
+            for index in range(self._num_tasks):
                 time_value = row.times[index]
                 is_too_fast = 0 < time_value < threshold
                 text = str(time_value)
@@ -225,9 +235,16 @@ class TimeCheckPage(QWidget):
             font = total_item.font()
             font.setBold(True)
             total_item.setFont(font)
-            self.table.setItem(row_index, 15, total_item)
-            self.table.setItem(row_index, 16, QTableWidgetItem(str(row.total)))
-            self.table.setItem(row_index, 17, QTableWidgetItem(str(row.theory_total)))
+            total_column = 5 + self._num_tasks
+            self.table.setItem(row_index, total_column, total_item)
+            self.table.setItem(
+                row_index, total_column + 1, QTableWidgetItem(str(row.total))
+            )
+            self.table.setItem(
+                row_index,
+                total_column + 2,
+                QTableWidgetItem(str(row.theory_total)),
+            )
 
 
 __all__ = ["TimeCheckPage"]

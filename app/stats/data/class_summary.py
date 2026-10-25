@@ -13,8 +13,7 @@ from datetime import date, datetime, timedelta
 
 from app.core import test_history_repo
 from app.core.data_manager import read_students_from_db
-
-NUM_TASKS = 10
+from app.stats.data.task_slots import task_count_for_records
 
 
 @dataclass(frozen=True)
@@ -92,18 +91,23 @@ def load_class_summary(
     *,
     only_exam: bool = False,
     academic_year: str | None = None,
+    task_count: int | None = None,
 ) -> list[ClassSummaryRecord]:
     """Записи класса за период, отсортированные по (ФИО, дата)."""
     exam_keys = _exam_keys(db_path)
+    raw_records = list(
+        test_history_repo.iter_records(
+            db_path,
+            klass=klass,
+            date_from=date_from.isoformat(),
+            date_to=date_to.isoformat(),
+            academic_year=academic_year or None,
+        )
+    )
+    num_tasks = task_count_for_records(raw_records, task_count)
     records: list[ClassSummaryRecord] = []
 
-    for record in test_history_repo.iter_records(
-        db_path,
-        klass=klass,
-        date_from=date_from.isoformat(),
-        date_to=date_to.isoformat(),
-        academic_year=academic_year or None,
-    ):
+    for record in raw_records:
         record_date = _parse_iso_date(record.get("test_date"))
         if record_date is None:
             continue
@@ -123,7 +127,7 @@ def load_class_summary(
 
         tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
         scores = []
-        for index in range(NUM_TASKS):
+        for index in range(num_tasks):
             task = tasks.get(str(index + 1)) or {}
             try:
                 scores.append(str(int(task.get("is_solved", 0) or 0)))
@@ -238,7 +242,6 @@ def _parse_iso_date(value) -> date | None:
 
 
 __all__ = [
-    "NUM_TASKS",
     "ClassSummaryRecord",
     "JournalData",
     "JournalRow",

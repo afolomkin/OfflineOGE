@@ -16,6 +16,7 @@ from PySide6.QtGui import QColor
 from app import _state
 from app.core import test_history_repo
 from app.core.data_manager import read_students_from_db
+from app.core.subject_profile import current_profile
 from app.core.tasks_repository import count_tasks
 from app.core import settings_repo
 from app.core.utils import Utils
@@ -216,22 +217,34 @@ class _ChartData:
         return ids
 
     def _gather_solutions(self, date_from, date_to):
-        solved, total = [0]*10, [0]*10
         if not self.stats_db or not os.path.exists(self.stats_db):
-            return list(range(1, 11)), [0]*10
+            count = current_profile().task_count
+            return list(range(1, count + 1)), [0] * count
+        records = []
         try:
-            for record in load_chart_records(self.stats_db):
-                if date_from or date_to:
-                    if not record.in_period(date_from, date_to):
-                        continue
-                for i, value in enumerate(record.scores):
-                    if value is None:
-                        continue
-                    total[i] += 1
-                    if value == 1:
-                        solved[i] += 1
-        except: pass
-        return list(range(1, 11)), [round(s/t*100, 1) if t else 0 for s, t in zip(solved, total)]
+            records = [
+                record
+                for record in load_chart_records(self.stats_db)
+                if not (date_from or date_to) or record.in_period(date_from, date_to)
+            ]
+        except Exception:
+            pass
+        num_tasks = max(
+            (len(record.scores) for record in records),
+            default=current_profile().task_count,
+        )
+        solved, total = [0] * num_tasks, [0] * num_tasks
+        for record in records:
+            for i, value in enumerate(record.scores):
+                if i >= num_tasks or value is None:
+                    continue
+                total[i] += 1
+                if value == 1:
+                    solved[i] += 1
+        return (
+            list(range(1, num_tasks + 1)),
+            [round(s / t * 100, 1) if t else 0 for s, t in zip(solved, total)],
+        )
 
     def _solutions(self):
         self.sol_left, self.pct_left = self._gather_solutions(self.period_60, self.period_30)
@@ -373,7 +386,7 @@ class _ChartData:
         self.top_tests = 0
         self.total_tests = 0
         try:
-            self.total_tasks = max(0, count_tasks(_state.filepath) - 1)
+            self.total_tasks = max(0, count_tasks(_state.filepath))
         except: pass
         if not self.stats_db: return
         try:

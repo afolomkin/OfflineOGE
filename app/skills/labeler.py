@@ -12,6 +12,8 @@ from app import _state
 
 from app.core.utils import Utils
 from app.core import test_history_repo
+from app.core.subject_profile import current_profile
+from app.core.task_storage import TaskStorage
 
 
 def _message(kind, title, text):
@@ -405,7 +407,7 @@ class SkillLabeler:
         self.type_combo = ttk.Combobox(
             row_primary,
             textvariable=self.current_task_type,
-            values=[str(number) for number in range(1, 11)],
+            values=[str(number) for number in current_profile().task_numbers()],
             width=5,
             state="readonly",
             style="SkillEditor.TCombobox",
@@ -879,28 +881,19 @@ class SkillLabeler:
             messagebox.showerror("Ошибка", f"База {self.db_file} не найдена")
             return
 
-        stats = {i: {} for i in range(1, 11)}
+        stats = {i: {} for i in current_profile().task_numbers()}
         processed_lines = 0
         skipped_files = 0
         filtered_count = 0
 
         try:
-            lines = test_history_repo.read_legacy_lines(self.db_file)
-            if not lines:
+            records = list(test_history_repo.iter_records(self.db_file))
+            if not records:
                 raise Exception("В test_history нет данных")
 
-            for line in lines:
-                line = line.strip()
-                if not line:
-                    continue
-
-                parts = line.split("|")
-                if len(parts) < 37:
-                    continue
-
-                record_date = parts[2].strip() if len(parts) > 2 else ""
-                record_class = parts[3].strip() if len(parts) > 3 else ""
-
+            for record in records:
+                record_date = str(record.get("test_date", "")).strip()
+                record_class = str(record.get("klass", "")).strip()
 
                 if start_date and record_date < start_date:
                     filtered_count += 1
@@ -914,32 +907,26 @@ class SkillLabeler:
 
                 processed_lines += 1
 
-                for task_num in range(1, 11):
-                    file_col_idx = 7 + (task_num - 1)
-                    status_col_idx = 27 + (task_num - 1)
-
-                    filename = (
-                        parts[file_col_idx].strip() if file_col_idx < len(parts) else ""
-                    )
-                    solved_status = (
-                        parts[status_col_idx].strip()
-                        if status_col_idx < len(parts)
-                        else "0"
-                    )
-
+                tasks = (
+                    record.get("tasks")
+                    if isinstance(record.get("tasks"), dict)
+                    else {}
+                )
+                for task_num, task_data in tasks.items():
+                    if not isinstance(task_data, dict):
+                        continue
+                    filename = str(task_data.get("image", "") or "").strip()
                     if not filename:
                         continue
 
                     try:
                         task_type = int(filename.split("_")[0])
-                        if task_type < 1 or task_type > 10:
+                        if task_type < 1:
                             continue
                     except (ValueError, IndexError):
                         continue
 
                     task_id = f"{task_type}/{filename}"
-
-
                     self.c.execute(
                         "SELECT skill_id FROM task_skills WHERE task_id = ?", (task_id,)
                     )
@@ -949,7 +936,8 @@ class SkillLabeler:
                         skipped_files += 1
                         continue
 
-                    is_solved = solved_status == "1"
+                    is_solved = int(task_data.get("is_solved", 0) or 0) == 1
+                    stats.setdefault(task_type, {})
 
                     for (skill_id,) in skill_rows:
                         if skill_id not in stats[task_type]:
@@ -1003,7 +991,7 @@ class SkillLabeler:
         task_frame.pack(anchor="w", pady=5)
 
         task_vars = {}
-        for i in range(1, 11):
+        for i in current_profile().task_numbers():
             var = tk.BooleanVar(value=True)
             task_vars[i] = var
             ttk.Checkbutton(task_frame, text=f"{i}", variable=var, width=3).pack(
@@ -1947,18 +1935,29 @@ class SkillLabeler:
     IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".bmp")
 
     def _list_task_images(self, task_type):
-        """Прочитать содержимое папки <image_base>/<task_type>.
+        """Прочитать содержимое папок <image_base>/tasks/<n> и <image_base>/<n>.
 
         Возвращает (path, all_entries_or_None, error_text). При ошибках
         ``all_entries`` равно ``None`` и в ``error_text`` лежит описание.
         """
-        path = os.path.normpath(os.path.join(self.image_base, task_type))
+        storage = TaskStorage(self.image_base)
+        path = storage.existing_task_dir(task_type)
         if not os.path.isdir(path):
             return path, None, f"Папка не найдена: {path}"
-        try:
-            return path, os.listdir(path), None
-        except OSError as exc:
-            return path, None, f"Не удалось прочитать папку:\n{path}\n\n{exc}"
+        entries: list[str] = []
+        seen: set[str] = set()
+        for layout in (storage.layout, storage.alternate_layout):
+            directory = storage.task_dir(task_type, layout)
+            if not os.path.isdir(directory):
+                continue
+            try:
+                for name in os.listdir(directory):
+                    if name not in seen:
+                        seen.add(name)
+                        entries.append(name)
+            except OSError as exc:
+                return path, None, f"Не удалось прочитать папку:\n{directory}\n\n{exc}"
+        return path, entries, None
 
     def on_task_type_selected(self, event=None):
         """Обработка выбора типа задания."""
@@ -1980,7 +1979,7 @@ class SkillLabeler:
                     f"Базовый каталог: {self.image_base!r}\n"
                     f"Тип задания: {task_type!r}\n\n"
                     "Откройте «📋 Диагностика путей» сверху, чтобы\n"
-                    "увидеть состояние всех 10 папок задания."
+                    "увидеть состояние всех папок задания."
                 ),
             )
             self.update_status()
@@ -2060,8 +2059,8 @@ class SkillLabeler:
             info.append(f"listdir(image_base) : ОШИБКА — {exc}")
         info.append("")
 
-        info.append("=== Папки заданий 1..10 ===")
-        for n in range(1, 11):
+        info.append("=== Папки заданий ===")
+        for n in current_profile().task_numbers():
             path, entries, error = self._list_task_images(str(n))
             if error:
                 info.append(f"  {n:>2}: {path!r} → {error}")
@@ -2162,7 +2161,10 @@ class SkillLabeler:
             return
 
         task_type = self.current_task_type.get()
-        path = os.path.join(self.image_base, task_type, self.current_file)
+        storage = TaskStorage(self.image_base)
+        path = storage.resolve_abs(f"{task_type}/{self.current_file}") or os.path.join(
+            storage.existing_task_dir(task_type), self.current_file
+        )
 
         try:
             img = Image.open(path)
@@ -2782,14 +2784,16 @@ class SkillLabeler:
         if not current_type:
             return
 
-        path = os.path.join(self.image_base, current_type)
+        storage = TaskStorage(self.image_base)
+        entries = storage.task_files(current_type)
+        files_by_name = {name: full for name, full in entries}
         all_files = [
-            f
-            for f in os.listdir(path)
-            if f.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".bmp"))
+            name
+            for name in files_by_name
+            if name.lower().endswith((".png", ".jpg", ".jpeg", ".gif", ".bmp"))
         ]
         all_files.sort(
-            key=lambda f: os.path.getmtime(os.path.join(path, f)), reverse=True
+            key=lambda f: os.path.getmtime(files_by_name[f]), reverse=True
         )
 
         dlg = tk.Toplevel(self.root)
@@ -2835,7 +2839,7 @@ class SkillLabeler:
                 if ". " in listbox.get(sel[0])
                 else listbox.get(sel[0])
             )
-            path_file = os.path.join(self.image_base, current_type, fname)
+            path_file = files_by_name.get(fname, "")
 
             if os.path.exists(path_file):
                 try:

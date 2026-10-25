@@ -10,8 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 
 from app.core import test_history_repo
-
-NUM_TASKS = 10
+from app.stats.data.task_slots import task_count_for_records
 
 
 @dataclass(frozen=True)
@@ -45,10 +44,11 @@ class StudentSummaryData:
         self, records: list[StudentSummaryRecord]
     ) -> tuple[list[int], list[int]]:
         """Верные/неверные попытки по каждому заданию (для гистограммы)."""
-        correct = [0] * NUM_TASKS
-        incorrect = [0] * NUM_TASKS
+        num_tasks = max((len(record.scores) for record in records), default=0)
+        correct = [0] * num_tasks
+        incorrect = [0] * num_tasks
         for record in records:
-            for index in range(NUM_TASKS):
+            for index in range(num_tasks):
                 try:
                     if record.scores[index] == 1:
                         correct[index] += 1
@@ -67,6 +67,7 @@ def load_student_summary(
     period2: tuple[date, date],
     *,
     academic_year: str | None = None,
+    task_count: int | None = None,
 ) -> StudentSummaryData:
     """Записи ученика/класса за объединение двух периодов с разбивкой.
 
@@ -79,14 +80,18 @@ def load_student_summary(
     combined_end = max(end1, end2)
     needle = (fio_filter or "").strip().lower()
 
+    raw_records = list(
+        test_history_repo.iter_records(
+            db_path,
+            klass=klass or None,
+            date_from=combined_start.isoformat(),
+            date_to=combined_end.isoformat(),
+            academic_year=academic_year or None,
+        )
+    )
+    num_tasks = task_count_for_records(raw_records, task_count)
     result = StudentSummaryData()
-    for record in test_history_repo.iter_records(
-        db_path,
-        klass=klass or None,
-        date_from=combined_start.isoformat(),
-        date_to=combined_end.isoformat(),
-        academic_year=academic_year or None,
-    ):
+    for record in raw_records:
         try:
             record_date = datetime.strptime(
                 str(record.get("test_date", "")).strip(), "%Y-%m-%d"
@@ -109,7 +114,7 @@ def load_student_summary(
         tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
         scores = []
         times = []
-        for index in range(NUM_TASKS):
+        for index in range(num_tasks):
             task = tasks.get(str(index + 1)) or {}
             try:
                 scores.append(1 if int(task.get("is_solved", 0) or 0) == 1 else 0)
@@ -140,7 +145,6 @@ def load_student_summary(
 
 
 __all__ = [
-    "NUM_TASKS",
     "StudentSummaryData",
     "StudentSummaryRecord",
     "load_student_summary",

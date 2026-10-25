@@ -14,13 +14,14 @@ from PySide6.QtCore import Qt, QTimer, QSize, QRect
 from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QPen, QBrush
 
 from app import _state
+from app.core.subject_profile import current_profile
+from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import (
     delete_tasks_without_files,
     format_tasks_text,
     get_task_file_mtime,
     list_tasks,
     replace_tasks_from_text,
-    resolve_existing_task_path,
     scan_task_files,
     upsert_task,
 )
@@ -181,7 +182,7 @@ class TasksEditorQt(QMainWindow):
         filter_layout = QHBoxLayout()
         filter_layout.setSpacing(2)
         self.filter_btns = {}
-        for num in ["Все"] + [str(i) for i in range(1, 11)]:
+        for num in ["Все"] + [str(i) for i in current_profile().task_numbers()]:
             btn = QPushButton(num)
             btn.setFixedHeight(24)
             btn.setCursor(Qt.PointingHandCursor)
@@ -397,7 +398,9 @@ class TasksEditorQt(QMainWindow):
         move_row = QHBoxLayout()
         move_row.setSpacing(6)
         self.new_task_num = QComboBox()
-        self.new_task_num.addItems([str(i) for i in range(1, 11)])
+        self.new_task_num.addItems(
+            [str(i) for i in current_profile().task_numbers()]
+        )
         self.new_task_num.setStyleSheet(self._input_style())
         move_row.addWidget(self.new_task_num)
 
@@ -496,9 +499,10 @@ class TasksEditorQt(QMainWindow):
     def _load_tasks(self, selected_path=None):
         all_tasks = list_tasks(_state.filepath)
         task_files = scan_task_files(_state.filepath)
+        task_numbers = TaskStorage(_state.filepath).discover_task_numbers()
         for t in all_tasks:
             path = t.get("image_path", "")
-            file_mtime = get_task_file_mtime(task_files, path)
+            file_mtime = get_task_file_mtime(task_files, path, task_numbers)
             if file_mtime is not None:
                 mtime = file_mtime
                 exists = True
@@ -609,16 +613,11 @@ class TasksEditorQt(QMainWindow):
         self.current_idx = idx
         task = self.tasks[idx]
         path = task.get("image_path", "")
-        resolved_path = (
-            resolve_existing_task_path(_state.filepath, path)
+        full_path = (
+            TaskStorage(_state.filepath).resolve_abs(path)
             if _state.filepath and path
             else None
-        )
-        full_path = (
-            os.path.join(_state.filepath, resolved_path.replace("/", os.sep))
-            if resolved_path
-            else ""
-        )
+        ) or ""
 
         if full_path and os.path.exists(full_path):
             pix = QPixmap(full_path)
@@ -684,25 +683,18 @@ class TasksEditorQt(QMainWindow):
             return
 
         base_dir = os.path.abspath(_state.filepath) if _state.filepath else os.getcwd()
+        storage = TaskStorage(base_dir)
         new_path = f"{new_num}/{filename}"
-        new_dir = os.path.normpath(os.path.join(base_dir, new_num))
+        new_dir = storage.task_dir(new_num)
         new_full = os.path.normpath(os.path.join(new_dir, filename))
 
         # Очищаем предпросмотр перед перемещением, чтобы освободить дескриптор файла в Windows
         self.image_label.clear()
 
-        # Ищем исходный файл на диске
-        old_full = os.path.normpath(os.path.join(base_dir, norm_old_path))
-        actual_source = None
-        if os.path.isfile(old_full):
-            actual_source = old_full
-        else:
-            # Если файл не в ожидаемой папке, проверяем все папки заданий 1..10
-            for cand_num in range(1, 11):
-                cand_path = os.path.normpath(os.path.join(base_dir, str(cand_num), filename))
-                if os.path.isfile(cand_path):
-                    actual_source = cand_path
-                    break
+        # Ищем исходный файл на диске в обеих раскладках
+        actual_source = storage.resolve_abs(norm_old_path)
+        if not actual_source:
+            actual_source = storage.resolve_abs(filename)
 
         try:
             os.makedirs(new_dir, exist_ok=True)
