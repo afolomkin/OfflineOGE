@@ -21,6 +21,7 @@ from app.core.tasks_repository import count_tasks
 from app.core import settings_repo
 from app.core.utils import Utils
 from app.ui_qt.theme import Theme
+from app.ui_qt.design.widgets import KpiCard
 
 import qtawesome as qta
 
@@ -406,6 +407,44 @@ class _ChartData:
         except: pass
 
 
+class KpiRow(QWidget):
+    """Четыре ключевых показателя над графиками."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+        self.cards = {
+            "tasks": KpiCard(
+                "Заданий в тренажёре", "0", "доступно для решения",
+                "fa5s.tasks", Theme.PRIMARY,
+            ),
+            "tests": KpiCard(
+                "Тестов пройдено", "0", "в базе данных",
+                "fa5s.check-circle", Theme.SUCCESS,
+            ),
+            "students": KpiCard(
+                "Учеников", "0", "за выбранный период",
+                "fa5s.users", Theme.INFO,
+            ),
+            "avg": KpiCard(
+                "Средний балл", "0.00", "по выбранным ученикам",
+                "fa5s.star", Theme.WARNING,
+            ),
+        }
+        for card in self.cards.values():
+            layout.addWidget(card, 1)
+
+    def update_data(self, data) -> None:
+        students = getattr(data, "students", [])
+        average = sum(s["avg"] for s in students) / len(students) if students else 0.0
+        self.cards["tasks"].set_value(str(getattr(data, "total_tasks", 0)))
+        self.cards["tests"].set_value(str(getattr(data, "total_tests", 0)))
+        self.cards["students"].set_value(str(len(students)))
+        self.cards["avg"].set_value(f"{average:.2f}")
+
+
 class ChartPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -417,16 +456,16 @@ class ChartPanel(QWidget):
     def refresh(self):
         self.data = _ChartData()
         self.data.collect()
-        layout = self.layout()
-        if layout is None:
+        if not hasattr(self, "grid"):
             self._setup_ui()
             return
-        while layout.count():
-            item = layout.takeAt(0)
+        self.kpi_row.update_data(self.data)
+        while self.grid.count():
+            item = self.grid.takeAt(0)
             w = item.widget()
             if w:
                 w.deleteLater()
-        self._rebuild_cards(layout)
+        self._rebuild_cards(self.grid)
 
     def _make_header(self, title: str, icon_name: str) -> QWidget:
         w = QWidget()
@@ -462,10 +501,21 @@ class ChartPanel(QWidget):
         return card, layout, fig, canvas
 
     def _setup_ui(self):
-        grid = QGridLayout(self)
-        grid.setContentsMargins(20, 0, 20, 20)
-        grid.setSpacing(16)
-        self._rebuild_cards(grid)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 16, 20, 20)
+        root.setSpacing(12)
+
+        self.kpi_row = KpiRow()
+        self.kpi_row.update_data(self.data)
+        root.addWidget(self.kpi_row)
+
+        grid_host = QWidget()
+        grid_host.setStyleSheet("background: transparent;")
+        self.grid = QGridLayout(grid_host)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(16)
+        root.addWidget(grid_host, 1)
+        self._rebuild_cards(self.grid)
 
     def _rebuild_cards(self, grid):
         cards = [

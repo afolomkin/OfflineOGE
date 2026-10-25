@@ -84,6 +84,7 @@ class Sidebar(QFrame):
         logo_path: str = "",
         footer_text: str = "",
         on_exit=None,
+        on_brand_click=None,
         width: int = 250,
         parent: QWidget | None = None,
     ) -> None:
@@ -102,7 +103,13 @@ class Sidebar(QFrame):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        root.addWidget(self._build_brand(title, subtitle, logo_path))
+        brand = self._build_brand(title, subtitle, logo_path)
+        if on_brand_click is not None:
+            brand.setCursor(Qt.PointingHandCursor)
+            brand.mousePressEvent = lambda event: (
+                on_brand_click() if event.button() == Qt.LeftButton else None
+            )
+        root.addWidget(brand)
         root.addWidget(self._divider())
 
         scroll = QScrollArea()
