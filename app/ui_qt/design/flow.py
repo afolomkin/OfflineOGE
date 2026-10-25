@@ -124,10 +124,12 @@ class ResponsiveGrid(QWidget):
         self,
         min_column_width: int = 340,
         spacing: int = 16,
+        max_columns: int = 0,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._min_column_width = max(160, min_column_width)
+        self._max_columns = max(0, max_columns)
         self._spacing = spacing
         self._columns = 0
         self._widgets: list[QWidget] = []
@@ -146,6 +148,15 @@ class ResponsiveGrid(QWidget):
         self._columns = 0
         self._relayout()
 
+    def clear(self) -> None:
+        while self._grid.count():
+            item = self._grid.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._widgets.clear()
+        self._columns = 0
+
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._relayout()
@@ -155,6 +166,8 @@ class ResponsiveGrid(QWidget):
             return
         width = max(self.width(), self.sizeHint().width())
         columns = max(1, width // self._min_column_width)
+        if self._max_columns:
+            columns = min(columns, self._max_columns)
         columns = min(columns, len(self._widgets))
         if columns == self._columns:
             return
