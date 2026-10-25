@@ -1,0 +1,218 @@
+"""Единый QSS приложения. Точечные селекторы вместо глобальных запретов."""
+
+from __future__ import annotations
+
+from app.ui_qt.design.icons import icon_asset
+from app.ui_qt.theme import Theme
+
+
+def build_app_qss() -> str:
+    arrow = icon_asset("fa5s.chevron-down", Theme.TEXT_SECONDARY)
+    arrow_qss = f"image: url({arrow}); width: 14px; height: 14px;" if arrow else ""
+    check = icon_asset("fa5s.check", "#FFFFFF", 14)
+    check_qss = f"image: url({check});" if check else ""
+
+    return f"""
+    QWidget {{
+        color: {Theme.TEXT_PRIMARY};
+        font-family: "{Theme.FONT_FAMILY}";
+    }}
+    QMainWindow, QDialog {{ background-color: {Theme.BG_BASE}; }}
+
+    QLineEdit, QComboBox, QDateEdit, QSpinBox, QDoubleSpinBox {{
+        background-color: {Theme.BG_PANEL};
+        border: 1px solid {Theme.BORDER};
+        border-radius: {Theme.RADIUS_SM}px;
+        padding: 4px 10px;
+        min-height: 26px;
+        font-size: {Theme.FONT_SIZE_BODY}px;
+        color: {Theme.TEXT_PRIMARY};
+        selection-background-color: {Theme.PRIMARY_LIGHT};
+        selection-color: {Theme.TEXT_PRIMARY};
+    }}
+    QLineEdit:hover, QComboBox:hover, QDateEdit:hover,
+    QSpinBox:hover, QDoubleSpinBox:hover {{
+        border-color: {Theme.TEXT_MUTED};
+    }}
+    QLineEdit:focus, QComboBox:focus, QDateEdit:focus,
+    QSpinBox:focus, QDoubleSpinBox:focus {{
+        border-color: {Theme.PRIMARY};
+    }}
+    QLineEdit:disabled, QComboBox:disabled, QDateEdit:disabled,
+    QSpinBox:disabled, QDoubleSpinBox:disabled {{
+        background-color: {Theme.BG_CARD};
+        color: {Theme.TEXT_MUTED};
+    }}
+    QComboBox::drop-down, QDateEdit::drop-down {{
+        border: none;
+        width: 26px;
+    }}
+    QComboBox::down-arrow, QDateEdit::down-arrow {{ {arrow_qss} }}
+    QComboBox QAbstractItemView {{
+        background-color: {Theme.BG_PANEL};
+        border: 1px solid {Theme.BORDER};
+        border-radius: {Theme.RADIUS_SM}px;
+        padding: 4px;
+        outline: none;
+        selection-background-color: {Theme.PRIMARY_LIGHT};
+        selection-color: {Theme.TEXT_PRIMARY};
+    }}
+    QComboBox QAbstractItemView::item {{
+        min-height: 28px;
+        padding: 2px 8px;
+        color: {Theme.TEXT_PRIMARY};
+    }}
+
+    QPushButton {{
+        background-color: {Theme.BG_PANEL};
+        color: {Theme.TEXT_SECONDARY};
+        border: 1px solid {Theme.BORDER};
+        border-radius: {Theme.RADIUS_SM}px;
+        padding: 6px 12px;
+        font-size: {Theme.FONT_SIZE_BODY}px;
+    }}
+    QPushButton:hover {{
+        background-color: {Theme.HOVER};
+        border-color: {Theme.TEXT_MUTED};
+    }}
+    QPushButton:pressed {{ background-color: {Theme.PRESSED}; }}
+    QPushButton:disabled {{
+        background-color: {Theme.BG_CARD};
+        color: {Theme.TEXT_MUTED};
+    }}
+
+    QTableWidget, QTableView {{
+        background-color: {Theme.BG_PANEL};
+        alternate-background-color: {Theme.BG_CARD};
+        border: none;
+        gridline-color: {Theme.DIVIDER};
+        color: {Theme.TEXT_PRIMARY};
+        font-size: 12px;
+        selection-background-color: {Theme.PRIMARY_LIGHT};
+        selection-color: {Theme.TEXT_PRIMARY};
+    }}
+    QTableWidget::item, QTableView::item {{ padding: 4px 8px; }}
+    QHeaderView::section {{
+        background-color: {Theme.BG_CARD};
+        color: {Theme.TEXT_SECONDARY};
+        border: none;
+        border-bottom: 1px solid {Theme.BORDER};
+        padding: 6px 8px;
+        font-size: 12px;
+        font-weight: bold;
+    }}
+    QHeaderView::section:horizontal {{ border-right: 1px solid {Theme.DIVIDER}; }}
+    QTableCornerButton::section {{
+        background-color: {Theme.BG_CARD};
+        border: none;
+        border-bottom: 1px solid {Theme.BORDER};
+    }}
+
+    QTabWidget::pane {{
+        border: 1px solid {Theme.BORDER};
+        border-radius: {Theme.RADIUS_SM}px;
+        background-color: {Theme.BG_PANEL};
+        top: -1px;
+    }}
+    QTabBar::tab {{
+        background: transparent;
+        color: {Theme.TEXT_TERTIARY};
+        border: none;
+        border-bottom: 2px solid transparent;
+        padding: 7px 14px;
+        font-size: {Theme.FONT_SIZE_BODY}px;
+    }}
+    QTabBar::tab:hover {{ color: {Theme.TEXT_PRIMARY}; }}
+    QTabBar::tab:selected {{
+        color: {Theme.PRIMARY};
+        border-bottom: 2px solid {Theme.PRIMARY};
+        font-weight: 600;
+    }}
+
+    QCheckBox, QRadioButton {{
+        color: {Theme.TEXT_SECONDARY};
+        font-size: 12px;
+        spacing: 8px;
+        background: transparent;
+    }}
+    QCheckBox::indicator, QRadioButton::indicator {{
+        width: 18px;
+        height: 18px;
+        border: 1.5px solid {Theme.TEXT_TERTIARY};
+        border-radius: 5px;
+        background: {Theme.BG_PANEL};
+    }}
+    QCheckBox::indicator:hover, QRadioButton::indicator:hover {{
+        border-color: {Theme.PRIMARY};
+    }}
+    QCheckBox::indicator:checked {{
+        background-color: {Theme.PRIMARY};
+        border-color: {Theme.PRIMARY};
+        {check_qss}
+    }}
+    QRadioButton::indicator {{ border-radius: 9px; }}
+    QRadioButton::indicator:checked {{
+        border: 5px solid {Theme.PRIMARY};
+        background: {Theme.BG_PANEL};
+    }}
+    QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{
+        border-color: {Theme.BORDER};
+        background: {Theme.BG_CARD};
+    }}
+
+    QScrollBar:vertical {{
+        background: transparent;
+        width: 10px;
+        margin: 2px;
+    }}
+    QScrollBar::handle:vertical {{
+        background: {Theme.TEXT_MUTED};
+        border-radius: 4px;
+        min-height: 30px;
+    }}
+    QScrollBar::handle:vertical:hover {{ background: {Theme.TEXT_TERTIARY}; }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+    QScrollBar:horizontal {{
+        background: transparent;
+        height: 10px;
+        margin: 2px;
+    }}
+    QScrollBar::handle:horizontal {{
+        background: {Theme.TEXT_MUTED};
+        border-radius: 4px;
+        min-width: 30px;
+    }}
+    QScrollBar::handle:horizontal:hover {{ background: {Theme.TEXT_TERTIARY}; }}
+    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
+    QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}
+
+    QToolTip {{
+        background-color: {Theme.TEXT_PRIMARY};
+        color: #FFFFFF;
+        border: none;
+        border-radius: 6px;
+        padding: 6px 8px;
+        font-size: 12px;
+    }}
+    QMenu {{
+        background-color: {Theme.BG_PANEL};
+        border: 1px solid {Theme.BORDER};
+        border-radius: {Theme.RADIUS_SM}px;
+        padding: 4px;
+    }}
+    QMenu::item {{
+        padding: 6px 18px;
+        border-radius: 6px;
+        color: {Theme.TEXT_SECONDARY};
+        font-size: 12px;
+    }}
+    QMenu::item:selected {{
+        background-color: {Theme.PRIMARY_LIGHT};
+        color: {Theme.TEXT_PRIMARY};
+    }}
+    QSplitter::handle {{ background: transparent; }}
+    """
+
+
+__all__ = ["build_app_qss"]

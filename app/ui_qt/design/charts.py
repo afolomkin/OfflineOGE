@@ -1,0 +1,240 @@
+"""Единый вид графиков matplotlib: canvas, карточка, оси и пустые состояния."""
+
+from __future__ import annotations
+
+import matplotlib.pyplot as plt
+
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.figure import Figure
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.ui_qt.design.icons import set_icon
+from app.ui_qt.design.widgets import apply_card
+from app.ui_qt.theme import Theme
+
+CHART_COLORS = (
+    "#2563EB",
+    "#0EA5E9",
+    "#10B981",
+    "#F59E0B",
+    "#8B5CF6",
+    "#F97316",
+    "#E11D48",
+    "#64748B",
+    "#14B8A6",
+    "#6366F1",
+)
+
+
+def configure_matplotlib() -> None:
+    plt.rcParams.update(
+        {
+            "font.family": "sans-serif",
+            "font.sans-serif": ["Segoe UI", "Arial", "DejaVu Sans"],
+            "font.size": 9,
+            "axes.edgecolor": Theme.TEXT_MUTED,
+            "axes.labelcolor": Theme.TEXT_SECONDARY,
+            "xtick.color": Theme.TEXT_SECONDARY,
+            "ytick.color": Theme.TEXT_SECONDARY,
+            "grid.color": Theme.DIVIDER,
+            "grid.linewidth": 0.8,
+            "figure.facecolor": Theme.BG_PANEL,
+            "axes.facecolor": Theme.BG_PANEL,
+            "text.color": Theme.TEXT_PRIMARY,
+        }
+    )
+
+
+def chart_color(index: int) -> str:
+    return CHART_COLORS[index % len(CHART_COLORS)]
+
+
+class ChartCanvas(FigureCanvasQTAgg):
+    """Canvas для встраивания в Qt без Tk-бэкенда."""
+
+    def __init__(self, fig: Figure, expanding: bool = False) -> None:
+        super().__init__(fig)
+        policy = QSizePolicy.Expanding
+        vertical = QSizePolicy.Expanding if expanding else QSizePolicy.Fixed
+        self.setSizePolicy(policy, vertical)
+        self.setStyleSheet("background: transparent;")
+
+
+def make_figure(
+    dpi: int = 100, expanding: bool = False
+) -> tuple[Figure, ChartCanvas]:
+    fig = Figure(dpi=dpi, facecolor=Theme.BG_PANEL)
+    return fig, ChartCanvas(fig, expanding=expanding)
+
+
+class ChartCard(QFrame):
+    """Белая карточка графика с шапкой и слотом для canvas."""
+
+    def __init__(
+        self,
+        title: str,
+        icon: str | None = None,
+        subtitle: str = "",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        apply_card(self, Theme.RADIUS_LG)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        header = QFrame()
+        header.setFixedHeight(40)
+        header.setStyleSheet(
+            f"background: transparent; border: none;"
+            f"border-bottom: 1px solid {Theme.BORDER};"
+        )
+        head = QHBoxLayout(header)
+        head.setContentsMargins(14, 0, 14, 0)
+        head.setSpacing(7)
+        if icon:
+            icon_label = QLabel()
+            try:
+                import qtawesome as qta
+
+                icon_label.setPixmap(
+                    qta.icon(icon, color=Theme.PRIMARY).pixmap(14, 14)
+                )
+            except Exception:
+                pass
+            head.addWidget(icon_label)
+        title_label = QLabel(title)
+        title_label.setStyleSheet(
+            f"color: {Theme.TEXT_PRIMARY}; font-size: 13px; font-weight: 600;"
+            "background: transparent;"
+        )
+        head.addWidget(title_label)
+        if subtitle:
+            subtitle_label = QLabel(subtitle)
+            subtitle_label.setStyleSheet(
+                f"color: {Theme.TEXT_MUTED}; font-size: 11px; background: transparent;"
+            )
+            head.addWidget(subtitle_label)
+        head.addStretch()
+        layout.addWidget(header)
+        self._layout = layout
+
+    def addWidget(self, widget: QWidget, stretch: int = 1) -> None:  # noqa: N802
+        self._layout.addWidget(widget, stretch)
+
+    def set_empty(self, text: str = "Нет данных за выбранный период") -> None:
+        label = QLabel(text)
+        label.setAlignment(Qt.AlignCenter)
+        label.setWordWrap(True)
+        label.setStyleSheet(
+            f"color: {Theme.TEXT_TERTIARY}; font-size: 13px;"
+            "background: transparent; padding: 20px;"
+        )
+        self._layout.addWidget(label, 1)
+
+
+def polish_axes(
+    ax,
+    *,
+    grid_axis: str = "y",
+    labelsize: int = 9,
+    left_spine: bool = False,
+) -> None:
+    ax.set_axisbelow(True)
+    if grid_axis in ("x", "y", "both"):
+        ax.grid(True, axis=grid_axis, alpha=0.7, linewidth=0.8, color=Theme.DIVIDER)
+    else:
+        ax.grid(False)
+    ax.tick_params(labelsize=labelsize, length=0, pad=6)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    ax.spines["left"].set_visible(left_spine)
+    if left_spine:
+        ax.spines["left"].set_color(Theme.BORDER)
+    ax.spines["bottom"].set_color(Theme.TEXT_MUTED)
+    ax.spines["bottom"].set_linewidth(1.0)
+
+
+def truncate_label(text: str, limit: int = 22) -> str:
+    text = str(text)
+    return text if len(text) <= limit else text[: max(1, limit - 1)] + "…"
+
+
+def show_empty(ax, text: str = "Нет данных") -> None:
+    ax.clear()
+    ax.set_axis_off()
+    ax.text(
+        0.5,
+        0.5,
+        text,
+        ha="center",
+        va="center",
+        transform=ax.transAxes,
+        color=Theme.TEXT_TERTIARY,
+        fontsize=11,
+    )
+
+
+def horizontal_bars(
+    ax,
+    labels: list[str],
+    values: list[float],
+    *,
+    color: str = Theme.PRIMARY,
+    value_format: str = "{:.0f}",
+    max_labels: int = 12,
+    label_limit: int = 26,
+) -> None:
+    pairs = list(zip(labels, values))[:max_labels]
+    if not pairs:
+        show_empty(ax)
+        return
+    labels = [truncate_label(label, label_limit) for label, _ in pairs]
+    values = [float(value) for _, value in pairs]
+    positions = range(len(pairs))
+    bars = ax.barh(positions, values, color=color, height=0.6)
+    ax.set_yticks(list(positions))
+    ax.set_yticklabels(labels)
+    ax.invert_yaxis()
+    top = max(values) if values else 0
+    ax.set_xlim(0, top * 1.18 if top else 1)
+    for bar, value in zip(bars, values):
+        ax.text(
+            bar.get_width() + (top * 0.015 if top else 0.01),
+            bar.get_y() + bar.get_height() / 2,
+            value_format.format(value),
+            va="center",
+            fontsize=9,
+            color=Theme.TEXT_SECONDARY,
+        )
+    polish_axes(ax, grid_axis="x")
+    ax.spines["bottom"].set_visible(False)
+    ax.tick_params(axis="x", labelbottom=False)
+
+
+configure_matplotlib()
+
+
+__all__ = [
+    "CHART_COLORS",
+    "ChartCanvas",
+    "ChartCard",
+    "chart_color",
+    "configure_matplotlib",
+    "horizontal_bars",
+    "make_figure",
+    "polish_axes",
+    "show_empty",
+    "truncate_label",
+]
