@@ -1,32 +1,16 @@
-"""Qt-окно «Центр статистики».
-
-Слева меню разделов, справа страница; все разделы — страницы Qt.
-Меню исторически повторяет перенесённый Tk-хаб `app/stats/hub.py`.
-"""
+"""Qt-окно «Центр статистики» на общей оболочке с нативной рамкой."""
 
 from __future__ import annotations
 
-import qtawesome as qta
+import os
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtWidgets import (
-    QButtonGroup,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QMainWindow,
-    QPushButton,
-    QScrollArea,
-    QStackedWidget,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QWidget
 
+from app import _state
 from app.ui_qt.bridge import app_bridge
-from app.ui_qt.common import TitleBar, btn_style, set_icon
-from app.ui_qt.stats.common import SCROLLBAR_STYLE
+from app.ui_qt.design.shell import ShellWindow, Sidebar
 from app.ui_qt.stats.class_dynamics import ClassDynamicsPage
-from app.ui_qt.theme import Theme
 
 
 DEFAULT_SECTION = "class_dynamics"
@@ -34,362 +18,118 @@ DEFAULT_SECTION = "class_dynamics"
 # Группы и пункты меню повторяют app/stats/hub.py.
 NAV_ITEMS = (
     ("group", "Основное"),
-    ("class_stats", "Статистика класса", "fa5s.chart-bar", "#2563EB", "_show_class_stats"),
-    ("task_stats", "Статистика по заданиям", "fa5s.tasks", "#0EA5E9", "_show_task_stats"),
-    ("class_dynamics", "Динамика класса", "fa5s.chart-line", "#0EA5E9", "_show_class_dynamics"),
+    ("class_stats", "Статистика класса", "fa5s.chart-bar"),
+    ("task_stats", "Статистика по заданиям", "fa5s.tasks"),
+    ("class_dynamics", "Динамика класса", "fa5s.chart-line"),
     ("group", "Ученики"),
-    ("individual", "Индивидуальный анализ", "fa5s.user", "#0EA5E9", "_show_individual_analysis"),
-    ("student_skills", "Навыки ученика", "fa5s.user-graduate", "#10B981", "_show_student_skills"),
-    ("class_skills", "Навыки класса", "fa5s.users", "#2563EB", "_show_class_skills"),
+    ("individual", "Индивидуальный анализ", "fa5s.user"),
+    ("student_skills", "Навыки ученика", "fa5s.user-graduate"),
+    ("class_skills", "Навыки класса", "fa5s.users"),
     ("group", "Теория"),
-    ("theory_analysis", "Анализ использования теории", "fa5s.book-open", "#8B5CF6", "_show_theory_analysis"),
-    ("theory_graph", "График использования теории", "fa5s.book", "#8B5CF6", "_show_theory_graph"),
+    ("theory_analysis", "Анализ использования теории", "fa5s.book-open"),
+    ("theory_graph", "График использования теории", "fa5s.book"),
     ("group", "Прочее"),
-    ("time_check", "Проверка времени", "fa5s.clock", "#F59E0B", "_show_time_check"),
+    ("time_check", "Проверка времени", "fa5s.clock"),
     ("group", "Учителю"),
-    ("teacher_report", "Прогресс класса", "fa5s.clipboard-list", "#10B981", "_show_teacher_report"),
-    ("error_analysis", "Анализ ошибок", "fa5s.exclamation-triangle", "#F97316", "_show_error_analysis"),
-    ("fatigue_analysis", "Анализ утомляемости", "fa5s.battery-quarter", "#F97316", "_show_fatigue_analysis"),
-    ("pattern_analysis", "Паттерны решений", "fa5s.project-diagram", "#8B5CF6", "_show_pattern_analysis"),
+    ("teacher_report", "Прогресс класса", "fa5s.clipboard-list"),
+    ("error_analysis", "Анализ ошибок", "fa5s.exclamation-triangle"),
+    ("fatigue_analysis", "Анализ утомляемости", "fa5s.battery-quarter"),
+    ("pattern_analysis", "Паттерны решений", "fa5s.project-diagram"),
 )
 
 
-class _NavButton(QPushButton):
-    """Пункт бокового меню с подсветкой активного раздела."""
-
-    def __init__(
-        self, title: str, icon: str, icon_color: str, parent: QWidget | None = None
-    ) -> None:
-        super().__init__(title, parent)
-        self._icon_name = icon
-        self._icon_color = icon_color
-        self.setCheckable(True)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setFixedHeight(42)
-        self.setStyleSheet(
-            f"""
-            QPushButton {{
-                background-color: transparent;
-                color: {Theme.TEXT_SECONDARY};
-                border: none;
-                border-radius: 10px;
-                padding: 0 14px;
-                text-align: left;
-                font-size: 13px;
-            }}
-            QPushButton:hover {{ background-color: #F1F5F9; }}
-            QPushButton:checked {{
-                background-color: {Theme.PRIMARY_LIGHT};
-                color: #1D4ED8;
-                font-weight: bold;
-            }}
-            """
-        )
-        self.toggled.connect(self._sync_icon)
-        self._sync_icon(False)
-
-    def _sync_icon(self, checked: bool) -> None:
-        color = Theme.PRIMARY if checked else self._icon_color
-        try:
-            self.setIcon(qta.icon(self._icon_name, color=color))
-            self.setIconSize(QSize(16, 16))
-        except Exception:
-            pass
-
-
-class StatisticsWindow(QMainWindow):
-    """Отдельное frameless-окно со своим меню разделов статистики."""
+class StatisticsWindow(ShellWindow):
+    """Окно статистики с нативной рамкой ОС и общим светлым меню."""
 
     closed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Центр статистики")
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
-        self.setMinimumSize(1000, 650)
+        super().__init__("Центр статистики", min_size=(1000, 650), parent=parent)
+        self._closed_emitted = False
         self.resize(1400, 900)
 
-        self._pages: dict[str, QWidget] = {}
-        self._buttons: dict[str, _NavButton] = {}
-        self._closed_emitted = False
-
-        self._build_ui()
-        self.navigate(DEFAULT_SECTION)
-
-    # ------------------------------------------------------------------ UI
-    def _build_ui(self) -> None:
-        central = QWidget()
-        central.setStyleSheet(f"background-color: {Theme.BG_BASE}; {SCROLLBAR_STYLE}")
-        self.setCentralWidget(central)
-        root = QVBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-
-        root.addWidget(self._build_title_bar())
-
-        body = QHBoxLayout()
-        body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(0)
-        body.addWidget(self._build_sidebar())
-
-        self.stack = QStackedWidget()
-        self.stack.setStyleSheet("background: transparent;")
-        body.addWidget(self.stack, 1)
-        root.addLayout(body, 1)
-
-    def _build_title_bar(self) -> QWidget:
-        bar = TitleBar()
-        bar.set_toggle_callback(self._toggle_max)
-        bar.setFixedHeight(52)
-        bar.setStyleSheet(
-            f"QFrame {{ background-color: {Theme.BG_PANEL};"
-            f"border-bottom: 1px solid {Theme.BORDER}; }}"
+        logo_path = (
+            os.path.join(_state.filepath, "logo.png") if _state.filepath else ""
         )
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(16, 0, 10, 0)
-        layout.setSpacing(10)
-
-        title = QLabel("Статистика")
-        title.setStyleSheet(
-            f"font-size: 14px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
-            "background: transparent;"
+        sidebar = Sidebar(
+            NAV_ITEMS,
+            title="Статистика",
+            subtitle="Центр анализа",
+            logo_path=logo_path,
+            on_exit=self.close,
         )
-        title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        layout.addWidget(title)
-
-        divider = QFrame()
-        divider.setFixedSize(1, 18)
-        divider.setStyleSheet(f"background-color: {Theme.BORDER};")
-        layout.addWidget(divider)
-
-        self.section_label = QLabel("")
-        self.section_label.setStyleSheet(
-            f"font-size: 12px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
-        )
-        self.section_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        layout.addWidget(self.section_label)
-        layout.addStretch()
-
-        for text, callback, tooltip in (
-            ("—", self.showMinimized, "Свернуть"),
-            ("□", self._toggle_max, "Развернуть"),
-            ("✕", self.close, "Закрыть"),
-        ):
-            button = QPushButton(text)
-            button.setToolTip(tooltip)
-            button.setFixedSize(38, 32)
-            button.setCursor(Qt.PointingHandCursor)
-            button.setStyleSheet(
-                f"""
-                QPushButton {{
-                    background: transparent; color: {Theme.TEXT_SECONDARY};
-                    border: none; border-radius: 8px; font-size: 14px;
-                }}
-                QPushButton:hover {{ background-color: {Theme.BG_CARD}; }}
-                """
-            )
-            button.clicked.connect(callback)
-            layout.addWidget(button)
-
-        return bar
-
-    def _build_sidebar(self) -> QWidget:
-        sidebar = QFrame()
-        sidebar.setObjectName("stats-sidebar")
-        sidebar.setFixedWidth(260)
-        sidebar.setStyleSheet(
-            f"QFrame#stats-sidebar {{ background-color: {Theme.BG_PANEL};"
-            f"border-right: 1px solid {Theme.BORDER}; }}"
-            f"QFrame#stats-sidebar QLabel {{ background: transparent; }}"
-        )
-        layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-
-        header = QWidget()
-        header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(18, 18, 16, 12)
-        header_layout.setSpacing(10)
-
-        badge = QLabel("S")
-        badge.setFixedSize(38, 38)
-        badge.setAlignment(Qt.AlignCenter)
-        badge.setStyleSheet(
-            f"background-color: {Theme.PRIMARY_LIGHT}; color: {Theme.PRIMARY};"
-            "border-radius: 10px; font-size: 16px; font-weight: bold;"
-        )
-        header_layout.addWidget(badge)
-
-        titles = QVBoxLayout()
-        titles.setContentsMargins(0, 0, 0, 0)
-        titles.setSpacing(1)
-        name = QLabel("Статистика")
-        name.setStyleSheet(
-            f"font-size: 17px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
-        )
-        caption = QLabel("Центр анализа")
-        caption.setStyleSheet(f"font-size: 10px; color: {Theme.TEXT_TERTIARY};")
-        titles.addWidget(name)
-        titles.addWidget(caption)
-        header_layout.addLayout(titles, 1)
-        layout.addWidget(header)
-
-        divider = QFrame()
-        divider.setFixedHeight(1)
-        divider.setStyleSheet(f"background-color: {Theme.BORDER};")
-        layout.addWidget(divider)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
-        nav_holder = QWidget()
-        nav_holder.setStyleSheet("background: transparent;")
-        nav_layout = QVBoxLayout(nav_holder)
-        nav_layout.setContentsMargins(10, 6, 10, 10)
-        nav_layout.setSpacing(2)
-
-        self._group = QButtonGroup(self)
-        self._group.setExclusive(True)
+        self.setup_shell(sidebar)
 
         for item in NAV_ITEMS:
-            if item[0] == "group":
-                label = QLabel(item[1].upper())
-                label.setStyleSheet(
-                    f"font-size: 9px; font-weight: bold; color: {Theme.TEXT_TERTIARY};"
-                    "padding: 14px 10px 4px 10px; letter-spacing: 1px;"
-                )
-                nav_layout.addWidget(label)
-                continue
+            if item[0] != "group":
+                self.add_page(item[0], lambda section=item[0]: self._create_page(section))
 
-            section, title, icon, color, callback = item
-            button = _NavButton(title, icon, color)
-            button.clicked.connect(
-                lambda checked=False, name=section: self.navigate(name)
-            )
-            self._buttons[section] = button
-            self._group.addButton(button)
-            nav_layout.addWidget(button)
-
-        nav_layout.addStretch()
-        scroll.setWidget(nav_holder)
-        layout.addWidget(scroll, 1)
-
-        footer = QWidget()
-        footer_layout = QVBoxLayout(footer)
-        footer_layout.setContentsMargins(10, 6, 10, 12)
-        footer_layout.setSpacing(6)
-        footer_divider = QFrame()
-        footer_divider.setFixedHeight(1)
-        footer_divider.setStyleSheet(f"background-color: {Theme.BORDER};")
-        footer_layout.addWidget(footer_divider)
-
-        exit_button = QPushButton("  Выход")
-        exit_button.setCursor(Qt.PointingHandCursor)
-        exit_button.setFixedHeight(42)
-        exit_button.setStyleSheet(
-            f"""
-            QPushButton {{
-                background-color: transparent; color: {Theme.DANGER};
-                border: none; border-radius: 10px; padding: 0 14px;
-                text-align: left; font-size: 13px;
-            }}
-            QPushButton:hover {{ background-color: #FFF1F2; }}
-            """
-        )
-        set_icon(exit_button, "fa5s.sign-out-alt", Theme.DANGER, 16)
-        exit_button.clicked.connect(self.close)
-        footer_layout.addWidget(exit_button)
-        layout.addWidget(footer)
-
-        return sidebar
+        self.navigate(DEFAULT_SECTION)
 
     # ------------------------------------------------------------- sections
     def navigate(self, section: str) -> None:
-        page = self._ensure_page(section)
+        page = self.select(section)
         if page is None:
             return
-        self.stack.setCurrentWidget(page)
-
-        button = self._buttons.get(section)
-        if button is not None and not button.isChecked():
-            button.setChecked(True)
-
         title = next(
             (item[1] for item in NAV_ITEMS if item[0] == section), "Статистика"
         )
-        self.section_label.setText(title)
+        self.setWindowTitle(f"Статистика — {title}")
 
-    def _ensure_page(self, section: str) -> QWidget | None:
-        page = self._pages.get(section)
-        if page is not None:
-            return page
-
+    def _create_page(self, section: str) -> QWidget | None:
         if section == "class_dynamics":
-            page = ClassDynamicsPage()
-        elif section == "class_stats":
+            return ClassDynamicsPage()
+        if section == "class_stats":
             from app.ui_qt.stats.class_summary import ClassSummaryPage
 
-            page = ClassSummaryPage()
-        elif section == "task_stats":
+            return ClassSummaryPage()
+        if section == "task_stats":
             from app.ui_qt.stats.task_summary import TaskSummaryPage
 
-            page = TaskSummaryPage()
-        elif section == "individual":
+            return TaskSummaryPage()
+        if section == "individual":
             from app.ui_qt.stats.student_summary import StudentSummaryPage
 
-            page = StudentSummaryPage()
-        elif section == "student_skills":
+            return StudentSummaryPage()
+        if section == "student_skills":
             from app.ui_qt.stats.student_skills import StudentSkillsPage
 
-            page = StudentSkillsPage()
-        elif section == "class_skills":
+            return StudentSkillsPage()
+        if section == "class_skills":
             from app.ui_qt.stats.class_skills import ClassSkillsPage
 
-            page = ClassSkillsPage()
-        elif section == "theory_analysis":
+            return ClassSkillsPage()
+        if section == "theory_analysis":
             from app.ui_qt.stats.theory import TheoryAnalysisPage
 
-            page = TheoryAnalysisPage()
-        elif section == "theory_graph":
+            return TheoryAnalysisPage()
+        if section == "theory_graph":
             from app.ui_qt.stats.theory import TheoryGraphPage
 
-            page = TheoryGraphPage()
-        elif section == "time_check":
+            return TheoryGraphPage()
+        if section == "time_check":
             from app.ui_qt.stats.time_check import TimeCheckPage
 
-            page = TimeCheckPage()
-        elif section == "teacher_report":
+            return TimeCheckPage()
+        if section == "teacher_report":
             from app.ui_qt.stats.teacher_report import ClassProgressPage
 
-            page = ClassProgressPage()
-        elif section == "error_analysis":
+            return ClassProgressPage()
+        if section == "error_analysis":
             from app.ui_qt.stats.error_analysis import ErrorAnalysisPage
 
-            page = ErrorAnalysisPage()
-        elif section == "fatigue_analysis":
+            return ErrorAnalysisPage()
+        if section == "fatigue_analysis":
             from app.ui_qt.stats.fatigue_analysis import FatigueAnalysisPage
 
-            page = FatigueAnalysisPage()
-        elif section == "pattern_analysis":
+            return FatigueAnalysisPage()
+        if section == "pattern_analysis":
             from app.ui_qt.stats.pattern_analysis import PatternAnalysisPage
 
-            page = PatternAnalysisPage()
-        else:
-            return None
-
-        self._pages[section] = page
-        self.stack.addWidget(page)
-        return page
+            return PatternAnalysisPage()
+        return None
 
     # --------------------------------------------------------------- window
-    def _toggle_max(self) -> None:
-        if self.isMaximized():
-            self.showNormal()
-        else:
-            self.showMaximized()
-
     def closeEvent(self, event) -> None:  # noqa: N802
         if not self._closed_emitted:
             self._closed_emitted = True
