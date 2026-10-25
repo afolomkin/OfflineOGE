@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
     QRadioButton,
     QScrollArea,
     QSlider,
@@ -43,51 +42,52 @@ from app.core.subject_profile import (
     save_subject_profile,
 )
 from app.core.task_storage import TaskStorage, detect_layout
-from app.ui_qt.common import apply_card, btn_style, set_icon
-from app.ui_qt.stats.common import combo_style, page_background, radio_style, SCROLLBAR_STYLE
+from app.ui_qt.design.shell import NavItem
+from app.ui_qt.design.widgets import (
+    Card,
+    PageHeader,
+    make_button,
+    page_background,
+)
 from app.ui_qt.theme import Theme
 
 
-FIELD_QSS = f"""
-    QLineEdit, QSpinBox, QDateEdit {{
-        background-color: {Theme.BG_PANEL};
-        border: 1px solid {Theme.BORDER}; border-radius: 8px;
-        padding: 5px 12px; font-size: 14px; color: {Theme.TEXT_PRIMARY};
-    }}
-    QLineEdit:focus, QSpinBox:focus, QDateEdit:focus {{ border-color: {Theme.PRIMARY}; }}
-"""
-
-CAPTION_QSS = f"font-size: 12px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
-NOTE_QSS = f"font-size: 10px; color: {Theme.TEXT_MUTED}; background: transparent;"
+CAPTION_QSS = (
+    f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_TERTIARY};"
+    "background: transparent;"
+)
+NOTE_QSS = (
+    f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_MUTED};"
+    "background: transparent;"
+)
 
 
-def _section(title: str, icon: str) -> tuple[QFrame, QVBoxLayout]:
-    """Заголовок подраздела внутри страницы настроек."""
-    frame = QFrame()
-    layout = QVBoxLayout(frame)
-    layout.setContentsMargins(24, 20, 24, 20)
-    layout.setSpacing(8)
-    header = QLabel(f"{icon}  {title}")
+def _section(title: str) -> tuple[Card, QVBoxLayout]:
+    card = Card(margins=(24, 20, 24, 20), spacing=8)
+    header = QLabel(title)
     header.setStyleSheet(
-        f"font-size: 17px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
-        "background: transparent;"
+        f"font-size: {Theme.FONT_SIZE_LARGE}px; font-weight: bold;"
+        f"color: {Theme.TEXT_PRIMARY}; background: transparent;"
     )
-    layout.addWidget(header)
-    return frame, layout
+    card.body.addWidget(header)
+    return card, card.body
 
 
 def _info_box(text: str, bg: str = Theme.PRIMARY_LIGHT, border: str = "#BFDBFE",
-              color: str = Theme.PRIMARY) -> QFrame:
+              color: str = Theme.TEXT_SECONDARY) -> QFrame:
     frame = QFrame()
     frame.setStyleSheet(
         f"QFrame {{ background-color: {bg}; border: 1px solid {border};"
-        f" border-radius: 10px; }}"
+        f" border-radius: {Theme.RADIUS_SM}px; }}"
     )
     layout = QVBoxLayout(frame)
     layout.setContentsMargins(16, 10, 16, 10)
     label = QLabel(text)
     label.setWordWrap(True)
-    label.setStyleSheet(f"font-size: 11px; color: {color}; border: none;")
+    label.setStyleSheet(
+        f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {color}; border: none;"
+        "background: transparent;"
+    )
     layout.addWidget(label)
     return frame
 
@@ -96,14 +96,14 @@ class SettingsPage(QWidget):
     """Настройки программы: меню подразделов слева, содержимое справа."""
 
     SECTIONS = (
-        ("org", "Организация", "🏢"),
-        ("path", "Путь к данным", "📁"),
-        ("theory", "Теория", "📚"),
-        ("internet", "Интернет", "🌐"),
-        ("year", "Год и школа", "🎓"),
-        ("subject", "Предмет", "📘"),
-        ("grades", "Оценки", "⭐"),
-        ("password", "Пароль", "🔐"),
+        ("org", "Организация", "fa5s.building"),
+        ("path", "Путь к данным", "fa5s.folder-open"),
+        ("theory", "Теория", "fa5s.book"),
+        ("internet", "Интернет", "fa5s.globe"),
+        ("year", "Год и школа", "fa5s.graduation-cap"),
+        ("subject", "Предмет", "fa5s.book-open"),
+        ("grades", "Оценки", "fa5s.star"),
+        ("password", "Пароль", "fa5s.lock"),
     )
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -117,92 +117,48 @@ class SettingsPage(QWidget):
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(16, 16, 16, 16)
-        root.setSpacing(10)
+        root.setContentsMargins(20, 18, 20, 18)
+        root.setSpacing(12)
 
-        # Шапка с кнопкой сохранения.
-        header = QFrame()
-        apply_card(header, 14)
-        h = QHBoxLayout(header)
-        h.setContentsMargins(20, 12, 20, 12)
-        h.setSpacing(12)
-        badge = QLabel("⚙")
-        badge.setFixedSize(44, 44)
-        badge.setAlignment(Qt.AlignCenter)
-        badge.setStyleSheet(
-            f"background-color: {Theme.PRIMARY_LIGHT}; border-radius: 12px;"
-            f"font-size: 20px; color: {Theme.PRIMARY};"
+        header = PageHeader(
+            "Настройки программы", "Параметры, оценивание и данные", "fa5s.cog"
         )
-        h.addWidget(badge)
-        title_box = QVBoxLayout()
-        t1 = QLabel("Настройки программы")
-        t1.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
-        t2 = QLabel("Параметры, оценивание и данные")
-        t2.setStyleSheet(CAPTION_QSS)
-        title_box.addWidget(t1)
-        title_box.addWidget(t2)
-        h.addLayout(title_box, 1)
-        save_btn = QPushButton("Сохранить")
-        save_btn.setCursor(Qt.PointingHandCursor)
-        save_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(save_btn, "fa5s.save", "white", 13)
+        save_btn = make_button(
+            "Сохранить", "primary", icon="fa5s.save", height=34
+        )
         save_btn.clicked.connect(self._save)
-        h.addWidget(save_btn)
+        header.layout().addWidget(save_btn)
         root.addWidget(header)
 
         body = QHBoxLayout()
-        body.setSpacing(10)
+        body.setSpacing(12)
 
-        # Меню подразделов.
-        menu = QFrame()
+        menu = Card(margins=(8, 12, 8, 12), spacing=2)
         menu.setFixedWidth(220)
-        menu.setStyleSheet(
-            f"QFrame {{ background-color: {Theme.BG_PANEL};"
-            f"border: 1px solid {Theme.BORDER}; border-radius: 12px; }}"
-        )
-        menu_layout = QVBoxLayout(menu)
-        menu_layout.setContentsMargins(8, 12, 8, 12)
-        menu_layout.setSpacing(2)
         cap = QLabel("РАЗДЕЛЫ")
         cap.setStyleSheet(
-            f"font-size: 9px; font-weight: bold; color: {Theme.TEXT_MUTED};"
-            "padding: 0 10px 6px 10px;"
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
+            f"color: {Theme.TEXT_MUTED}; padding: 0 10px 6px 10px;"
+            "background: transparent;"
         )
-        menu_layout.addWidget(cap)
+        menu.body.addWidget(cap)
         self._buttons = {}
         self._button_group = QButtonGroup(self)
         for key, title, icon in self.SECTIONS:
-            button = QPushButton(f"{icon}   {title}")
-            button.setCheckable(True)
-            button.setCursor(Qt.PointingHandCursor)
-            button.setFixedHeight(38)
-            button.setStyleSheet(
-                f"""
-                QPushButton {{
-                    background: transparent; color: {Theme.TEXT_SECONDARY};
-                    border: none; border-radius: 8px; padding: 0 10px;
-                    text-align: left; font-size: 13px;
-                }}
-                QPushButton:hover {{ background-color: #F1F5F9; }}
-                QPushButton:checked {{
-                    background-color: {Theme.PRIMARY_LIGHT}; color: #1D4ED8;
-                    font-weight: bold;
-                }}
-                """
-            )
+            button = NavItem(title, icon, height=38)
             button.clicked.connect(lambda checked=False, k=key: self._select(k))
             self._button_group.addButton(button)
             self._buttons[key] = button
-            menu_layout.addWidget(button)
-        menu_layout.addStretch()
+            menu.body.addWidget(button)
+        menu.body.addStretch()
         note = QLabel("Изменения применяются\nпосле сохранения")
         note.setStyleSheet(
-            f"font-size: 9px; color: {Theme.TEXT_MUTED}; padding: 8px 10px;"
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_MUTED};"
+            "padding: 8px 10px; background: transparent;"
         )
-        menu_layout.addWidget(note)
+        menu.body.addWidget(note)
         body.addWidget(menu)
 
-        # Содержимое.
         self.stack = QStackedWidget()
         self.stack.addWidget(self._build_org_page())
         self.stack.addWidget(self._build_path_page())
@@ -220,20 +176,16 @@ class SettingsPage(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }" + SCROLLBAR_STYLE
-        )
-        inner.setStyleSheet(f"background: {Theme.BG_PANEL}; border-radius: 12px;")
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         scroll.setWidget(inner)
         return scroll
 
     def _build_org_page(self) -> QWidget:
-        page, layout = _section("Организация", "🏢")
+        page, layout = _section("Организация")
         caption = QLabel("Введите название вашей организации:")
         caption.setStyleSheet(CAPTION_QSS)
         layout.addWidget(caption)
         self.org_entry = QLineEdit()
-        self.org_entry.setStyleSheet(FIELD_QSS)
         self.org_entry.setMaximumWidth(480)
         self.org_entry.setText(self._load_setting("organization_name", ""))
         layout.addWidget(self.org_entry)
@@ -241,24 +193,17 @@ class SettingsPage(QWidget):
         return self._page_scroll(page)
 
     def _build_path_page(self) -> QWidget:
-        page, layout = _section("Путь к данным", "📁")
+        page, layout = _section("Путь к данным")
         caption = QLabel("Путь к рабочей директории:")
         caption.setStyleSheet(CAPTION_QSS)
         layout.addWidget(caption)
         row = QHBoxLayout()
         row.setSpacing(8)
         self.path_entry = QLineEdit()
-        self.path_entry.setStyleSheet(FIELD_QSS)
         self.path_entry.setMinimumWidth(420)
         self.path_entry.setText(self._load_data_path())
         row.addWidget(self.path_entry)
-        browse = QPushButton("Обзор...")
-        browse.setCursor(Qt.PointingHandCursor)
-        browse.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.BG_CARD}; color: {Theme.PRIMARY};"
-            f" border: 1px solid {Theme.BORDER}; border-radius: 8px; padding: 5px 14px;"
-            f" font-size: 14px; }} QPushButton:hover {{ background-color: {Theme.PRIMARY_LIGHT}; }}"
-        )
+        browse = make_button("Обзор...", "secondary", icon="fa5s.folder-open")
         browse.clicked.connect(self._browse_folder)
         row.addWidget(browse)
         row.addStretch()
@@ -275,15 +220,18 @@ class SettingsPage(QWidget):
         return self._page_scroll(page)
 
     def _build_theory_page(self) -> QWidget:
-        page, layout = _section("Теория", "📚")
+        page, layout = _section("Теория")
         title = QLabel("Настройки уровня доступа к теории")
-        title.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {Theme.PRIMARY};")
+        title.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_SECONDARY};"
+        )
         layout.addWidget(title, 0, Qt.AlignHCenter)
 
         current = self._read_theory_level()
         self.theory_label = QLabel(f"Текущий уровень: {current}")
         self.theory_label.setStyleSheet(
-            f"font-size: 20px; font-weight: bold; color: {Theme.PRIMARY};"
+            f"font-size: {Theme.FONT_SIZE_TITLE}px; font-weight: bold;"
+            f"color: {Theme.PRIMARY};"
         )
         layout.addWidget(self.theory_label, 0, Qt.AlignHCenter)
 
@@ -312,7 +260,8 @@ class SettingsPage(QWidget):
         for text in ("Отключено", "Уровень 0", "Уровень 1", "Уровень 2"):
             label = QLabel(text)
             label.setStyleSheet(
-                f"font-size: 10px; font-weight: bold; color: {Theme.TEXT_TERTIARY};"
+                f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
+                f"color: {Theme.TEXT_TERTIARY};"
             )
             labels.addWidget(label, 1, Qt.AlignHCenter)
         wrapper = QWidget()
@@ -325,15 +274,15 @@ class SettingsPage(QWidget):
         self.theory_desc.setAlignment(Qt.AlignCenter)
         self.theory_desc.setStyleSheet(
             f"background-color: {Theme.PRIMARY_LIGHT}; border: 1px solid #BFDBFE;"
-            f"border-radius: 10px; padding: 14px; font-size: 13px;"
-            f"color: {Theme.TEXT_PRIMARY};"
+            f"border-radius: {Theme.RADIUS_SM}px; padding: 14px;"
+            f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_PRIMARY};"
         )
         layout.addWidget(self.theory_desc)
         layout.addStretch()
         return self._page_scroll(page)
 
     def _build_internet_page(self) -> QWidget:
-        page, layout = _section("Интернет", "🌐")
+        page, layout = _section("Интернет")
         caption = QLabel(
             "Управление проверкой наличия интернет-соединения во время тестирования:"
         )
@@ -342,27 +291,31 @@ class SettingsPage(QWidget):
         layout.addWidget(caption)
 
         layout.addWidget(_info_box(
-            "ℹ️ Информация\n\nКогда контроль включен, программа будет отслеживать наличие "
-            "интернет-соединения.\nПри обнаружении подключения к интернету программа выдаст "
-            "предупреждение\nи будет ожидать отключения интернета для продолжения работы."
+            "Когда контроль включён, программа отслеживает наличие интернет-соединения. "
+            "При обнаружении подключения выдаётся предупреждение, и работа продолжается "
+            "только после отключения интернета."
         ))
 
         internet_control = self._load_int_setting("internet_control", 0)
         self.current_internet_label = QLabel(
-            f"📁 Текущее значение в файле: "
-            f"{'1 (Контроль включен)' if internet_control == 1 else '0 (Контроль отключен)'}"
+            "Текущее значение в файле: "
+            f"{'1 (Контроль включён)' if internet_control == 1 else '0 (Контроль отключён)'}"
         )
         self.current_internet_label.setStyleSheet(
-            f"background-color: #FFF3CD; border: 1px solid #FDE68A; border-radius: 10px;"
-            f"padding: 10px; font-size: 12px; font-weight: bold; color: #856404;"
+            "background-color: #FFF3CD; border: 1px solid #FDE68A;"
+            f"border-radius: {Theme.RADIUS_SM}px; padding: 10px;"
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold; color: #856404;"
         )
         layout.addWidget(self.current_internet_label)
 
         self.internet_group = QButtonGroup(self)
-        self.internet_off = QRadioButton("🔴 Контроль отключен (интернет разрешен) — значение 0")
-        self.internet_on = QRadioButton("🟢 Контроль включен (интернет запрещен) — значение 1")
+        self.internet_off = QRadioButton(
+            "Контроль отключён (интернет разрешён) — значение 0"
+        )
+        self.internet_on = QRadioButton(
+            "Контроль включён (интернет запрещён) — значение 1"
+        )
         for b in (self.internet_off, self.internet_on):
-            b.setStyleSheet(radio_style())
             self.internet_group.addButton(b)
             layout.addWidget(b, 0, Qt.AlignLeft)
         (self.internet_on if internet_control == 1 else self.internet_off).setChecked(True)
@@ -371,14 +324,13 @@ class SettingsPage(QWidget):
         return self._page_scroll(page)
 
     def _build_year_page(self) -> QWidget:
-        page, layout = _section("Год и школа", "🎓")
+        page, layout = _section("Год и школа")
 
         cap = QLabel("Текущий учебный год:")
         cap.setStyleSheet(CAPTION_QSS)
         layout.addWidget(cap)
         self.year_combo = QComboBox()
         self.year_combo.setEditable(True)
-        self.year_combo.setStyleSheet(combo_style())
         now = datetime.date.today().year
         options = [f"{y}-{y + 1}" for y in range(now - 1, now + 30)]
         self.year_combo.addItems(options)
@@ -393,7 +345,6 @@ class SettingsPage(QWidget):
         layout.addSpacing(6)
         layout.addWidget(cap)
         self.school_entry = QLineEdit()
-        self.school_entry.setStyleSheet(FIELD_QSS)
         self.school_entry.setMaximumWidth(480)
         self.school_entry.setText(self._load_setting("current_school", "") or
                                   str(getattr(_state, "current_school", "") or ""))
@@ -405,7 +356,8 @@ class SettingsPage(QWidget):
 
         period_title = QLabel("Период вывода данных")
         period_title.setStyleSheet(
-            f"font-size: 14px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+            f"font-size: {Theme.FONT_SIZE_BODY}px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY};"
         )
         layout.addSpacing(8)
         layout.addWidget(period_title)
@@ -421,14 +373,13 @@ class SettingsPage(QWidget):
         for widget, value in ((self.start_date, start_str), (self.end_date, end_str)):
             widget.setCalendarPopup(True)
             widget.setDisplayFormat("yyyy-MM-dd")
-            widget.setStyleSheet(combo_style())
             widget.setDate(QDate.fromString(value, "yyyy-MM-dd"))
         date_row = QHBoxLayout()
         for label_text, widget in (("Дата начала:", self.start_date),
                                    ("Дата окончания:", self.end_date)):
             cap = QLabel(label_text)
             cap.setStyleSheet(
-                f"font-size: 12px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+                f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_SECONDARY};"
             )
             date_row.addWidget(cap)
             date_row.addWidget(widget)
@@ -442,10 +393,9 @@ class SettingsPage(QWidget):
         dates_note.setStyleSheet(NOTE_QSS)
         layout.addWidget(dates_note)
 
-        import_btn = QPushButton("Импорт учеников из файла")
-        import_btn.setCursor(Qt.PointingHandCursor)
-        import_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(import_btn, "fa5s.download", "white", 13)
+        import_btn = make_button(
+            "Импорт учеников из файла", "primary", icon="fa5s.download"
+        )
         import_btn.clicked.connect(self._import_students)
         layout.addSpacing(6)
         layout.addWidget(import_btn, 0, Qt.AlignLeft)
@@ -456,12 +406,11 @@ class SettingsPage(QWidget):
         return self._page_scroll(page)
 
     def _build_subject_page(self) -> QWidget:
-        page, layout = _section("Предмет", "📘")
+        page, layout = _section("Предмет")
         cap = QLabel("Название предмета:")
         cap.setStyleSheet(CAPTION_QSS)
         layout.addWidget(cap)
         self.subject_entry = QLineEdit()
-        self.subject_entry.setStyleSheet(FIELD_QSS)
         self.subject_entry.setMaximumWidth(480)
         self.subject_entry.setText(settings_repo.get_subject_name(self.filepath))
         layout.addWidget(self.subject_entry)
@@ -478,7 +427,6 @@ class SettingsPage(QWidget):
         self.task_count_spin = QSpinBox()
         self.task_count_spin.setRange(4, 100)
         self.task_count_spin.setValue(current_profile().task_count)
-        self.task_count_spin.setStyleSheet(FIELD_QSS)
         self.task_count_spin.setFixedWidth(110)
         layout.addWidget(self.task_count_spin)
         note = QLabel(
@@ -495,7 +443,6 @@ class SettingsPage(QWidget):
         self.duration_spin.setRange(15, 600)
         self.duration_spin.setValue(current_profile().duration_minutes)
         self.duration_spin.setSuffix(" мин")
-        self.duration_spin.setStyleSheet(FIELD_QSS)
         self.duration_spin.setFixedWidth(110)
         layout.addWidget(self.duration_spin)
         note = QLabel(
@@ -507,7 +454,7 @@ class SettingsPage(QWidget):
         return self._page_scroll(page)
 
     def _build_grades_page(self) -> QWidget:
-        page, layout = _section("Оценки", "⭐")
+        page, layout = _section("Оценки")
         caption = QLabel(
             "Укажите минимальное количество первичных баллов для каждой оценки.\n"
             "Шкала используется при завершении тестирования и отображении успеваемости."
@@ -539,13 +486,12 @@ class SettingsPage(QWidget):
             row.addWidget(badge)
             label = QLabel(text)
             label.setStyleSheet(
-                f"font-size: 12px; color: {Theme.TEXT_PRIMARY};"
+                f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_PRIMARY};"
             )
             row.addWidget(label, 1)
             spin = QSpinBox()
             spin.setRange(minimum, 100)
             spin.setValue(int(thresholds.get(key, 0)))
-            spin.setStyleSheet(FIELD_QSS)
             spin.setFixedWidth(90)
             spin.valueChanged.connect(self._update_scale_preview)
             self.grade_spins[key] = spin
@@ -556,18 +502,14 @@ class SettingsPage(QWidget):
         self.scale_preview = QLabel("")
         self.scale_preview.setStyleSheet(
             f"background-color: {Theme.PRIMARY_LIGHT}; border: 1px solid #BFDBFE;"
-            f"border-radius: 10px; padding: 10px; font-size: 12px;"
-            f"color: {Theme.TEXT_PRIMARY};"
+            f"border-radius: {Theme.RADIUS_SM}px; padding: 10px;"
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_PRIMARY};"
         )
         layout.addWidget(self.scale_preview)
         self._update_scale_preview()
 
-        reset_btn = QPushButton("Сбросить шкалу по числу заданий")
-        reset_btn.setCursor(Qt.PointingHandCursor)
-        reset_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.BG_CARD}; color: {Theme.PRIMARY};"
-            f" border: 1px solid {Theme.BORDER}; border-radius: 8px; padding: 6px 14px;"
-            f" font-size: 13px; }} QPushButton:hover {{ background-color: {Theme.PRIMARY_LIGHT}; }}"
+        reset_btn = make_button(
+            "Сбросить шкалу по числу заданий", "secondary", icon="fa5s.undo"
         )
         reset_btn.clicked.connect(self._reset_grades)
         layout.addWidget(reset_btn, 0, Qt.AlignLeft)
@@ -575,7 +517,7 @@ class SettingsPage(QWidget):
         return self._page_scroll(page)
 
     def _build_password_page(self) -> QWidget:
-        page, layout = _section("Пароль", "🔐")
+        page, layout = _section("Пароль")
         caption = QLabel(
             "Пароль нужен для входа в режимы администратора и для пересчёта уровней заданий."
         )
@@ -588,7 +530,6 @@ class SettingsPage(QWidget):
         self.password_confirm = QLineEdit()
         for widget in (self.password_current, self.password_new, self.password_confirm):
             widget.setEchoMode(QLineEdit.Password)
-            widget.setStyleSheet(FIELD_QSS)
             widget.setMaximumWidth(360)
         for text, widget in (
             ("Текущий пароль:", self.password_current),
@@ -599,7 +540,7 @@ class SettingsPage(QWidget):
             cap = QLabel(text)
             cap.setFixedWidth(200)
             cap.setStyleSheet(
-                f"font-size: 12px; color: {Theme.TEXT_PRIMARY};"
+                f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_PRIMARY};"
             )
             row.addWidget(cap)
             row.addWidget(widget, 1)
@@ -615,7 +556,7 @@ class SettingsPage(QWidget):
         layout.addSpacing(4)
         layout.addWidget(note)
         layout.addWidget(_info_box(
-            "ℹ️ Пароль хранится в базе данных и применяется сразу после сохранения."
+            "Пароль хранится в базе данных и применяется сразу после сохранения."
         ))
         layout.addStretch()
         return self._page_scroll(page)
@@ -638,10 +579,10 @@ class SettingsPage(QWidget):
 
     def _level_description(self, level: int) -> str:
         descriptions = {
-            -1: "📛 Теория отключена для всех студентов",
-            0: "📚 Доступ только для уровня 0 (средний балл ≤ 4.0)",
-            1: "📖 Доступ для уровней 0-1 (средний балл ≤ 4.5)",
-            2: "📗 Доступ для всех уровней (все студенты)",
+            -1: "Теория отключена для всех студентов",
+            0: "Доступ только для уровня 0 (средний балл ≤ 4.0)",
+            1: "Доступ для уровней 0-1 (средний балл ≤ 4.5)",
+            2: "Доступ для всех уровней (все студенты)",
         }
         return descriptions.get(int(level), "Неизвестный уровень")
 
@@ -693,7 +634,7 @@ class SettingsPage(QWidget):
                 f"• Оценка «5»: от {g5} баллов и выше"
             )
             if not (g2 <= g3 - 1 and g3 < g4 and g4 < g5):
-                text += "\n⚠️ Внимание: пороги баллов должны строго возрастать (2 < 3 < 4 < 5)!"
+                text += "\nВнимание: пороги баллов должны строго возрастать (2 < 3 < 4 < 5)!"
             self.scale_preview.setText(text)
         except Exception:
             self.scale_preview.setText("Введите корректные числовые значения баллов.")

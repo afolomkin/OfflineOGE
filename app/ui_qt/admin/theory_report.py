@@ -37,6 +37,7 @@ from app.ui_qt.stats.common import (
     build_header,
     combo_style,
     db_path,
+    empty_state,
     page_background,
     stats_table,
 )
@@ -140,7 +141,13 @@ class TheoryReportPage(QWidget):
         frow.addStretch()
         layout.addWidget(filter_frame)
 
+        self.empty_label = empty_state(
+            "Нажмите «Показать», чтобы построить отчёт по теории"
+        )
+        layout.addWidget(self.empty_label, 1)
+
         self.table = stats_table([])
+        self.table.hide()
         layout.addWidget(self.table, 1)
 
         self.summary_label = QLabel("")
@@ -226,6 +233,8 @@ class TheoryReportPage(QWidget):
         self._clear_results()
 
     def _clear_results(self) -> None:
+        self.table.hide()
+        self.empty_label.show()
         self.table.clear()
         self.table.setRowCount(0)
         self.table.setColumnCount(0)
@@ -361,6 +370,8 @@ class TheoryReportPage(QWidget):
         )
 
     def _show_table(self, headers: list[str], rows: list[list[str]], value_col: int) -> None:
+        self.empty_label.hide()
+        self.table.show()
         self.table.clear()
         self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(headers)

@@ -103,6 +103,9 @@ class LevelResetPage(QWidget):
 
         self.table = stats_table(["№", "Задание", "Текущий уровень", "Эталон", "Действие"])
         self.table.setColumnWidth(0, 50)
+        self.table.setColumnWidth(2, 130)
+        self.table.setColumnWidth(3, 100)
+        self.table.setColumnWidth(4, 110)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         layout.addWidget(self.table, 1)
 

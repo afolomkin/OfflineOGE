@@ -379,7 +379,7 @@ class PatternAnalysisPage(QWidget):
             )
             label = QLabel(icon + issue.detail)
             label.setStyleSheet(
-                f"font-size: 10px; color: {issue_color}; background: transparent;"
+                f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {issue_color}; background: transparent;"
             )
             text_layout.addWidget(label)
         card_layout.addWidget(text_area)

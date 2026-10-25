@@ -101,6 +101,7 @@ def make_button(
         }}
         QPushButton:hover {{ background-color: {hover}; }}
         QPushButton:pressed {{ background-color: {hover}; }}
+        QPushButton:focus {{ border: 2px solid {Theme.PRIMARY_HOVER}; }}
         QPushButton:disabled {{ background-color: {Theme.BG_CARD}; color: {Theme.TEXT_MUTED}; }}
         """
     )
@@ -125,6 +126,7 @@ class PageHeader(QFrame):
     ) -> None:
         super().__init__(parent)
         apply_card(self, 14)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(20, 14, 20, 14)
         layout.setSpacing(14)
@@ -311,6 +313,7 @@ def empty_state(text: str, hint: str = "") -> QLabel:
     label = QLabel(f"{text}\n{hint}".strip())
     label.setAlignment(Qt.AlignCenter)
     label.setWordWrap(True)
+    label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
     label.setStyleSheet(
         f"font-size: 14px; color: {Theme.TEXT_TERTIARY};"
         "background: transparent; padding: 40px 20px;"

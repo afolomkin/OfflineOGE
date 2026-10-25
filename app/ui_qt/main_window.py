@@ -213,7 +213,7 @@ class _AboutDialog(QDialog):
             role_badge.setStyleSheet(f"""
                 background-color: {Theme.PRIMARY_LIGHT};
                 color: {Theme.PRIMARY};
-                font-size: 10px;
+                font-size: 11px;
                 font-weight: bold;
                 padding: 2px 10px;
                 border-radius: 8px;

@@ -54,7 +54,10 @@ CAPTION_QSS = (
     " background: transparent;"
 )
 HINT_QSS = f"font-size: 11px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
-NOTE_QSS = f"font-size: 10px; color: {Theme.TEXT_MUTED}; background: transparent;"
+NOTE_QSS = (
+    f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_MUTED};"
+    "background: transparent;"
+)
 
 
 @dataclass(frozen=True)

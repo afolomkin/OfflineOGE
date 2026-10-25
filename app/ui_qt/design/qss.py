@@ -98,6 +98,7 @@ def build_app_qss() -> str:
         background-color: {Theme.HOVER};
         border-color: {Theme.TEXT_MUTED};
     }}
+    QPushButton:focus {{ border-color: {Theme.PRIMARY}; }}
     QPushButton:pressed {{ background-color: {Theme.PRESSED}; }}
     QPushButton:disabled {{
         background-color: {Theme.BG_CARD};
@@ -175,8 +176,9 @@ def build_app_qss() -> str:
     }}
     QRadioButton::indicator {{ border-radius: 9px; }}
     QRadioButton::indicator:checked {{
-        border: 5px solid {Theme.PRIMARY};
-        background: {Theme.BG_PANEL};
+        background-color: {Theme.PRIMARY};
+        border: 1.5px solid {Theme.PRIMARY};
+        border-radius: 9px;
     }}
     QCheckBox::indicator:disabled, QRadioButton::indicator:disabled {{
         border-color: {Theme.BORDER};

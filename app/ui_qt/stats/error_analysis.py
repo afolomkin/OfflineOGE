@@ -223,7 +223,7 @@ class ErrorAnalysisPage(QWidget):
                 name_label = QLabel(name)
                 name_label.setFixedWidth(360)
                 name_label.setStyleSheet(
-                    f"font-size: 10px; color: {Theme.TEXT_PRIMARY}; background: transparent;"
+                    f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_PRIMARY}; background: transparent;"
                 )
                 row.addWidget(name_label)
                 bar = QFrame()
@@ -238,7 +238,7 @@ class ErrorAnalysisPage(QWidget):
                 row.addWidget(bar)
                 pct = QLabel(f"{rate * 100:.0f}%")
                 pct.setStyleSheet(
-                    f"font-size: 10px; font-weight: bold;"
+                    f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
                     f"color: {_error_color(rate)}; background: transparent;"
                 )
                 row.addWidget(pct)
@@ -247,7 +247,7 @@ class ErrorAnalysisPage(QWidget):
         else:
             empty = QLabel("Нет навыков с ошибками > 20%")
             empty.setStyleSheet(
-                f"font-size: 10px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+                f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
             )
             skills_col.addWidget(empty)
         skills_col.addStretch()

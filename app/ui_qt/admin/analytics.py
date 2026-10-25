@@ -7,9 +7,7 @@
 
 from __future__ import annotations
 
-import os
-
-from PySide6.QtCore import Qt, QDate
+from PySide6.QtCore import QDate
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -17,8 +15,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
-    QPushButton,
     QScrollArea,
     QTabWidget,
     QVBoxLayout,
@@ -29,9 +25,15 @@ import matplotlib.pyplot as plt
 from app import _state
 from app.core.data_manager import read_students_from_db
 from app.stats.data import skill_admin
-from app.ui_qt.common import apply_card, btn_style
+from app.ui_qt.common import apply_card
+from app.ui_qt.design.widgets import (
+    PageHeader,
+    build_filter_card,
+    empty_state,
+    filter_label,
+    make_button,
+)
 from app.ui_qt.stats.common import (
-    CHART_COLORS,
     ChartCanvas,
     checkbox_style,
     combo_style,
@@ -40,15 +42,6 @@ from app.ui_qt.stats.common import (
     page_background,
 )
 from app.ui_qt.theme import Theme
-
-SECONDARY_QSS = f"""
-    QPushButton {{
-        background-color: {Theme.BG_CARD}; color: {Theme.TEXT_SECONDARY};
-        border: 1px solid {Theme.BORDER}; border-radius: 8px;
-        padding: 5px 12px; font-size: 13px;
-    }}
-    QPushButton:hover {{ background-color: {Theme.BORDER}; }}
-"""
 
 
 class AnalyticsPage(QWidget):
@@ -67,30 +60,35 @@ class AnalyticsPage(QWidget):
         layout.setContentsMargins(16, 16, 16, 12)
         layout.setSpacing(10)
 
-        controls = QHBoxLayout()
-        controls.addWidget(QLabel("Период:"))
+        layout.addWidget(
+            PageHeader(
+                "Аналитика навыков",
+                "Тепловая карта, проблемные навыки, прогресс и сравнение учеников",
+                "fa5s.chart-line",
+            )
+        )
+
+        filter_frame, controls = build_filter_card()
+        controls.addWidget(filter_label("Период:"))
         self.date_from = QDateEdit()
         self.date_from.setCalendarPopup(True)
         self.date_from.setDisplayFormat("yyyy-MM-dd")
         self.date_from.setStyleSheet(combo_style())
         controls.addWidget(self.date_from)
-        controls.addWidget(QLabel("По:"))
+        controls.addWidget(filter_label("По:"))
         self.date_to = QDateEdit()
         self.date_to.setCalendarPopup(True)
         self.date_to.setDisplayFormat("yyyy-MM-dd")
         self.date_to.setStyleSheet(combo_style())
         controls.addWidget(self.date_to)
-        controls.addSpacing(10)
-        controls.addWidget(QLabel("Класс (общий):"))
+        controls.addWidget(filter_label("Класс (общий):"))
         self.class_combo = QComboBox()
         self.class_combo.setStyleSheet(combo_style())
         controls.addWidget(self.class_combo)
-        controls.addStretch()
-        refresh_btn = QPushButton("Обновить период")
-        refresh_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        refresh_btn = make_button("Обновить период", "primary", "fa5s.sync")
         refresh_btn.clicked.connect(self._load_classes)
         controls.addWidget(refresh_btn)
-        layout.addLayout(controls)
+        layout.addWidget(filter_frame)
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_heatmap_tab(), "Тепловая карта")
@@ -169,13 +167,7 @@ class AnalyticsPage(QWidget):
         return result
 
     def _make_placeholder(self, text: str) -> QLabel:
-        label = QLabel(text)
-        label.setAlignment(Qt.AlignCenter)
-        label.setStyleSheet(
-            f"color: {Theme.TEXT_TERTIARY}; font-size: 14px; padding: 40px;"
-            "background: transparent;"
-        )
-        return label
+        return empty_state(text)
 
     # ------------------------------------------------------- тепловая карта
     def _build_heatmap_tab(self) -> QWidget:
@@ -194,8 +186,7 @@ class AnalyticsPage(QWidget):
         self.heat_show_full.toggled.connect(lambda _v: self._load_heatmap())
         row.addWidget(self.heat_show_full)
         row.addStretch()
-        build_btn = QPushButton("Загрузить")
-        build_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        build_btn = make_button("Загрузить", "primary", "fa5s.play")
         build_btn.clicked.connect(self._load_heatmap)
         row.addWidget(build_btn)
         layout.addLayout(row)
@@ -213,6 +204,9 @@ class AnalyticsPage(QWidget):
         self.heat_layout.setContentsMargins(0, 0, 0, 0)
         self.heat_holder.setLayout(self.heat_layout)
         self.heat_scroll.setWidget(self.heat_holder)
+        self.heat_layout.addWidget(
+            self._make_placeholder("Нажмите «Загрузить», чтобы построить тепловую карту")
+        )
         layout.addWidget(self.heat_scroll, 1)
         return widget
 
@@ -321,8 +315,7 @@ class AnalyticsPage(QWidget):
         self.rating_period_label = QLabel("")
         self.rating_period_label.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
         row.addWidget(self.rating_period_label, 1)
-        build_btn = QPushButton("Построить рейтинг")
-        build_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        build_btn = make_button("Построить рейтинг", "primary", "fa5s.play")
         build_btn.clicked.connect(self._load_rating)
         row.addWidget(build_btn)
         layout.addLayout(row)
@@ -335,6 +328,10 @@ class AnalyticsPage(QWidget):
         self.rating_layout = QVBoxLayout(self.rating_holder)
         self.rating_layout.setContentsMargins(0, 0, 0, 0)
         self.rating_scroll.setWidget(self.rating_holder)
+        self.rating_layout.addWidget(
+            self._make_placeholder("Нажмите «Построить рейтинг», чтобы увидеть навыки класса")
+        )
+        self.rating_layout.addStretch()
         layout.addWidget(self.rating_scroll, 1)
         return widget
 
@@ -416,8 +413,7 @@ class AnalyticsPage(QWidget):
         self.progress_period_label = QLabel("")
         self.progress_period_label.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
         row.addWidget(self.progress_period_label, 1)
-        build_btn = QPushButton("Построить")
-        build_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        build_btn = make_button("Построить", "primary", "fa5s.play")
         build_btn.clicked.connect(self._load_progress)
         row.addWidget(build_btn)
         layout.addLayout(row)
@@ -430,6 +426,10 @@ class AnalyticsPage(QWidget):
         self.progress_layout = QVBoxLayout(self.progress_holder)
         self.progress_layout.setContentsMargins(0, 0, 0, 0)
         self.progress_scroll.setWidget(self.progress_holder)
+        self.progress_layout.addWidget(
+            self._make_placeholder("Нажмите «Построить», чтобы увидеть освоение навыков")
+        )
+        self.progress_layout.addStretch()
         layout.addWidget(self.progress_scroll, 1)
         return widget
 
@@ -515,8 +515,7 @@ class AnalyticsPage(QWidget):
         self.compare_period_label = QLabel("")
         self.compare_period_label.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
         row.addWidget(self.compare_period_label)
-        compare_btn = QPushButton("Сравнить")
-        compare_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        compare_btn = make_button("Сравнить", "primary", "fa5s.play")
         compare_btn.clicked.connect(self._load_compare)
         row.addWidget(compare_btn)
         layout.addLayout(row)
@@ -529,6 +528,10 @@ class AnalyticsPage(QWidget):
         self.compare_layout = QVBoxLayout(self.compare_holder)
         self.compare_layout.setContentsMargins(0, 0, 0, 0)
         self.compare_scroll.setWidget(self.compare_holder)
+        self.compare_layout.addWidget(
+            self._make_placeholder("Выберите двух учеников и нажмите «Сравнить»")
+        )
+        self.compare_layout.addStretch()
         layout.addWidget(self.compare_scroll, 1)
         return widget
 

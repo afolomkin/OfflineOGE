@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPushButton,
     QScrollArea,
     QTextEdit,
     QVBoxLayout,
@@ -35,7 +34,8 @@ from app import _state
 from app.core.data_manager import read_students_from_db
 from app.core.messaging import MessageManager
 from app.core.task_storage import TaskStorage
-from app.ui_qt.testing.common import btn_style, set_icon
+from app.ui_qt.design.icons import set_icon
+from app.ui_qt.design.widgets import empty_state, make_button
 from app.ui_qt.testing.image_dialogs import ImageZoomDialog, TaskImagePickerDialog
 from app.ui_qt.theme import Theme
 
@@ -72,43 +72,36 @@ class StudentPickerDialog(QDialog):
         layout.setSpacing(8)
 
         title = QLabel("Начать переписку с учеником")
-        title.setStyleSheet(f"font-size: 15px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
+        title.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_TITLE}px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY};"
+        )
         layout.addWidget(title)
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("Поиск по ФИО, классу…")
         self.search.setClearButtonEnabled(True)
-        self.search.setStyleSheet(
-            f"QLineEdit {{ border: 1px solid {Theme.BORDER}; border-radius: 8px;"
-            f" padding: 6px 12px; font-size: 13px; color: {Theme.TEXT_PRIMARY}; }}"
-            f" QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
-        )
         self.search.textChanged.connect(self._populate)
         layout.addWidget(self.search)
 
         self.list = QListWidget()
         self.list.setStyleSheet(
-            f"QListWidget {{ border: 1px solid {Theme.BORDER}; border-radius: 8px;"
-            f" background: {Theme.BG_PANEL}; color: {Theme.TEXT_PRIMARY}; font-size: 13px; }}"
-            f" QListWidget::item {{ padding: 8px; }}"
+            f"QListWidget {{ border: 1px solid {Theme.BORDER};"
+            f" border-radius: {Theme.RADIUS_SM}px; background: {Theme.BG_PANEL};"
+            f" color: {Theme.TEXT_PRIMARY}; font-size: {Theme.FONT_SIZE_BODY}px; }}"
+            " QListWidget::item { padding: 8px; }"
             f" QListWidget::item:selected {{ background: {Theme.PRIMARY_LIGHT};"
-            f" color: #1D4ED8; }}"
+            f" color: {Theme.TEXT_PRIMARY}; }}"
         )
         self.list.itemDoubleClicked.connect(self._on_select)
         layout.addWidget(self.list, 1)
 
         buttons = QHBoxLayout()
         buttons.addStretch()
-        cancel = QPushButton("Отмена")
-        cancel.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.BG_CARD}; color: {Theme.TEXT_PRIMARY};"
-            f" border: 1px solid {Theme.BORDER}; border-radius: 8px; padding: 7px 16px; }}"
-            f" QPushButton:hover {{ background-color: {Theme.BORDER}; }}"
-        )
+        cancel = make_button("Отмена", "secondary")
         cancel.clicked.connect(self.reject)
         buttons.addWidget(cancel)
-        ok = QPushButton("Открыть чат")
-        ok.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        ok = make_button("Открыть чат", "primary", icon="fa5s.comments")
         ok.clicked.connect(self._on_select)
         buttons.addWidget(ok)
         layout.addLayout(buttons)
@@ -181,70 +174,64 @@ class MessagesPage(QWidget):
 
         # ---- Левая панель: список чатов ----
         left = QFrame()
+        left.setObjectName("chatListPane")
         left.setFixedWidth(340)
-        left.setStyleSheet(f"background-color: {Theme.BG_CARD};")
+        left.setStyleSheet(
+            f"QFrame#chatListPane {{ background-color: {Theme.BG_PANEL};"
+            f" border-right: 1px solid {Theme.BORDER}; }}"
+            "QFrame#chatListPane QLabel { background: transparent; }"
+        )
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(0)
 
         header = QFrame()
+        header.setObjectName("chatListHeader")
         header.setFixedHeight(60)
-        header.setStyleSheet(f"background-color: {Theme.BG_PANEL};")
+        header.setStyleSheet(
+            f"QFrame#chatListHeader {{ background-color: {Theme.BG_PANEL};"
+            f" border-bottom: 1px solid {Theme.BORDER}; }}"
+        )
         h = QHBoxLayout(header)
         h.setContentsMargins(16, 8, 10, 8)
+        h.setSpacing(8)
         title = QLabel("Переписка")
-        title.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
+        title.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_LARGE}px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY};"
+        )
         h.addWidget(title)
         self.unread_badge = QLabel("")
         self.unread_badge.setStyleSheet(
-            f"background-color: {Theme.DANGER}; color: white; border-radius: 12px;"
-            "font-size: 12px; font-weight: bold; padding: 3px 9px;"
+            f"background-color: {Theme.DANGER}; color: white;"
+            f" border-radius: {Theme.RADIUS_SM}px;"
+            f" font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
+            "padding: 2px 8px;"
         )
         self.unread_badge.hide()
         h.addWidget(self.unread_badge)
         h.addStretch()
-        new_chat_btn = QPushButton("+")
-        new_chat_btn.setFixedSize(36, 36)
-        new_chat_btn.setCursor(Qt.PointingHandCursor)
-        new_chat_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.SUCCESS}; color: white; border: none;"
-            f" border-radius: 18px; font-size: 18px; font-weight: bold; }}"
-            f" QPushButton:hover {{ background-color: #15803D; }}"
-        )
+        new_chat_btn = make_button("", "success", icon="fa5s.plus", height=36)
+        new_chat_btn.setFixedWidth(36)
         new_chat_btn.setToolTip("Начать переписку")
         new_chat_btn.clicked.connect(self._open_student_selector)
         h.addWidget(new_chat_btn)
-        refresh_btn = QPushButton("⟳")
-        refresh_btn.setFixedSize(36, 36)
-        refresh_btn.setCursor(Qt.PointingHandCursor)
-        refresh_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.BG_CARD}; color: {Theme.TEXT_SECONDARY};"
-            f" border: 1px solid {Theme.BORDER}; border-radius: 18px; font-size: 15px; }}"
-            f" QPushButton:hover {{ background-color: {Theme.BORDER}; }}"
-        )
+        refresh_btn = make_button("", "secondary", icon="fa5s.sync-alt", height=36)
+        refresh_btn.setFixedWidth(36)
         refresh_btn.setToolTip("Обновить")
         refresh_btn.clicked.connect(self._refresh_all)
         h.addWidget(refresh_btn)
         left_layout.addWidget(header)
 
         search_wrap = QVBoxLayout()
-        search_wrap.setContentsMargins(10, 10, 10, 4)
+        search_wrap.setContentsMargins(12, 10, 12, 6)
+        search_wrap.setSpacing(8)
         self.search_entry = QLineEdit()
         self.search_entry.setPlaceholderText("Поиск по ФИО, классу…")
         self.search_entry.setClearButtonEnabled(True)
-        self.search_entry.setStyleSheet(
-            f"QLineEdit {{ border: 1px solid {Theme.BORDER}; border-radius: 8px;"
-            f" padding: 6px 12px; font-size: 13px; background: {Theme.BG_PANEL};"
-            f" color: {Theme.TEXT_PRIMARY}; }} QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
-        )
         self.search_entry.textChanged.connect(lambda _t: self._filter_chat_list())
         search_wrap.addWidget(self.search_entry)
         self.class_filter = QComboBox()
-        self.class_filter.setStyleSheet(
-            f"QComboBox {{ border: 1px solid {Theme.BORDER}; border-radius: 8px;"
-            f" padding: 5px 12px; font-size: 12px; background: {Theme.BG_PANEL};"
-            f" color: {Theme.TEXT_PRIMARY}; }}"
-        )
         self.class_filter.addItem("Все классы")
         self.class_filter.addItems(self._get_unique_classes())
         self.class_filter.currentTextChanged.connect(lambda _t: self._filter_chat_list())
@@ -253,10 +240,12 @@ class MessagesPage(QWidget):
 
         self.chat_list = QListWidget()
         self.chat_list.setStyleSheet(
-            f"QListWidget {{ background-color: {Theme.BG_CARD}; border: none;"
+            f"QListWidget {{ background-color: {Theme.BG_PANEL}; border: none;"
+            f" color: {Theme.TEXT_PRIMARY}; font-size: {Theme.FONT_SIZE_BODY}px; }}"
+            f" QListWidget::item {{ padding: 8px 12px;"
+            f" border-bottom: 1px solid {Theme.DIVIDER}; }}"
+            f" QListWidget::item:selected {{ background-color: {Theme.PRIMARY_LIGHT};"
             f" color: {Theme.TEXT_PRIMARY}; }}"
-            f" QListWidget::item {{ padding: 0px; border-bottom: 1px solid {Theme.BORDER}; }}"
-            f" QListWidget::item:selected {{ background-color: {Theme.PRIMARY_LIGHT}; }}"
         )
         self.chat_list.itemClicked.connect(self._on_chat_item_clicked)
         left_layout.addWidget(self.chat_list, 1)
@@ -264,25 +253,36 @@ class MessagesPage(QWidget):
 
         # ---- Правая панель: сообщения ----
         right = QFrame()
-        right.setStyleSheet(f"background-color: {Theme.BG_PANEL};")
+        right.setObjectName("chatPane")
+        right.setStyleSheet(f"QFrame#chatPane {{ background-color: {Theme.BG_PANEL}; }}")
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(0)
 
         self.chat_title_label = QLabel("Выберите чат")
+        self.chat_title_label.setObjectName("chatTitle")
         self.chat_title_label.setFixedHeight(60)
         self.chat_title_label.setStyleSheet(
-            f"background-color: {Theme.PRIMARY}; color: white;"
-            "font-size: 16px; font-weight: bold; padding: 0 20px;"
+            f"QLabel#chatTitle {{ background-color: {Theme.BG_PANEL};"
+            f" color: {Theme.TEXT_PRIMARY}; border-bottom: 1px solid {Theme.BORDER};"
+            f" font-size: {Theme.FONT_SIZE_LARGE}px; font-weight: bold;"
+            "padding: 0 20px; }"
         )
         right_layout.addWidget(self.chat_title_label)
 
         self.messages_scroll = QScrollArea()
+        self.messages_scroll.setObjectName("messagesScroll")
         self.messages_scroll.setWidgetResizable(True)
         self.messages_scroll.setFrameShape(QScrollArea.NoFrame)
-        self.messages_scroll.setStyleSheet(f"QScrollArea {{ background-color: {Theme.BG_CARD}; border: none; }}")
+        self.messages_scroll.setStyleSheet(
+            f"QScrollArea#messagesScroll {{ background-color: {Theme.BG_CARD};"
+            " border: none; }"
+        )
         self.messages_holder = QWidget()
-        self.messages_holder.setStyleSheet(f"background-color: {Theme.BG_CARD};")
+        self.messages_holder.setObjectName("messagesHolder")
+        self.messages_holder.setStyleSheet(
+            f"QWidget#messagesHolder {{ background-color: {Theme.BG_CARD}; }}"
+        )
         self.messages_layout = QVBoxLayout(self.messages_holder)
         self.messages_layout.setContentsMargins(0, 8, 0, 8)
         self.messages_layout.addStretch()
@@ -291,10 +291,14 @@ class MessagesPage(QWidget):
 
         # Панель ввода.
         input_panel = QFrame()
-        input_panel.setStyleSheet(f"background-color: {Theme.BG_PANEL};")
+        input_panel.setObjectName("chatInput")
+        input_panel.setStyleSheet(
+            f"QFrame#chatInput {{ background-color: {Theme.BG_PANEL};"
+            f" border-top: 1px solid {Theme.BORDER}; }}"
+        )
         ip = QVBoxLayout(input_panel)
-        ip.setContentsMargins(15, 5, 15, 10)
-        ip.setSpacing(5)
+        ip.setContentsMargins(12, 8, 12, 12)
+        ip.setSpacing(6)
         self.attachment_frame = QFrame()
         self.attachment_frame.setStyleSheet("background: transparent;")
         self.attachment_layout = QHBoxLayout(self.attachment_frame)
@@ -304,37 +308,30 @@ class MessagesPage(QWidget):
 
         input_row = QHBoxLayout()
         input_row.setSpacing(10)
-        attach_btn = QPushButton("📎")
-        attach_btn.setFixedSize(45, 70)
-        attach_btn.setCursor(Qt.PointingHandCursor)
-        attach_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.TEXT_TERTIARY}; color: white;"
-            f" border: none; border-radius: 10px; font-size: 18px; }}"
-            f" QPushButton:hover {{ background-color: {Theme.TEXT_SECONDARY}; }}"
+        attach_btn = make_button(
+            "", "secondary", icon="fa5s.paperclip", height=64
         )
+        attach_btn.setFixedWidth(48)
         attach_btn.setToolTip("Прикрепить задание из истории ученика")
         attach_btn.clicked.connect(self._open_task_selector)
         input_row.addWidget(attach_btn)
 
         self.input_textbox = _ChatInput()
-        self.input_textbox.setFixedHeight(70)
+        self.input_textbox.setFixedHeight(64)
         self.input_textbox.setPlaceholderText("Сообщение…")
         self.input_textbox.setStyleSheet(
             f"QTextEdit {{ background-color: {Theme.BG_CARD}; border: 1px solid"
-            f" {Theme.BORDER}; border-radius: 10px; padding: 6px 10px; font-size: 13px;"
-            f" color: {Theme.TEXT_PRIMARY}; }}"
+            f" {Theme.BORDER}; border-radius: {Theme.RADIUS_SM}px; padding: 8px 10px;"
+            f" font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_PRIMARY}; }}"
+            "QTextEdit:focus { border-color: " + Theme.PRIMARY + "; }"
         )
         self.input_textbox.submit.connect(self._send_message)
         input_row.addWidget(self.input_textbox, 1)
 
-        send_btn = QPushButton("Отправить")
-        send_btn.setFixedSize(100, 70)
-        send_btn.setCursor(Qt.PointingHandCursor)
-        send_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.PRIMARY}; color: white; border: none;"
-            f" border-radius: 10px; font-size: 13px; font-weight: bold; }}"
-            f" QPushButton:hover {{ background-color: {Theme.PRIMARY_HOVER}; }}"
+        send_btn = make_button(
+            "Отправить", "primary", icon="fa5s.paper-plane", height=64
         )
+        send_btn.setFixedWidth(120)
         send_btn.clicked.connect(self._send_message)
         input_row.addWidget(send_btn)
         ip.addLayout(input_row)
@@ -418,7 +415,7 @@ class MessagesPage(QWidget):
             if len(chat["last_message"]) > 40
             else chat["last_message"]
         )
-        badge = f"   🔴{chat['unread_count']}" if chat["unread_count"] else ""
+        badge = f"   [{chat['unread_count']}]" if chat["unread_count"] else ""
         item = QListWidgetItem(
             f"{fio}  ·  {chat['class']}\n{time_str}  {preview}{badge}"
         )
@@ -448,7 +445,7 @@ class MessagesPage(QWidget):
         for row in range(self.chat_list.count()):
             item = self.chat_list.item(row)
             if item.data(Qt.UserRole) == student_id:
-                item.setText(item.text().split("   🔴")[0])
+                item.setText(item.text().split("   [")[0])
 
     def _update_unread_badge(self, count: int) -> None:
         if count > 0:
@@ -463,6 +460,7 @@ class MessagesPage(QWidget):
             item = self.messages_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.hide()
                 widget.deleteLater()
 
     def _load_messages(self) -> None:
@@ -485,14 +483,16 @@ class MessagesPage(QWidget):
         self._scroll_to_bottom()
 
     def _add_placeholder(self, text: str) -> None:
-        label = QLabel(text)
-        label.setAlignment(Qt.AlignCenter)
-        label.setStyleSheet(f"color: {Theme.TEXT_MUTED}; font-size: 14px; padding: 60px;")
+        label = empty_state(text)
+        label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent; padding: 60px;"
+        )
         self.messages_layout.insertWidget(0, label)
 
     def _show_empty_chat(self) -> None:
         self._clear_messages()
-        self._add_placeholder("Выберите чат из списка слева")
+        self._add_placeholder("Выберите чат\nСписок переписок слева")
 
     def _make_bubble(self, msg: dict) -> QWidget:
         is_teacher = msg.get("sender_type") == "teacher"
@@ -503,11 +503,14 @@ class MessagesPage(QWidget):
         cl.setContentsMargins(10, 4, 10, 4)
 
         bubble = QFrame()
+        bubble.setObjectName("messageBubble")
         bubble.setMaximumWidth(560)
         bubble.setStyleSheet(
-            f"QFrame {{ background-color: {Theme.PRIMARY if is_teacher else Theme.BG_PANEL};"
-            "border-radius: 15px; }\n"
-            "QLabel { background: transparent; }"
+            f"QFrame#messageBubble {{ background-color:"
+            f" {Theme.PRIMARY if is_teacher else Theme.BG_PANEL};"
+            f" border: 1px solid {Theme.PRIMARY if is_teacher else Theme.BORDER};"
+            f" border-radius: {Theme.RADIUS_MD}px; }}"
+            "QFrame#messageBubble QLabel { background: transparent; }"
         )
         bl = QVBoxLayout(bubble)
         bl.setContentsMargins(4, 4, 10, 8)
@@ -516,15 +519,15 @@ class MessagesPage(QWidget):
         # Удаление сообщения (учитель может удалять свои и любые).
         delete_row = QHBoxLayout()
         delete_row.addStretch()
-        delete_btn = QPushButton("🗑")
+        delete_btn = make_button("", "ghost", height=24)
         delete_btn.setFixedSize(26, 26)
-        delete_btn.setCursor(Qt.PointingHandCursor)
-        delete_btn.setStyleSheet(
-            f"QPushButton {{ background: transparent; color:"
-            f" {Theme.BG_PANEL if is_teacher else Theme.TEXT_TERTIARY}; border: none;"
-            f" font-size: 13px; }}"
-        )
         delete_btn.setToolTip("Удалить сообщение")
+        set_icon(
+            delete_btn,
+            "fa5s.trash-alt",
+            Theme.TEXT_ON_PRIMARY if is_teacher else Theme.TEXT_TERTIARY,
+            12,
+        )
         delete_btn.clicked.connect(
             lambda checked=False, mid=int(msg["message_id"]): self._delete_message(mid)
         )
@@ -543,8 +546,9 @@ class MessagesPage(QWidget):
             text = QLabel(str(msg["message_text"]))
             text.setWordWrap(True)
             text.setStyleSheet(
-                f"font-size: 13px; color:"
-                f" {Theme.BG_PANEL if is_teacher else Theme.TEXT_PRIMARY}; padding: 4px 10px 0;"
+                f"font-size: {Theme.FONT_SIZE_BODY}px; color:"
+                f" {Theme.TEXT_ON_PRIMARY if is_teacher else Theme.TEXT_PRIMARY};"
+                "padding: 4px 10px 0;"
             )
             bl.addWidget(text)
 
@@ -555,7 +559,8 @@ class MessagesPage(QWidget):
             time_str = timestamp
         time_label = QLabel(time_str)
         time_label.setStyleSheet(
-            f"font-size: 10px; color: {'#DCE6F5' if is_teacher else Theme.TEXT_TERTIARY};"
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px;"
+            f" color: {'#DCE6F5' if is_teacher else Theme.TEXT_TERTIARY};"
         )
         bl.addWidget(time_label, 0, Qt.AlignRight)
 
@@ -574,9 +579,12 @@ class MessagesPage(QWidget):
                 print(f"Изображение не найдено: {image_path}")
                 return None
             holder = QFrame()
+            holder.setObjectName("messageImage")
             holder.setStyleSheet(
-                f"QFrame {{ background-color: transparent; border-radius: 10px;"
-                f"border: 1px solid {Theme.BG_PANEL if is_teacher else Theme.BORDER}; }}"
+                f"QFrame#messageImage {{ background-color: transparent;"
+                f" border-radius: {Theme.RADIUS_SM}px;"
+                f" border: 1px solid"
+                f" {Theme.PRIMARY_HOVER if is_teacher else Theme.BORDER}; }}"
             )
             hl = QHBoxLayout(holder)
             hl.setContentsMargins(8, 8, 4, 0)
@@ -627,6 +635,7 @@ class MessagesPage(QWidget):
             item = self.attachment_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
+                widget.hide()
                 widget.deleteLater()
         if not self.selected_task_image:
             self.attachment_frame.hide()
@@ -634,9 +643,12 @@ class MessagesPage(QWidget):
         self.attachment_frame.show()
 
         preview = QFrame()
+        preview.setObjectName("attachmentPreview")
         preview.setStyleSheet(
-            f"QFrame {{ background-color: {Theme.PRIMARY_LIGHT}; border: 1px solid"
-            f" {Theme.PRIMARY}; border-radius: 8px; }} QLabel {{ background: transparent; }}"
+            f"QFrame#attachmentPreview {{ background-color: {Theme.PRIMARY_LIGHT};"
+            f" border: 1px solid {Theme.BORDER};"
+            f" border-radius: {Theme.RADIUS_SM}px; }}"
+            "QFrame#attachmentPreview QLabel { background: transparent; }"
         )
         pv = QHBoxLayout(preview)
         pv.setContentsMargins(8, 4, 8, 4)
@@ -650,15 +662,13 @@ class MessagesPage(QWidget):
                 )
             pv.addWidget(thumb)
         name = QLabel(f"Прикреплено: {self.selected_task_image}")
-        name.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_PRIMARY};")
-        pv.addWidget(name, 1)
-        remove_btn = QPushButton("✕")
-        remove_btn.setFixedSize(28, 28)
-        remove_btn.setCursor(Qt.PointingHandCursor)
-        remove_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.DANGER}; color: white; border: none;"
-            f" border-radius: 14px; font-size: 12px; }}"
+        name.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_PRIMARY};"
         )
+        pv.addWidget(name, 1)
+        remove_btn = make_button("", "danger", icon="fa5s.times", height=26)
+        remove_btn.setFixedSize(28, 28)
+        remove_btn.setToolTip("Убрать вложение")
         remove_btn.clicked.connect(self._remove_attachment)
         pv.addWidget(remove_btn)
         self.attachment_layout.addWidget(preview)

@@ -16,12 +16,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QFileDialog,
-    QHBoxLayout,
     QHeaderView,
     QLabel,
     QMessageBox,
-    QPushButton,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -30,7 +27,7 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.ui.theme import Theme as TkTheme
 from app.ui_qt.admin.skill_tasks_dialog import SkillTasksDialog
-from app.ui_qt.common import btn_style
+from app.ui_qt.design.widgets import PageHeader, make_button
 from app.ui_qt.stats.common import db_path, stats_table
 from app.ui_qt.theme import Theme
 
@@ -65,25 +62,31 @@ class SkillsUsagePage(QWidget):
         layout.setContentsMargins(16, 16, 16, 12)
         layout.setSpacing(10)
 
-        top = QHBoxLayout()
-        title = QLabel("Отчёт по использованию микронавыков")
-        title.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
-        top.addWidget(title, 1)
-        csv_btn = QPushButton("Экспорт CSV")
-        csv_btn.setStyleSheet(btn_style("#34D399", "#10B981"))
+        header = PageHeader(
+            "Отчёт по использованию микронавыков",
+            "Сколько заданий привязано к каждому навыку",
+            "fa5s.tags",
+        )
+        csv_btn = make_button("Экспорт CSV", "success", "fa5s.file-csv")
         csv_btn.clicked.connect(self._export_csv)
-        top.addWidget(csv_btn)
-        refresh_btn = QPushButton("Обновить")
-        refresh_btn.setStyleSheet(btn_style("#60A5FA", "#3B82F6"))
+        header.layout().addWidget(csv_btn)
+        refresh_btn = make_button("Обновить", "secondary", "fa5s.sync")
         refresh_btn.clicked.connect(self._load_report)
-        top.addWidget(refresh_btn)
-        layout.addLayout(top)
+        header.layout().addWidget(refresh_btn)
+        layout.addWidget(header)
 
         hint = QLabel("Двойной клик по навыку — список его заданий")
-        hint.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
+        hint.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
+        )
         layout.addWidget(hint)
 
         self.table = stats_table(HEADERS)
+        self.table.setColumnWidth(0, 70)
+        self.table.setColumnWidth(1, 110)
+        self.table.setColumnWidth(3, 90)
+        self.table.setColumnWidth(4, 160)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.table.setSortingEnabled(True)
         self.table.doubleClicked.connect(self._on_double_click)
