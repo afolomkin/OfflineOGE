@@ -11,10 +11,9 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
-    QHBoxLayout,
+    QHeaderView,
     QLabel,
     QMessageBox,
-    QPushButton,
     QScrollArea,
     QStackedWidget,
     QTableWidgetItem,
@@ -22,11 +21,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app import _state
 from app.stats import scope
 from app.stats.data.skills import ClassSkillsRow, load_class_skills, load_skill_names
-from app.ui_qt.common import apply_card, btn_style, set_icon
+from app.ui_qt.design.charts import ChartCard, polish_axes, truncate_label
+from app.ui_qt.design.widgets import make_button
 from app.ui_qt.stats.common import (
+    build_filter_card,
     build_header,
     combo_style,
     db_path,
@@ -73,11 +73,7 @@ class ClassSkillsPage(QWidget):
             )
         )
 
-        filter_card, filters = QFrame(), QHBoxLayout()
-        filter_card.setLayout(filters)
-        apply_card(filter_card, 12)
-        filters.setContentsMargins(16, 10, 16, 10)
-        filters.setSpacing(8)
+        filter_card, filters = build_filter_card()
 
         filters.addWidget(filter_label("Класс:"))
         self.class_combo = QComboBox()
@@ -88,27 +84,15 @@ class ClassSkillsPage(QWidget):
         filters.addWidget(self.class_combo)
 
         filters.addStretch()
-        refresh_btn = QPushButton("Обновить")
-        refresh_btn.setCursor(Qt.PointingHandCursor)
-        refresh_btn.setFixedHeight(34)
-        refresh_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
-        set_icon(refresh_btn, "fa5s.sync-alt", Theme.TEXT_SECONDARY, 14)
+        refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt")
         refresh_btn.clicked.connect(self.refresh)
         filters.addWidget(refresh_btn)
 
-        csv_btn = QPushButton("Экспорт CSV")
-        csv_btn.setCursor(Qt.PointingHandCursor)
-        csv_btn.setFixedHeight(34)
-        csv_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#059669"))
-        set_icon(csv_btn, "fa5s.file-csv", "white", 14)
+        csv_btn = make_button("Экспорт CSV", "success", "fa5s.file-csv")
         csv_btn.clicked.connect(self._export_csv)
         filters.addWidget(csv_btn)
 
-        self.graphs_btn = QPushButton("График")
-        self.graphs_btn.setCursor(Qt.PointingHandCursor)
-        self.graphs_btn.setFixedHeight(34)
-        self.graphs_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(self.graphs_btn, "fa5s.chart-bar", "white", 14)
+        self.graphs_btn = make_button("График", "primary", "fa5s.chart-bar")
         self.graphs_btn.clicked.connect(self._toggle_view)
         filters.addWidget(self.graphs_btn)
         outer.addWidget(filter_card)
@@ -129,7 +113,15 @@ class ClassSkillsPage(QWidget):
         self.table.setColumnWidth(3, 110)
         self.table.setColumnWidth(4, 110)
         self.table.setColumnWidth(5, 200)
-        table_layout.addWidget(self.table, 1)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table_stack = QStackedWidget()
+        self.table_stack.addWidget(self.table)
+        self.table_empty = empty_state(
+            "Нет учеников с начатыми навыками"
+        )
+        self.table_stack.addWidget(self.table_empty)
+        self.table_stack.setCurrentIndex(1)
+        table_layout.addWidget(self.table_stack, 1)
         self.summary_label = QLabel("")
         self.summary_label.setStyleSheet(
             f"font-size: 12px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
@@ -193,7 +185,9 @@ class ClassSkillsPage(QWidget):
     def _set_empty(self, text: str) -> None:
         self._rows = []
         self.table.setRowCount(0)
-        self.summary_label.setText(text)
+        self.table_empty.setText(text)
+        self.table_stack.setCurrentIndex(1)
+        self.summary_label.setText("")
         self._clear(self.graphs_layout)
         self.graphs_layout.addWidget(empty_state(text))
         self.graphs_layout.addStretch()
@@ -208,6 +202,7 @@ class ClassSkillsPage(QWidget):
     # --------------------------------------------------------------- render
     def _fill_table(self) -> None:
         table = self.table
+        self.table_stack.setCurrentIndex(0)
         table.setSortingEnabled(False)
         table.setRowCount(len(self._rows))
         for row_index, row in enumerate(self._rows):
@@ -329,13 +324,11 @@ class ClassSkillsPage(QWidget):
             linewidth=0.5,
         )
         ax.set_yticks(range(len(skill_data)))
-        ax.set_yticklabels([f"#{i + 1}" for i in range(len(skill_data))], fontsize=8)
-        ax.set_xlabel("Средний прогресс (%)", fontsize=10, fontweight="bold")
-        ax.set_title(
-            f"Прогресс по микронавыкам класса ({len(skill_data)} навыков)",
-            fontsize=12,
-            fontweight="bold",
+        ax.set_yticklabels(
+            [truncate_label(item["name"], 38) for item in skill_data],
+            fontsize=8,
         )
+        ax.set_xlabel("Средний прогресс (%)", fontsize=10, fontweight="bold")
         ax.set_xlim(0, 100)
         for index, (bar, value, item) in enumerate(
             zip(bars, progress_values, skill_data)
@@ -348,15 +341,17 @@ class ClassSkillsPage(QWidget):
                 fontsize=7,
                 fontweight="bold",
             )
-        ax.grid(axis="x", alpha=0.7, linestyle="--", color=Theme.BORDER)
-        ax.set_axisbelow(True)
+        polish_axes(ax, grid_axis="x", labelsize=9)
+        ax.spines["bottom"].set_visible(False)
+        ax.tick_params(axis="x", labelbottom=False)
         fig.tight_layout(pad=1.0)
 
-        card = QFrame()
-        apply_card(card, 12)
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(8, 8, 8, 8)
-        card_layout.addWidget(canvas)
+        card = ChartCard(
+            "Прогресс по микронавыкам",
+            "fa5s.chart-bar",
+            f"{len(skill_data)} навыков класса",
+        )
+        card.addWidget(canvas)
         canvas.setFixedHeight(int(fig_height * 100) + 20)
         self.graphs_layout.addWidget(card)
         self.graphs_layout.addStretch()

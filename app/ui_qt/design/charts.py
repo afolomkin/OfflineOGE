@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.ui_qt.design.icons import set_icon
 from app.ui_qt.design.widgets import apply_card
 from app.ui_qt.theme import Theme
 
@@ -132,6 +131,9 @@ class ChartCard(QFrame):
 
     def addWidget(self, widget: QWidget, stretch: int = 1) -> None:  # noqa: N802
         self._layout.addWidget(widget, stretch)
+
+    def addLayout(self, layout, stretch: int = 0) -> None:  # noqa: N802
+        self._layout.addLayout(layout, stretch)
 
     def set_empty(self, text: str = "Нет данных за выбранный период") -> None:
         label = QLabel(text)

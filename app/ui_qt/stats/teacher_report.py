@@ -7,25 +7,23 @@
 
 from __future__ import annotations
 
-
-import numpy as np
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QMessageBox,
-    QPushButton,
     QSlider,
     QVBoxLayout,
     QWidget,
 )
 
-from app import _state
 from app.stats.data.teacher_reports import load_weekly_progress
-from app.ui_qt.common import apply_card, btn_style, set_icon
+from app.ui_qt.design.charts import ChartCard, polish_axes
+from app.ui_qt.design.icons import set_icon
+from app.ui_qt.design.widgets import make_button
 from app.ui_qt.stats.common import (
+    build_filter_card,
     build_header,
     combo_style,
     db_path,
@@ -60,11 +58,7 @@ class ClassProgressPage(QWidget):
             )
         )
 
-        filter_card, filters = QFrame(), QHBoxLayout()
-        filter_card.setLayout(filters)
-        apply_card(filter_card, 12)
-        filters.setContentsMargins(16, 10, 16, 10)
-        filters.setSpacing(8)
+        filter_card, filters = build_filter_card()
 
         filters.addWidget(filter_label("Класс:"))
         self.class_combo = QComboBox()
@@ -74,11 +68,7 @@ class ClassProgressPage(QWidget):
         filters.addWidget(self.class_combo)
 
         filters.addStretch()
-        build_btn = QPushButton("Построить")
-        build_btn.setCursor(Qt.PointingHandCursor)
-        build_btn.setFixedHeight(34)
-        build_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(build_btn, "fa5s.sync-alt", "white", 14)
+        build_btn = make_button("Построить", "primary", "fa5s.sync-alt")
         build_btn.clicked.connect(self.refresh)
         filters.addWidget(build_btn)
         outer.addWidget(filter_card)
@@ -97,12 +87,8 @@ class ClassProgressPage(QWidget):
         outer.addWidget(self.chart_holder, 1)
 
         controls = QHBoxLayout()
-        self.play_btn = QPushButton("Пуск")
-        self.play_btn.setCursor(Qt.PointingHandCursor)
-        self.play_btn.setFixedHeight(30)
+        self.play_btn = make_button("Пуск", "success", "fa5s.play", height=30)
         self.play_btn.setFixedWidth(90)
-        self.play_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#059669"))
-        set_icon(self.play_btn, "fa5s.play", "white", 12)
         self.play_btn.clicked.connect(self._toggle_play)
         self.play_btn.setEnabled(False)
         controls.addWidget(self.play_btn)
@@ -165,7 +151,7 @@ class ClassProgressPage(QWidget):
 
     def _show_empty(self, text: str) -> None:
         self._data = None
-        self.info_label.setText(text)
+        self.info_label.setText("")
         self.slider.setMaximum(0)
         self.play_btn.setEnabled(False)
         self._stop_play()
@@ -254,21 +240,17 @@ class ClassProgressPage(QWidget):
         )
         ax.set_yticks(range(len(data.students)))
         ax.set_yticklabels(data.students, fontsize=9)
-        ax.set_title(
-            f"Прогресс класса • Неделя {idx + 1}/{len(data.matrices)}: "
-            f"{data.week_labels[idx]}",
-            fontsize=13,
-            fontweight="bold",
-        )
+        polish_axes(ax, grid_axis="", labelsize=9, left_spine=True)
         colorbar = fig.colorbar(image, ax=ax, shrink=0.7, pad=0.02)
         colorbar.set_label("Сформированность навыка", fontsize=9)
         fig.tight_layout()
 
-        card = QFrame()
-        apply_card(card, 12)
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(8, 8, 8, 8)
-        card_layout.addWidget(canvas)
+        card = ChartCard(
+            "Прогресс класса по неделям",
+            "fa5s.clipboard-list",
+            data.week_labels[idx],
+        )
+        card.addWidget(canvas)
         canvas.setFixedHeight(int(fig_height * 100) + 40)
         self.chart_layout.addWidget(card)
         self.chart_layout.addStretch()
