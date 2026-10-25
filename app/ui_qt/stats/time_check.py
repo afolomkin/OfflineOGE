@@ -14,12 +14,9 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
-    QFrame,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -28,8 +25,9 @@ from PySide6.QtWidgets import (
 from app.core.subject_profile import current_profile
 from app.stats import scope
 from app.stats.data.time_check import TimeCheckRow, load_time_check
-from app.ui_qt.common import apply_card, btn_style, set_icon
+from app.ui_qt.design.widgets import make_button
 from app.ui_qt.stats.common import (
+    build_filter_card,
     build_header,
     combo_style,
     db_path,
@@ -40,9 +38,9 @@ from app.ui_qt.stats.common import (
 )
 from app.ui_qt.theme import Theme
 
-# Цвета ячеек — как в legacy: быстро+неверно и просто быстро.
-FAST_WRONG_BG = "#E6B0AA"
-FAST_RIGHT_BG = Theme.DANGER
+# Быстро и неверно — ошибка (красный), быстро и верно — подозрительно (янтарный).
+FAST_WRONG_BG = Theme.DANGER
+FAST_RIGHT_BG = Theme.WARNING
 
 def _table_headers(num_tasks: int) -> list[str]:
     return (
@@ -79,11 +77,7 @@ class TimeCheckPage(QWidget):
             )
         )
 
-        filter_card, filters = QFrame(), QHBoxLayout()
-        filter_card.setLayout(filters)
-        apply_card(filter_card, 12)
-        filters.setContentsMargins(16, 10, 16, 10)
-        filters.setSpacing(8)
+        filter_card, filters = build_filter_card()
 
         filters.addWidget(filter_label("Класс:"))
         self.class_combo = QComboBox()
@@ -110,23 +104,18 @@ class TimeCheckPage(QWidget):
         self.threshold_edit = QLineEdit("1.0")
         self.threshold_edit.setFixedWidth(70)
         self.threshold_edit.setFixedHeight(34)
-        self.threshold_edit.setStyleSheet(combo_style())
         filters.addWidget(self.threshold_edit)
 
         filters.addStretch()
-        show_btn = QPushButton("Показать таблицу")
-        show_btn.setCursor(Qt.PointingHandCursor)
-        show_btn.setFixedHeight(34)
-        show_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#059669"))
-        set_icon(show_btn, "fa5s.table", "white", 14)
+        show_btn = make_button("Показать таблицу", "success", "fa5s.table")
         show_btn.clicked.connect(self.refresh)
         filters.addWidget(show_btn)
 
         # Легенда
         legend = QLabel(
-            f"<span style='color:{FAST_WRONG_BG};font-size:14px'>■</span> быстро неверно"
+            f"<span style='color:{FAST_WRONG_BG};font-size:14px'>■</span> быстро и неверно"
             "&nbsp;&nbsp;&nbsp;"
-            f"<span style='color:{FAST_RIGHT_BG};font-size:14px'>■</span> быстро верно"
+            f"<span style='color:{FAST_RIGHT_BG};font-size:14px'>■</span> быстро и верно"
         )
         legend.setStyleSheet(f"color: {Theme.TEXT_TERTIARY}; background: transparent;")
         filters.addWidget(legend)
@@ -225,7 +214,7 @@ class TimeCheckPage(QWidget):
                     item.setFont(font)
                 elif is_too_fast:
                     item.setBackground(QColor(FAST_RIGHT_BG))
-                    item.setForeground(QColor("white"))
+                    item.setForeground(QColor(Theme.TEXT_PRIMARY))
                     font = item.font()
                     font.setBold(True)
                     item.setFont(font)

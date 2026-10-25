@@ -18,9 +18,8 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
     QFrame,
-    QHBoxLayout,
     QLabel,
-    QPushButton,
+    QMessageBox,
     QRadioButton,
     QScrollArea,
     QTableWidgetItem,
@@ -31,8 +30,10 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.stats import scope
 from app.stats.data.theory import load_theory_daily, load_theory_summary
-from app.ui_qt.common import apply_card, btn_style, set_icon
+from app.ui_qt.design.charts import ChartCard, polish_axes, show_empty
+from app.ui_qt.design.widgets import make_button
 from app.ui_qt.stats.common import (
+    build_filter_card,
     build_header,
     checkbox_style,
     combo_style,
@@ -87,11 +88,7 @@ class TheoryAnalysisPage(QWidget):
             )
         )
 
-        filter_card, filters = QFrame(), QHBoxLayout()
-        filter_card.setLayout(filters)
-        apply_card(filter_card, 12)
-        filters.setContentsMargins(16, 10, 16, 10)
-        filters.setSpacing(8)
+        filter_card, filters = build_filter_card()
 
         filters.addWidget(filter_label("Класс:"))
         self.class_combo = QComboBox()
@@ -119,11 +116,7 @@ class TheoryAnalysisPage(QWidget):
         filters.addWidget(self.end2)
 
         filters.addStretch()
-        analyze_btn = QPushButton("Анализировать")
-        analyze_btn.setCursor(Qt.PointingHandCursor)
-        analyze_btn.setFixedHeight(34)
-        analyze_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(analyze_btn, "fa5s.search", "white", 14)
+        analyze_btn = make_button("Анализировать", "primary", "fa5s.search")
         analyze_btn.clicked.connect(self.refresh)
         filters.addWidget(analyze_btn)
         outer.addWidget(filter_card)
@@ -185,8 +178,6 @@ class TheoryAnalysisPage(QWidget):
                 ),
             )
         except Exception as exc:
-            from PySide6.QtWidgets import QMessageBox
-
             QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить данные:\n{exc}")
             return
 
@@ -251,21 +242,11 @@ class TheoryGraphPage(QWidget):
             )
         )
 
-        classes_card, classes_row = QFrame(), QHBoxLayout()
-        classes_card.setLayout(classes_row)
-        apply_card(classes_card, 12)
-        classes_row.setContentsMargins(16, 10, 16, 10)
-        classes_row.setSpacing(8)
-        classes_row.addWidget(filter_label("Выбери классы:"))
-        self.classes_holder = QHBoxLayout()
-        classes_row.addLayout(self.classes_holder, 1)
+        classes_card, self.classes_holder = build_filter_card()
+        self.classes_holder.addWidget(filter_label("Выбери классы:"))
         outer.addWidget(classes_card)
 
-        periods_card, periods_row = QFrame(), QHBoxLayout()
-        periods_card.setLayout(periods_row)
-        apply_card(periods_card, 12)
-        periods_row.setContentsMargins(16, 10, 16, 10)
-        periods_row.setSpacing(8)
+        periods_card, periods_row = build_filter_card()
         periods_row.addWidget(filter_label("Период 1:"))
         self.start1 = _make_date_edit()
         periods_row.addWidget(self.start1)
@@ -281,11 +262,7 @@ class TheoryGraphPage(QWidget):
         periods_row.addWidget(self.end2)
         outer.addWidget(periods_card)
 
-        controls_card, controls_row = QFrame(), QHBoxLayout()
-        controls_card.setLayout(controls_row)
-        apply_card(controls_card, 12)
-        controls_row.setContentsMargins(16, 10, 16, 10)
-        controls_row.setSpacing(12)
+        controls_card, controls_row = build_filter_card()
 
         self.smooth_radio = QRadioButton("Гладкие кривые")
         self.bar_radio = QRadioButton("Гистограмма")
@@ -297,20 +274,11 @@ class TheoryGraphPage(QWidget):
         self.show_sum.setStyleSheet(checkbox_style())
         for widget in (self.smooth_radio, self.bar_radio, self.show_sum):
             controls_row.addWidget(widget)
-        save_btn = QPushButton("Сохранить PNG")
-        save_btn.setCursor(Qt.PointingHandCursor)
-        save_btn.setFixedHeight(34)
-        save_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
-        set_icon(save_btn, "fa5s.download", Theme.TEXT_SECONDARY, 14)
+        save_btn = make_button("Сохранить PNG", "secondary", "fa5s.download")
         save_btn.clicked.connect(self._save_png)
         controls_row.addWidget(save_btn)
 
-        controls_row.addStretch()
-        build_btn = QPushButton("Построить график")
-        build_btn.setCursor(Qt.PointingHandCursor)
-        build_btn.setFixedHeight(34)
-        build_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(build_btn, "fa5s.chart-area", "white", 14)
+        build_btn = make_button("Построить график", "primary", "fa5s.chart-area")
         build_btn.clicked.connect(self.refresh)
         controls_row.addWidget(build_btn)
         outer.addWidget(controls_card)
@@ -440,17 +408,16 @@ class TheoryGraphPage(QWidget):
 
         for klass in selected_classes:
             fig, canvas = make_figure()
-            fig.set_size_inches(5 * len(periods), 4.8)
+            fig.set_size_inches(5 * len(periods), 4.0)
             for index, (period_start, period_end, title) in enumerate(periods, 1):
                 ax = fig.add_subplot(1, len(periods), index)
                 self._draw_class_data(ax, klass, period_start, period_end, title, use_smooth, show_sum)
             fig.tight_layout()
 
-            card = QFrame()
-            apply_card(card, 12)
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(8, 8, 8, 8)
-            card_layout.addWidget(canvas)
+            card = ChartCard(
+                f"Класс {klass}", "fa5s.book", "Периоды 1 и 2"
+            )
+            card.addWidget(canvas)
             canvas.setFixedHeight(400)
             self.chart_layout.addWidget(card)
         self.chart_layout.addStretch()
@@ -471,14 +438,8 @@ class TheoryGraphPage(QWidget):
             points = []
 
         if not points:
-            ax.text(
-                0.5, 0.5, "Нет данных",
-                ha="center", va="center", transform=ax.transAxes,
-                fontsize=14, fontweight="bold", color=Theme.TEXT_MUTED,
-            )
-            ax.set_title(f"{klass} • {title}", fontsize=12)
-            ax.set_xticks([])
-            ax.set_yticks([])
+            show_empty(ax, "Нет данных")
+            ax.set_title(title, fontsize=10, color=Theme.TEXT_TERTIARY)
             return
 
         dates = [point.record_date for point in points]
@@ -536,11 +497,8 @@ class TheoryGraphPage(QWidget):
 
         ax.legend(fontsize=8, frameon=False)
         ax.set_ylabel("Кол-во учеников", fontsize=10)
-        ax.set_title(f"{klass} • {title}", fontsize=12)
-        for spine in ("top", "right"):
-            ax.spines[spine].set_visible(False)
-        ax.grid(True, axis="y", linestyle="--", alpha=0.6, color=Theme.BORDER)
-        ax.set_axisbelow(True)
+        ax.set_title(title, fontsize=10, color=Theme.TEXT_TERTIARY)
+        polish_axes(ax, grid_axis="y")
 
 
 def _existing_classes(db_path: str, academic_year: str | None):

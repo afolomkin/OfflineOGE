@@ -67,6 +67,7 @@ def page_background(widget: QWidget) -> None:
 _BUTTON_KINDS = {
     "primary": (Theme.PRIMARY, Theme.PRIMARY_HOVER, Theme.TEXT_ON_PRIMARY, Theme.PRIMARY),
     "success": (Theme.SUCCESS, Theme.SUCCESS_DARK, "#FFFFFF", Theme.SUCCESS),
+    "warning": (Theme.WARNING, "#EA580C", Theme.TEXT_PRIMARY, Theme.WARNING),
     "danger": (Theme.DANGER, Theme.DANGER_DARK, "#FFFFFF", Theme.DANGER),
     "secondary": (Theme.BG_PANEL, Theme.BG_CARD, Theme.TEXT_SECONDARY, Theme.BORDER),
     "ghost": ("transparent", Theme.BG_CARD, Theme.TEXT_SECONDARY, "transparent"),
@@ -90,7 +91,7 @@ def make_button(
             background-color: {bg}; color: {fg};
             border: 1px solid {border}; border-radius: {Theme.RADIUS_SM}px;
             padding: 0 14px; font-size: {Theme.FONT_SIZE_BODY}px;
-            font-weight: {'bold' if kind in ('primary', 'success', 'danger') else '500'};
+            font-weight: {'bold' if kind in ('primary', 'success', 'warning', 'danger') else '500'};
         }}
         QPushButton:hover {{ background-color: {hover}; }}
         QPushButton:pressed {{ background-color: {hover}; }}

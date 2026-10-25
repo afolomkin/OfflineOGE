@@ -32,6 +32,7 @@ class FlowLayout(QLayout):
     # ------------------------------------------------------------ QLayout
     def addItem(self, item: QLayoutItem) -> None:  # noqa: N802
         self._items.append(item)
+        self.invalidate()
 
     def count(self) -> int:
         return len(self._items)
@@ -43,7 +44,9 @@ class FlowLayout(QLayout):
 
     def takeAt(self, index: int) -> QLayoutItem | None:  # noqa: N802
         if 0 <= index < len(self._items):
-            return self._items.pop(index)
+            item = self._items.pop(index)
+            self.invalidate()
+            return item
         return None
 
     def expandingDirections(self) -> Qt.Orientations:  # noqa: N802
@@ -85,6 +88,7 @@ class FlowLayout(QLayout):
     def setSpacing(self, spacing: int) -> None:  # noqa: N802
         self._h_spacing = spacing
         self._v_spacing = spacing
+        self.invalidate()
 
     def _do_layout(self, rect: QRect, test_only: bool) -> int:
         margins = self.contentsMargins()
@@ -94,6 +98,15 @@ class FlowLayout(QLayout):
         x = area.x()
         y = area.y()
         line_height = 0
+        line: list[tuple[QLayoutItem, QPoint, QSize]] = []
+
+        def place_line(top: int) -> None:
+            for item, point, hint in line:
+                if test_only:
+                    continue
+                # Разная высота (поле 34px, подпись 16px) — выравниваем по центру строки.
+                offset = (line_height - hint.height()) // 2
+                item.setGeometry(QRect(QPoint(point.x(), top + offset), hint))
 
         for item in self._items:
             widget = item.widget()
@@ -103,17 +116,19 @@ class FlowLayout(QLayout):
             next_x = x + hint.width() + self._h_spacing
             if (
                 next_x - self._h_spacing > area.right() + 1
-                and line_height > 0
+                and line
             ):
+                place_line(y)
                 x = area.x()
                 y += line_height + self._v_spacing
                 next_x = x + hint.width() + self._h_spacing
+                line = []
                 line_height = 0
-            if not test_only:
-                item.setGeometry(QRect(QPoint(x, y), hint))
+            line.append((item, QPoint(x, y), hint))
             x = next_x
             line_height = max(line_height, hint.height())
 
+        place_line(y)
         return y + line_height - rect.y() + margins.bottom()
 
 

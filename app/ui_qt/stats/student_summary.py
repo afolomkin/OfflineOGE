@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QSplitter,
     QTableWidgetItem,
     QVBoxLayout,
@@ -35,7 +34,9 @@ from app.stats.data.student_summary import (
     StudentSummaryData,
     load_student_summary,
 )
-from app.ui_qt.common import apply_card, btn_style, set_icon
+from app.ui_qt.common import apply_card
+from app.ui_qt.design.charts import ChartCard, polish_axes
+from app.ui_qt.design.widgets import make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -82,13 +83,20 @@ class StudentSummaryPage(QWidget):
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
 
-        outer.addWidget(
-            build_header(
-                "Статистика ученика",
-                "Сравнение двух периодов и результаты по заданиям",
-                "fa5s.user",
-            )
+        header = build_header(
+            "Статистика ученика",
+            "Сравнение двух периодов и результаты по заданиям",
+            "fa5s.user",
         )
+        csv_btn = make_button("Экспорт в CSV", "success", "fa5s.file-csv")
+        csv_btn.clicked.connect(self._export_csv)
+        clear_btn = make_button("Очистить фильтры", "secondary")
+        clear_btn.clicked.connect(self._clear_filters)
+        refresh_btn = make_button("Обновить", "primary", "fa5s.sync-alt")
+        refresh_btn.clicked.connect(self.refresh)
+        for button in (csv_btn, clear_btn, refresh_btn):
+            header.layout().addWidget(button)
+        outer.addWidget(header)
 
         # Строка 1: класс → фамилия → имя → отчество
         filter_card, row1 = build_filter_card()
@@ -152,34 +160,14 @@ class StudentSummaryPage(QWidget):
         row2.addWidget(filter_label("по:"))
         row2.addWidget(self.end2)
 
-        refresh_btn = QPushButton("Обновить")
-        refresh_btn.setCursor(Qt.PointingHandCursor)
-        refresh_btn.setFixedHeight(34)
-        refresh_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(refresh_btn, "fa5s.sync-alt", "white", 14)
-        refresh_btn.clicked.connect(self.refresh)
-        row2.addWidget(refresh_btn)
-
-        clear_btn = QPushButton("Очистить фильтры")
-        clear_btn.setCursor(Qt.PointingHandCursor)
-        clear_btn.setFixedHeight(34)
-        clear_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
-        clear_btn.clicked.connect(self._clear_filters)
-        row2.addWidget(clear_btn)
-
-        csv_btn = QPushButton("Экспорт в CSV")
-        csv_btn.setCursor(Qt.PointingHandCursor)
-        csv_btn.setFixedHeight(34)
-        csv_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#059669"))
-        set_icon(csv_btn, "fa5s.file-csv", "white", 14)
-        csv_btn.clicked.connect(self._export_csv)
-        row2.addWidget(csv_btn)
-
         self.count1 = QLabel("П1: 0")
         self.count2 = QLabel("П2: 0")
         for label in (self.count1, self.count2):
+            label.setFixedHeight(34)
+            label.setAlignment(Qt.AlignVCenter)
             label.setStyleSheet(
-                f"font-size: 12px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+                f"font-size: 12px; font-weight: bold; color: {Theme.TEXT_SECONDARY};"
+                "background: transparent;"
             )
             row2.addWidget(label)
         row2.addStretch()
@@ -198,16 +186,15 @@ class StudentSummaryPage(QWidget):
         table_layout.addWidget(self.table)
         splitter.addWidget(table_card)
 
-        chart_card = QFrame()
-        apply_card(chart_card, 12)
-        chart_outer = QVBoxLayout(chart_card)
-        chart_outer.setContentsMargins(10, 10, 10, 10)
+        chart_card = ChartCard(
+            "Верно и ошибки по заданиям", "fa5s.chart-bar", "Периоды 1 и 2"
+        )
         self.chart_holder = QWidget()
         self.chart_holder.setStyleSheet("background: transparent;")
         self.chart_layout = QVBoxLayout(self.chart_holder)
-        self.chart_layout.setContentsMargins(0, 0, 0, 0)
+        self.chart_layout.setContentsMargins(10, 8, 10, 8)
         self.chart_layout.setSpacing(0)
-        chart_outer.addWidget(self.chart_holder)
+        chart_card.addWidget(self.chart_holder)
         splitter.addWidget(chart_card)
 
         splitter.setStretchFactor(0, 3)
@@ -498,7 +485,7 @@ class StudentSummaryPage(QWidget):
         incorrect2 += [0] * (num_tasks - len(incorrect2))
 
         fig, canvas = make_figure()
-        fig.set_size_inches(12, 3.8)
+        fig.set_size_inches(12, 3.0)
         ax = fig.add_subplot(111)
 
         task_numbers = np.arange(1, num_tasks + 1)
@@ -571,10 +558,7 @@ class StudentSummaryPage(QWidget):
         ax.set_xticks(task_numbers)
         ax.set_xticklabels([f"№{i}" for i in task_numbers], fontsize=9)
         ax.set_ylabel("Попытки", fontsize=10, fontweight="bold")
-        ax.yaxis.grid(True, linestyle="--", alpha=0.7, color=Theme.BORDER)
-        ax.set_axisbelow(True)
-        for spine in ("top", "right"):
-            ax.spines[spine].set_visible(False)
+        polish_axes(ax, grid_axis="y")
         ax.legend(loc="upper right", fontsize=8, frameon=False)
         fig.tight_layout()
 

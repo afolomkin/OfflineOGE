@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QProgressBar,
-    QPushButton,
+    QScrollArea,
     QSpinBox,
     QSplitter,
     QTableWidgetItem,
@@ -41,7 +41,9 @@ from app.stats.data.class_summary import (
     load_class_summary,
     load_journal,
 )
-from app.ui_qt.common import apply_card, btn_style, set_icon
+from app.ui_qt.common import apply_card
+from app.ui_qt.design.charts import ChartCard, polish_axes
+from app.ui_qt.design.widgets import make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     open_file,
@@ -137,47 +139,25 @@ class ClassSummaryPage(QWidget):
         filters.addWidget(self.count_label)
 
         filters.addStretch()
-
-        refresh_btn = QPushButton("Обновить")
-        refresh_btn.setCursor(Qt.PointingHandCursor)
-        refresh_btn.setFixedHeight(34)
-        refresh_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
-        set_icon(refresh_btn, "fa5s.sync-alt", Theme.TEXT_SECONDARY, 14)
-        refresh_btn.clicked.connect(self.refresh)
-        filters.addWidget(refresh_btn)
-
-        journal_btn = QPushButton("Открыть журнал")
-        journal_btn.setCursor(Qt.PointingHandCursor)
-        journal_btn.setFixedHeight(34)
-        journal_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(journal_btn, "fa5s.table", "white", 14)
-        journal_btn.clicked.connect(self._open_journal)
-        filters.addWidget(journal_btn)
-
-        csv_btn = QPushButton("CSV")
-        csv_btn.setCursor(Qt.PointingHandCursor)
-        csv_btn.setFixedHeight(34)
-        csv_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
-        csv_btn.clicked.connect(self._export_csv)
-        filters.addWidget(csv_btn)
-
-        variant_btn = QPushButton("Вариант по проблемам")
-        variant_btn.setCursor(Qt.PointingHandCursor)
-        variant_btn.setFixedHeight(34)
-        variant_btn.setStyleSheet(btn_style(Theme.WARNING, "#DD6B20"))
-        set_icon(variant_btn, "fa5s.file-pdf", "white", 14)
-        variant_btn.clicked.connect(self._generate_problem_variant)
-        filters.addWidget(variant_btn)
-
-        batch_btn = QPushButton("Подбор варианта")
-        batch_btn.setCursor(Qt.PointingHandCursor)
-        batch_btn.setFixedHeight(34)
-        batch_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
-        set_icon(batch_btn, "fa5s.layer-group", Theme.TEXT_SECONDARY, 14)
-        batch_btn.clicked.connect(self._open_batch_dialog)
-        filters.addWidget(batch_btn)
-
         outer.addWidget(filter_card)
+
+        actions_card, actions = build_filter_card()
+        refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt")
+        refresh_btn.clicked.connect(self.refresh)
+        journal_btn = make_button("Открыть журнал", "primary", "fa5s.table")
+        journal_btn.clicked.connect(self._open_journal)
+        csv_btn = make_button("CSV", "secondary")
+        csv_btn.clicked.connect(self._export_csv)
+        variant_btn = make_button(
+            "Вариант по проблемам", "warning", "fa5s.file-pdf"
+        )
+        variant_btn.clicked.connect(self._generate_problem_variant)
+        batch_btn = make_button("Подбор варианта", "secondary", "fa5s.layer-group")
+        batch_btn.clicked.connect(self._open_batch_dialog)
+        for button in (refresh_btn, journal_btn, csv_btn, variant_btn, batch_btn):
+            actions.addWidget(button)
+        actions.addStretch()
+        outer.addWidget(actions_card)
 
         splitter = QSplitter(Qt.Vertical)
         splitter.setHandleWidth(8)
@@ -196,16 +176,15 @@ class ClassSummaryPage(QWidget):
         table_layout.addWidget(self.table)
         splitter.addWidget(table_card)
 
-        chart_card = QFrame()
-        apply_card(chart_card, 12)
-        chart_outer = QVBoxLayout(chart_card)
-        chart_outer.setContentsMargins(10, 10, 10, 10)
+        chart_card = ChartCard(
+            "Сумма баллов по заданиям", "fa5s.chart-bar", "Выбранный период"
+        )
         self.chart_holder = QWidget()
         self.chart_holder.setStyleSheet("background: transparent;")
         self.chart_layout = QVBoxLayout(self.chart_holder)
-        self.chart_layout.setContentsMargins(0, 0, 0, 0)
+        self.chart_layout.setContentsMargins(10, 8, 10, 8)
         self.chart_layout.setSpacing(0)
-        chart_outer.addWidget(self.chart_holder)
+        chart_card.addWidget(self.chart_holder)
         splitter.addWidget(chart_card)
 
         splitter.setStretchFactor(0, 3)
@@ -368,11 +347,6 @@ class ClassSummaryPage(QWidget):
             range(1, self._num_tasks + 1), sums, color=Theme.PRIMARY, alpha=0.9
         )
         ax.set_xticks(range(1, self._num_tasks + 1))
-        ax.set_title("Сумма баллов по заданиям", fontsize=11, color=Theme.TEXT_PRIMARY)
-        for spine in ("top", "right"):
-            ax.spines[spine].set_visible(False)
-        ax.grid(True, axis="y", color=Theme.BORDER, linestyle="--", alpha=0.8)
-        ax.set_axisbelow(True)
         for bar in bars:
             ax.text(
                 bar.get_x() + bar.get_width() / 2,
@@ -382,15 +356,11 @@ class ClassSummaryPage(QWidget):
                 va="bottom",
                 fontsize=8,
             )
+        polish_axes(ax, grid_axis="y")
         fig.tight_layout()
 
-        card = QFrame()
-        card.setStyleSheet("background: transparent;")
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(0, 0, 0, 0)
-        card_layout.addWidget(canvas)
         canvas.setFixedHeight(int(2.8 * 100) + 10)
-        self.chart_layout.addWidget(card)
+        self.chart_layout.addWidget(canvas)
         self.chart_layout.addStretch()
 
     # -------------------------------------------------------------- exports
@@ -553,10 +523,7 @@ class JournalDialog(QDialog):
         self.only_exam.toggled.connect(self._fill)
         toolbar.addWidget(self.only_exam)
         toolbar.addStretch()
-        close_btn = QPushButton("Закрыть")
-        close_btn.setCursor(Qt.PointingHandCursor)
-        close_btn.setFixedHeight(32)
-        close_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
+        close_btn = make_button("Закрыть", "secondary", height=32)
         close_btn.clicked.connect(self.accept)
         toolbar.addWidget(close_btn)
         layout.addLayout(toolbar)
@@ -574,11 +541,7 @@ class JournalDialog(QDialog):
         self._start = start
         self._end = end
 
-        excel_btn = QPushButton("Скачать Excel")
-        excel_btn.setCursor(Qt.PointingHandCursor)
-        excel_btn.setFixedHeight(32)
-        excel_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#059669"))
-        set_icon(excel_btn, "fa5s.file-excel", "white", 14)
+        excel_btn = make_button("Скачать Excel", "success", "fa5s.file-excel", 32)
         excel_btn.clicked.connect(self._export_excel)
         toolbar.insertWidget(toolbar.indexOf(close_btn), excel_btn)
 
@@ -677,7 +640,9 @@ class BatchVariantDialog(QDialog):
         )
         layout.addWidget(title)
 
-        grid = QVBoxLayout()
+        grid_holder = QWidget()
+        grid = QVBoxLayout(grid_holder)
+        grid.setContentsMargins(0, 0, 8, 0)
         grid.setSpacing(4)
         self.counts: list[QSpinBox] = []
         for task_num in current_profile().task_numbers():
@@ -690,22 +655,26 @@ class BatchVariantDialog(QDialog):
             spin = QSpinBox()
             spin.setRange(0, 20)
             spin.setValue(0)
-            spin.setFixedHeight(30)
+            spin.setFixedSize(90, 30)
             self.counts.append(spin)
             row.addWidget(label)
             row.addWidget(spin)
             row.addStretch()
             grid.addLayout(row)
-        layout.addLayout(grid)
+        grid.addStretch()
+
+        grid_scroll = QScrollArea()
+        grid_scroll.setWidgetResizable(True)
+        grid_scroll.setFrameShape(QFrame.NoFrame)
+        grid_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        grid_scroll.setFixedHeight(420)
+        grid_scroll.setWidget(grid_holder)
+        layout.addWidget(grid_scroll, 1)
 
         buttons = QHBoxLayout()
-        all_btn = QPushButton("Заполнить всё (по 1)")
-        all_btn.setCursor(Qt.PointingHandCursor)
-        all_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#059669"))
+        all_btn = make_button("Заполнить всё (по 1)", "success")
         all_btn.clicked.connect(lambda: self._fill_all(1))
-        clear_btn = QPushButton("Убрать всё")
-        clear_btn.setCursor(Qt.PointingHandCursor)
-        clear_btn.setStyleSheet(btn_style(Theme.DANGER, "#BE123C"))
+        clear_btn = make_button("Убрать всё", "danger")
         clear_btn.clicked.connect(lambda: self._fill_all(0))
         buttons.addWidget(all_btn)
         buttons.addWidget(clear_btn)
@@ -717,7 +686,7 @@ class BatchVariantDialog(QDialog):
         self.num_edit = QSpinBox()
         self.num_edit.setRange(1, 50)
         self.num_edit.setValue(1)
-        self.num_edit.setFixedHeight(30)
+        self.num_edit.setFixedSize(90, 30)
         count_row.addWidget(self.num_edit)
         count_row.addStretch()
         layout.addLayout(count_row)
@@ -734,16 +703,10 @@ class BatchVariantDialog(QDialog):
 
         actions = QHBoxLayout()
         actions.addStretch()
-        generate_btn = QPushButton("Сформировать")
-        generate_btn.setCursor(Qt.PointingHandCursor)
-        generate_btn.setFixedHeight(36)
-        generate_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        generate_btn = make_button("Сформировать", "primary", height=36)
         generate_btn.clicked.connect(self._generate)
         actions.addWidget(generate_btn)
-        close_btn = QPushButton("Закрыть")
-        close_btn.setCursor(Qt.PointingHandCursor)
-        close_btn.setFixedHeight(36)
-        close_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
+        close_btn = make_button("Закрыть", "secondary", height=36)
         close_btn.clicked.connect(self.reject)
         actions.addWidget(close_btn)
         layout.addLayout(actions)

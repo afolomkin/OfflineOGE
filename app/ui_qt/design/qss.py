@@ -9,6 +9,10 @@ from app.ui_qt.theme import Theme
 def build_app_qss() -> str:
     arrow = icon_asset("fa5s.chevron-down", Theme.TEXT_SECONDARY)
     arrow_qss = f"image: url({arrow}); width: 14px; height: 14px;" if arrow else ""
+    arrow_up = icon_asset("fa5s.chevron-up", Theme.TEXT_SECONDARY)
+    arrow_up_qss = (
+        f"image: url({arrow_up}); width: 10px; height: 10px;" if arrow_up else ""
+    )
     check = icon_asset("fa5s.check", "#FFFFFF", 14)
     check_qss = f"image: url({check});" if check else ""
 
@@ -48,6 +52,25 @@ def build_app_qss() -> str:
         width: 26px;
     }}
     QComboBox::down-arrow, QDateEdit::down-arrow {{ {arrow_qss} }}
+    QSpinBox, QDoubleSpinBox {{ padding-right: 24px; min-width: 56px; }}
+    QSpinBox::up-button, QDoubleSpinBox::up-button {{
+        subcontrol-origin: border; subcontrol-position: top right;
+        width: 20px; background: {Theme.BG_CARD};
+        border-left: 1px solid {Theme.BORDER};
+        border-top-right-radius: {Theme.RADIUS_SM}px;
+    }}
+    QSpinBox::down-button, QDoubleSpinBox::down-button {{
+        subcontrol-origin: border; subcontrol-position: bottom right;
+        width: 20px; background: {Theme.BG_CARD};
+        border-left: 1px solid {Theme.BORDER};
+        border-bottom-right-radius: {Theme.RADIUS_SM}px;
+    }}
+    QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+    QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
+        background: {Theme.HOVER};
+    }}
+    QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ {arrow_up_qss} }}
+    QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ {arrow_qss} }}
     QComboBox QAbstractItemView {{
         background-color: {Theme.BG_PANEL};
         border: 1px solid {Theme.BORDER};
