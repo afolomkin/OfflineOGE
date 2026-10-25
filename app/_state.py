@@ -39,6 +39,7 @@ filename: str = ""
 max_tasks: int = 10
 subject_name: str = "Информатике"
 oge_title: str = "ОГЭ по Информатике"
+subject_profile = None
 
 
 CYRILLIC_KEYSYM_TO_CHAR: dict = {}

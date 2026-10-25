@@ -1,6 +1,5 @@
 import os
 import sys
-import sqlite3
 
 PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PACKAGE_DIR not in sys.path:
@@ -8,57 +7,26 @@ if PACKAGE_DIR not in sys.path:
 
 from app import _state
 from app.core import settings_repo, tasks_repository, test_history_repo  # noqa: F401 — triggers _deps before Qt
+from app.core.app_paths import read_set_txt
 from app.core.data_manager import read_students_from_db  # noqa: F401 — triggers _deps before Qt
+from app.core.schema import ensure_full_schema
+from app.core.subject_profile import load_subject_profile
 from app.core.utils import Utils
-from app.core.settings_repo import ensure_settings_table
 
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 
+from app.ui_qt.first_run import ensure_first_run
 from app.ui_qt.theme import Theme
 from app.ui_qt.main_window import MainWindow
 
 
-def _read_set_txt():
-    if getattr(sys, "frozen", False):
-        st = os.path.join(os.path.dirname(sys.executable), "set.txt")
-        try:
-            with open(st, "r", encoding="utf-8") as f:
-                raw = f.read().strip()
-            if raw:
-                return raw if os.path.isabs(raw) else os.path.normpath(os.path.join(os.path.dirname(st), raw))
-        except: pass
-    try:
-        st = os.path.join(os.path.dirname(__file__), "..", "set.txt")
-        st = os.path.normpath(st)
-        if os.path.exists(st):
-            with open(st, "r", encoding="utf-8") as f:
-                raw = f.read().strip()
-            if raw:
-                return raw if os.path.isabs(raw) else os.path.normpath(os.path.join(os.path.dirname(st), raw))
-    except: pass
-    try:
-        st = os.path.join(os.path.dirname(__file__), "set.txt")
-        if os.path.exists(st):
-            with open(st, "r", encoding="utf-8") as f:
-                raw = f.read().strip()
-            if raw:
-                return raw if os.path.isabs(raw) else os.path.normpath(os.path.join(os.path.dirname(st), raw))
-    except: pass
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(sys.executable)
-    return ""
-
-
 def _bootstrap_state():
-    fp = _read_set_txt()
-    if not fp:
-        if getattr(sys, "frozen", False):
-            fp = os.path.dirname(sys.executable)
-        else:
-            fp = os.path.join(os.path.dirname(__file__), "..")
-    _state.filepath = os.path.normpath(fp)
+    fp = read_set_txt()
+    _state.filepath = os.path.normpath(fp) if fp else ""
+    if not _state.filepath:
+        print("[Qt] Папка данных не задана — мастер настройки не завершён.")
 
     try:
         _state.vers = settings_repo.get_setting(_state.filepath, "version", "")
@@ -76,47 +44,12 @@ def _bootstrap_state():
     except:
         pass
 
-    # Миграция схемы БД — добавляет колонки academic_year, school и т.д.
+    # Схема БД: создаёт недостающие таблицы и колонки, данные не пересоздаются.
     try:
-        db_path = os.path.join(_state.filepath, "database.db")
-        if os.path.exists(db_path):
-            conn = sqlite3.connect(db_path)
-            c = conn.cursor()
-            c.execute("PRAGMA table_info(students)")
-            existing_cols = {row[1] for row in c.fetchall()}
-            if "academic_year" not in existing_cols:
-                c.execute("ALTER TABLE students ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''")
-            if "school" not in existing_cols:
-                c.execute("ALTER TABLE students ADD COLUMN school TEXT NOT NULL DEFAULT ''")
-            if "plant_stage" not in existing_cols:
-                c.execute("ALTER TABLE students ADD COLUMN plant_stage INTEGER NOT NULL DEFAULT 0")
-                c.execute("""
-                    UPDATE students SET plant_stage = (
-                        SELECT CASE WHEN COUNT(*) > 7 THEN 7 ELSE COUNT(*) END
-                        FROM test_history
-                        WHERE test_history.student_id = students.id
-                        AND test_history.grade > 2
-                    )
-                """)
-            if "is_exam" not in existing_cols:
-                c.execute("ALTER TABLE students ADD COLUMN is_exam INTEGER NOT NULL DEFAULT 0")
-
-            c.execute("PRAGMA table_info(test_history)")
-            th_cols = {row[1] for row in c.fetchall()}
-            if "academic_year" not in th_cols:
-                c.execute("ALTER TABLE test_history ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''")
-                c.execute("""
-                    UPDATE test_history 
-                    SET academic_year = COALESCE(
-                        (SELECT students.academic_year FROM students WHERE students.id = test_history.student_id),
-                        ''
-                    )
-                    WHERE academic_year = '' OR academic_year IS NULL
-                """)
-            conn.commit()
-            conn.close()
+        if _state.filepath:
+            ensure_full_schema(_state.filepath)
     except Exception as e:
-        print(f"[schema_migration] {e}")
+        print(f"[schema] {e}")
 
     try:
         _state.utils = Utils(_state.filepath)
@@ -135,13 +68,19 @@ def _bootstrap_state():
     except:
         pass
 
+    try:
+        _state.subject_profile = load_subject_profile(_state.filepath)
+        _state.max_tasks = _state.subject_profile.task_count
+    except Exception as e:
+        print(f"[subject_profile] {e}")
+
     print(f"[Qt] Filepath: {_state.filepath}")
 
 
-def _run_qt():
-    """Создаёт QApplication и главное окно в главном потоке."""
+def _create_app():
+    """Создаёт QApplication и применяет шрифт/тему до первого окна."""
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
-    app = QApplication(sys.argv)
+    app = QApplication.instance() or QApplication(sys.argv)
 
     _compute_scale()
 
@@ -151,7 +90,11 @@ def _run_qt():
     app.setFont(font)
 
     app.setStyleSheet(Theme.qss())
+    return app
 
+
+def _run_qt(app):
+    """Создаёт главное окно в главном потоке (QApplication уже существует)."""
     # Импорт моста в Qt-потоке — QObject создаётся здесь
     from app.ui_qt.bridge import app_bridge  # noqa: F401
     # Импорт редакторов — подключает сигналы моста к слотам
@@ -177,12 +120,18 @@ def _compute_scale():
 
 
 def main(ver=""):
+    app = _create_app()
+
+    # Мастер первого запуска: без папки данных главное окно не открываем.
+    if not ensure_first_run():
+        return
+
     _bootstrap_state()
     if ver:
         _state.vers = _state.vers or f"Версия {ver}"
 
     # QApplication.exec() — главный цикл процесса; Qt живёт в главном потоке.
-    app = _run_qt()
+    _run_qt(app)
     app.exec()
 
 

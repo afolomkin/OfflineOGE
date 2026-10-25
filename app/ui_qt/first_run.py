@@ -1,0 +1,577 @@
+"""Мастер первого запуска: выбор папки предмета и базовые настройки."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+import qtawesome as qta
+
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.core import settings_repo
+from app.core.app_paths import has_database, read_set_txt, write_set_txt
+from app.core.subject_profile import SubjectProfile, default_grade_thresholds
+from app.core.workspace import create_subject_workspace, open_existing_workspace
+from app.ui_qt.common import btn_style, shadow
+from app.ui_qt.theme import Theme
+
+
+FIELD_QSS = f"""
+    QLineEdit, QSpinBox {{
+        background-color: {Theme.BG_PANEL};
+        border: 1px solid {Theme.BORDER};
+        border-radius: 8px;
+        padding: 7px 10px;
+        min-height: 24px;
+        font-size: 13px;
+        color: {Theme.TEXT_PRIMARY};
+        selection-background-color: {Theme.PRIMARY};
+    }}
+    QLineEdit:focus, QSpinBox:focus {{ border: 1px solid {Theme.PRIMARY}; }}
+    QLineEdit:disabled, QSpinBox:disabled {{
+        background-color: {Theme.BG_CARD}; color: {Theme.TEXT_MUTED};
+    }}
+"""
+
+CAPTION_QSS = (
+    f"font-size: 11px; font-weight: 600; color: {Theme.TEXT_TERTIARY};"
+    " background: transparent;"
+)
+HINT_QSS = f"font-size: 11px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+NOTE_QSS = f"font-size: 10px; color: {Theme.TEXT_MUTED}; background: transparent;"
+
+
+@dataclass(frozen=True)
+class SetupConfig:
+    folder: str
+    existing: bool
+    subject_name: str
+    task_count: int
+    duration_minutes: int
+    grade_thresholds: dict[str, int]
+    admin_password: str = ""
+
+
+def _icon_label(name: str, color: str = Theme.PRIMARY, size: int = 16) -> QLabel:
+    label = QLabel()
+    label.setPixmap(qta.icon(name, color=color).pixmap(QSize(size, size)))
+    label.setFixedSize(size, size)
+    label.setStyleSheet("background: transparent;")
+    return label
+
+
+def _section_header(icon: str, title: str) -> QWidget:
+    row = QWidget()
+    row.setStyleSheet("background: transparent;")
+    layout = QHBoxLayout(row)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(8)
+    layout.addWidget(_icon_label(icon))
+    label = QLabel(title)
+    label.setStyleSheet(
+        f"font-size: 13px; font-weight: 700; color: {Theme.TEXT_PRIMARY};"
+        " background: transparent;"
+    )
+    layout.addWidget(label)
+    layout.addStretch()
+    return row
+
+
+def _caption(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setStyleSheet(CAPTION_QSS)
+    return label
+
+
+def _separator() -> QFrame:
+    line = QFrame()
+    line.setFixedHeight(1)
+    line.setStyleSheet(f"background-color: {Theme.BORDER}; border: none;")
+    return line
+
+
+class FirstRunWizard(QDialog):
+    """Собирает папку данных, предмет, пороги оценок и пароль администратора."""
+
+    def __init__(self, initial_folder: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Первичная настройка OfflineOGE")
+        self.setFixedWidth(700)
+        self.setStyleSheet(
+            f"""
+            QDialog {{ background-color: {Theme.BG_BASE}; }}
+            QLabel {{ background: transparent; }}
+            QFrame#wizard-card {{
+                background-color: {Theme.BG_PANEL};
+                border: 1px solid {Theme.BORDER};
+                border-radius: 16px;
+            }}
+            QPushButton#password-toggle {{
+                background: transparent; border: none; padding: 0;
+                font-size: 11px; font-weight: 600; color: {Theme.PRIMARY};
+            }}
+            QPushButton#password-toggle:hover {{ color: {Theme.PRIMARY_HOVER}; }}
+            QPushButton#password-toggle:disabled {{ color: {Theme.TEXT_MUTED}; }}
+            {FIELD_QSS}
+            """
+        )
+        self._existing = False
+        self._updating = False
+        self._thresholds_custom = False
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(26, 14, 26, 12)
+        root.setSpacing(10)
+
+        root.addLayout(self._build_header())
+
+        self.card = QFrame()
+        self.card.setObjectName("wizard-card")
+        shadow(self.card, blur=24)
+        card = QVBoxLayout(self.card)
+        card.setContentsMargins(22, 12, 22, 12)
+        card.setSpacing(8)
+
+        card.addWidget(_section_header("fa5s.folder-open", "Папка данных"))
+        folder_row = QHBoxLayout()
+        folder_row.setSpacing(10)
+        self.folder_edit = QLineEdit(initial_folder or "")
+        self.folder_edit.setPlaceholderText("Путь к папке предмета")
+        browse_btn = QPushButton("Выбрать…")
+        browse_btn.setCursor(Qt.PointingHandCursor)
+        browse_btn.setIcon(qta.icon("fa5s.folder-open", color=Theme.TEXT_SECONDARY))
+        browse_btn.setIconSize(QSize(14, 14))
+        browse_btn.setStyleSheet(
+            btn_style(
+                Theme.BG_PANEL,
+                Theme.BG_CARD,
+                fg=Theme.TEXT_PRIMARY,
+                border=f"1px solid {Theme.BORDER}",
+            )
+        )
+        browse_btn.clicked.connect(self._browse)
+        folder_row.addWidget(self.folder_edit, 1)
+        folder_row.addWidget(browse_btn)
+        card.addLayout(folder_row)
+        card.addWidget(_separator())
+
+        card.addWidget(_section_header("fa5s.graduation-cap", "Предмет и вариант"))
+        subject_grid = QGridLayout()
+        subject_grid.setHorizontalSpacing(14)
+        subject_grid.setVerticalSpacing(6)
+        subject_grid.addWidget(_caption("НАЗВАНИЕ ПРЕДМЕТА"), 0, 0, 1, 2)
+        self.subject_edit = QLineEdit("Информатике")
+        subject_grid.addWidget(self.subject_edit, 1, 0, 1, 2)
+        subject_grid.addWidget(_caption("ЗАДАНИЙ В ВАРИАНТЕ"), 2, 0)
+        subject_grid.addWidget(_caption("ДЛИТЕЛЬНОСТЬ"), 2, 1)
+        self.task_count_spin = QSpinBox()
+        self.task_count_spin.setRange(4, 100)
+        self.task_count_spin.setValue(10)
+        self.task_count_spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.duration_spin = QSpinBox()
+        self.duration_spin.setRange(15, 600)
+        self.duration_spin.setValue(150)
+        self.duration_spin.setSuffix(" мин")
+        self.duration_spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        subject_grid.addWidget(self.task_count_spin, 3, 0)
+        subject_grid.addWidget(self.duration_spin, 3, 1)
+        subject_grid.setColumnStretch(0, 1)
+        subject_grid.setColumnStretch(1, 1)
+        card.addLayout(subject_grid)
+        card.addWidget(_separator())
+
+        card.addWidget(_section_header("fa5s.star", "Пороги оценок"))
+        grades_row = QHBoxLayout()
+        grades_row.setSpacing(12)
+        self.grade_spins: dict[int, QSpinBox] = {}
+        for grade in (2, 3, 4, 5):
+            grade_box = QVBoxLayout()
+            grade_box.setSpacing(6)
+            grade_box.addWidget(_caption(f"ОЦЕНКА {grade}"))
+            spin = QSpinBox()
+            spin.setRange(0, 100)
+            spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+            spin.valueChanged.connect(self._mark_custom)
+            self.grade_spins[grade] = spin
+            grade_box.addWidget(spin)
+            grades_row.addLayout(grade_box)
+        card.addLayout(grades_row)
+        grade_hint = QLabel(
+            "Пороги: 2 < 3 < 4 < 5. Значения можно изменить в админ-панели."
+        )
+        grade_hint.setStyleSheet(HINT_QSS)
+        card.addWidget(grade_hint)
+        card.addWidget(_separator())
+
+        card.addWidget(_section_header("fa5s.lock", "Пароль администратора"))
+        password_grid = QGridLayout()
+        password_grid.setHorizontalSpacing(14)
+        password_grid.setVerticalSpacing(6)
+        password_grid.addWidget(_caption("ПАРОЛЬ"), 0, 0)
+        password_grid.addWidget(_caption("ПОВТОРИТЕ ПАРОЛЬ"), 0, 1)
+        self.password_edit = QLineEdit()
+        self.password_edit.setEchoMode(QLineEdit.Password)
+        self.password_confirm = QLineEdit()
+        self.password_confirm.setEchoMode(QLineEdit.Password)
+        password_grid.addWidget(self.password_edit, 1, 0)
+        password_grid.addWidget(self.password_confirm, 1, 1)
+        password_grid.setColumnStretch(0, 1)
+        password_grid.setColumnStretch(1, 1)
+        card.addLayout(password_grid)
+
+        password_bottom = QHBoxLayout()
+        password_bottom.setSpacing(10)
+        self.show_password = QPushButton("Показать пароль")
+        self.show_password.setObjectName("password-toggle")
+        self.show_password.setCheckable(True)
+        self.show_password.setCursor(Qt.PointingHandCursor)
+        self.show_password.toggled.connect(self._toggle_password)
+        password_bottom.addWidget(self.show_password)
+        password_bottom.addStretch()
+        card.addLayout(password_bottom)
+
+        self.password_hint = QLabel(
+            f"Не менее {settings_repo.MIN_ADMIN_PASSWORD_LENGTH} символов. "
+            "Пароль потребуется для входа в админ-панель."
+        )
+        self.password_hint.setWordWrap(True)
+        self.password_hint.setStyleSheet(NOTE_QSS)
+        card.addWidget(self.password_hint)
+
+        self.summary = QLabel("")
+        self.summary.setWordWrap(True)
+        card.addWidget(self.summary)
+
+        root.addWidget(self.card)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(10)
+        buttons.addStretch()
+        cancel_btn = QPushButton("Отмена")
+        cancel_btn.setCursor(Qt.PointingHandCursor)
+        cancel_btn.setIcon(qta.icon("fa5s.times", color=Theme.TEXT_SECONDARY))
+        cancel_btn.setIconSize(QSize(14, 14))
+        cancel_btn.setStyleSheet(
+            btn_style(
+                Theme.BG_PANEL,
+                Theme.BG_CARD,
+                fg=Theme.TEXT_PRIMARY,
+                border=f"1px solid {Theme.BORDER}",
+            )
+        )
+        cancel_btn.clicked.connect(self.reject)
+        self.create_btn = QPushButton("Создать папку")
+        self.create_btn.setCursor(Qt.PointingHandCursor)
+        self.create_btn.setIcon(qta.icon("fa5s.check", color="white"))
+        self.create_btn.setIconSize(QSize(14, 14))
+        self.create_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        self.create_btn.clicked.connect(self._on_accept)
+        buttons.addWidget(cancel_btn)
+        buttons.addWidget(self.create_btn)
+        root.addLayout(buttons)
+
+        self.task_count_spin.valueChanged.connect(self._on_task_count_changed)
+        self.folder_edit.textChanged.connect(self._update_folder_state)
+        self._apply_default_thresholds(self.task_count_spin.value())
+        self._update_folder_state()
+
+    # ------------------------------------------------------------------ style
+    def _build_header(self) -> QHBoxLayout:
+        header = QHBoxLayout()
+        header.setSpacing(14)
+
+        badge = QLabel()
+        badge.setFixedSize(48, 48)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setPixmap(qta.icon("fa5s.sliders-h", color="white").pixmap(QSize(24, 24)))
+        badge.setStyleSheet(
+            f"background-color: {Theme.PRIMARY}; border-radius: 14px;"
+        )
+        header.addWidget(badge)
+
+        titles = QVBoxLayout()
+        titles.setSpacing(2)
+        title = QLabel("Настройка OfflineOGE")
+        title.setStyleSheet(
+            f"font-size: 20px; font-weight: 700; color: {Theme.TEXT_PRIMARY};"
+            " background: transparent;"
+        )
+        subtitle = QLabel("Создайте папку предмета или подключите существующую базу.")
+        subtitle.setStyleSheet(
+            f"font-size: 11px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+        )
+        titles.addWidget(title)
+        titles.addWidget(subtitle)
+        header.addLayout(titles)
+        header.addStretch()
+        return header
+
+    def _set_summary(self, text: str, background: str, border: str, color: str) -> None:
+        self.summary.setText(text)
+        self.summary.setStyleSheet(
+            f"font-size: 11px; color: {color}; background-color: {background};"
+            f" border: 1px solid {border}; border-radius: 8px; padding: 8px 12px;"
+        )
+
+    # ------------------------------------------------------------------ logic
+    def _browse(self) -> None:
+        start = self.folder_edit.text().strip() or os.path.expanduser("~")
+        folder = QFileDialog.getExistingDirectory(self, "Папка данных", start)
+        if folder:
+            self.folder_edit.setText(os.path.normpath(folder))
+
+    def _toggle_password(self, shown: bool) -> None:
+        mode = QLineEdit.Normal if shown else QLineEdit.Password
+        self.password_edit.setEchoMode(mode)
+        self.password_confirm.setEchoMode(mode)
+        self.show_password.setText("Скрыть пароль" if shown else "Показать пароль")
+
+    def _mark_custom(self) -> None:
+        if not self._updating:
+            self._thresholds_custom = True
+
+    def _apply_default_thresholds(self, task_count: int) -> None:
+        self._updating = True
+        values = default_grade_thresholds(task_count)
+        for grade, spin in self.grade_spins.items():
+            spin.setMaximum(task_count)
+            spin.setValue(values[f"grade_{grade}_min"])
+        self._thresholds_custom = False
+        self._updating = False
+
+    def _on_task_count_changed(self, value: int) -> None:
+        if self._thresholds_custom:
+            for spin in self.grade_spins.values():
+                spin.setMaximum(value)
+        else:
+            self._apply_default_thresholds(value)
+        self._update_summary()
+
+    def _update_folder_state(self) -> None:
+        folder = self.folder_edit.text().strip()
+        existing = bool(folder) and has_database(folder)
+        self._existing = existing
+
+        fields = [
+            self.subject_edit,
+            self.task_count_spin,
+            self.duration_spin,
+            self.password_edit,
+            self.password_confirm,
+            self.show_password,
+            *self.grade_spins.values(),
+        ]
+        for widget in fields:
+            widget.setEnabled(not existing)
+
+        if existing:
+            self.show_password.blockSignals(True)
+            self.show_password.setChecked(False)
+            self.show_password.blockSignals(False)
+            self._toggle_password(False)
+            self.password_edit.clear()
+            self.password_confirm.clear()
+            self.password_edit.setPlaceholderText("Пароль уже хранится в базе")
+            self.password_confirm.setPlaceholderText("Пароль уже хранится в базе")
+            self.password_hint.setText(
+                "Пароль существующей базы не меняется при подключении. "
+                "Его можно сменить в админ-панели."
+            )
+            self.create_btn.setText("Подключить базу")
+        else:
+            self.password_edit.setPlaceholderText(
+                f"Не менее {settings_repo.MIN_ADMIN_PASSWORD_LENGTH} символов"
+            )
+            self.password_confirm.setPlaceholderText("Ещё раз")
+            self.password_hint.setText(
+                f"Не менее {settings_repo.MIN_ADMIN_PASSWORD_LENGTH} символов. "
+                "Пароль потребуется для входа в админ-панель."
+            )
+            self.create_btn.setText("Создать папку")
+
+        self._update_summary()
+
+    def _update_summary(self) -> None:
+        folder = self.folder_edit.text().strip()
+        if not folder:
+            self._set_summary(
+                "Укажите папку данных, чтобы продолжить.",
+                "#FFF7ED",
+                "#FED7AA",
+                "#9A3412",
+            )
+            return
+
+        if has_database(folder):
+            self._set_summary(
+                "В папке найдена database.db. Настройки предмета, пороги оценок "
+                "и пароль будут взяты из существующей базы.",
+                "#F0FDF4",
+                "#BBF7D0",
+                "#166534",
+            )
+            return
+
+        count = self.task_count_spin.value()
+        if os.path.isdir(folder):
+            text = (
+                f"В папке будет создана база предмета, профиль и tasks/1…{count}. "
+                "Существующие файлы не удаляются."
+            )
+        else:
+            text = (
+                f"Папка будет создана. Внутри появятся database.db, drafts.db, "
+                f"subject.json, базовые картинки и tasks/1…{count}."
+            )
+        self._set_summary(text, "#EFF6FF", "#BFDBFE", "#1E40AF")
+
+    def _on_accept(self) -> None:
+        folder = self.folder_edit.text().strip()
+        if not folder:
+            QMessageBox.warning(self, "Папка данных", "Выберите папку данных.")
+            return
+        folder = os.path.abspath(os.path.expanduser(folder))
+
+        if has_database(folder):
+            reply = QMessageBox.question(
+                self,
+                "Существующая база",
+                "В выбранной папке уже есть database.db.\n"
+                "Подключиться к ней без пересоздания?",
+                QMessageBox.Yes | QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                return
+            self._existing = True
+            self.folder_edit.setText(folder)
+            self.accept()
+            return
+
+        if not os.path.isdir(folder):
+            reply = QMessageBox.question(
+                self,
+                "Создать папку",
+                f"Папка не существует:\n{folder}\n\nСоздать её?",
+                QMessageBox.Yes | QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                return
+
+        subject_name = self.subject_edit.text().strip()
+        if not subject_name:
+            QMessageBox.warning(self, "Предмет", "Укажите название предмета.")
+            return
+
+        grades = {grade: spin.value() for grade, spin in self.grade_spins.items()}
+        if not (grades[2] < grades[3] < grades[4] < grades[5]):
+            QMessageBox.warning(
+                self,
+                "Пороги оценок",
+                "Пороги должны строго возрастать: 2 < 3 < 4 < 5.",
+            )
+            return
+        task_count = self.task_count_spin.value()
+        if grades[5] > task_count:
+            QMessageBox.warning(
+                self,
+                "Пороги оценок",
+                f"Порог для оценки 5 не может превышать число заданий ({task_count}).",
+            )
+            return
+
+        password = self.password_edit.text().strip()
+        if len(password) < settings_repo.MIN_ADMIN_PASSWORD_LENGTH:
+            QMessageBox.warning(
+                self,
+                "Пароль администратора",
+                "Пароль должен содержать не менее "
+                f"{settings_repo.MIN_ADMIN_PASSWORD_LENGTH} символов.",
+            )
+            self.password_edit.setFocus()
+            return
+        if password != self.password_confirm.text().strip():
+            QMessageBox.warning(
+                self,
+                "Пароль администратора",
+                "Пароль и его подтверждение не совпадают.",
+            )
+            self.password_confirm.setFocus()
+            return
+
+        self._existing = False
+        self.folder_edit.setText(folder)
+        self.accept()
+
+    def config(self) -> SetupConfig:
+        return SetupConfig(
+            folder=os.path.abspath(self.folder_edit.text().strip()),
+            existing=self._existing,
+            subject_name=self.subject_edit.text().strip() or "Информатике",
+            task_count=self.task_count_spin.value(),
+            duration_minutes=self.duration_spin.value(),
+            grade_thresholds={
+                f"grade_{grade}_min": spin.value()
+                for grade, spin in self.grade_spins.items()
+            },
+            admin_password="" if self._existing else self.password_edit.text().strip(),
+        )
+
+
+def ensure_first_run() -> bool:
+    """Показывает мастер, если базы ещё нет. ``False`` — пользователь отменил."""
+    folder = read_set_txt()
+    if has_database(folder):
+        try:
+            open_existing_workspace(folder)
+        except Exception as exc:
+            print(f"[first_run] {exc}")
+        return True
+
+    dialog = FirstRunWizard(initial_folder=folder)
+    if dialog.exec() != QDialog.Accepted:
+        return False
+
+    config = dialog.config()
+    try:
+        if config.existing:
+            open_existing_workspace(config.folder)
+        else:
+            profile = SubjectProfile(
+                name=config.subject_name,
+                task_count=config.task_count,
+                max_score=1,
+                answer_type="short",
+                grade_thresholds=config.grade_thresholds,
+                duration_minutes=config.duration_minutes,
+                layout="tasks",
+            )
+            create_subject_workspace(
+                config.folder,
+                profile,
+                admin_password=config.admin_password,
+            )
+        write_set_txt(config.folder)
+    except Exception as exc:
+        QMessageBox.critical(
+            dialog,
+            "Ошибка настройки",
+            f"Не удалось подготовить папку данных:\n{exc}",
+        )
+        return False
+    return True
