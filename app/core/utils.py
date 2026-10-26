@@ -187,48 +187,34 @@ class Utils:
     def pere_stat(self):
         """Пересчёт среднего балла учеников по test_history и сохранение в students."""
         db_path = self.filepath + "/database.db"
-        students = read_students_from_db(db_path)
-        if not students:
+        if not os.path.exists(db_path):
             return
-
-        student_index = {
-            f"{s['klass']} {s['lname']} {s['fname']} {s['och']}": s
-            for s in students
-        }
-        sums = {key: {"sum": 0.0, "count": 0} for key in student_index}
-
-        statistic_data = test_history_repo.read_legacy_lines(db_path)
-
-        for stat_line in statistic_data:
-            fields = stat_line.strip().split("|")
-            if len(fields) >= 49:
-                student_key = (
-                    f"{fields[3].strip()} {fields[4].strip()} "
-                    f"{fields[5].strip()} {fields[6].strip()}"
-                )
-                try:
-                    mark = float(fields[48])
-                except ValueError:
-                    continue
-                if student_key in sums:
-                    sums[student_key]["sum"] += mark
-                    sums[student_key]["count"] += 1
-
         try:
             conn = sqlite3.connect(db_path)
-            c = conn.cursor()
-            for key, totals in sums.items():
-                avg_mark = (
-                    round(totals["sum"] / totals["count"], 2)
-                    if totals["count"] > 0
-                    else 3.0
-                )
-                c.execute(
+            try:
+                rows = conn.execute(
+                    "SELECT student_id, AVG(COALESCE(grade, 0)), COUNT(*) "
+                    "FROM test_history WHERE COALESCE(blocked, 0) = 0 "
+                    "GROUP BY student_id"
+                ).fetchall()
+                averages = {
+                    int(student_id): round(float(avg), 2)
+                    for student_id, avg, count in rows
+                    if count
+                }
+                student_ids = [
+                    int(row[0])
+                    for row in conn.execute(
+                        "SELECT id FROM students WHERE COALESCE(klass, '') <> ''"
+                    )
+                ]
+                conn.executemany(
                     "UPDATE students SET avg = ? WHERE id = ?",
-                    (avg_mark, student_index[key]["id"]),
+                    [(averages.get(sid, 3.0), sid) for sid in student_ids],
                 )
-            conn.commit()
-            conn.close()
+                conn.commit()
+            finally:
+                conn.close()
         except Exception as e:
             print(f"Ошибка при обновлении среднего балла в database.db: {e}")
 
@@ -837,82 +823,3 @@ class Utils:
         keys = sorted(average_scores.keys())
         return keys, [average_scores[k] for k in keys]
 
-    @staticmethod
-    def collect_class_test_counts(db_path, date_from=None, date_to=None, academic_year=None):
-        """Собирает количество пройденных тестов по классам с учётом фильтрации по датам и учебному году и только для учеников из БД."""
-        class_counts = {}
-
-        valid_student_ids = set()
-        try:
-            conn = sqlite3.connect(db_path)
-            cursor = conn.cursor()
-            if academic_year:
-                cursor.execute("SELECT id FROM students WHERE academic_year = ?", (academic_year,))
-            else:
-                cursor.execute("SELECT id FROM students")
-            valid_student_ids = {row[0] for row in cursor.fetchall()}
-            conn.close()
-        except Exception as e:
-            print(f"Ошибка при чтении базы данных: {e}")
-            return class_counts
-
-        if not valid_student_ids:
-            return class_counts
-
-        student_id_map = {}
-        try:
-            conn = sqlite3.connect(db_path)
-            cursor = conn.cursor()
-            if academic_year:
-                cursor.execute(
-                    "SELECT id, COALESCE(klass, ''), lname, fname, COALESCE(och, '') "
-                    "FROM students WHERE academic_year = ?",
-                    (academic_year,),
-                )
-            else:
-                cursor.execute(
-                    "SELECT id, COALESCE(klass, ''), lname, fname, COALESCE(och, '') "
-                    "FROM students"
-                )
-            for sid, class_name, lname, fname, och in cursor.fetchall():
-                key = f"{class_name}|{lname}|{fname}|{och}"
-                student_id_map[key] = int(sid)
-            conn.close()
-        except Exception as e:
-            print(f"Ошибка при чтении students из database.db: {e}")
-            return class_counts
-
-        try:
-            for line in test_history_repo.iter_legacy_lines(db_path, academic_year=academic_year):
-                parts = line.strip().split("|")
-                if len(parts) > 6:
-                    if parts[0].startswith("#"):
-                        continue
-
-                    if date_from or date_to:
-                        try:
-                            record_date = datetime.strptime(
-                                parts[2].strip(), "%Y-%m-%d"
-                            ).date()
-                            if date_from and record_date < date_from:
-                                continue
-                            if date_to and record_date > date_to:
-                                continue
-                        except Exception:
-                            continue
-
-                    class_name = parts[3].strip()
-                    lname = parts[4].strip()
-                    fname = parts[5].strip()
-                    och = parts[6].strip()
-
-                    key = f"{class_name}|{lname}|{fname}|{och}"
-                    student_id = student_id_map.get(key)
-
-                    if student_id and student_id in valid_student_ids:
-                        if class_name:
-                            class_counts[class_name] = class_counts.get(class_name, 0) + 1
-        except Exception as e:
-            print(f"Ошибка при чтении test_history: {e}")
-
-        return class_counts

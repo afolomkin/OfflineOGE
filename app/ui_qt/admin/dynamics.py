@@ -191,7 +191,7 @@ class DynamicsPage(QWidget):
         self.patronymic_combo.addItems(patronymics)
         self.patronymic_combo.blockSignals(False)
 
-    def _get_selected_student(self) -> tuple[str, str, str] | None:
+    def _get_selected_student(self) -> tuple[str, str, str, str] | None:
         klass = self.class_combo.currentText()
         surname = self.surname_combo.currentText()
         name = self.name_combo.currentText()
@@ -200,7 +200,7 @@ class DynamicsPage(QWidget):
         patronymic = self.patronymic_combo.currentText().strip()
         if patronymic == "—":
             patronymic = ""
-        return klass, surname, patronymic
+        return klass, surname, name, patronymic
 
     # ------------------------------------------------------------- данные
     def _show_empty_state(self) -> None:
@@ -225,11 +225,11 @@ class DynamicsPage(QWidget):
             QMessageBox.warning(self, "Внимание", "Начальная дата должна быть меньше конечной")
             return
 
-        klass, surname, patronymic = student
+        klass, surname, name, patronymic = student
         all_tests = skill_admin.load_student_tests(self.db)
         student_tests = []
-        for (c, l, _f), tests in all_tests.items():
-            if c != klass or l != surname:
+        for (c, l, f), tests in all_tests.items():
+            if c != klass or l != surname or f != name:
                 continue
             for test in tests:
                 if date_from <= test["date"] <= date_to:
@@ -247,8 +247,8 @@ class DynamicsPage(QWidget):
 
         task_to_skills = skill_admin.load_task_to_skills(self.db)
         all_student_tests = [
-            t for (c, l, _f), tests in all_tests.items()
-            if c == klass and l == surname for t in tests
+            t for (c, l, f), tests in all_tests.items()
+            if c == klass and l == surname and f == name for t in tests
         ]
         all_student_tests.sort(key=lambda x: x["date"])
         skills_start = skill_admin.calculate_student_skills(
@@ -286,14 +286,14 @@ class DynamicsPage(QWidget):
 
         skill_names = skill_admin.load_skill_names(self.db)
         self._render(
-            klass, surname, patronymic, date_from, date_to,
+            klass, surname, name, patronymic, date_from, date_to,
             len(student_tests), changed, skills_start, skills_end,
             improved, declined, unchanged, skill_names,
         )
 
     # -------------------------------------------------------------- вывод
     def _render(
-        self, klass, surname, patronymic, date_from, date_to,
+        self, klass, surname, name, patronymic, date_from, date_to,
         tests_count, changed, skills_start, skills_end,
         improved, declined, unchanged, skill_names,
     ) -> None:
@@ -305,7 +305,7 @@ class DynamicsPage(QWidget):
             if widget is not None:
                 widget.deleteLater()
 
-        fio = " ".join(filter(None, (surname, patronymic)))
+        fio = " ".join(filter(None, (surname, name, patronymic)))
 
         summary = _Card()
         sv = QVBoxLayout(summary)

@@ -2,7 +2,7 @@ import os
 import json
 import sqlite3
 from datetime import datetime, timedelta
-from collections import Counter
+from collections import Counter, defaultdict
 
 import numpy as np
 
@@ -16,7 +16,6 @@ from app import _state
 from app.core.data_manager import read_students_from_db
 from app.core.subject_profile import current_profile
 from app.core.tasks_repository import count_tasks
-from app.core.utils import Utils
 from app.ui_qt.design.charts import (
     ChartCard,
     polish_axes,
@@ -54,11 +53,15 @@ class _ChartData:
 
         fs, fe = None, None
         if _state.GRAPH_START_DATE:
-            try: fs = datetime.strptime(_state.GRAPH_START_DATE, "%Y-%m-%d").date()
-            except: pass
+            try:
+                fs = datetime.strptime(_state.GRAPH_START_DATE, "%Y-%m-%d").date()
+            except ValueError:
+                pass
         if _state.GRAPH_END_DATE:
-            try: fe = datetime.strptime(_state.GRAPH_END_DATE, "%Y-%m-%d").date()
-            except: pass
+            try:
+                fe = datetime.strptime(_state.GRAPH_END_DATE, "%Y-%m-%d").date()
+            except ValueError:
+                pass
         self.filter_start, self.filter_end = fs, fe
 
         if fs and fe:
@@ -68,6 +71,21 @@ class _ChartData:
         else:
             self.period_60 = self.today - timedelta(days=60)
             self.period_30 = self.today - timedelta(days=30)
+
+        # Вся история читается один раз; графики фильтруют её в памяти.
+        self._records = []
+        self._student_rows = []
+        if self.stats_db and os.path.exists(self.stats_db):
+            try:
+                self._records = load_chart_records(self.stats_db)
+            except Exception:
+                self._records = []
+            try:
+                self._student_rows = read_students_from_db(
+                    self.stats_db, academic_year=self.academic_year or None
+                )
+            except Exception:
+                self._student_rows = []
 
         self._active_student_ids = self._gather_active_ids()
 
@@ -86,44 +104,34 @@ class _ChartData:
         self._dynamics()
         self._top_bar_stats()
 
+    def _records_in_period(self, date_from, date_to):
+        if not (date_from or date_to):
+            return self._records
+        return [
+            record
+            for record in self._records
+            if record.in_period(date_from, date_to)
+        ]
+
     def _gather_active_ids(self):
-        if not self.stats_db or not os.path.exists(self.stats_db):
+        if not (self.filter_start or self.filter_end):
             return set()
-        active_names = set()
-        try:
-            for record in load_chart_records(self.stats_db):
-                if self.filter_start or self.filter_end:
-                    if not record.in_period(self.filter_start, self.filter_end):
-                        continue
-                if record.fio_full:
-                    active_names.add(record.fio_full)
-        except: pass
+        active_names = {
+            record.fio_full
+            for record in self._records_in_period(self.filter_start, self.filter_end)
+            if record.fio_full
+        }
         if not active_names:
             return set()
-        ids = set()
-        try:
-            conn = sqlite3.connect(self.stats_db)
-            for s in read_students_from_db(self.stats_db, academic_year=self.academic_year or None):
-                full = f"{s['lname']} {s['fname']} {s['och']}".strip()
-                if full in active_names:
-                    ids.add(int(s["id"]))
-            conn.close()
-        except: pass
-        return ids
+        return {
+            int(student["id"])
+            for student in self._student_rows
+            if f"{student['lname']} {student['fname']} {student['och']}".strip()
+            in active_names
+        }
 
     def _gather_solutions(self, date_from, date_to):
-        if not self.stats_db or not os.path.exists(self.stats_db):
-            count = current_profile().task_count
-            return list(range(1, count + 1)), [0] * count
-        records = []
-        try:
-            records = [
-                record
-                for record in load_chart_records(self.stats_db)
-                if not (date_from or date_to) or record.in_period(date_from, date_to)
-            ]
-        except Exception:
-            pass
+        records = self._records_in_period(date_from, date_to)
         num_tasks = max(
             (len(record.scores) for record in records),
             default=current_profile().task_count,
@@ -146,104 +154,119 @@ class _ChartData:
         _, self.pct_right = self._gather_solutions(self.period_30, self.today)
 
     def _students(self):
+        if not self.stats_db:
+            return
+        counts = Counter(
+            record.fio_full
+            for record in self._records_in_period(self.filter_start, self.filter_end)
+            if record.fio_full
+        )
         students = []
-        if not self.stats_db: return
-        try:
-            tc = Counter()
-            for record in load_chart_records(self.stats_db):
-                if self.filter_start or self.filter_end:
-                    if not record.in_period(self.filter_start, self.filter_end):
-                        continue
-                if not record.fio_full: continue
-                tc[record.fio_full] += 1
-            for s in read_students_from_db(self.stats_db, academic_year=self.academic_year or None):
-                sid = int(s["id"])
-                if (self.filter_start or self.filter_end) and sid not in self._active_student_ids:
-                    continue
-                key = f"{s['lname']} {s['fname']}".strip()
-                students.append({
-                    "name": key, "class": s["klass"],
-                    "avg": float(s["avg"]), "count": tc.get(f"{s['lname']} {s['fname']} {s['och']}".strip(), 0),
-                    "level": int(s["level"]),
-                })
-            if students:
-                ml = max(s["level"] for s in students) or 1
-                mc = max(s["count"] for s in students) or 1
-                ma = max(s["avg"] for s in students) or 5.0
-                for s in students:
-                    s["score"] = (s["level"]/ml)*0.5 + (s["count"]/mc)*0.25 + (s["avg"]/ma)*0.25
-                students.sort(key=lambda x: x["score"], reverse=True)
-        except: pass
+        for s in self._student_rows:
+            sid = int(s["id"])
+            if (self.filter_start or self.filter_end) and sid not in self._active_student_ids:
+                continue
+            students.append({
+                "name": f"{s['lname']} {s['fname']}".strip(),
+                "class": s["klass"],
+                "avg": float(s["avg"]),
+                "count": counts.get(f"{s['lname']} {s['fname']} {s['och']}".strip(), 0),
+                "level": int(s["level"]),
+            })
+        if students:
+            ml = max(s["level"] for s in students) or 1
+            mc = max(s["count"] for s in students) or 1
+            ma = max(s["avg"] for s in students) or 5.0
+            for s in students:
+                s["score"] = (s["level"]/ml)*0.5 + (s["count"]/mc)*0.25 + (s["avg"]/ma)*0.25
+            students.sort(key=lambda x: x["score"], reverse=True)
         self.students = students
 
     def _class_averages(self):
-        if not self.stats_db: return
-        try:
-            from collections import defaultdict
-            class_scores = defaultdict(list)
-            conn = sqlite3.connect(self.stats_db)
-            cur = conn.cursor()
-            if self.academic_year:
-                cur.execute(
-                    "SELECT id, COALESCE(klass, ''), COALESCE(avg, 0.0) FROM students WHERE klass IS NOT NULL AND TRIM(klass) <> '' AND academic_year = ?",
-                    (self.academic_year,),
-                )
-            else:
-                cur.execute("SELECT id, COALESCE(klass, ''), COALESCE(avg, 0.0) FROM students WHERE klass IS NOT NULL AND TRIM(klass) <> ''")
-            for sid, klass, avg in cur.fetchall():
-                if (self.filter_start or self.filter_end) and int(sid) not in self._active_student_ids:
-                    continue
-                class_scores[klass].append(float(avg))
-            conn.close()
-            if class_scores:
-                avgs = {cls: round(sum(s)/len(s), 2) for cls, s in class_scores.items()}
-                keys = sorted(avgs.keys())
-                self.class_names = keys
-                self.class_avgs = [avgs[k] for k in keys]
-        except: pass
-        try:
-            tc = Utils.collect_class_test_counts(
-                self.stats_db, self.filter_start, self.filter_end, academic_year=self.academic_year or None
-            )
-            if tc:
-                pairs = sorted(tc.items())
-                self.class_test_names = [x[0] for x in pairs]
-                self.class_test_counts = [x[1] for x in pairs]
-        except: pass
+        if not self.stats_db:
+            return
+        class_scores = defaultdict(list)
+        for student in self._student_rows:
+            klass = str(student.get("klass") or "").strip()
+            if not klass:
+                continue
+            sid = int(student["id"])
+            if (self.filter_start or self.filter_end) and sid not in self._active_student_ids:
+                continue
+            class_scores[klass].append(float(student.get("avg") or 0.0))
+        if class_scores:
+            avgs = {cls: round(sum(values) / len(values), 2) for cls, values in class_scores.items()}
+            keys = sorted(avgs)
+            self.class_names = keys
+            self.class_avgs = [avgs[k] for k in keys]
+
+        counts = Counter(
+            record.klass
+            for record in self._records_in_period(self.filter_start, self.filter_end)
+            if record.klass
+        )
+        if counts:
+            pairs = sorted(counts.items())
+            self.class_test_names = [x[0] for x in pairs]
+            self.class_test_counts = [x[1] for x in pairs]
 
     def _class_skills(self):
-        if not self.stats_db: return
+        if not self.stats_db:
+            return
+        classes: dict[str, list[int]] = {}
+        for student in self._student_rows:
+            sid = int(student["id"])
+            if (self.filter_start or self.filter_end) and sid not in self._active_student_ids:
+                continue
+            klass = str(student.get("klass") or "").strip()
+            if klass:
+                classes.setdefault(klass, []).append(sid)
+        if not classes:
+            return
+
+        skills_by_id: dict[int, str] = {}
         try:
-            cs = {}
-            as_ = {}
-            for s in read_students_from_db(self.stats_db, academic_year=self.academic_year or None):
-                sid = int(s["id"])
-                if (self.filter_start or self.filter_end) and sid not in self._active_student_ids:
-                    continue
-                cn = s["klass"]
-                if cn: as_.setdefault(cn, []).append(sid)
             conn = sqlite3.connect(self.stats_db)
-            cur = conn.cursor()
-            for cn, ids in as_.items():
-                tp, cc = 0, 0
-                for sid in ids:
-                    cur.execute("SELECT skills FROM students WHERE id=?", (sid,))
-                    r = cur.fetchone()
-                    if r and r[0]:
-                        try:
-                            sd = json.loads(r[0])
-                            act = {k: v for k, v in sd.items() if v > 0}
-                            if act:
-                                tp += sum(act.values())/len(act)*100
-                                cc += 1
-                        except: pass
-                cs[cn] = tp/cc if cc else 0
-            conn.close()
-            if cs:
-                pairs = sorted(cs.items())
-                self.skill_names = [x[0] for x in pairs]
-                self.skill_values = [x[1] for x in pairs]
-        except: pass
+            try:
+                skills_by_id = {
+                    int(sid): raw
+                    for sid, raw in conn.execute("SELECT id, skills FROM students")
+                }
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return
+
+        by_class: dict[str, float] = {}
+        for klass, ids in classes.items():
+            progress = 0.0
+            with_skills = 0
+            for sid in ids:
+                raw = skills_by_id.get(sid)
+                if not raw:
+                    continue
+                try:
+                    data = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                active = {}
+                for key, value in data.items():
+                    try:
+                        number = float(value)
+                    except (TypeError, ValueError):
+                        continue
+                    if number > 0:
+                        active[key] = number
+                if active:
+                    progress += sum(active.values()) / len(active) * 100
+                    with_skills += 1
+            by_class[klass] = progress / with_skills if with_skills else 0
+        if by_class:
+            pairs = sorted(by_class.items())
+            self.skill_names = [x[0] for x in pairs]
+            self.skill_values = [x[1] for x in pairs]
 
     def _dynamics(self):
         if not self.stats_db: return
@@ -252,7 +275,7 @@ class _ChartData:
             theory = {}
             dyn_start = self.filter_start or (self.today - timedelta(days=29))
             dyn_end = self.filter_end or self.today
-            for record in load_chart_records(self.stats_db):
+            for record in self._records:
                 if (
                     record.record_date is not None
                     and dyn_start <= record.record_date <= dyn_end
@@ -273,7 +296,8 @@ class _ChartData:
                 pairs = sorted(theory.items())
                 self.theory_names = [x[0] for x in pairs]
                 self.theory_counts = [x[1] for x in pairs]
-        except: pass
+        except Exception:
+            pass
 
     def _top_bar_stats(self):
         self.total_tasks = 0
@@ -282,23 +306,21 @@ class _ChartData:
         self.total_tests = 0
         try:
             self.total_tasks = max(0, count_tasks(_state.filepath))
-        except: pass
-        if not self.stats_db: return
+        except Exception:
+            pass
+        if not self.stats_db:
+            return
         try:
-            counts = {}
-            total_all = 0
-            for record in load_chart_records(self.stats_db):
-                total_all += 1
-                if self.filter_start or self.filter_end:
-                    if not record.in_period(self.filter_start, self.filter_end):
-                        continue
-                if record.fio_full:
-                    counts[record.fio_full] = counts.get(record.fio_full, 0) + 1
+            counts = Counter(
+                record.fio_full
+                for record in self._records_in_period(self.filter_start, self.filter_end)
+                if record.fio_full
+            )
             if counts:
-                top = max(counts.items(), key=lambda x: x[1])
-                self.top_student, self.top_tests = top
-            self.total_tests = total_all
-        except: pass
+                self.top_student, self.top_tests = max(counts.items(), key=lambda x: x[1])
+            self.total_tests = len(self._records)
+        except Exception:
+            pass
 
 
 class ChartPanel(QWidget):
@@ -307,11 +329,27 @@ class ChartPanel(QWidget):
         page_background(self)
         self.data = _ChartData()
         self.data.collect()
+        self._data_signature = self._signature()
         self._setup_ui()
 
+    @staticmethod
+    def _signature():
+        """Быстрый признак «данные для графиков не менялись»."""
+        path = os.path.join(_state.filepath, "database.db") if _state.filepath else ""
+        try:
+            stat = os.stat(path)
+            db_part = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            db_part = (None, None)
+        return (path, *db_part, _state.GRAPH_START_DATE, _state.GRAPH_END_DATE)
+
     def refresh(self):
+        signature = self._signature()
+        if hasattr(self, "grid") and signature == self._data_signature:
+            return
         self.data = _ChartData()
         self.data.collect()
+        self._data_signature = signature
         if not hasattr(self, "grid"):
             self._setup_ui()
             return
@@ -330,8 +368,16 @@ class ChartPanel(QWidget):
     def _schedule_redraw(self) -> None:
         # Окно с системной рамкой получает финальный размер уже после показа,
         # и canvas успевает отрисоваться с «схлопнутыми» осями.
-        if hasattr(self, "grid"):
-            QTimer.singleShot(0, self._redraw_canvases)
+        if not hasattr(self, "grid"):
+            return
+        timer = getattr(self, "_redraw_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(150)
+            timer.timeout.connect(self._redraw_canvases)
+            self._redraw_timer = timer
+        timer.start()
 
     def _redraw_canvases(self) -> None:
         for canvas in self.grid.findChildren(_ChartCanvas):

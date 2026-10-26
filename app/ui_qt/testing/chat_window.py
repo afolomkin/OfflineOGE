@@ -64,12 +64,14 @@ class StudentChatWindow(QMainWindow):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.student_id = student_id
         self.student_info = student_info or []
         self.filepath = filepath or _state.filepath
         self.db_path = os.path.join(self.filepath, "database.db")
         self.msg_manager = MessageManager(self.db_path)
         self.loaded_message_ids: set[int] = set()
+        self._last_message_id = 0
         self.selected_task_image: str | None = None
         self.reply_to_message: dict | None = None
 
@@ -242,6 +244,7 @@ class StudentChatWindow(QMainWindow):
         """Полная перезагрузка ленты (кнопка ⟳ и после отправки)."""
         self._clear_messages()
         self.loaded_message_ids.clear()
+        self._last_message_id = 0
 
         try:
             messages = self.msg_manager.get_messages(self.student_id)
@@ -268,30 +271,37 @@ class StudentChatWindow(QMainWindow):
             if first_unread_idx is not None and idx == first_unread_idx:
                 self._messages_layout.addWidget(self._make_unread_separator())
             self._messages_layout.addWidget(self._make_bubble(msg))
-            self.loaded_message_ids.add(msg["message_id"])
+            message_id = int(msg["message_id"])
+            self.loaded_message_ids.add(message_id)
+            self._last_message_id = max(self._last_message_id, message_id)
 
         self._scroll_to_bottom()
 
     def _add_new_messages(self) -> None:
-        """Автообновление: добавляет только новые сообщения."""
+        """Автообновление: запрашивает только сообщения после последнего."""
+        # если лента пуста (плейсхолдер) — полная перезагрузка
+        if not self.loaded_message_ids:
+            self._load_messages()
+            return
         try:
-            messages = self.msg_manager.get_messages(self.student_id)
+            messages = self.msg_manager.get_messages(
+                self.student_id, after_id=self._last_message_id
+            )
         except Exception:
             return
-        new = [m for m in messages if m["message_id"] not in self.loaded_message_ids]
-        if not new:
+        if not messages:
             return
         try:
             self.msg_manager.mark_all_as_read(self.student_id, reader_type="student")
         except Exception:
             pass
-        # если лента пуста (плейсхолдер) — полная перезагрузка
-        if not self.loaded_message_ids:
-            self._load_messages()
-            return
-        for msg in new:
+        for msg in messages:
+            message_id = int(msg["message_id"])
+            if message_id in self.loaded_message_ids:
+                continue
             self._messages_layout.addWidget(self._make_bubble(msg))
-            self.loaded_message_ids.add(msg["message_id"])
+            self.loaded_message_ids.add(message_id)
+            self._last_message_id = max(self._last_message_id, message_id)
         self._scroll_to_bottom()
 
     def _make_unread_separator(self) -> QWidget:

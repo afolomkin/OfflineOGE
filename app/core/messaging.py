@@ -10,12 +10,22 @@ class MessageManager:
     def __init__(self, db_path):
         """Сохраняет путь к SQLite-базе и инициализирует подключение."""
         self.db_path = db_path
+        self._has_reply_column: bool | None = None
 
     def get_connection(self):
         """Получение соединения с базой данных."""
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         return conn
+
+    def _reply_column_exists(self, cursor) -> bool:
+        """Наличие колонки reply_to_message_id (один PRAGMA на экземпляр)."""
+        if self._has_reply_column is None:
+            cursor.execute("PRAGMA table_info(messages)")
+            self._has_reply_column = "reply_to_message_id" in {
+                column[1] for column in cursor.fetchall()
+            }
+        return self._has_reply_column
 
     def send_message(self, student_id, sender_type, message_text, sender_id=None, task_image=None, reply_to_message_id=None):
         """
@@ -38,13 +48,10 @@ class MessageManager:
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-        cursor.execute("PRAGMA table_info(messages)")
-        columns = [column[1] for column in cursor.fetchall()]
-
-        if 'reply_to_message_id' not in columns:
-
+        if not self._reply_column_exists(cursor):
             cursor.execute("ALTER TABLE messages ADD COLUMN reply_to_message_id INTEGER")
             conn.commit()
+            self._has_reply_column = True
 
         cursor.execute("""
             INSERT INTO messages (sender_type, sender_id, student_id, message_text, timestamp, is_read, task_image, reply_to_message_id)
@@ -72,39 +79,70 @@ class MessageManager:
         conn = self.get_connection()
         cursor = conn.cursor()
 
+        has_reply = self._reply_column_exists(cursor)
 
-        cursor.execute("PRAGMA table_info(messages)")
-        columns = [column[1] for column in cursor.fetchall()]
-
-        after_sql = ""
-        after_params = []
-        if after_id is not None:
-            after_sql = " AND m.message_id > ?" if 'reply_to_message_id' in columns else " AND message_id > ?"
-            after_params = [int(after_id)]
-
-        if 'reply_to_message_id' in columns:
-
-            cursor.execute(f"""
-                SELECT m.message_id, m.sender_type, m.sender_id, m.student_id,
-                       m.message_text, m.timestamp, m.is_read, m.task_image, m.reply_to_message_id,
-                       r.message_text as reply_to_text, r.sender_type as reply_to_sender_type,
-                       r.task_image as reply_to_task_image
-                FROM messages m
-                LEFT JOIN messages r ON m.reply_to_message_id = r.message_id
-                WHERE m.student_id = ?{after_sql}
-                ORDER BY m.timestamp ASC, m.message_id ASC
-                LIMIT ?
-            """, (student_id, *after_params, limit))
+        if after_id is None:
+            # Без after_id нужны последние `limit` сообщений, а не первые:
+            # иначе в длинной переписке новые сообщения никогда не подгружаются.
+            if has_reply:
+                cursor.execute("""
+                    SELECT m.message_id, m.sender_type, m.sender_id, m.student_id,
+                           m.message_text, m.timestamp, m.is_read, m.task_image,
+                           m.reply_to_message_id,
+                           r.message_text as reply_to_text,
+                           r.sender_type as reply_to_sender_type,
+                           r.task_image as reply_to_task_image
+                    FROM (
+                        SELECT message_id FROM messages
+                        WHERE student_id = ?
+                        ORDER BY timestamp DESC, message_id DESC
+                        LIMIT ?
+                    ) newest
+                    JOIN messages m ON m.message_id = newest.message_id
+                    LEFT JOIN messages r ON m.reply_to_message_id = r.message_id
+                    ORDER BY m.timestamp ASC, m.message_id ASC
+                """, (student_id, limit))
+            else:
+                cursor.execute("""
+                    SELECT message_id, sender_type, sender_id, student_id,
+                           message_text, timestamp, is_read, task_image
+                    FROM (
+                        SELECT message_id, sender_type, sender_id, student_id,
+                               message_text, timestamp, is_read, task_image
+                        FROM messages
+                        WHERE student_id = ?
+                        ORDER BY timestamp DESC, message_id DESC
+                        LIMIT ?
+                    ) newest
+                    ORDER BY timestamp ASC, message_id ASC
+                """, (student_id, limit))
         else:
-
-            cursor.execute(f"""
-                SELECT message_id, sender_type, sender_id, student_id,
-                       message_text, timestamp, is_read, task_image
-                FROM messages
-                WHERE student_id = ?{after_sql}
-                ORDER BY timestamp ASC, message_id ASC
-                LIMIT ?
-            """, (student_id, *after_params, limit))
+            after_sql = (
+                " AND m.message_id > ?" if has_reply else " AND message_id > ?"
+            )
+            if has_reply:
+                cursor.execute(f"""
+                    SELECT m.message_id, m.sender_type, m.sender_id, m.student_id,
+                           m.message_text, m.timestamp, m.is_read, m.task_image,
+                           m.reply_to_message_id,
+                           r.message_text as reply_to_text,
+                           r.sender_type as reply_to_sender_type,
+                           r.task_image as reply_to_task_image
+                    FROM messages m
+                    LEFT JOIN messages r ON m.reply_to_message_id = r.message_id
+                    WHERE m.student_id = ?{after_sql}
+                    ORDER BY m.timestamp ASC, m.message_id ASC
+                    LIMIT ?
+                """, (student_id, int(after_id), limit))
+            else:
+                cursor.execute(f"""
+                    SELECT message_id, sender_type, sender_id, student_id,
+                           message_text, timestamp, is_read, task_image
+                    FROM messages
+                    WHERE student_id = ?{after_sql}
+                    ORDER BY timestamp ASC, message_id ASC
+                    LIMIT ?
+                """, (student_id, int(after_id), limit))
 
         messages = [dict(row) for row in cursor.fetchall()]
         conn.close()

@@ -366,6 +366,7 @@ class MainWindow(QMainWindow):
     def _nav_click(self, key: str):
         if key == "home":
             self.stacked.setCurrentWidget(self.chart_panel)
+            self.chart_panel.refresh()
             return
         if key == "testing":
             self.stacked.setCurrentWidget(self.testing_panel)
@@ -402,6 +403,8 @@ class MainWindow(QMainWindow):
     def _on_admin_closed(self):
         self._admin_window = None
         self.sidebar.set_current("home")
+        self.stacked.setCurrentWidget(self.chart_panel)
+        self.chart_panel.refresh()
 
     def _open_stats_window(self):
         """Открыть Qt-статистику (основной вход по клику на вкладку)."""
@@ -423,6 +426,7 @@ class MainWindow(QMainWindow):
     def _on_stats_closed(self):
         self._stats_window = None
         self.sidebar.set_current("home")
+        self.stacked.setCurrentWidget(self.chart_panel)
 
     def _build_content(self):
         self.stacked = QStackedWidget()

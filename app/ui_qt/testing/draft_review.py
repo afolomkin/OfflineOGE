@@ -79,6 +79,7 @@ class DraftReviewWindow(QMainWindow):
         on_close=None,
     ) -> None:
         super().__init__(parent)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.test_info = test_info or {}
         self.on_close = on_close
         self.filepath = _state.filepath

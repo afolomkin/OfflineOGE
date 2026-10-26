@@ -827,6 +827,12 @@ class TestWindow(QMainWindow):
             QMessageBox.showerror("Ошибка", "Не удалось определить ученика")
             return
 
+        if self._chat_win is not None:
+            self._chat_win.show()
+            self._chat_win.raise_()
+            self._chat_win.activateWindow()
+            return
+
         try:
             from app.ui_qt.testing.chat_window import StudentChatWindow
 
@@ -844,7 +850,7 @@ class TestWindow(QMainWindow):
                 self.session.filepath,
                 parent=self,
             )
-            self._chat_win.closed.connect(self._update_badge)
+            self._chat_win.closed.connect(self._on_chat_closed)
             self._chat_win.show()
             self._chat_win.raise_()
             self._chat_win.activateWindow()
@@ -857,6 +863,10 @@ class TestWindow(QMainWindow):
             )
             return
         QTimer.singleShot(700, self._update_badge)
+
+    def _on_chat_closed(self) -> None:
+        self._chat_win = None
+        self._update_badge()
 
     def _update_badge(self) -> None:
         try:

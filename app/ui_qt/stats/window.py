@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QWidget
 
 from app import _state
@@ -45,6 +45,7 @@ class StatisticsWindow(ShellWindow):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("Центр статистики", min_size=(1000, 650), parent=parent)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
         self._closed_emitted = False
         self.resize(1400, 900)
 

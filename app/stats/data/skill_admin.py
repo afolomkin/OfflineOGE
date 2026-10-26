@@ -8,12 +8,42 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import threading
 
 from app.core import test_history_repo
+
+_CACHE_LOCK = threading.Lock()
+_CACHE: dict[str, tuple[tuple, object]] = {}
+
+
+def _db_signature(db_path: str) -> tuple:
+    path = os.path.abspath(db_path)
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return path, None, None
+    return path, stat.st_mtime_ns, stat.st_size
+
+
+def _cached(kind: str, db_path: str, loader):
+    """Читает данные один раз до изменения файла БД (mtime/size)."""
+    signature = _db_signature(db_path)
+    with _CACHE_LOCK:
+        entry = _CACHE.get(kind)
+        if entry is not None and entry[0] == signature:
+            return entry[1]
+    value = loader(db_path)
+    with _CACHE_LOCK:
+        _CACHE[kind] = (signature, value)
+    return value
 
 
 def load_task_to_skills(db_path: str) -> dict[int, list[str]]:
     """Карта «номер задания → [skill_id, …]» из task_skills."""
+    return _cached("task_to_skills", db_path, _read_task_to_skills)
+
+
+def _read_task_to_skills(db_path: str) -> dict[int, list[str]]:
     result: dict[int, list[str]] = {}
     try:
         conn = sqlite3.connect(db_path)
@@ -32,6 +62,10 @@ def load_task_to_skills(db_path: str) -> dict[int, list[str]]:
 
 
 def load_skill_names(db_path: str) -> dict[str, str]:
+    return _cached("skill_names", db_path, _read_skill_names)
+
+
+def _read_skill_names(db_path: str) -> dict[str, str]:
     try:
         conn = sqlite3.connect(db_path)
         cur = conn.cursor()
@@ -45,6 +79,10 @@ def load_skill_names(db_path: str) -> dict[str, str]:
 
 def load_skill_info(db_path: str) -> dict[str, dict]:
     """skill_id → {name, priority}."""
+    return _cached("skill_info", db_path, _read_skill_info)
+
+
+def _read_skill_info(db_path: str) -> dict[str, dict]:
     try:
         conn = sqlite3.connect(db_path)
         cur = conn.cursor()
@@ -64,6 +102,10 @@ def load_student_tests(db_path: str) -> dict[tuple, list[dict]]:
     Ключ — (класс, фамилия, имя); значение — список тестов по датам:
     {date, tasks: {num: 0/1}, theory_used: set, score}.
     """
+    return _cached("student_tests", db_path, _read_student_tests)
+
+
+def _read_student_tests(db_path: str) -> dict[tuple, list[dict]]:
     students: dict[tuple, list[dict]] = {}
     if not os.path.exists(db_path):
         return students

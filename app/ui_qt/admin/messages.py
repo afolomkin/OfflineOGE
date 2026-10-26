@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -142,6 +143,7 @@ class MessagesPage(QWidget):
         self.msg_manager = MessageManager(self.db_path)
         self.student_cache: dict[int, dict] = {}
         self.all_chats: list[dict] = []
+        self._chat_summary_signature: tuple | None = None
         self.selected_student_id: int | None = None
         self.loaded_message_ids: set[int] = set()
         self._last_message_id = 0
@@ -155,6 +157,16 @@ class MessagesPage(QWidget):
         self._auto_timer.setInterval(5000)
         self._auto_timer.timeout.connect(self._refresh_all)
         self._auto_timer.start()
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        if not self._auto_timer.isActive():
+            self._auto_timer.start()
+        self._refresh_all()
+
+    def hideEvent(self, event):  # noqa: N802
+        self._auto_timer.stop()
+        super().hideEvent(event)
 
     # ------------------------------------------------------------------ UI
     def _load_student_cache(self) -> None:
@@ -359,22 +371,90 @@ class MessagesPage(QWidget):
             "total_messages": int(summary.get("total_messages") or 0),
         }
 
+    def _ensure_students(self, student_ids) -> bool:
+        """Догружает учеников, появившихся уже после открытия админки."""
+        missing = [
+            int(sid)
+            for sid in student_ids
+            if sid is not None and int(sid) not in self.student_cache
+        ]
+        if not missing:
+            return False
+        placeholders = ",".join("?" * len(missing))
+        try:
+            conn = sqlite3.connect(self.db_path)
+            try:
+                rows = conn.execute(
+                    "SELECT id, COALESCE(klass, ''), lname, fname, COALESCE(och, '')"
+                    f" FROM students WHERE id IN ({placeholders})",
+                    missing,
+                ).fetchall()
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return False
+        for sid, klass, lname, fname, och in rows:
+            self.student_cache[int(sid)] = {
+                "class": klass,
+                "lname": lname,
+                "fname": fname,
+                "och": och,
+            }
+        return bool(rows)
+
+    def _refresh_class_filter(self) -> None:
+        current = self.class_filter.currentText()
+        classes = self._get_unique_classes()
+        if classes == [
+            self.class_filter.itemText(i) for i in range(1, self.class_filter.count())
+        ]:
+            return
+        self.class_filter.blockSignals(True)
+        self.class_filter.clear()
+        self.class_filter.addItem("Все классы")
+        self.class_filter.addItems(classes)
+        index = self.class_filter.findText(current)
+        self.class_filter.setCurrentIndex(index if index >= 0 else 0)
+        self.class_filter.blockSignals(False)
+
     def _load_chat_list(self) -> None:
+        summaries = self.msg_manager.get_chat_summaries()
+        if self._ensure_students(
+            summary.get("student_id") for summary in summaries
+        ):
+            self._refresh_class_filter()
         chats = [
             chat
             for chat in (
-                self._chat_from_summary(item) for item in self.msg_manager.get_chat_summaries()
+                self._chat_from_summary(item) for item in summaries
             )
             if chat is not None
         ]
         chats.sort(key=lambda x: x["last_timestamp"], reverse=True)
         self.all_chats = chats
         self._update_unread_badge(sum(c["unread_count"] for c in chats))
+
+        # Автообновление раз в 5 секунд не должно пересобирать список,
+        # если в переписках ничего не изменилось: иначе сбрасывается скролл.
+        signature = tuple(
+            (
+                chat["student_id"],
+                chat["last_timestamp"],
+                chat["last_message"],
+                chat["unread_count"],
+                chat["total_messages"],
+            )
+            for chat in chats
+        )
+        if signature == self._chat_summary_signature:
+            return
+        self._chat_summary_signature = signature
         self._filter_chat_list()
 
     def _filter_chat_list(self) -> None:
         query = self.search_entry.text().strip().lower()
         class_filter = self.class_filter.currentText()
+        scroll = self.chat_list.verticalScrollBar().value()
         self.chat_list.clear()
 
         filtered = []
@@ -401,6 +481,14 @@ class MessagesPage(QWidget):
 
         for chat in filtered:
             self.chat_list.addItem(self._make_chat_item(chat))
+
+        if self.selected_student_id is not None:
+            for row in range(self.chat_list.count()):
+                item = self.chat_list.item(row)
+                if item.data(Qt.UserRole) == self.selected_student_id:
+                    self.chat_list.setCurrentRow(row)
+                    break
+        self.chat_list.verticalScrollBar().setValue(scroll)
 
     def _make_chat_item(self, chat: dict) -> QListWidgetItem:
         fio = f"{chat['lname']} {chat['fname'][:1]}. {chat['och'][:1]}."
@@ -434,18 +522,30 @@ class MessagesPage(QWidget):
             self.chat_title_label.setText(
                 f"{info['lname']} {info['fname']} {info['och']} ({info['class']})"
             )
-        self.msg_manager.mark_all_as_read(student_id, reader_type="teacher")
+        self._mark_selected_chat_read()
+        self._load_messages()
+
+    def _mark_selected_chat_read(self) -> None:
+        student_id = self.selected_student_id
+        if student_id is None:
+            return
+        try:
+            self.msg_manager.mark_all_as_read(student_id, reader_type="teacher")
+        except Exception:
+            pass
         for chat in self.all_chats:
             if chat["student_id"] == student_id:
                 chat["unread_count"] = 0
                 break
-        self._update_unread_badge(sum(int(c.get("unread_count") or 0) for c in self.all_chats))
-        self._load_messages()
+        self._update_unread_badge(
+            sum(int(c.get("unread_count") or 0) for c in self.all_chats)
+        )
         # Снять выделение непрочитанных в списке.
         for row in range(self.chat_list.count()):
             item = self.chat_list.item(row)
             if item.data(Qt.UserRole) == student_id:
                 item.setText(item.text().split("   [")[0])
+                break
 
     def _update_unread_badge(self, count: int) -> None:
         if count > 0:
@@ -723,6 +823,7 @@ class MessagesPage(QWidget):
             added = True
         if added:
             self._scroll_to_bottom()
+            self._mark_selected_chat_read()
 
     def _open_student_selector(self) -> None:
         dialog = StudentPickerDialog(self.student_cache, self)

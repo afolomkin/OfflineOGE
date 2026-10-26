@@ -224,6 +224,7 @@ class EditorLauncherPage(StubPage):
         super().__init__(title, description, "fa5s.edit", Theme.PRIMARY, parent)
         self._module = module
         self._class_name = class_name
+        self._editor_window = None
 
         button = make_button(
             "Открыть редактор", "primary", icon="fa5s.external-link-alt"
@@ -235,9 +236,21 @@ class EditorLauncherPage(StubPage):
     def _open_editor(self) -> None:
         import importlib
 
+        window = self._editor_window
+        if window is not None:
+            try:
+                window.showMaximized()
+                window.raise_()
+                window.activateWindow()
+                return
+            except RuntimeError:
+                self._editor_window = None
         try:
             cls = getattr(importlib.import_module(self._module), self._class_name)
             window = cls()
+            window.setAttribute(Qt.WA_DeleteOnClose, True)
+            window.destroyed.connect(self._on_editor_destroyed)
+            self._editor_window = window
             window.showMaximized()
             window.raise_()
             window.activateWindow()
@@ -245,6 +258,9 @@ class EditorLauncherPage(StubPage):
             QMessageBox.critical(
                 self, "Ошибка", f"Не удалось открыть редактор:\n{exc}"
             )
+
+    def _on_editor_destroyed(self, *_args) -> None:
+        self._editor_window = None
 
 
 class AdminWindow(ShellWindow):
@@ -254,6 +270,7 @@ class AdminWindow(ShellWindow):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("Панель администратора", min_size=(1180, 680), parent=parent)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
         self._closed_emitted = False
 
         logo_path = (
