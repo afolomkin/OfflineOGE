@@ -21,16 +21,51 @@ from app.core import drafts_repo
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import get_answer_map
+from app.ui_qt.design.widgets import (
+    Card,
+    apply_card,
+    make_button,
+    page_background,
+    restyle_button,
+    tint,
+)
 from app.ui_qt.theme import Theme
 from app.ui_qt.testing.canvas import TaskCanvas
-from app.ui_qt.testing.common import (
-    TitleBar,
-    btn_style,
-    apply_card,
-    set_icon,
-)
 
 TEACHER_COLOR = "#0066FF"
+
+
+def _review_task_qss(state: str) -> str:
+    if state == "current":
+        bg, hover, fg, border = (
+            Theme.PRIMARY,
+            Theme.PRIMARY_HOVER,
+            "#FFFFFF",
+            Theme.PRIMARY,
+        )
+    elif state == "solved":
+        bg, hover, fg = (
+            tint(Theme.SUCCESS, 0.14),
+            tint(Theme.SUCCESS, 0.22),
+            Theme.SUCCESS_DARK,
+        )
+        border = tint(Theme.SUCCESS, 0.45)
+    elif state == "wrong":
+        bg, hover, fg = (
+            tint(Theme.DANGER, 0.10),
+            tint(Theme.DANGER, 0.18),
+            Theme.DANGER,
+        )
+        border = tint(Theme.DANGER, 0.40)
+    else:
+        bg, hover, fg = Theme.BG_PANEL, Theme.BG_CARD, Theme.TEXT_PRIMARY
+        border = Theme.BORDER
+    return (
+        f"QPushButton {{ background-color: {bg}; color: {fg};"
+        f"border: 1px solid {border}; border-radius: {Theme.RADIUS_SM}px;"
+        "font-weight: 600; padding: 0 6px; }"
+        f"QPushButton:hover {{ background-color: {hover}; }}"
+    )
 
 
 class DraftReviewWindow(QMainWindow):
@@ -64,7 +99,6 @@ class DraftReviewWindow(QMainWindow):
         variant = self.test_info.get("variant_num", "")
         fio = self.test_info.get("student_name", "")
         self.setWindowTitle(f"Решения и черновики | Вариант №{variant} — {fio}")
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
         self.setMinimumSize(1000, 600)
         self.resize(1400, 900)
 
@@ -112,32 +146,32 @@ class DraftReviewWindow(QMainWindow):
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
         central = QWidget()
-        central.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(central)
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        root.addWidget(self._build_title_bar())
+        root.addWidget(self._build_header())
 
         body = QWidget()
         body.setStyleSheet("background: transparent;")
         bl = QHBoxLayout(body)
-        bl.setContentsMargins(10, 10, 0, 10)
-        bl.setSpacing(10)
+        bl.setContentsMargins(12, 12, 12, 12)
+        bl.setSpacing(12)
 
         left = QWidget()
         left.setStyleSheet("background: transparent;")
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
-        ll.setSpacing(8)
+        ll.setSpacing(10)
 
         header = QFrame()
-        apply_card(header, 10)
-        header.setFixedHeight(62)
+        apply_card(header, Theme.RADIUS_LG)
+        header.setFixedHeight(56)
         hl = QHBoxLayout(header)
         hl.setContentsMargins(16, 8, 12, 8)
-        hl.setSpacing(6)
+        hl.setSpacing(8)
 
         self.task_title = QLabel("Задание № 1")
         self.task_title.setStyleSheet(
@@ -149,42 +183,31 @@ class DraftReviewWindow(QMainWindow):
 
         self.badge = QLabel("Нет черновика")
         self.badge.setMinimumWidth(100)
-        self.badge.setStyleSheet(self._badge_qss(Theme.BG_CARD, Theme.TEXT_MUTED))
+        self.badge.setStyleSheet(
+            self._badge_qss(Theme.BG_CARD, Theme.TEXT_MUTED)
+        )
         hl.addWidget(self.badge)
         hl.addStretch()
 
-        self.show_btn = self._button("Скрыть", Theme.SUCCESS, "#15803D")
-        set_icon(self.show_btn, "fa5s.eye")
+        self.show_btn = make_button("Скрыть", "success", "fa5s.eye")
         self.show_btn.setFixedWidth(100)
         self.show_btn.setToolTip("Показать или скрыть черновик ученика")
         self.show_btn.clicked.connect(self._toggle_draft)
         hl.addWidget(self.show_btn)
 
-        self.reset_btn = self._button(
-            "", "#F1F5F9", "#E2E8F0", Theme.TEXT_PRIMARY,
-            "1px solid " + Theme.BORDER,
-        )
-        set_icon(self.reset_btn, "fa5s.undo", Theme.TEXT_PRIMARY)
+        self.reset_btn = make_button("", "secondary", "fa5s.undo")
         self.reset_btn.setFixedWidth(40)
         self.reset_btn.setToolTip("Вернуть исходный черновик ученика")
         self.reset_btn.clicked.connect(self._reset_to_original)
         hl.addWidget(self.reset_btn)
 
-        self.clear_btn = self._button(
-            "", "#FEE2E2", "#FECACA", "#DC2626",
-            "1px solid #FECACA",
-        )
-        set_icon(self.clear_btn, "fa5s.eraser", "#DC2626")
+        self.clear_btn = make_button("", "secondary", "fa5s.eraser")
         self.clear_btn.setFixedWidth(40)
         self.clear_btn.setToolTip("Очистить только заметки учителя")
         self.clear_btn.clicked.connect(self._clear_notes)
         hl.addWidget(self.clear_btn)
 
-        self.zoom_btn = self._button(
-            "", Theme.BG_PANEL, Theme.BG_CARD, Theme.TEXT_PRIMARY,
-            "1px solid " + Theme.BORDER,
-        )
-        set_icon(self.zoom_btn, "fa5s.search-minus", Theme.TEXT_PRIMARY)
+        self.zoom_btn = make_button("", "secondary", "fa5s.search-minus")
         self.zoom_btn.setFixedWidth(44)
         self.zoom_btn.setToolTip("Уменьшить изображение")
         self.zoom_btn.clicked.connect(self._toggle_zoom)
@@ -193,7 +216,7 @@ class DraftReviewWindow(QMainWindow):
         ll.addWidget(header)
 
         canvas_card = QFrame()
-        apply_card(canvas_card, 10)
+        apply_card(canvas_card, Theme.RADIUS_LG)
         cl = QVBoxLayout(canvas_card)
         cl.setContentsMargins(5, 5, 5, 5)
         self.canvas = TaskCanvas(canvas_card)
@@ -206,74 +229,80 @@ class DraftReviewWindow(QMainWindow):
         bl.addWidget(self._build_sidebar())
         root.addWidget(body, 1)
 
-    def _build_title_bar(self) -> QWidget:
-        bar = TitleBar()
-        bar.set_toggle_callback(self._toggle_max)
-        bar.setFixedHeight(52)
+    def _build_header(self) -> QWidget:
+        bar = QFrame()
+        bar.setObjectName("review-header")
+        bar.setFixedHeight(60)
         bar.setStyleSheet(
-            f"QFrame {{ background-color: {Theme.BG_PANEL};"
+            f"QFrame#review-header {{ background-color: {Theme.BG_PANEL};"
             f"border-bottom: 1px solid {Theme.BORDER}; }}"
         )
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(16, 0, 10, 0)
-        layout.setSpacing(10)
+        layout.setContentsMargins(20, 0, 20, 0)
+        layout.setSpacing(12)
 
-        title = QLabel(self.windowTitle())
+        text = QVBoxLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setSpacing(1)
+        title = QLabel("Решения и черновики")
         title.setStyleSheet(
-            f"font-size: 14px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+            f"font-size: 17px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
             "background: transparent;"
         )
-        title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        layout.addWidget(title)
+        text.addWidget(title)
+
+        fio = self.test_info.get("student_name", "")
+        klass = self.test_info.get("klass", "")
+        variant = self.test_info.get("variant_num", "")
+        date = self.test_info.get("test_date", "")
+        subtitle_text = " · ".join(
+            part
+            for part in (
+                fio,
+                klass,
+                f"Вариант №{variant}" if variant else "",
+                date,
+            )
+            if part
+        )
+        subtitle = QLabel(subtitle_text or "Просмотр работ ученика")
+        subtitle.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
+        )
+        text.addWidget(subtitle)
+        layout.addLayout(text)
         layout.addStretch()
 
         hint = QLabel("ЛКМ — рисовать (синий), ПКМ — стирать")
         hint.setStyleSheet(
-            f"font-size: 11px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
         )
-        hint.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         layout.addWidget(hint)
-        layout.addStretch()
-
-        for text, callback in (("—", self.showMinimized), ("□", self._toggle_max), ("✕", self.close)):
-            btn = QPushButton(text)
-            btn.setFixedSize(38, 32)
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setStyleSheet(
-                f"QPushButton {{ background: transparent; color: {Theme.TEXT_SECONDARY};"
-                "border: none; border-radius: 7px; font-size: 15px; font-weight: bold; }\n"
-                f"QPushButton:hover {{ background-color: {Theme.BG_CARD}; }}"
-            )
-            btn.clicked.connect(callback)
-            layout.addWidget(btn)
         return bar
 
     def _build_sidebar(self) -> QWidget:
         sidebar = QFrame()
         sidebar.setFixedWidth(330)
-        sidebar.setObjectName("sidebar")
+        sidebar.setObjectName("review-sidebar")
         sidebar.setStyleSheet(
-            f"QFrame#sidebar {{ background-color: {Theme.BG_CARD};"
+            f"QFrame#review-sidebar {{ background-color: {Theme.BG_CARD};"
             f"border-left: 1px solid {Theme.BORDER}; }}\n"
             "QLabel { background: transparent; }"
         )
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(12, 10, 12, 12)
-        layout.setSpacing(8)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
 
-        info = QFrame()
-        apply_card(info, 9)
-        il = QVBoxLayout(info)
-        il.setContentsMargins(14, 9, 14, 9)
-        il.setSpacing(2)
-
+        info = Card(margins=(14, 10, 14, 10), spacing=2)
         fio = QLabel(self.test_info.get("student_name", "Ученик"))
         fio.setWordWrap(True)
         fio.setStyleSheet(
             f"font-size: 15px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
             "background: transparent;"
         )
-        il.addWidget(fio)
+        info.body.addWidget(fio)
 
         klass = self.test_info.get("klass", "")
         variant = self.test_info.get("variant_num", "")
@@ -284,42 +313,38 @@ class DraftReviewWindow(QMainWindow):
         ):
             label = QLabel(text)
             label.setStyleSheet(
-                f"font-size: 11px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+                f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+                "background: transparent;"
             )
-            il.addWidget(label)
+            info.body.addWidget(label)
         layout.addWidget(info)
 
-        details = QFrame()
-        apply_card(details, 9)
-        dl = QVBoxLayout(details)
-        dl.setContentsMargins(14, 8, 14, 9)
-        dl.setSpacing(2)
-
+        details = Card(margins=(14, 9, 14, 10), spacing=2)
         self.detail_title = QLabel("Задание № 1")
         self.detail_title.setStyleSheet(
             f"font-size: 13px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
             "background: transparent;"
         )
-        dl.addWidget(self.detail_title)
+        details.body.addWidget(self.detail_title)
 
         self.detail_status = QLabel("—")
         self.detail_status.setStyleSheet(
             f"font-size: 12px; font-weight: bold; color: {Theme.TEXT_SECONDARY};"
             "background: transparent;"
         )
-        dl.addWidget(self.detail_status)
+        details.body.addWidget(self.detail_status)
 
         self.detail_user = QLabel("Ответ ученика: —")
         self.detail_user.setStyleSheet(
             f"font-size: 11px; color: {Theme.TEXT_PRIMARY}; background: transparent;"
         )
-        dl.addWidget(self.detail_user)
+        details.body.addWidget(self.detail_user)
 
         self.detail_right = QLabel("Правильный ответ: —")
         self.detail_right.setStyleSheet(
             f"font-size: 11px; color: {Theme.SUCCESS}; background: transparent;"
         )
-        dl.addWidget(self.detail_right)
+        details.body.addWidget(self.detail_right)
         layout.addWidget(details)
 
         title = QLabel("Задания варианта")
@@ -350,7 +375,7 @@ class DraftReviewWindow(QMainWindow):
             is_solved = bool(t_data.get("is_solved", 0))
 
             row = QFrame()
-            apply_card(row, 8)
+            apply_card(row, Theme.RADIUS_SM)
             rl = QHBoxLayout(row)
             rl.setContentsMargins(5, 4, 6, 4)
             rl.setSpacing(6)
@@ -359,6 +384,7 @@ class DraftReviewWindow(QMainWindow):
             btn.setFixedHeight(36)
             btn.setMinimumWidth(52 if has_draft else 42)
             btn.setCursor(Qt.PointingHandCursor)
+            btn.setStyleSheet(_review_task_qss("empty"))
             btn.clicked.connect(lambda checked=False, idx=i: self._load_task(idx))
             rl.addWidget(btn)
             self.task_buttons.append(btn)
@@ -383,28 +409,12 @@ class DraftReviewWindow(QMainWindow):
         scroll.setWidget(inner)
         layout.addWidget(scroll, 1)
 
-        close_btn = QPushButton("Закрыть просмотр")
-        close_btn.setCursor(Qt.PointingHandCursor)
-        close_btn.setFixedHeight(44)
-        close_btn.setStyleSheet(btn_style("#64748B", "#475569", "white"))
-        set_icon(close_btn, "fa5s.sign-out-alt")
+        close_btn = make_button(
+            "Закрыть просмотр", "secondary", "fa5s.sign-out-alt", height=42
+        )
         close_btn.clicked.connect(self.close)
         layout.addWidget(close_btn)
         return sidebar
-
-    def _button(
-        self,
-        text: str,
-        bg: str,
-        hover: str,
-        fg: str = "white",
-        border: str = "none",
-    ) -> QPushButton:
-        btn = QPushButton(text)
-        btn.setCursor(Qt.PointingHandCursor)
-        btn.setFixedHeight(38)
-        btn.setStyleSheet(btn_style(bg, hover, fg, border))
-        return btn
 
     # ------------------------------------------------------------------ tasks
     def _load_task(self, index: int) -> None:
@@ -473,17 +483,14 @@ class DraftReviewWindow(QMainWindow):
             btn.setText(text)
 
             if i == self._current:
-                style = btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER, "white")
+                state = "current"
             elif t_data.get("is_solved"):
-                style = btn_style("#DCFCE7", "#BBF7D0", Theme.SUCCESS)
+                state = "solved"
             elif t_data.get("answer"):
-                style = btn_style("#FEE2E2", "#FECACA", Theme.DANGER)
+                state = "wrong"
             else:
-                style = btn_style(
-                    Theme.BG_PANEL, Theme.BG_CARD, Theme.TEXT_PRIMARY,
-                    "1px solid " + Theme.BORDER,
-                )
-            btn.setStyleSheet(style)
+                state = "empty"
+            btn.setStyleSheet(_review_task_qss(state))
 
     def _update_details(self, task_num: int, image_name: str, image_path: str) -> None:
         t_data = self._task_data(task_num)
@@ -525,15 +532,25 @@ class DraftReviewWindow(QMainWindow):
         has_draft = bool(draft and draft.get("strokes"))
 
         if teacher:
-            text, bg, fg = "Заметки учителя", Theme.PRIMARY_LIGHT, Theme.PRIMARY
+            text, bg, fg = (
+                "Заметки учителя",
+                tint(Theme.PRIMARY, 0.12),
+                Theme.PRIMARY,
+            )
         elif has_draft:
             erased = bool(draft.get("was_erased_by_student") or draft.get("was_erased"))
             if erased:
                 text, bg, fg = (
-                    "Стёрт учеником", "#FEF3C7", "#D97706"
+                    "Стёрт учеником",
+                    tint(Theme.WARNING, 0.16),
+                    Theme.WARNING,
                 )
             else:
-                text, bg, fg = "Черновик ученика", "#DCFCE7", Theme.SUCCESS
+                text, bg, fg = (
+                    "Черновик ученика",
+                    tint(Theme.SUCCESS, 0.14),
+                    Theme.SUCCESS_DARK,
+                )
         else:
             text, bg, fg = "Нет черновика", Theme.BG_CARD, Theme.TEXT_MUTED
         self.badge.setText(text)
@@ -554,31 +571,20 @@ class DraftReviewWindow(QMainWindow):
         self.canvas.set_drawing_enabled(self._show_draft)
         if self._show_draft:
             self.show_btn.setText("Скрыть")
-            self.show_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#15803D", "white"))
-            set_icon(self.show_btn, "fa5s.eye")
+            restyle_button(self.show_btn, "success", "fa5s.eye")
         else:
             self.show_btn.setText("Показать")
-            self.show_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER, "white"))
-            set_icon(self.show_btn, "fa5s.eye-slash")
+            restyle_button(self.show_btn, "primary", "fa5s.eye-slash")
 
     def _toggle_zoom(self) -> None:
         self._compact = not self._compact
         self.canvas.set_compact(self._compact)
         if self._compact:
-            set_icon(self.zoom_btn, "fa5s.search-plus", "white")
+            restyle_button(self.zoom_btn, "primary", "fa5s.search-plus")
             self.zoom_btn.setToolTip("Увеличить изображение")
-            self.zoom_btn.setStyleSheet(
-                btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER, "white")
-            )
         else:
-            set_icon(self.zoom_btn, "fa5s.search-minus", Theme.TEXT_PRIMARY)
+            restyle_button(self.zoom_btn, "secondary", "fa5s.search-minus")
             self.zoom_btn.setToolTip("Уменьшить изображение")
-            self.zoom_btn.setStyleSheet(
-                btn_style(
-                    Theme.BG_PANEL, Theme.BG_CARD, Theme.TEXT_PRIMARY,
-                    "1px solid " + Theme.BORDER,
-                )
-            )
 
     def _save_teacher_strokes(self) -> None:
         if self._current is None:
@@ -609,12 +615,6 @@ class DraftReviewWindow(QMainWindow):
         self._update_badge()
 
     # ------------------------------------------------------------------ window
-    def _toggle_max(self) -> None:
-        if self.isMaximized():
-            self.showNormal()
-        else:
-            self.showMaximized()
-
     def closeEvent(self, event) -> None:  # noqa: N802
         self._save_teacher_strokes()
         if callable(self.on_close):

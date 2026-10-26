@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
-    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -24,14 +23,9 @@ from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import get_answer_map
 from app.core import test_history_repo
 from app.stats.data.task_slots import task_count_for_records
+from app.ui_qt.design.widgets import apply_card, make_button, page_background, tint
 from app.ui_qt.theme import Theme
 from app.ui_qt.testing.canvas import TaskCanvas
-from app.ui_qt.testing.common import (
-    TitleBar,
-    apply_card,
-    btn_style,
-    set_icon,
-)
 
 
 def find_task_image(filepath: str, task_num: int, image_name: str) -> str:
@@ -64,64 +58,12 @@ class ImageZoomDialog(QDialog):
         self.setWindowFlag(Qt.Window, True)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.resize(1200, 800)
+        page_background(self)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-
-        bar = TitleBar()
-        bar.set_toggle_callback(self._toggle_max)
-        bar.setFixedHeight(52)
-        bar.setStyleSheet(
-            f"QFrame {{ background-color: {Theme.BG_PANEL};"
-            f"border-bottom: 1px solid {Theme.BORDER}; }}"
-        )
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(16, 0, 10, 0)
-        layout.setSpacing(10)
-
-        label = QLabel(title)
-        label.setStyleSheet(
-            f"font-size: 14px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
-            "background: transparent;"
-        )
-        label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        layout.addWidget(label)
-        layout.addStretch()
-
-        clear_btn = QPushButton("Очистить")
-        clear_btn.setCursor(Qt.PointingHandCursor)
-        clear_btn.setFixedHeight(34)
-        clear_btn.setStyleSheet(btn_style("#FEE2E2", "#FECACA", "#DC2626"))
-        _set_icon_safe(clear_btn, "fa5s.eraser", "#DC2626")
-        clear_btn.clicked.connect(lambda: self.canvas.clear_strokes())
-        layout.addWidget(clear_btn)
-
-        save_btn = QPushButton("Сохранить")
-        save_btn.setCursor(Qt.PointingHandCursor)
-        save_btn.setFixedHeight(34)
-        save_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#15803D", "white"))
-        _set_icon_safe(save_btn, "fa5s.download")
-        save_btn.clicked.connect(self._save_image)
-        layout.addWidget(save_btn)
-
-        for text, callback in (
-            ("—", self.showMinimized),
-            ("□", self._toggle_max),
-            ("✕", self.close),
-        ):
-            btn = QPushButton(text)
-            btn.setFixedSize(38, 32)
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setStyleSheet(
-                f"QPushButton {{ background: transparent; color: {Theme.TEXT_SECONDARY};"
-                "border: none; border-radius: 7px; font-size: 15px; font-weight: bold; }\n"
-                f"QPushButton:hover {{ background-color: {Theme.BG_CARD}; }}"
-            )
-            btn.clicked.connect(callback)
-            layout.addWidget(btn)
-
-        root.addWidget(bar)
+        root.addWidget(self._build_header(title))
 
         self.canvas = TaskCanvas(self)
         self.canvas.set_pen_color(Theme.DANGER)
@@ -134,11 +76,44 @@ class ImageZoomDialog(QDialog):
             self.canvas.set_pixmap(pixmap)
         root.addWidget(self.canvas, 1)
 
-    def _toggle_max(self) -> None:
-        if self.isMaximized():
-            self.showNormal()
-        else:
-            self.showMaximized()
+    def _build_header(self, title: str) -> QWidget:
+        bar = QFrame()
+        bar.setObjectName("image-header")
+        bar.setFixedHeight(58)
+        bar.setStyleSheet(
+            f"QFrame#image-header {{ background-color: {Theme.BG_PANEL};"
+            f"border-bottom: 1px solid {Theme.BORDER}; }}"
+        )
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(18, 0, 16, 0)
+        layout.setSpacing(10)
+
+        text = QVBoxLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setSpacing(1)
+        label = QLabel(title)
+        label.setStyleSheet(
+            f"font-size: 15px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+            "background: transparent;"
+        )
+        text.addWidget(label)
+        hint = QLabel("ЛКМ — рисовать, ПКМ — стирать")
+        hint.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
+        )
+        text.addWidget(hint)
+        layout.addLayout(text)
+        layout.addStretch()
+
+        clear_btn = make_button("Очистить", "secondary", "fa5s.eraser")
+        clear_btn.clicked.connect(lambda: self.canvas.clear_strokes())
+        layout.addWidget(clear_btn)
+
+        save_btn = make_button("Сохранить", "success", "fa5s.download")
+        save_btn.clicked.connect(self._save_image)
+        layout.addWidget(save_btn)
+        return bar
 
     def _save_image(self) -> None:
         base = os.path.splitext(os.path.basename(self.image_path))[0]
@@ -178,6 +153,7 @@ class TaskImagePickerDialog(QDialog):
         self.setWindowFlag(Qt.Window, True)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.resize(1200, 700)
+        page_background(self)
 
         self._tests: list[dict] = []
         self._scores: dict[str, list[int]] = {}
@@ -192,37 +168,10 @@ class TaskImagePickerDialog(QDialog):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        bar = TitleBar()
-        bar.set_toggle_callback(self._toggle_max)
-        bar.setFixedHeight(52)
-        bar.setStyleSheet(
-            f"QFrame {{ background-color: {Theme.BG_PANEL};"
-            f"border-bottom: 1px solid {Theme.BORDER}; }}"
-        )
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(16, 0, 10, 0)
-        title = QLabel("Выберите задание из тестов ученика")
-        title.setStyleSheet(
-            f"font-size: 14px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
-            "background: transparent;"
-        )
-        title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        layout.addWidget(title)
-        layout.addStretch()
-        close_btn = QPushButton("✕")
-        close_btn.setFixedSize(38, 32)
-        close_btn.setCursor(Qt.PointingHandCursor)
-        close_btn.setStyleSheet(
-            f"QPushButton {{ background: transparent; color: {Theme.TEXT_SECONDARY};"
-            "border: none; border-radius: 7px; font-size: 15px; font-weight: bold; }\n"
-            f"QPushButton:hover {{ background-color: {Theme.BG_CARD}; }}"
-        )
-        close_btn.clicked.connect(self.close)
-        layout.addWidget(close_btn)
-        root.addWidget(bar)
+        root.addWidget(self._build_header())
 
         body = QWidget()
-        body.setStyleSheet(f"background-color: {Theme.BG_PANEL};")
+        body.setStyleSheet("background: transparent;")
         bl = QHBoxLayout(body)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(0)
@@ -230,7 +179,11 @@ class TaskImagePickerDialog(QDialog):
         # левая панель — список тестов
         left = QWidget()
         left.setFixedWidth(300)
-        left.setStyleSheet(f"background-color: {Theme.BG_CARD};")
+        left.setObjectName("picker-sidebar")
+        left.setStyleSheet(
+            f"QWidget#picker-sidebar {{ background-color: {Theme.BG_CARD};"
+            f"border-right: 1px solid {Theme.BORDER}; }}"
+        )
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         left_title = QLabel("Тесты ученика")
@@ -251,6 +204,8 @@ class TaskImagePickerDialog(QDialog):
         self._tests_scroll.setWidget(self._tests_inner)
         ll.addWidget(self._tests_scroll, 1)
         bl.addWidget(left)
+        if self.active_variant_data:
+            left.hide()
 
         # правая панель — задания выбранного теста
         right = QWidget()
@@ -281,11 +236,36 @@ class TaskImagePickerDialog(QDialog):
         self._fill()
         self._show_active_or_first()
 
-    def _toggle_max(self) -> None:
-        if self.isMaximized():
-            self.showNormal()
-        else:
-            self.showMaximized()
+    def _build_header(self) -> QWidget:
+        bar = QFrame()
+        bar.setObjectName("picker-header")
+        bar.setFixedHeight(60)
+        bar.setStyleSheet(
+            f"QFrame#picker-header {{ background-color: {Theme.BG_PANEL};"
+            f"border-bottom: 1px solid {Theme.BORDER}; }}"
+        )
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(20, 0, 20, 0)
+        layout.setSpacing(12)
+
+        text = QVBoxLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setSpacing(1)
+        title = QLabel("Выберите задание")
+        title.setStyleSheet(
+            f"font-size: 17px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+            "background: transparent;"
+        )
+        text.addWidget(title)
+        hint = QLabel("Изображение из пройденных тестов ученика")
+        hint.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
+        )
+        text.addWidget(hint)
+        layout.addLayout(text)
+        layout.addStretch()
+        return bar
 
     # ------------------------------------------------------------------ data
     def _fill(self) -> None:
@@ -410,7 +390,7 @@ class TaskImagePickerDialog(QDialog):
     # ------------------------------------------------------------------ UI
     def _make_test_card(self, test: dict) -> QWidget:
         card = QFrame()
-        apply_card(card, 8)
+        apply_card(card, Theme.RADIUS_SM)
         vl = QVBoxLayout(card)
         vl.setContentsMargins(10, 8, 10, 8)
         vl.setSpacing(2)
@@ -425,10 +405,7 @@ class TaskImagePickerDialog(QDialog):
             f"font-size: 11px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
         )
         vl.addWidget(date)
-        btn = QPushButton("Показать задания")
-        btn.setCursor(Qt.PointingHandCursor)
-        btn.setFixedHeight(32)
-        btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER, "white"))
+        btn = make_button("Показать задания", "secondary", height=32)
         btn.clicked.connect(lambda checked=False, t=test: self._show_test_tasks(t))
         vl.addWidget(btn)
         return card
@@ -442,10 +419,12 @@ class TaskImagePickerDialog(QDialog):
         correct_answer: str,
     ) -> None:
         card = QFrame()
-        apply_card(card, 8)
+        card.setObjectName("pickerTaskCard")
         border = Theme.DANGER if task_score == 0 else Theme.BORDER
+        bg = tint(Theme.DANGER, 0.05) if task_score == 0 else Theme.BG_CARD
         card.setStyleSheet(
-            f"QFrame {{ background-color: {Theme.BG_CARD}; border-radius: 8px;"
+            f"QFrame#pickerTaskCard {{ background-color: {bg};"
+            f"border-radius: {Theme.RADIUS_MD}px;"
             f"border: {2 if task_score == 0 else 1}px solid {border}; }}"
         )
         hl = QHBoxLayout(card)
@@ -480,13 +459,11 @@ class TaskImagePickerDialog(QDialog):
         if correct_answer:
             right = QLabel(f"Правильный ответ: {correct_answer}")
             right.setStyleSheet(
-                f"font-size: 11px; color: {Theme.PRIMARY}; background: transparent;"
+                f"font-size: 11px; color: {Theme.SUCCESS_DARK}; background: transparent;"
             )
             il.addWidget(right)
-        select_btn = QPushButton("Выбрать это задание")
-        select_btn.setCursor(Qt.PointingHandCursor)
-        select_btn.setFixedHeight(36)
-        select_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#15803D", "white"))
+        select_btn = make_button("Выбрать это задание", "success", height=36)
+        select_btn.setFixedWidth(190)
         select_btn.clicked.connect(
             lambda checked=False, n=task_number, f=task_file: self._select_task(n, f)
         )
@@ -517,10 +494,3 @@ class TaskImagePickerDialog(QDialog):
     def _select_task(self, task_number: int, task_file: str) -> None:
         self.callback(f"{task_number}/{task_file}")
         self.close()
-
-
-def _set_icon_safe(btn: QPushButton, name: str, color: str | None = None) -> None:
-    try:
-        set_icon(btn, name, color)
-    except Exception:
-        pass
