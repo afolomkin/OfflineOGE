@@ -21,17 +21,15 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from app import _state
 from app.core import test_history_repo
 from app.stats import scope
 from app.stats.data.task_slots import task_count_for_records
-from app.ui_qt.common import btn_style
+from app.ui_qt.design.widgets import make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -95,13 +93,7 @@ class TheoryReportPage(QWidget):
         tabs.addWidget(self.tab_class_btn)
         tabs.addWidget(self.tab_student_btn)
         tabs.addStretch()
-        refresh_btn = QPushButton("Обновить")
-        refresh_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.BG_CARD}; color:"
-            f" {Theme.TEXT_SECONDARY}; border: 1px solid {Theme.BORDER};"
-            f" border-radius: 8px; padding: 5px 12px; font-size: 13px; }}"
-            f" QPushButton:hover {{ background-color: {Theme.BORDER}; }}"
-        )
+        refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt")
         refresh_btn.clicked.connect(self._refresh)
         tabs.addWidget(refresh_btn)
         layout.addLayout(tabs)
@@ -130,12 +122,10 @@ class TheoryReportPage(QWidget):
         self.date_to.setDisplayFormat("yyyy-MM-dd")
         self.date_to.setStyleSheet(combo_style())
         frow.addWidget(self.date_to)
-        show_btn = QPushButton("Показать")
-        show_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        show_btn = make_button("Показать", "primary", "fa5s.search")
         show_btn.clicked.connect(self._run_report)
         frow.addWidget(show_btn)
-        export_btn = QPushButton("Экспорт CSV")
-        export_btn.setStyleSheet(btn_style("#34D399", "#10B981"))
+        export_btn = make_button("Экспорт CSV", "success", "fa5s.file-csv")
         export_btn.clicked.connect(self._export_csv)
         frow.addWidget(export_btn)
         frow.addStretch()

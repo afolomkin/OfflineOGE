@@ -13,13 +13,10 @@ import sqlite3
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
-    QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -28,7 +25,8 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core import drafts_repo
 from app.core.subject_profile import current_profile
-from app.ui_qt.common import ask_yes_no, btn_style, set_icon
+from app.ui_qt.common import ask_yes_no
+from app.ui_qt.design.widgets import make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -38,13 +36,6 @@ from app.ui_qt.stats.common import (
     stats_table,
 )
 from app.ui_qt.theme import Theme
-
-
-def _button(text: str, bg: str, hover: str) -> QPushButton:
-    button = QPushButton(text)
-    button.setCursor(Qt.PointingHandCursor)
-    button.setStyleSheet(btn_style(bg, hover))
-    return button
 
 
 class DraftsPage(QWidget):
@@ -101,18 +92,15 @@ class DraftsPage(QWidget):
 
         filter_row.addStretch()
 
-        view_btn = _button("Посмотреть решение", "#10B981", "#059669")
-        set_icon(view_btn, "fa5s.eye", "white", 13)
+        view_btn = make_button("Посмотреть решение", "success", "fa5s.eye")
         view_btn.clicked.connect(self._open_selected_draft)
         filter_row.addWidget(view_btn)
 
-        delete_btn = _button("Удалить черновик", "#EF4444", "#DC2626")
-        set_icon(delete_btn, "fa5s.trash-alt", "white", 13)
+        delete_btn = make_button("Удалить черновик", "danger", "fa5s.trash-alt")
         delete_btn.clicked.connect(self._delete_selected_draft)
         filter_row.addWidget(delete_btn)
 
-        refresh_btn = _button("Обновить", Theme.PRIMARY, Theme.PRIMARY_HOVER)
-        set_icon(refresh_btn, "fa5s.sync-alt", "white", 13)
+        refresh_btn = make_button("Обновить", "primary", "fa5s.sync-alt")
         refresh_btn.clicked.connect(self._load_data)
         filter_row.addWidget(refresh_btn)
         layout.addWidget(filter_frame)

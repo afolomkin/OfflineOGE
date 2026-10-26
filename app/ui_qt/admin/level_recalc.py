@@ -21,8 +21,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMessageBox,
-    QPushButton,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -31,11 +29,14 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core import test_history_repo
 from app.core.tasks_repository import list_tasks, update_task_level
-from app.ui_qt.common import apply_card, ask_yes_no, btn_style
+from app.ui_qt.common import apply_card, ask_yes_no
+from app.ui_qt.design.widgets import make_button
 from app.ui_qt.stats.common import (
+    build_header,
     checkbox_style,
     combo_style,
     db_path,
+    page_background,
     stats_table,
     summary_chip,
 )
@@ -64,6 +65,7 @@ class LevelRecalcPage(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        page_background(self)
         self.db = db_path()
         self._rows: list[dict] = []
         self._changed_rows: list[dict] = []
@@ -77,23 +79,14 @@ class LevelRecalcPage(QWidget):
         layout.setContentsMargins(16, 16, 16, 12)
         layout.setSpacing(10)
 
-        header = QFrame()
-        apply_card(header, 14)
-        h = QHBoxLayout(header)
-        h.setContentsMargins(20, 12, 20, 12)
-        box = QVBoxLayout()
-        t1 = QLabel("Корректировка уровней по тестам")
-        t1.setStyleSheet(f"font-size: 17px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
-        t2 = QLabel(
-            "Если в задании >85% неудач — предложение понизить уровень, "
-            ">85% успехов — повысить. Уровни: 0 лёгкий, 1 средний, 2 сложный."
+        layout.addWidget(
+            build_header(
+                "Корректировка уровней по тестам",
+                "Если в задании >85% неудач — предложение понизить уровень, "
+                ">85% успехов — повысить. Уровни: 0 лёгкий, 1 средний, 2 сложный.",
+                "fa5s.level-up-alt",
+            )
         )
-        t2.setWordWrap(True)
-        t2.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
-        box.addWidget(t1)
-        box.addWidget(t2)
-        h.addLayout(box, 1)
-        layout.addWidget(header)
 
         period_frame = QFrame()
         apply_card(period_frame, 12)
@@ -111,8 +104,7 @@ class LevelRecalcPage(QWidget):
         self.date_to.setDisplayFormat("yyyy-MM-dd")
         self.date_to.setStyleSheet(combo_style())
         p.addWidget(self.date_to)
-        preview_btn = QPushButton("Показать предпросмотр")
-        preview_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        preview_btn = make_button("Показать предпросмотр", "primary", "fa5s.search")
         preview_btn.clicked.connect(self._update_preview)
         p.addWidget(preview_btn)
         p.addSpacing(10)
@@ -133,8 +125,7 @@ class LevelRecalcPage(QWidget):
         for chip in (self.chip_tests, self.chip_changed, self.chip_tasks):
             stats.addWidget(chip)
         stats.addStretch()
-        self.apply_btn = QPushButton("Изменить")
-        self.apply_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#15803D"))
+        self.apply_btn = make_button("Изменить", "success", "fa5s.check")
         self.apply_btn.setEnabled(False)
         self.apply_btn.clicked.connect(self._apply_changes)
         stats.addWidget(self.apply_btn)
