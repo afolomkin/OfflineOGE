@@ -160,16 +160,47 @@ class SettingsPage(QWidget):
         body.addWidget(menu)
 
         self.stack = QStackedWidget()
-        self.stack.addWidget(self._build_org_page())
-        self.stack.addWidget(self._build_path_page())
-        self.stack.addWidget(self._build_theory_page())
-        self.stack.addWidget(self._build_internet_page())
-        self.stack.addWidget(self._build_year_page())
-        self.stack.addWidget(self._build_subject_page())
-        self.stack.addWidget(self._build_grades_page())
-        self.stack.addWidget(self._build_password_page())
+        # Страницы настроек строятся при первом открытии раздела: обычно
+        # меняют один-два параметра, а не все восемь сразу.
+        self._page_builders = {
+            "org": self._build_org_page,
+            "path": self._build_path_page,
+            "theory": self._build_theory_page,
+            "internet": self._build_internet_page,
+            "year": self._build_year_page,
+            "subject": self._build_subject_page,
+            "grades": self._build_grades_page,
+            "password": self._build_password_page,
+        }
+        self._page_index = {
+            key: index for index, (key, _t, _icon) in enumerate(self.SECTIONS)
+        }
+        self._pages: dict[str, QWidget] = {}
+        self._placeholders: dict[str, QWidget] = {}
+        for key, _title, _icon in self.SECTIONS:
+            placeholder = QWidget()
+            self._placeholders[key] = placeholder
+            self.stack.addWidget(placeholder)
         body.addWidget(self.stack, 1)
         root.addLayout(body, 1)
+
+    def _ensure_page(self, key: str) -> None:
+        if key in self._pages:
+            return
+        page = self._page_builders[key]()
+        self._pages[key] = page
+        placeholder = self._placeholders.pop(key, None)
+        if placeholder is not None:
+            index = self.stack.indexOf(placeholder)
+            self.stack.removeWidget(placeholder)
+            placeholder.deleteLater()
+            self.stack.insertWidget(index, page)
+        else:
+            self.stack.addWidget(page)
+
+    def _ensure_all_pages(self) -> None:
+        for key, _title, _icon in self.SECTIONS:
+            self._ensure_page(key)
 
     # ---------------------------------------------------------- страницы
     def _page_scroll(self, inner: QWidget) -> QScrollArea:
@@ -610,8 +641,8 @@ class SettingsPage(QWidget):
 
     # ------------------------------------------------------------ методы
     def _select(self, key: str) -> None:
-        index = {k: i for i, (k, _t, _ic) in enumerate(self.SECTIONS)}[key]
-        self.stack.setCurrentIndex(index)
+        self._ensure_page(key)
+        self.stack.setCurrentIndex(self._page_index[key])
         button = self._buttons[key]
         if not button.isChecked():
             button.setChecked(True)
@@ -647,6 +678,8 @@ class SettingsPage(QWidget):
     # -------------------------------------------------------- сохранение
     def _save(self) -> None:
         try:
+            # Виджеты неоткрытых разделов нужны для чтения настроек.
+            self._ensure_all_pages()
             org_name = self.org_entry.text()
             path = self.path_entry.text().strip().strip('"').strip("'").strip()
             start_date = self.start_date.date().toString("yyyy-MM-dd")
