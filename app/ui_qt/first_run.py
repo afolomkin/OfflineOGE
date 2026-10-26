@@ -28,7 +28,12 @@ from app.core import settings_repo
 from app.core.app_paths import has_database, read_set_txt, write_set_txt
 from app.core.subject_profile import SubjectProfile, default_grade_thresholds
 from app.core.workspace import create_subject_workspace, open_existing_workspace
-from app.ui_qt.common import btn_style, shadow
+from app.ui_qt.design.widgets import (
+    Card,
+    make_button,
+    page_background,
+    tint,
+)
 from app.ui_qt.theme import Theme
 
 
@@ -116,15 +121,11 @@ class FirstRunWizard(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Первичная настройка OfflineOGE")
         self.setFixedWidth(700)
+        page_background(self)
         self.setStyleSheet(
-            f"""
-            QDialog {{ background-color: {Theme.BG_BASE}; }}
+            self.styleSheet()
+            + f"""
             QLabel {{ background: transparent; }}
-            QFrame#wizard-card {{
-                background-color: {Theme.BG_PANEL};
-                border: 1px solid {Theme.BORDER};
-                border-radius: 16px;
-            }}
             QPushButton#password-toggle {{
                 background: transparent; border: none; padding: 0;
                 font-size: 11px; font-weight: 600; color: {Theme.PRIMARY};
@@ -144,30 +145,15 @@ class FirstRunWizard(QDialog):
 
         root.addLayout(self._build_header())
 
-        self.card = QFrame()
-        self.card.setObjectName("wizard-card")
-        shadow(self.card, blur=24)
-        card = QVBoxLayout(self.card)
-        card.setContentsMargins(22, 12, 22, 12)
-        card.setSpacing(8)
+        self.card = Card(margins=(22, 14, 22, 14), spacing=8)
+        card = self.card.body
 
         card.addWidget(_section_header("fa5s.folder-open", "Папка данных"))
         folder_row = QHBoxLayout()
         folder_row.setSpacing(10)
         self.folder_edit = QLineEdit(initial_folder or "")
         self.folder_edit.setPlaceholderText("Путь к папке предмета")
-        browse_btn = QPushButton("Выбрать…")
-        browse_btn.setCursor(Qt.PointingHandCursor)
-        browse_btn.setIcon(qta.icon("fa5s.folder-open", color=Theme.TEXT_SECONDARY))
-        browse_btn.setIconSize(QSize(14, 14))
-        browse_btn.setStyleSheet(
-            btn_style(
-                Theme.BG_PANEL,
-                Theme.BG_CARD,
-                fg=Theme.TEXT_PRIMARY,
-                border=f"1px solid {Theme.BORDER}",
-            )
-        )
+        browse_btn = make_button("Выбрать…", "secondary", "fa5s.folder-open")
         browse_btn.clicked.connect(self._browse)
         folder_row.addWidget(self.folder_edit, 1)
         folder_row.addWidget(browse_btn)
@@ -266,24 +252,11 @@ class FirstRunWizard(QDialog):
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
         buttons.addStretch()
-        cancel_btn = QPushButton("Отмена")
-        cancel_btn.setCursor(Qt.PointingHandCursor)
-        cancel_btn.setIcon(qta.icon("fa5s.times", color=Theme.TEXT_SECONDARY))
-        cancel_btn.setIconSize(QSize(14, 14))
-        cancel_btn.setStyleSheet(
-            btn_style(
-                Theme.BG_PANEL,
-                Theme.BG_CARD,
-                fg=Theme.TEXT_PRIMARY,
-                border=f"1px solid {Theme.BORDER}",
-            )
-        )
+        cancel_btn = make_button("Отмена", "secondary", "fa5s.times")
         cancel_btn.clicked.connect(self.reject)
-        self.create_btn = QPushButton("Создать папку")
-        self.create_btn.setCursor(Qt.PointingHandCursor)
-        self.create_btn.setIcon(qta.icon("fa5s.check", color="white"))
-        self.create_btn.setIconSize(QSize(14, 14))
-        self.create_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        self.create_btn = make_button(
+            "Создать папку", "primary", "fa5s.check", height=Theme.CONTROL_HEIGHT_LG
+        )
         self.create_btn.clicked.connect(self._on_accept)
         buttons.addWidget(cancel_btn)
         buttons.addWidget(self.create_btn)
@@ -312,12 +285,13 @@ class FirstRunWizard(QDialog):
         titles.setSpacing(2)
         title = QLabel("Настройка OfflineOGE")
         title.setStyleSheet(
-            f"font-size: 20px; font-weight: 700; color: {Theme.TEXT_PRIMARY};"
-            " background: transparent;"
+            f"font-size: {Theme.FONT_SIZE_TITLE}px; font-weight: 700;"
+            f"color: {Theme.TEXT_PRIMARY}; background: transparent;"
         )
         subtitle = QLabel("Создайте папку предмета или подключите существующую базу.")
         subtitle.setStyleSheet(
-            f"font-size: 11px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
         )
         titles.addWidget(title)
         titles.addWidget(subtitle)
@@ -415,8 +389,8 @@ class FirstRunWizard(QDialog):
         if not folder:
             self._set_summary(
                 "Укажите папку данных, чтобы продолжить.",
-                "#FFF7ED",
-                "#FED7AA",
+                tint(Theme.WARNING, 0.12),
+                tint(Theme.WARNING, 0.40),
                 "#9A3412",
             )
             return
@@ -425,9 +399,9 @@ class FirstRunWizard(QDialog):
             self._set_summary(
                 "В папке найдена database.db. Настройки предмета, пороги оценок "
                 "и пароль будут взяты из существующей базы.",
-                "#F0FDF4",
-                "#BBF7D0",
-                "#166534",
+                tint(Theme.SUCCESS, 0.12),
+                tint(Theme.SUCCESS, 0.35),
+                Theme.SUCCESS_DARK,
             )
             return
 
@@ -442,7 +416,12 @@ class FirstRunWizard(QDialog):
                 f"Папка будет создана. Внутри появятся database.db, drafts.db, "
                 f"subject.json, базовые картинки и tasks/1…{count}."
             )
-        self._set_summary(text, "#EFF6FF", "#BFDBFE", "#1E40AF")
+        self._set_summary(
+            text,
+            tint(Theme.PRIMARY, 0.08),
+            tint(Theme.PRIMARY, 0.30),
+            "#1E40AF",
+        )
 
     def _on_accept(self) -> None:
         folder = self.folder_edit.text().strip()
