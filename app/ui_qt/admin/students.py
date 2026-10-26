@@ -310,7 +310,14 @@ class StudentsPage(QWidget):
         rows = self._visible_students()
         self._loading = True
         self.table.setSortingEnabled(False)
+        self.table.setUpdatesEnabled(False)
         self.table.setRowCount(len(rows))
+        flags = [
+            Qt.ItemIsSelectable | Qt.ItemIsEnabled
+            | (Qt.ItemIsEditable if editable else Qt.NoItemFlags)
+            for _title, _w, editable, _align in COLUMNS
+        ]
+        alignments = [align | Qt.AlignVCenter for _t, _w, _e, align in COLUMNS]
         for r, s in enumerate(rows):
             is_exam = int(s.get("is_exam", 0) or 0)
             avg = s.get("avg", 3.0)
@@ -332,23 +339,22 @@ class StudentsPage(QWidget):
             )
             for col, value in enumerate(values):
                 item = QTableWidgetItem(value)
-                _title, _w, editable, align = COLUMNS[col]
-                item.setTextAlignment(align | Qt.AlignVCenter)
-                item.setFlags(
-                    Qt.ItemIsSelectable | Qt.ItemIsEnabled
-                    | (Qt.ItemIsEditable if editable else Qt.NoItemFlags)
-                )
-                if not editable:
+                item.setTextAlignment(alignments[col])
+                item.setFlags(flags[col])
+                if not COLUMNS[col][2]:
                     item.setData(Qt.UserRole, "locked")
                 self.table.setItem(r, col, item)
+        self.table.setUpdatesEnabled(True)
         self.table.setSortingEnabled(True)
         self._loading = False
-        self._update_badges(len(rows))
+        self._update_badges(len(rows), rows)
         self.empty_label.setVisible(not rows)
         self.table.setVisible(bool(rows))
 
-    def _update_badges(self, visible: int) -> None:
-        exam_count = sum(1 for s in self._visible_students() if int(s.get("is_exam", 0) or 0) == 1)
+    def _update_badges(self, visible: int, visible_rows: list[dict]) -> None:
+        exam_count = sum(
+            1 for s in visible_rows if int(s.get("is_exam", 0) or 0) == 1
+        )
         values = []
         for s in self.students:
             try:
@@ -449,7 +455,7 @@ class StudentsPage(QWidget):
             if item is not None:
                 item.setText("✔ Да" if new_val else "—")
         self._loading = False
-        self._update_badges(self.table.rowCount())
+        self._update_badges(self.table.rowCount(), self._visible_students())
 
     def _save_data(self) -> None:
         """Синхронизирует self.students (с правками таблицы) с базой."""

@@ -316,40 +316,37 @@ def count_records(db_path: str, *, include_blocked: bool = False) -> int:
         raise
 
 
-def _format_legacy_line(record: dict) -> str:
-    """Преобразует словарь записи в строку формата
-    ``variant/statistic.txt``: 53 поля, разделённых ``|``.
+def _legacy_fields(record: dict) -> list[str]:
+    """Поля записи в формате ``variant/statistic.txt``: 53 базовых поля.
 
-    Сохраняется обратная совместимость со всеми существующими парсерами,
-    которые читают строки по индексам полей.
+    Если есть задания 11+, добавляется 54-е поле с JSON. Возвращает список,
+    чтобы редактор записей мог работать с полями без склейки и повторного
+    ``split("|")``.
     """
     tasks = record.get("tasks") or {}
 
-    def task_field(num: int, key: str, default: str = "") -> str:
-        slot = tasks.get(str(num)) or tasks.get(num) or {}
-        if not isinstance(slot, dict):
-            return default
-        value = slot.get(key, default)
+    slots: list[dict] = []
+    for i in range(1, 11):
+        slot = tasks.get(str(i)) or tasks.get(i) or {}
+        slots.append(slot if isinstance(slot, dict) else {})
+
+    def text(value) -> str:
         return "" if value is None else str(value)
 
-    images = [task_field(i, "image") for i in range(1, 11)]
-    answers = [task_field(i, "answer") for i in range(1, 11)]
-    bally = [task_field(i, "is_solved", "0") or "0" for i in range(1, 11)]
-    times = []
-    for i in range(1, 11):
-        slot = tasks.get(str(i)) or tasks.get(i) or {}
-        t = slot.get("time", "0.00") if isinstance(slot, dict) else "0.00"
-        times.append(f"{i}-{t}")
+    images = [text(slot.get("image")) for slot in slots]
+    answers = [text(slot.get("answer")) for slot in slots]
+    bally = [text(slot.get("is_solved", "0")) or "0" for slot in slots]
+    times = [
+        f"{i}-{slot.get('time', '0.00')}" for i, slot in enumerate(slots, start=1)
+    ]
 
     theory_used_tasks = []
-    for i in range(1, 11):
-        slot = tasks.get(str(i)) or tasks.get(i) or {}
-        if isinstance(slot, dict):
-            try:
-                count = int(slot.get("theory_used", 0) or 0)
-            except (TypeError, ValueError):
-                count = 0
-            theory_used_tasks.extend([str(i)] * max(0, count))
+    for i, slot in enumerate(slots, start=1):
+        try:
+            count = int(slot.get("theory_used", 0) or 0)
+        except (TypeError, ValueError):
+            count = 0
+        theory_used_tasks.extend([str(i)] * max(0, count))
 
     extra_tasks = {}
     for key, slot in tasks.items():
@@ -391,7 +388,17 @@ def _format_legacy_line(record: dict) -> str:
                 "|", "\\u007c"
             )
         )
-    return "|".join(parts)
+    return parts
+
+
+def _format_legacy_line(record: dict) -> str:
+    """Преобразует словарь записи в строку формата
+    ``variant/statistic.txt``: 53 поля, разделённых ``|``.
+
+    Сохраняется обратная совместимость со всеми существующими парсерами,
+    которые читают строки по индексам полей.
+    """
+    return "|".join(_legacy_fields(record))
 
 
 def iter_legacy_lines(
@@ -412,6 +419,23 @@ def iter_legacy_lines(
         db_path, academic_year=academic_year, include_blocked=include_blocked
     ):
         yield _format_legacy_line(record)
+
+
+def iter_legacy_rows(
+    db_path: str,
+    academic_year: str | None = None,
+    *,
+    include_blocked: bool = False,
+) -> Iterator[list[str]]:
+    """Как :func:`iter_legacy_lines`, но отдаёт список полей записи.
+
+    Нужен редактору записей: ему важны отдельные поля, а не строка с ``|``,
+    поэтому лишняя склейка и обратный ``split`` не выполняются.
+    """
+    for record in iter_records(
+        db_path, academic_year=academic_year, include_blocked=include_blocked
+    ):
+        yield _legacy_fields(record)
 
 
 def read_legacy_lines(

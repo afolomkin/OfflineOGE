@@ -483,7 +483,7 @@ def empty_state(text: str, hint: str = "") -> QLabel:
 # ---------------------------------------------------------------------- #
 
 TABLE_STYLE = f"""
-    QTableWidget {{
+    QTableWidget, QTableView {{
         background-color: {Theme.BG_PANEL};
         alternate-background-color: {Theme.BG_CARD};
         border: none;
@@ -491,8 +491,8 @@ TABLE_STYLE = f"""
         color: {Theme.TEXT_PRIMARY};
         font-size: 12px;
     }}
-    QTableWidget::item {{ padding: 4px 8px; }}
-    QTableWidget::item:selected {{
+    QTableWidget::item, QTableView::item {{ padding: 4px 8px; }}
+    QTableWidget::item:selected, QTableView::item:selected {{
         background-color: {Theme.PRIMARY_LIGHT};
         color: {Theme.TEXT_PRIMARY};
     }}

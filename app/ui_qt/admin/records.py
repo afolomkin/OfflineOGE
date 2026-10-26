@@ -13,7 +13,7 @@ import os
 import sqlite3
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QTimer
 from PySide6.QtGui import QColor, QShortcut, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QScrollArea,
     QSplitter,
+    QTableView,
     QTableWidgetItem,
     QTabWidget,
     QVBoxLayout,
@@ -51,6 +52,7 @@ from app.ui_qt.common import (
 )
 from app.ui_qt.design.widgets import (
     Card,
+    apply_table_style,
     filter_label,
     make_button,
     make_table,
@@ -98,6 +100,76 @@ TABLE_HEADERS = [
     "Оценка",
     "Статус",
 ]
+
+# Состояние строки в модели: обычная / заблокированная / проблемная.
+_ROW_NORMAL, _ROW_BLOCKED, _ROW_PROBLEM = 0, 1, 2
+
+
+class _RecordsModel(QAbstractTableModel):
+    """Модель списка попыток.
+
+    В отличие от QTableWidget не создаёт виджет-элемент на каждую ячейку:
+    таблица запрашивает данные только для видимых строк, поэтому загрузка
+    истории из 1400+ записей не упирается в создание десятков тысяч
+    ``QTableWidgetItem``.
+    """
+
+    def __init__(self, headers: list[str], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._headers = list(headers)
+        self._rows: list[tuple[int, tuple[str, ...], int]] = []
+
+    def set_rows(self, rows: list[tuple[int, tuple[str, ...], int]]) -> None:
+        self.beginResetModel()
+        self._rows = rows
+        self.endResetModel()
+
+    def row_record_index(self, row: int) -> int:
+        if 0 <= row < len(self._rows):
+            return self._rows[row][0]
+        return -1
+
+    def row_for_record(self, record_index: int) -> int:
+        for row, (original_idx, _values, _state) in enumerate(self._rows):
+            if original_idx == record_index:
+                return row
+        return -1
+
+    def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:  # noqa: N802
+        return 0 if parent.isValid() else len(self._rows)
+
+    def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:  # noqa: N802
+        return 0 if parent.isValid() else len(self._headers)
+
+    def headerData(  # noqa: N802
+        self, section: int, orientation: Qt.Orientation, role: int = Qt.DisplayRole
+    ):
+        if orientation == Qt.Horizontal and role == Qt.DisplayRole:
+            return self._headers[section]
+        return None
+
+    def data(self, index: QModelIndex, role: int = Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        original_idx, values, state = self._rows[index.row()]
+        column = index.column()
+        if role in (Qt.DisplayRole, Qt.ToolTipRole):
+            return values[column]
+        if role == Qt.TextAlignmentRole:
+            return int(Qt.AlignCenter) if column != 3 else None
+        if role == Qt.UserRole and column == 0:
+            return original_idx
+        if state == _ROW_BLOCKED:
+            if role == Qt.BackgroundRole:
+                return QColor(Qt.GlobalColor.white)
+            if role == Qt.ForegroundRole:
+                return QColor(Qt.GlobalColor.darkRed)
+        elif state == _ROW_PROBLEM:
+            if role == Qt.BackgroundRole:
+                return QColor(Qt.GlobalColor.white)
+            if role == Qt.ForegroundRole:
+                return QColor("#9A3412")
+        return None
 
 
 class CascadeDialog(QDialog):
@@ -161,8 +233,8 @@ class RecordsPage(QWidget):
         page_background(self)
         self.filepath = _state.filepath
         self.db_path = db_path()
-        self.delimiter = "|"
         self.records: list[list[str]] = []
+        self._record_years: list[str] = []
         self.current_record_index = -1
         self.edited = False
         self.filtered_indices: list[int] | None = None
@@ -172,6 +244,10 @@ class RecordsPage(QWidget):
         self._current_image_path: str | None = None
         self._current_task_number: int | None = None
         self._loading = False
+        self._fields_built = False
+        self.field_entries: list[QLineEdit] = []
+        self.extra_field_entries: dict[int, dict[str, QLineEdit]] = {}
+        self.fields_changed_label: QLabel | None = None
 
         self._filter_timer = QTimer(self)
         self._filter_timer.setSingleShot(True)
@@ -288,14 +364,22 @@ class RecordsPage(QWidget):
         left_head.addWidget(self.records_count_label)
         left_layout.addLayout(left_head)
 
-        self.table = make_table(TABLE_HEADERS)
+        self.table = QTableView()
+        self._records_model = _RecordsModel(TABLE_HEADERS, self.table)
+        self.table.setModel(self._records_model)
+        apply_table_style(self.table)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setSortingEnabled(False)
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(3, QHeaderView.Stretch)
         for col, width in ((0, 88), (1, 55), (2, 48), (4, 68), (5, 52), (6, 60), (7, 58)):
             self.table.setColumnWidth(col, width)
-        self.table.itemSelectionChanged.connect(self._on_record_select)
+        self.table.selectionModel().selectionChanged.connect(
+            lambda *_args: self._on_record_select()
+        )
         self.table.doubleClicked.connect(lambda _i: self._open_selected_draft())
         left_layout.addWidget(self.table, 1)
         self.empty_label = empty_state("Записи не найдены\nИзмените фильтры или обновите данные")
@@ -349,7 +433,11 @@ class RecordsPage(QWidget):
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_tasks_tab(), "Задания")
-        self.tabs.addTab(self._build_fields_tab(), "Все поля")
+        # Вкладка «Все поля» — 58+ QLineEdit; строим её при первом открытии,
+        # чтобы не платить ~30 мс при каждом входе в админку.
+        self._fields_placeholder = QWidget()
+        self.tabs.addTab(self._fields_placeholder, "Все поля")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
         right_layout.addWidget(self.tabs, 1)
         splitter.addWidget(right)
         splitter.setChildrenCollapsible(False)
@@ -586,7 +674,21 @@ class RecordsPage(QWidget):
         wrapper.addWidget(scroll, 1)
         widget = QWidget()
         widget.setLayout(wrapper)
+        self._fields_built = True
         return widget
+
+    def _on_tab_changed(self, index: int) -> None:
+        if index != 1 or self._fields_built:
+            return
+        widget = self._build_fields_tab()
+        self.tabs.blockSignals(True)
+        self.tabs.removeTab(1)
+        self._fields_placeholder.deleteLater()
+        self.tabs.insertTab(1, widget, "Все поля")
+        self.tabs.setCurrentIndex(1)
+        self.tabs.blockSignals(False)
+        if 0 <= self.current_record_index < len(self.records):
+            self._fill_fields(self.records[self.current_record_index])
 
     # ---------------------------------------------------------------- data
     def refresh(self) -> None:
@@ -595,14 +697,15 @@ class RecordsPage(QWidget):
     def _load_records(self) -> None:
         self.records = []
         try:
-            for line in test_history_repo.iter_legacy_lines(
+            for fields in test_history_repo.iter_legacy_rows(
                 self.db_path, include_blocked=True
             ):
-                record = [field.strip() for field in line.strip().split(self.delimiter)]
-                if record:
-                    self.records.append(record)
+                self.records.append([field.strip() for field in fields])
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить test_history: {exc}")
+        self._record_years = [
+            self._record_academic_year(record) for record in self.records
+        ]
         self._session_cache = {}
         self._task_answer_map = None
         self._refresh_filter_options()
@@ -612,14 +715,7 @@ class RecordsPage(QWidget):
         classes = sorted(
             {r[3].strip() for r in self.records if len(r) > 3 and r[3].strip()}
         )
-        years = sorted(
-            {
-                self._record_academic_year(r)
-                for r in self.records
-                if self._record_academic_year(r)
-            },
-            reverse=True,
-        )
+        years = sorted({year for year in self._record_years if year}, reverse=True)
         for combo, values in ((self.class_filter, classes), (self.year_filter, years)):
             current = combo.currentText()
             combo.blockSignals(True)
@@ -635,9 +731,19 @@ class RecordsPage(QWidget):
         if len(record) > 52 and record[52].strip():
             return record[52].strip()
         if len(record) > 2 and record[2].strip():
+            raw = record[2].strip()
+            if len(raw) >= 10 and raw[4] == "-" and raw[7] == "-":
+                try:
+                    year, month = int(raw[:4]), int(raw[5:7])
+                except ValueError:
+                    pass
+                else:
+                    if month >= 9:
+                        return f"{year}-{year + 1}"
+                    return f"{year - 1}-{year}"
             for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d-%m-%Y", "%Y.%m.%d"):
                 try:
-                    dt = datetime.strptime(record[2].strip(), fmt)
+                    dt = datetime.strptime(raw, fmt)
                     if dt.month >= 9:
                         return f"{dt.year}-{dt.year + 1}"
                     return f"{dt.year - 1}-{dt.year}"
@@ -851,7 +957,7 @@ class RecordsPage(QWidget):
         filtered: list[int] = []
         for index, record in enumerate(self.records):
             if selected_year and selected_year != "Все":
-                if self._record_academic_year(record) != selected_year:
+                if self._record_years[index] != selected_year:
                     continue
             if selected_class and selected_class != "Все" and (
                 len(record) <= 3 or record[3].strip() != selected_class
@@ -887,9 +993,8 @@ class RecordsPage(QWidget):
 
         total_sum = 0
         problem_count = 0
-        self._loading = True
-        self.table.setRowCount(len(display))
-        for row_idx, (original_idx, record) in enumerate(display):
+        rows: list[tuple[int, tuple[str, ...], int]] = []
+        for original_idx, record in display:
             variant = record[0] if len(record) > 0 else ""
             is_blocked = variant.startswith("#")
             student = (
@@ -904,6 +1009,7 @@ class RecordsPage(QWidget):
                 problem_count += 1
 
             status = "⚠" if is_blocked else ("!" if is_problem else "✓")
+            state = _ROW_BLOCKED if is_blocked else (_ROW_PROBLEM if is_problem else _ROW_NORMAL)
             values = (
                 record[2] if len(record) > 2 else "",
                 record[1] if len(record) > 1 else "",
@@ -914,20 +1020,9 @@ class RecordsPage(QWidget):
                 grade,
                 status,
             )
-            for col, value in enumerate(values):
-                item = QTableWidgetItem(str(value))
-                item.setToolTip(str(value))
-                if col != 3:
-                    item.setTextAlignment(Qt.AlignCenter)
-                if is_blocked:
-                    item.setBackground(Qt.GlobalColor.white)
-                    item.setForeground(Qt.GlobalColor.darkRed)
-                elif is_problem:
-                    item.setBackground(Qt.GlobalColor.white)
-                    item.setForeground(QColor("#9A3412"))
-                if col == 0:
-                    item.setData(Qt.UserRole, original_idx)
-                self.table.setItem(row_idx, col, item)
+            rows.append((original_idx, values, state))
+        self._loading = True
+        self._records_model.set_rows(rows)
         self._loading = False
 
         average = total_sum / len(display) if display else 0
@@ -941,28 +1036,27 @@ class RecordsPage(QWidget):
         self.empty_label.setVisible(not display)
         self.table.setVisible(bool(display))
 
-        if display:
-            visible_indices = {i for i, _ in display}
-            if self.current_record_index not in visible_indices:
-                self._select_row(0)
+        if rows:
+            row = self._records_model.row_for_record(self.current_record_index)
+            if row < 0:
+                row = 0
+            if self.table.currentIndex().row() != row:
+                self._select_row(row)
         else:
             self.current_record_index = -1
             self._clear_details()
 
     def _select_row(self, row_idx: int) -> None:
-        if 0 <= row_idx < self.table.rowCount():
+        if 0 <= row_idx < self._records_model.rowCount():
             self.table.selectRow(row_idx)
             self.table.scrollToTop()
 
     def _current_display_index(self) -> int:
         """Строка таблицы → индекс в self.records."""
-        row = self.table.currentRow()
+        row = self.table.currentIndex().row()
         if row < 0:
             return -1
-        item = self.table.item(row, 0)
-        if item is None:
-            return -1
-        return int(item.data(Qt.UserRole))
+        return self._records_model.row_record_index(row)
 
     def _on_record_select(self) -> None:
         if self._loading:
@@ -983,12 +1077,9 @@ class RecordsPage(QWidget):
         self.save_btn.setEnabled(self.edited)
 
     # ------------------------------------------------------------- детали
-    def display_record(self, record_index: int) -> None:
-        if record_index < 0 or record_index >= len(self.records):
-            self._clear_details()
+    def _fill_fields(self, record: list[str]) -> None:
+        if not self.field_entries:
             return
-        record = self.records[record_index]
-
         self._loading = True
         for pos, entry in enumerate(self.field_entries):
             entry.setStyleSheet("")
@@ -997,16 +1088,25 @@ class RecordsPage(QWidget):
         for task_num in range(10):
             image_index = 7 + task_num
             score_index = 27 + task_num
-            if score_index < len(record):
-                try:
-                    score = int(record[score_index].strip())
-                except (TypeError, ValueError):
-                    continue
-                if score == 0:
-                    self.field_entries[image_index].setStyleSheet(
-                        f"QLineEdit {{ color: {Theme.DANGER}; font-weight: bold; }}"
-                    )
+            if score_index >= len(record):
+                continue
+            try:
+                score = int(record[score_index].strip())
+            except (TypeError, ValueError):
+                continue
+            if score == 0:
+                self.field_entries[image_index].setStyleSheet(
+                    f"QLineEdit {{ color: {Theme.DANGER}; font-weight: bold; }}"
+                )
         self._loading = False
+
+    def display_record(self, record_index: int) -> None:
+        if record_index < 0 or record_index >= len(self.records):
+            self._clear_details()
+            return
+        record = self.records[record_index]
+
+        self._fill_fields(record)
 
         variant = record[0].lstrip("#") if len(record) > 0 else ""
         class_name = record[3] if len(record) > 3 else ""
@@ -1337,12 +1437,19 @@ class RecordsPage(QWidget):
             return
         self.edited = True
         self.save_btn.setEnabled(True)
-        self.fields_changed_label.setText("Есть несохранённые изменения")
-        self.fields_changed_label.setStyleSheet("font-size: 11px; color: #EA580C;")
+        if self.fields_changed_label is not None:
+            self.fields_changed_label.setText("Есть несохранённые изменения")
+            self.fields_changed_label.setStyleSheet(
+                "font-size: 11px; color: #EA580C;"
+            )
 
     def _reset_edited_marker(self) -> None:
+        if self.fields_changed_label is None:
+            return
         self.fields_changed_label.setText("Изменения применяются кнопкой «Сохранить»")
-        self.fields_changed_label.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
+        self.fields_changed_label.setStyleSheet(
+            f"font-size: 11px; color: {Theme.TEXT_TERTIARY};"
+        )
 
     def toggle_block(self) -> None:
         if self.current_record_index == -1:
@@ -1366,6 +1473,8 @@ class RecordsPage(QWidget):
         if self.current_record_index == -1:
             return
         del self.records[self.current_record_index]
+        if self.current_record_index < len(self._record_years):
+            del self._record_years[self.current_record_index]
         self.edited = True
         self.current_record_index = -1
         self.save_btn.setEnabled(True)
@@ -1396,6 +1505,9 @@ class RecordsPage(QWidget):
         if self.current_record_index == -1:
             return []
         record = self.records[self.current_record_index]
+        if not self.field_entries:
+            self._recalculate_single_row(record)
+            return []
         changes_for_cascade = []
         for idx in range(27, 37):
             old_score = record[idx] if idx < len(record) else "0"
@@ -1517,12 +1629,11 @@ class RecordsPage(QWidget):
         index = self.current_record_index
         if index is None or index < 0 or index >= len(self.records):
             return
-        for row in range(self.table.rowCount()):
-            item = self.table.item(row, 0)
-            if item is not None and int(item.data(Qt.UserRole)) == index:
-                self.table.selectRow(row)
-                self.table.scrollToItem(item)
-                return
+        row = self._records_model.row_for_record(index)
+        if row < 0:
+            return
+        self.table.selectRow(row)
+        self.table.scrollTo(self._records_model.index(row, 0))
 
     def _recalculate_averages(self) -> None:
         try:
