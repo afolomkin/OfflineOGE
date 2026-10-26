@@ -6,29 +6,26 @@ import random
 import sqlite3
 from datetime import datetime
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
-    QPushButton, QFrame, QGraphicsDropShadowEffect, QDateEdit,
-    QMessageBox
+    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QComboBox,
+    QDateEdit, QMessageBox
 )
-from PySide6.QtGui import QColor
 
 from app import _state
 from app.core.data_manager import read_students_from_db
 from app.core import test_history_repo
 from app.core.utils import Utils
 from app.testing.adaptive_variant import build_adaptive_variant
+from app.ui_qt.design.widgets import (
+    Card,
+    build_header,
+    filter_label,
+    make_button,
+    page_background,
+)
+from app.ui_qt.stats.common import combo_style
 from app.ui_qt.theme import Theme
 from app.ui_qt.testing.common import ask_yes_no as _ask_yes_no
-
-
-def _shadow(widget):
-    s = QGraphicsDropShadowEffect()
-    s.setBlurRadius(Theme.CARD_SHADOW_BLUR)
-    s.setOffset(0, 3)
-    s.setColor(QColor(Theme.CARD_SHADOW_COLOR))
-    widget.setGraphicsEffect(s)
 
 
 class TestingView(QWidget):
@@ -39,118 +36,94 @@ class TestingView(QWidget):
         self._build_ui()
 
     def _build_ui(self):
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setContentsMargins(20, 18, 20, 18)
+        outer.setSpacing(12)
 
-        center = QWidget()
-        center.setStyleSheet("background: transparent;")
-        center.setMaximumWidth(520)
-        cl = QVBoxLayout(center)
-        cl.setContentsMargins(20, 20, 20, 20)
-        cl.setSpacing(16)
+        outer.addWidget(
+            build_header(
+                "Тестирование",
+                "Выберите ученика и дату — программа подберёт адаптивный вариант",
+                "fa5s.play-circle",
+            )
+        )
+        outer.addStretch(1)
 
-        header = QLabel("Тестирование — выбор ученика")
-        header.setAlignment(Qt.AlignCenter)
-        header.setStyleSheet(f"font-size: 20px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
-        cl.addWidget(header)
+        center = QHBoxLayout()
+        center.setContentsMargins(0, 0, 0, 0)
+        center.addStretch(1)
 
-        card = QFrame()
-        card.setObjectName("testing-card")
-        card.setStyleSheet(f"""
-            QFrame#testing-card {{
-                background-color: {Theme.BG_PANEL};
-                border: 1px solid {Theme.BORDER};
-                border-radius: 16px;
-            }}
-        """)
-        _shadow(card)
+        card = Card(margins=(24, 20, 24, 20), spacing=16)
+        card.setMinimumWidth(460)
+        card.setMaximumWidth(640)
 
-        lo = QVBoxLayout(card)
-        lo.setContentsMargins(24, 20, 24, 20)
-        lo.setSpacing(10)
+        title = QLabel("Данные ученика")
+        title.setStyleSheet(
+            f"font-size: 15px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+            "background: transparent;"
+        )
+        card.body.addWidget(title)
 
-        self.class_combo = self._make_combo("Выберите класс:")
-        lo.addWidget(self.class_combo)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(12)
+        self.class_combo = self._make_combo("Класс")
+        self.surname_combo = self._make_combo("Фамилия")
+        self.name_combo = self._make_combo("Имя")
+        self.patronymic_combo = self._make_combo("Отчество")
+        grid.addWidget(self.class_combo, 0, 0)
+        grid.addWidget(self.surname_combo, 0, 1)
+        grid.addWidget(self.name_combo, 1, 0)
+        grid.addWidget(self.patronymic_combo, 1, 1)
+        card.body.addLayout(grid)
 
-        self.surname_combo = self._make_combo("Фамилия:")
-        lo.addWidget(self.surname_combo)
-
-        self.name_combo = self._make_combo("Имя:")
-        lo.addWidget(self.name_combo)
-
-        self.patronymic_combo = self._make_combo("Отчество:")
-        lo.addWidget(self.patronymic_combo)
-
-        date_row = QWidget()
-        date_row.setStyleSheet("background: transparent;")
-        drl = QHBoxLayout(date_row)
-        drl.setContentsMargins(0, 0, 0, 0)
-        date_label = QLabel("Дата теста:")
-        date_label.setStyleSheet(f"font-size: 13px; color: {Theme.TEXT_SECONDARY}; font-weight: 500; background: transparent;")
-        drl.addWidget(date_label)
-        drl.addSpacing(12)
-
+        date_row = QHBoxLayout()
+        date_row.setContentsMargins(0, 0, 0, 0)
+        date_row.setSpacing(12)
+        date_row.addWidget(filter_label("Дата теста"))
         self.date_edit = QDateEdit()
         self.date_edit.setDate(datetime.now())
         self.date_edit.setDisplayFormat("yyyy-MM-dd")
         self.date_edit.setCalendarPopup(True)
-        self.date_edit.setStyleSheet(f"""
-            QDateEdit {{
-                background-color: {Theme.BG_BASE}; border: 1px solid {Theme.BORDER};
-                border-radius: 8px; padding: 6px 10px; font-size: 13px;
-                color: {Theme.TEXT_PRIMARY}; selection-background-color: transparent;
-            }}
-        """)
-        drl.addWidget(self.date_edit)
-        drl.addStretch()
-        lo.addWidget(date_row)
+        self.date_edit.setFixedHeight(Theme.CONTROL_HEIGHT)
+        self.date_edit.setMinimumWidth(140)
+        self.date_edit.setStyleSheet(combo_style())
+        date_row.addWidget(self.date_edit)
+        date_row.addStretch()
+        card.body.addLayout(date_row)
 
-        self.start_btn = QPushButton("Приступить к тесту")
-        self.start_btn.setCursor(Qt.PointingHandCursor)
-        self.start_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                    stop:0 {Theme.PRIMARY}, stop:1 #0284C7);
-                color: white; border: none; border-radius: 10px;
-                padding: 12px 40px; font-size: 14px; font-weight: bold;
-            }}
-            QPushButton:hover {{
-                background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                    stop:0 #1D4ED8, stop:1 #0369A1);
-            }}
-            QPushButton:disabled {{
-                background-color: {Theme.TEXT_MUTED}; color: {Theme.BG_PANEL};
-            }}
-        """)
-        self.start_btn.clicked.connect(self._on_start)
-        self.start_btn.setEnabled(False)
-        btn_shadow = QGraphicsDropShadowEffect()
-        btn_shadow.setBlurRadius(16)
-        btn_shadow.setOffset(0, 4)
-        btn_shadow.setColor(QColor("#302563EB"))
-        self.start_btn.setGraphicsEffect(btn_shadow)
-        lo.addWidget(self.start_btn, alignment=Qt.AlignCenter)
+        hint = QLabel("* — ученик сдаёт ОГЭ")
+        hint.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
+        )
+        card.body.addWidget(hint)
 
-        self.back_btn = QPushButton("← На главную")
-        self.back_btn.setCursor(Qt.PointingHandCursor)
-        self.back_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: transparent; color: {Theme.PRIMARY};
-                border: 1px solid {Theme.PRIMARY}; border-radius: 8px;
-                padding: 8px 24px; font-size: 13px;
-            }}
-            QPushButton:hover {{
-                background-color: {Theme.PRIMARY_LIGHT};
-            }}
-        """)
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 4, 0, 0)
+        buttons.setSpacing(10)
+        self.back_btn = make_button("На главную", "ghost", "fa5s.arrow-left")
         self.back_btn.clicked.connect(self._go_home)
-        lo.addWidget(self.back_btn, alignment=Qt.AlignCenter)
+        buttons.addWidget(self.back_btn)
+        buttons.addStretch()
+        self.start_btn = make_button(
+            "Приступить к тесту",
+            "primary",
+            "fa5s.play",
+            height=Theme.CONTROL_HEIGHT_LG,
+        )
+        self.start_btn.setMinimumWidth(200)
+        self.start_btn.setEnabled(False)
+        self.start_btn.clicked.connect(self._on_start)
+        buttons.addWidget(self.start_btn)
+        card.body.addLayout(buttons)
 
-        cl.addWidget(card)
-        cl.addStretch()
-        outer.addWidget(center, alignment=Qt.AlignCenter)
+        center.addWidget(card)
+        center.addStretch(1)
+        outer.addLayout(center)
+        outer.addStretch(1)
 
         self._load_classes()
 
@@ -164,34 +137,11 @@ class TestingView(QWidget):
         w.setStyleSheet("background: transparent;")
         lo = QVBoxLayout(w)
         lo.setContentsMargins(0, 0, 0, 0)
-        lo.setSpacing(4)
-        lbl = QLabel(label)
-        lbl.setStyleSheet(f"font-size: 14px; color: {Theme.TEXT_SECONDARY}; font-weight: 500; background: transparent;")
-        lo.addWidget(lbl)
+        lo.setSpacing(5)
+        lo.addWidget(filter_label(label))
         combo = QComboBox()
-        combo.setMinimumHeight(36)
-        combo.setStyleSheet(f"""
-            QComboBox {{
-                background-color: {Theme.BG_BASE}; border: 1px solid {Theme.BORDER};
-                border-radius: 8px; padding: 6px 12px; font-size: 14px;
-                color: {Theme.TEXT_PRIMARY};
-            }}
-            QComboBox:focus {{ border-color: {Theme.PRIMARY}; }}
-            QComboBox::drop-down {{
-                border: none; width: 30px;
-            }}
-            QComboBox::down-arrow {{
-                image: none; border-left: 5px solid transparent;
-                border-right: 5px solid transparent;
-                border-top: 6px solid {Theme.TEXT_SECONDARY};
-                margin-right: 8px;
-            }}
-            QComboBox QAbstractItemView {{
-                background-color: {Theme.BG_PANEL}; border: 1px solid {Theme.BORDER};
-                selection-background-color: {Theme.PRIMARY_LIGHT};
-                selection-color: {Theme.TEXT_PRIMARY};
-            }}
-        """)
+        combo.setFixedHeight(Theme.CONTROL_HEIGHT)
+        combo.setStyleSheet(combo_style())
         lo.addWidget(combo)
         w.combo = combo
         return w
@@ -352,7 +302,6 @@ class TestingView(QWidget):
             main.showMaximized()
             try:
                 main.chart_panel.refresh()
-                main._update_top_bar_stats()
             except Exception:
                 pass
         self._go_home()

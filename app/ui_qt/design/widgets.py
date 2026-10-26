@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -112,11 +112,27 @@ def make_button(
         QPushButton:hover {{ background-color: {hover}; }}
         QPushButton:pressed {{ background-color: {hover}; }}
         QPushButton:focus {{ border: 2px solid {Theme.PRIMARY_HOVER}; }}
-        QPushButton:disabled {{ background-color: {Theme.BG_CARD}; color: {Theme.TEXT_MUTED}; }}
+        QPushButton:disabled {{
+            background-color: {Theme.BG_CARD}; color: {Theme.TEXT_MUTED};
+            border: 1px solid {Theme.BORDER};
+        }}
         """
     )
     if icon:
-        set_icon(button, icon, fg if fg != "transparent" else Theme.TEXT_SECONDARY, 14)
+        icon_color = fg if fg != "transparent" else Theme.TEXT_SECONDARY
+        try:
+            import qtawesome as qta
+
+            button.setIcon(
+                qta.icon(
+                    icon,
+                    color=icon_color,
+                    color_disabled=Theme.TEXT_MUTED,
+                )
+            )
+            button.setIconSize(QSize(14, 14))
+        except Exception:
+            set_icon(button, icon, icon_color, 14)
     return button
 
 
