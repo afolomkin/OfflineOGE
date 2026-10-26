@@ -90,19 +90,9 @@ _BUTTON_KINDS = {
 }
 
 
-def make_button(
-    text: str,
-    kind: str = "secondary",
-    icon: str | None = None,
-    height: int = Theme.CONTROL_HEIGHT,
-    parent: QWidget | None = None,
-) -> QPushButton:
+def _button_qss(kind: str) -> str:
     bg, hover, fg, border = _BUTTON_KINDS.get(kind, _BUTTON_KINDS["secondary"])
-    button = QPushButton(text, parent)
-    button.setCursor(Qt.PointingHandCursor)
-    button.setFixedHeight(height)
-    button.setStyleSheet(
-        f"""
+    return f"""
         QPushButton {{
             background-color: {bg}; color: {fg};
             border: 1px solid {border}; border-radius: {Theme.RADIUS_SM}px;
@@ -116,24 +106,50 @@ def make_button(
             background-color: {Theme.BG_CARD}; color: {Theme.TEXT_MUTED};
             border: 1px solid {Theme.BORDER};
         }}
-        """
-    )
-    if icon:
-        icon_color = fg if fg != "transparent" else Theme.TEXT_SECONDARY
-        try:
-            import qtawesome as qta
+    """
 
-            button.setIcon(
-                qta.icon(
-                    icon,
-                    color=icon_color,
-                    color_disabled=Theme.TEXT_MUTED,
-                )
-            )
-            button.setIconSize(QSize(14, 14))
-        except Exception:
-            set_icon(button, icon, icon_color, 14)
+
+def _apply_button_icon(button: QPushButton, icon: str, kind: str) -> None:
+    _bg, _hover, fg, _border = _BUTTON_KINDS.get(kind, _BUTTON_KINDS["secondary"])
+    icon_color = fg if fg != "transparent" else Theme.TEXT_SECONDARY
+    button.setProperty("designIcon", icon)
+    try:
+        import qtawesome as qta
+
+        button.setIcon(
+            qta.icon(icon, color=icon_color, color_disabled=Theme.TEXT_MUTED)
+        )
+        button.setIconSize(QSize(14, 14))
+    except Exception:
+        set_icon(button, icon, icon_color, 14)
+
+
+def make_button(
+    text: str,
+    kind: str = "secondary",
+    icon: str | None = None,
+    height: int = Theme.CONTROL_HEIGHT,
+    parent: QWidget | None = None,
+) -> QPushButton:
+    button = QPushButton(text, parent)
+    button.setCursor(Qt.PointingHandCursor)
+    button.setFixedHeight(height)
+    button.setProperty("designKind", kind)
+    button.setStyleSheet(_button_qss(kind))
+    if icon:
+        _apply_button_icon(button, icon, kind)
     return button
+
+
+def restyle_button(
+    button: QPushButton, kind: str, icon: str | None = None
+) -> None:
+    """Перекрашивает кнопку из make_button (для кнопок-переключателей)."""
+    button.setProperty("designKind", kind)
+    button.setStyleSheet(_button_qss(kind))
+    current_icon = icon or button.property("designIcon")
+    if current_icon:
+        _apply_button_icon(button, current_icon, kind)
 
 
 # ---------------------------------------------------------------------- #
@@ -530,6 +546,7 @@ __all__ = [
     "make_button",
     "make_table",
     "page_background",
+    "restyle_button",
     "set_icon",
     "summary_chip",
 ]
