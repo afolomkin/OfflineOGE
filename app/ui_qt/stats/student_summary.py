@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QSplitter,
     QTableWidgetItem,
     QVBoxLayout,
@@ -29,13 +28,15 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core.data_manager import read_students_from_db
+from app.core.subject_profile import current_profile
 from app.stats import scope
 from app.stats.data.student_summary import (
-    NUM_TASKS,
     StudentSummaryData,
     load_student_summary,
 )
-from app.ui_qt.common import apply_card, btn_style, set_icon
+from app.ui_qt.common import apply_card
+from app.ui_qt.design.charts import ChartCard, polish_axes
+from app.ui_qt.design.widgets import page_background, make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -50,11 +51,12 @@ from app.ui_qt.theme import Theme
 
 DANGER_SOFT = "#FEF2F2"
 
-TABLE_HEADERS = (
-    ["№", "Вариант", "ФИО", "Дата", "Класс", "Оценка"]
-    + [f"Зад.{index}" for index in range(1, NUM_TASKS + 1)]
-    + ["Сумма", "Теория"]
-)
+def _table_headers(num_tasks: int) -> list[str]:
+    return (
+        ["№", "Вариант", "ФИО", "Дата", "Класс", "Оценка"]
+        + [f"Зад.{index}" for index in range(1, num_tasks + 1)]
+        + ["Сумма", "Теория"]
+    )
 
 
 def _qdate_to_date(value: QDate) -> datetime.date:
@@ -68,6 +70,7 @@ class StudentSummaryPage(QWidget):
         super().__init__(parent)
         self._students: list[dict] = []
         self._data = StudentSummaryData()
+        self._num_tasks = current_profile().task_count
         self._build_ui()
         self._load_students()
         self._apply_periods()
@@ -75,18 +78,25 @@ class StudentSummaryPage(QWidget):
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
 
-        outer.addWidget(
-            build_header(
-                "Статистика ученика",
-                "Сравнение двух периодов и результаты по заданиям",
-                "fa5s.user",
-            )
+        header = build_header(
+            "Статистика ученика",
+            "Сравнение двух периодов и результаты по заданиям",
+            "fa5s.user",
         )
+        csv_btn = make_button("Экспорт в CSV", "success", "fa5s.file-csv")
+        csv_btn.clicked.connect(self._export_csv)
+        clear_btn = make_button("Очистить фильтры", "secondary")
+        clear_btn.clicked.connect(self._clear_filters)
+        refresh_btn = make_button("Обновить", "primary", "fa5s.sync-alt")
+        refresh_btn.clicked.connect(self.refresh)
+        for button in (csv_btn, clear_btn, refresh_btn):
+            header.layout().addWidget(button)
+        outer.addWidget(header)
 
         # Строка 1: класс → фамилия → имя → отчество
         filter_card, row1 = build_filter_card()
@@ -150,34 +160,14 @@ class StudentSummaryPage(QWidget):
         row2.addWidget(filter_label("по:"))
         row2.addWidget(self.end2)
 
-        refresh_btn = QPushButton("Обновить")
-        refresh_btn.setCursor(Qt.PointingHandCursor)
-        refresh_btn.setFixedHeight(34)
-        refresh_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(refresh_btn, "fa5s.sync-alt", "white", 14)
-        refresh_btn.clicked.connect(self.refresh)
-        row2.addWidget(refresh_btn)
-
-        clear_btn = QPushButton("Очистить фильтры")
-        clear_btn.setCursor(Qt.PointingHandCursor)
-        clear_btn.setFixedHeight(34)
-        clear_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
-        clear_btn.clicked.connect(self._clear_filters)
-        row2.addWidget(clear_btn)
-
-        csv_btn = QPushButton("Экспорт в CSV")
-        csv_btn.setCursor(Qt.PointingHandCursor)
-        csv_btn.setFixedHeight(34)
-        csv_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#059669"))
-        set_icon(csv_btn, "fa5s.file-csv", "white", 14)
-        csv_btn.clicked.connect(self._export_csv)
-        row2.addWidget(csv_btn)
-
         self.count1 = QLabel("П1: 0")
         self.count2 = QLabel("П2: 0")
         for label in (self.count1, self.count2):
+            label.setFixedHeight(34)
+            label.setAlignment(Qt.AlignVCenter)
             label.setStyleSheet(
-                f"font-size: 12px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+                f"font-size: 12px; font-weight: bold; color: {Theme.TEXT_SECONDARY};"
+                "background: transparent;"
             )
             row2.addWidget(label)
         row2.addStretch()
@@ -191,35 +181,40 @@ class StudentSummaryPage(QWidget):
         apply_card(table_card, 12)
         table_layout = QVBoxLayout(table_card)
         table_layout.setContentsMargins(8, 8, 8, 8)
-        self.table = stats_table(TABLE_HEADERS)
-        self.table.setColumnWidth(0, 40)
-        self.table.setColumnWidth(1, 70)
-        self.table.setColumnWidth(2, 210)
-        self.table.setColumnWidth(3, 90)
-        self.table.setColumnWidth(4, 60)
-        self.table.setColumnWidth(5, 64)
-        for column in range(6, 6 + NUM_TASKS):
-            self.table.setColumnWidth(column, 70)
-        self.table.setColumnWidth(16, 60)
-        self.table.setColumnWidth(17, 64)
+        self.table = stats_table(_table_headers(self._num_tasks))
+        self._apply_table_layout()
         table_layout.addWidget(self.table)
         splitter.addWidget(table_card)
 
-        chart_card = QFrame()
-        apply_card(chart_card, 12)
-        chart_outer = QVBoxLayout(chart_card)
-        chart_outer.setContentsMargins(10, 10, 10, 10)
+        chart_card = ChartCard(
+            "Верно и ошибки по заданиям", "fa5s.chart-bar", "Периоды 1 и 2"
+        )
         self.chart_holder = QWidget()
         self.chart_holder.setStyleSheet("background: transparent;")
         self.chart_layout = QVBoxLayout(self.chart_holder)
-        self.chart_layout.setContentsMargins(0, 0, 0, 0)
+        self.chart_layout.setContentsMargins(10, 8, 10, 8)
         self.chart_layout.setSpacing(0)
-        chart_outer.addWidget(self.chart_holder)
+        chart_card.addWidget(self.chart_holder)
         splitter.addWidget(chart_card)
 
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
         outer.addWidget(splitter, 1)
+
+    def _apply_table_layout(self) -> None:
+        table = self.table
+        table.setColumnCount(6 + self._num_tasks + 2)
+        table.setHorizontalHeaderLabels(_table_headers(self._num_tasks))
+        table.setColumnWidth(0, 40)
+        table.setColumnWidth(1, 70)
+        table.setColumnWidth(2, 210)
+        table.setColumnWidth(3, 90)
+        table.setColumnWidth(4, 60)
+        table.setColumnWidth(5, 64)
+        for column in range(6, 6 + self._num_tasks):
+            table.setColumnWidth(column, 70)
+        table.setColumnWidth(6 + self._num_tasks, 60)
+        table.setColumnWidth(6 + self._num_tasks + 1, 64)
 
     # -------------------------------------------------------------- filters
     def _load_students(self) -> None:
@@ -338,7 +333,7 @@ class StudentSummaryPage(QWidget):
         try:
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 writer = csv.writer(f)
-                writer.writerow(TABLE_HEADERS)
+                writer.writerow(_table_headers(self._num_tasks))
                 for index, record in enumerate(self._data.combined, 1):
                     cells = [
                         index,
@@ -348,7 +343,7 @@ class StudentSummaryPage(QWidget):
                         record.klass,
                         record.grade,
                     ]
-                    for task_index in range(NUM_TASKS):
+                    for task_index in range(self._num_tasks):
                         time_part = record.times[task_index]
                         cells.append(
                             f"{record.scores[task_index]} ({time_part})"
@@ -412,6 +407,11 @@ class StudentSummaryPage(QWidget):
 
         self.count1.setText(f"П1: {len(self._data.period1)}")
         self.count2.setText(f"П2: {len(self._data.period2)}")
+        self._num_tasks = max(
+            (len(record.scores) for record in self._data.combined),
+            default=current_profile().task_count,
+        )
+        self._apply_table_layout()
         self._fill_table()
         self._draw_histogram()
 
@@ -421,13 +421,14 @@ class StudentSummaryPage(QWidget):
         table.setRowCount(len(records))
 
         # Заголовки заданий получают «*», если по заданию есть ошибки.
-        has_errors = [False] * NUM_TASKS
+        headers = _table_headers(self._num_tasks)
+        has_errors = [False] * self._num_tasks
         for record in records:
-            for index in range(NUM_TASKS):
-                if record.scores[index] == 0:
+            for index in range(self._num_tasks):
+                if index < len(record.scores) and record.scores[index] == 0:
                     has_errors[index] = True
-        for index in range(NUM_TASKS):
-            title = TABLE_HEADERS[6 + index]
+        for index in range(self._num_tasks):
+            title = headers[6 + index]
             table.setHorizontalHeaderItem(
                 6 + index, QTableWidgetItem(f"{title}*" if has_errors[index] else title)
             )
@@ -441,7 +442,7 @@ class StudentSummaryPage(QWidget):
                 record.klass,
                 str(record.grade),
             ]
-            for index in range(NUM_TASKS):
+            for index in range(self._num_tasks):
                 time_part = record.times[index]
                 cells.append(
                     f"{record.scores[index]} ({time_part})" if time_part else
@@ -477,11 +478,17 @@ class StudentSummaryPage(QWidget):
         correct1, incorrect1 = self._data.correct_incorrect(self._data.period1)
         correct2, incorrect2 = self._data.correct_incorrect(self._data.period2)
 
+        num_tasks = max(len(correct1), len(correct2))
+        correct1 += [0] * (num_tasks - len(correct1))
+        incorrect1 += [0] * (num_tasks - len(incorrect1))
+        correct2 += [0] * (num_tasks - len(correct2))
+        incorrect2 += [0] * (num_tasks - len(incorrect2))
+
         fig, canvas = make_figure()
-        fig.set_size_inches(12, 3.8)
+        fig.set_size_inches(12, 3.0)
         ax = fig.add_subplot(111)
 
-        task_numbers = np.arange(1, NUM_TASKS + 1)
+        task_numbers = np.arange(1, num_tasks + 1)
         bar_width = 0.35
         color_incorrect = Theme.BORDER
 
@@ -524,7 +531,7 @@ class StudentSummaryPage(QWidget):
             linewidth=0.5,
         )
 
-        for index in range(NUM_TASKS):
+        for index in range(num_tasks):
             total1 = correct1[index] + incorrect1[index]
             total2 = correct2[index] + incorrect2[index]
             if total1 > 0:
@@ -551,12 +558,9 @@ class StudentSummaryPage(QWidget):
         ax.set_xticks(task_numbers)
         ax.set_xticklabels([f"№{i}" for i in task_numbers], fontsize=9)
         ax.set_ylabel("Попытки", fontsize=10, fontweight="bold")
-        ax.yaxis.grid(True, linestyle="--", alpha=0.7, color=Theme.BORDER)
-        ax.set_axisbelow(True)
-        for spine in ("top", "right"):
-            ax.spines[spine].set_visible(False)
+        polish_axes(ax, grid_axis="y")
         ax.legend(loc="upper right", fontsize=8, frameon=False)
-        fig.tight_layout()
+        fig.subplots_adjust(left=0.06, right=0.99, top=0.94, bottom=0.15)
 
         canvas.setFixedHeight(300)
         self.chart_layout.addWidget(canvas)

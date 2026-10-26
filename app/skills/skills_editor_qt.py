@@ -54,6 +54,8 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core import test_history_repo
+from app.core.subject_profile import current_profile
+from app.core.task_storage import TaskStorage
 from app.ui_qt.bridge import app_bridge
 from app.ui_qt.theme import Theme
 
@@ -733,7 +735,7 @@ class ManageSkillsDialog(QDialog):
 
         self.task_filter_combo = QComboBox()
         self.task_filter_combo.addItem("Все задания", 0)
-        for i in range(1, 11):
+        for i in current_profile().task_numbers():
             self.task_filter_combo.addItem(f"Задание № {i}", i)
         idx = self.task_filter_combo.findData(current_task_type)
         if idx >= 0:
@@ -1217,12 +1219,17 @@ class CopyFromFileDialog(QDialog):
         self._load_files()
 
     def _load_files(self):
-        folder = os.path.join(self.image_base, str(self.task_type))
-        if not os.path.isdir(folder):
-            return
-
-        all_files = [f for f in os.listdir(folder) if f.lower().endswith(IMAGE_EXTENSIONS)]
-        all_files.sort(key=lambda f: os.path.getmtime(os.path.join(folder, f)), reverse=True)
+        storage = TaskStorage(self.image_base)
+        entries = storage.task_files(self.task_type)
+        files_by_name = {name: full for name, full in entries}
+        all_files = [
+            name
+            for name in files_by_name
+            if name.lower().endswith(IMAGE_EXTENSIONS)
+        ]
+        all_files.sort(
+            key=lambda f: os.path.getmtime(files_by_name[f]), reverse=True
+        )
 
         for fname in all_files:
             item = QListWidgetItem(fname)
@@ -1239,7 +1246,9 @@ class CopyFromFileDialog(QDialog):
         if row < 0:
             return
         fname = self.file_list.item(row).data(Qt.UserRole)
-        path = os.path.join(self.image_base, str(self.task_type), fname)
+        path = TaskStorage(self.image_base).resolve_abs(
+            f"{self.task_type}/{fname}"
+        ) or os.path.join(self.image_base, str(self.task_type), fname)
 
         # Image preview
         if os.path.exists(path):
@@ -1469,30 +1478,23 @@ class StatsCalculationDialog(QDialog):
         s_date = self.start_date_edit.date().toString("yyyy-MM-dd")
         e_date = self.end_date_edit.date().toString("yyyy-MM-dd")
 
-        stats = {i: {} for i in range(1, 11)}
+        stats = {i: {} for i in current_profile().task_numbers()}
         processed = 0
         skipped = 0
         filtered = 0
 
         try:
-            lines = test_history_repo.read_legacy_lines(self.db_file)
-            if not lines:
+            records = list(test_history_repo.iter_records(self.db_file))
+            if not records:
                 QMessageBox.warning(self, "Внимание", "В базе нет записей истории тестирования")
                 return
 
             conn = sqlite3.connect(self.db_file)
             c = conn.cursor()
 
-            for line in lines:
-                line = line.strip()
-                if not line:
-                    continue
-                parts = line.split("|")
-                if len(parts) < 37:
-                    continue
-
-                rec_date = parts[2].strip() if len(parts) > 2 else ""
-                rec_class = parts[3].strip() if len(parts) > 3 else ""
+            for record in records:
+                rec_date = str(record.get("test_date", "")).strip()
+                rec_class = str(record.get("klass", "")).strip()
 
                 if s_date and rec_date < s_date:
                     filtered += 1
@@ -1506,18 +1508,20 @@ class StatsCalculationDialog(QDialog):
 
                 processed += 1
 
-                for task_num in range(1, 11):
-                    file_idx = 7 + (task_num - 1)
-                    stat_idx = 27 + (task_num - 1)
-
-                    fname = parts[file_idx].strip() if file_idx < len(parts) else ""
-                    solved = parts[stat_idx].strip() if stat_idx < len(parts) else "0"
-
+                tasks = (
+                    record.get("tasks")
+                    if isinstance(record.get("tasks"), dict)
+                    else {}
+                )
+                for task_num, task_data in tasks.items():
+                    if not isinstance(task_data, dict):
+                        continue
+                    fname = str(task_data.get("image", "") or "").strip()
                     if not fname:
                         continue
                     try:
                         task_type = int(fname.split("_")[0])
-                        if task_type < 1 or task_type > 10:
+                        if task_type < 1:
                             continue
                     except (ValueError, IndexError):
                         continue
@@ -1530,7 +1534,8 @@ class StatsCalculationDialog(QDialog):
                         skipped += 1
                         continue
 
-                    is_solved = (solved == "1")
+                    is_solved = int(task_data.get("is_solved", 0) or 0) == 1
+                    stats.setdefault(task_type, {})
                     for (skill_id,) in skill_rows:
                         if skill_id not in stats[task_type]:
                             stats[task_type][skill_id] = [0, 0]
@@ -1629,7 +1634,7 @@ class VisualizationDialog(QDialog):
 
         t_row = QHBoxLayout()
         self.task_checks = {}
-        for i in range(1, 11):
+        for i in current_profile().task_numbers():
             chk = QCheckBox(str(i))
             chk.setChecked(True)
             chk.setStyleSheet(f"""
@@ -1806,15 +1811,21 @@ class DiagnosticsDialog(QDialog):
             f"Файл базы данных: {db_file}",
             f"База существует: {os.path.exists(db_file)}",
             "",
-            "Состояние папок заданий 1..10:"
+            "Состояние папок заданий:"
         ]
 
         total_imgs = 0
-        for i in range(1, 11):
-            folder = os.path.join(image_base, str(i))
-            if os.path.isdir(folder):
+        storage = TaskStorage(image_base)
+        for i in current_profile().task_numbers():
+            folder = storage.existing_task_dir(i)
+            entries = storage.task_files(i)
+            if entries or os.path.isdir(folder):
                 try:
-                    imgs = [f for f in os.listdir(folder) if f.lower().endswith(IMAGE_EXTENSIONS)]
+                    imgs = [
+                        name
+                        for name, _full in entries
+                        if name.lower().endswith(IMAGE_EXTENSIONS)
+                    ]
                     cnt = len(imgs)
                     total_imgs += cnt
                     lines.append(f"  [Задание № {i:2d}] {cnt:4d} изображений | Путь: {folder}")
@@ -2093,9 +2104,9 @@ class SkillsEditorQt(QMainWindow):
         t_lbl.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {Theme.TEXT_SECONDARY}; border: none;")
         fl.addWidget(t_lbl)
 
-        # Segmented buttons 1..10
+        # Segmented buttons по номерам заданий предмета
         self.task_btns = {}
-        for num in range(1, 11):
+        for num in current_profile().task_numbers():
             btn = QPushButton(str(num))
             btn.setFixedSize(34, 32)
             btn.setCursor(Qt.PointingHandCursor)
@@ -2592,26 +2603,25 @@ class SkillsEditorQt(QMainWindow):
         self._load_task_files()
 
     def _load_task_files(self):
-        folder = os.path.join(self.image_base, str(self.current_task_type))
+        storage = TaskStorage(self.image_base)
+        folder = storage.existing_task_dir(self.current_task_type)
+        entries = storage.task_files(self.current_task_type)
         self.task_files = []
         self.file_combo.blockSignals(True)
         self.file_combo.clear()
 
-        if not os.path.isdir(folder):
+        files = [
+            name
+            for name, _full in entries
+            if name.lower().endswith(IMAGE_EXTENSIONS)
+        ]
+        self.task_files = sorted(files)
+        if not self.task_files:
             self.file_combo.blockSignals(False)
-            self._display_no_image(f"Папка не найдена:\n{folder}")
+            self._display_no_image(f"В папке нет картинок:\n{folder}")
             self.file_counter_lbl.setText("0 / 0")
-            self._update_status()
-            return
-
-        try:
-            entries = os.listdir(folder)
-            files = [f for f in entries if f.lower().endswith(IMAGE_EXTENSIONS)]
-            self.task_files = sorted(files)
-        except Exception as ex:
-            self.file_combo.blockSignals(False)
-            self._display_no_image(f"Ошибка доступа к папке:\n{ex}")
-            self.file_counter_lbl.setText("0 / 0")
+            self.skills_table.setRowCount(0)
+            self.skills_count_badge.setText("0")
             self._update_status()
             return
 
@@ -2673,7 +2683,11 @@ class SkillsEditorQt(QMainWindow):
             self._display_no_image("Файл не выбран")
             return
 
-        path = os.path.join(self.image_base, str(self.current_task_type), self.current_file)
+        path = TaskStorage(self.image_base).resolve_abs(
+            f"{self.current_task_type}/{self.current_file}"
+        ) or os.path.join(
+            self.image_base, str(self.current_task_type), self.current_file
+        )
         if not os.path.exists(path):
             self._display_no_image(f"Файл не найден:\n{path}")
             return

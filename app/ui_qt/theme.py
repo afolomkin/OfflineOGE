@@ -51,12 +51,48 @@ class Theme:
     CARD_SHADOW_COLOR = "#1A00000F"
     CARD_SHADOW_BLUR = 16
 
+    # --- Токены раскладки -------------------------------------------------
+    SPACE_XS = 4
+    SPACE_SM = 8
+    SPACE_MD = 12
+    SPACE_LG = 16
+    SPACE_XL = 24
+
+    RADIUS_SM = 8
+    RADIUS_MD = 10
+    RADIUS_LG = 12
+
+    FONT_SIZE_CAPTION = 11
+    FONT_SIZE_BODY = 13
+    FONT_SIZE_TITLE = 20
+    FONT_SIZE_DISPLAY = 26
+
+    CONTROL_HEIGHT_SM = 30
+    CONTROL_HEIGHT = 34
+    CONTROL_HEIGHT_LG = 38
+
+    HOVER = "#F1F5F9"
+    PRESSED = "#E2E8F0"
+    FOCUS = "#93C5FD"
+
+    SUCCESS_LIGHT = "#DCFCE7"
+    SUCCESS_DARK = "#059669"
+    WARNING_LIGHT = "#FFEDD5"
+    DANGER_LIGHT = "#FFE4E6"
+    DANGER_DARK = "#BE123C"
+    INFO_LIGHT = "#E0F2FE"
+
+    # --- Светлая навигация ------------------------------------------------
+    SIDEBAR_LIGHT = "#FFFFFF"
+    SIDEBAR_LIGHT_HOVER = "#F1F5F9"
+    SIDEBAR_LIGHT_ACTIVE = "#DBEAFE"
+    SIDEBAR_LIGHT_TEXT = "#334155"
+    SIDEBAR_LIGHT_TEXT_ACTIVE = "#1D4ED8"
+    SIDEBAR_LIGHT_MUTED = "#64748B"
+    SIDEBAR_LIGHT_BORDER = "#E2E8F0"
+
     @classmethod
     def qss(cls):
-        return f"""
-            QWidget {{ color: {cls.TEXT_PRIMARY}; font-family: {cls.FONT_FAMILY}; }}
-            QMainWindow {{ background-color: {cls.BG_BASE}; }}
-            QFrame#sidebar {{ background-color: {cls.SIDEBAR}; border: none; }}
-            QFrame#sidebar * {{ color: {cls.SIDEBAR_TEXT}; }}
-            QFrame {{ border: none; }}
-        """
+        from app.ui_qt.design.qss import build_app_qss
+
+        return build_app_qss()

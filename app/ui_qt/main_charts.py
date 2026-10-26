@@ -2,147 +2,50 @@ import os
 import json
 import sqlite3
 from datetime import datetime, timedelta
-from collections import Counter
+from collections import Counter, defaultdict
 
 import numpy as np
-import matplotlib.pyplot as plt
+
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QLabel, QGraphicsDropShadowEffect, QSizePolicy
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QSizePolicy
+from PySide6.QtCore import Qt, QTimer
 
 from app import _state
-from app.core import test_history_repo
 from app.core.data_manager import read_students_from_db
+from app.core.subject_profile import current_profile
 from app.core.tasks_repository import count_tasks
-from app.core import settings_repo
-from app.core.utils import Utils
+from app.core.test_history_repo import count_records
+from app.ui_qt.design.charts import (
+    ChartCard,
+    polish_axes,
+    show_empty,
+    truncate_label,
+)
+from app.ui_qt.design.flow import ResponsiveGrid
+from app.ui_qt.design.widgets import SummaryStrip, page_background
 from app.ui_qt.theme import Theme
 
-import qtawesome as qta
-
-
-plt.rcParams.update({
-    'font.family': 'sans-serif',
-    'font.sans-serif': ['Segoe UI', 'Arial'],
-    'font.size': 9,
-    'axes.edgecolor': Theme.TEXT_MUTED,
-    'axes.labelcolor': Theme.TEXT_SECONDARY,
-    'xtick.color': Theme.TEXT_SECONDARY,
-    'ytick.color': Theme.TEXT_SECONDARY,
-    'grid.color': Theme.DIVIDER,
-    'grid.linewidth': 0.8,
-    'figure.facecolor': Theme.BG_PANEL,
-    'axes.facecolor': Theme.BG_PANEL,
-    'text.color': Theme.TEXT_PRIMARY
-})
-
-
-def _shadow(widget):
-    s = QGraphicsDropShadowEffect()
-    s.setBlurRadius(Theme.CARD_SHADOW_BLUR)
-    s.setOffset(0, 3)
-    s.setColor(QColor(Theme.CARD_SHADOW_COLOR))
-    widget.setGraphicsEffect(s)
+from app.stats.data.main_charts import load_chart_records
 
 
 class _ChartCanvas(FigureCanvasQTAgg):
     def __init__(self, fig):
         super().__init__(fig)
+        self._last_draw_size = None
+        self.setMinimumSize(240, 140)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setStyleSheet("background: transparent;")
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.figure.subplots_adjust(left=0.08, right=0.96, top=0.88, bottom=0.15)
-        self.draw()
-        specs = getattr(self, "_vertical_label_specs", None)
-        if specs:
-            _apply_vertical_label_fit(self, *specs)
+    def draw(self):
+        self._last_draw_size = self.size()
+        super().draw()
 
 
-def _create_canvas(figsize=(5.0, 3.2)):
-    fig = Figure(figsize=figsize, dpi=100)
-    fig.subplots_adjust(left=0.08, right=0.96, top=0.88, bottom=0.15)
-    canvas = _ChartCanvas(fig)
-    return fig, canvas
-
-
-def _add_grid(ax):
-    ax.grid(True, axis='y', alpha=0.7, linewidth=0.8, color=Theme.DIVIDER)
-    ax.set_axisbelow(True)
-
-
-def _style_ax(ax):
-    ax.tick_params(labelsize=8, length=0, pad=6)
-    ax.spines['top'].set_visible(False)
-    ax.spines['right'].set_visible(False)
-    ax.spines['left'].set_visible(False)
-    ax.spines['bottom'].set_color(Theme.TEXT_MUTED)
-    ax.spines['bottom'].set_linewidth(1.2)
-
-
-def _apply_vertical_label_fit(canvas, texts, bars, min_size=5.0, padding=6.0):
-    """Подбирает размер шрифта вертикальных подписей под высоту столбцов."""
-    if not texts:
-        return
-    try:
-        for text in texts:
-            if not hasattr(text, "_base_fontsize"):
-                text._base_fontsize = float(text.get_fontsize())
-            text.set_fontsize(text._base_fontsize)
-        canvas.draw()
-        renderer = canvas.get_renderer()
-        for text, bar in zip(texts, bars):
-            text_box = text.get_window_extent(renderer=renderer)
-            bar_box = bar.get_window_extent(renderer=renderer)
-            available_h = max(1.0, bar_box.height - padding)
-            available_w = max(1.0, bar_box.width - padding)
-            scale = min(
-                1.0,
-                available_h / max(text_box.height, 1.0),
-                available_w / max(text_box.width, 1.0),
-            )
-            if scale < 1.0:
-                base = float(text._base_fontsize)
-                text.set_fontsize(max(min_size, base * scale))
-        canvas.draw()
-    except Exception:
-        # Подписи не критичны для отчёта: при ошибке оставляем исходный шрифт.
-        pass
-
-
-def _fit_vertical_bar_labels(texts, bars, canvas, min_size=5.0, padding=6.0):
-    """Запоминает подписи столбцов и подгоняет их шрифт при изменении размера."""
-    if not texts:
-        return
-    specs = (texts, bars, min_size, padding)
-    canvas._vertical_label_specs = specs
-    _apply_vertical_label_fit(canvas, *specs)
-
-
-def _add_bar_gradient(bars, ax, strength=0.35):
-    n = 25
-    for bar in bars:
-        x = bar.get_x()
-        w = bar.get_width()
-        y = bar.get_y()
-        h = bar.get_height()
-        if h <= 0:
-            continue
-        for i in range(n):
-            y0 = y + h * i / n
-            y1 = y + h * (i + 1) / n
-            t = i / n
-            a = strength * t
-            if a > 0.001:
-                ax.fill_between([x, x + w], y0, y1, color='white', alpha=a, zorder=3, edgecolor='none')
-
-
-
-from app.stats.data.main_charts import load_chart_records
+def _create_canvas():
+    fig = Figure(figsize=(5.0, 3.0), dpi=100, layout="constrained")
+    return fig, _ChartCanvas(fig)
 
 
 class _ChartData:
@@ -156,11 +59,15 @@ class _ChartData:
 
         fs, fe = None, None
         if _state.GRAPH_START_DATE:
-            try: fs = datetime.strptime(_state.GRAPH_START_DATE, "%Y-%m-%d").date()
-            except: pass
+            try:
+                fs = datetime.strptime(_state.GRAPH_START_DATE, "%Y-%m-%d").date()
+            except ValueError:
+                pass
         if _state.GRAPH_END_DATE:
-            try: fe = datetime.strptime(_state.GRAPH_END_DATE, "%Y-%m-%d").date()
-            except: pass
+            try:
+                fe = datetime.strptime(_state.GRAPH_END_DATE, "%Y-%m-%d").date()
+            except ValueError:
+                pass
         self.filter_start, self.filter_end = fs, fe
 
         if fs and fe:
@@ -170,6 +77,27 @@ class _ChartData:
         else:
             self.period_60 = self.today - timedelta(days=60)
             self.period_30 = self.today - timedelta(days=30)
+
+        # Записи читаются один раз в диапазоне, покрывающем фильтры графиков;
+        # дальше графики фильтруют их в памяти.
+        self._records = []
+        self._student_rows = []
+        if self.stats_db and os.path.exists(self.stats_db):
+            # В SQL отдаём диапазон, покрывающий все фильтры графиков,
+            # чтобы не разбирать JSON задач для записей вне периода.
+            sql_to = max(self.filter_end, self.today) if self.filter_end else None
+            try:
+                self._records = load_chart_records(
+                    self.stats_db, self.filter_start, sql_to
+                )
+            except Exception:
+                self._records = []
+            try:
+                self._student_rows = read_students_from_db(
+                    self.stats_db, academic_year=self.academic_year or None
+                )
+            except Exception:
+                self._student_rows = []
 
         self._active_student_ids = self._gather_active_ids()
 
@@ -188,154 +116,169 @@ class _ChartData:
         self._dynamics()
         self._top_bar_stats()
 
+    def _records_in_period(self, date_from, date_to):
+        if not (date_from or date_to):
+            return self._records
+        return [
+            record
+            for record in self._records
+            if record.in_period(date_from, date_to)
+        ]
+
     def _gather_active_ids(self):
-        if not self.stats_db or not os.path.exists(self.stats_db):
+        if not (self.filter_start or self.filter_end):
             return set()
-        active_names = set()
-        try:
-            for record in load_chart_records(self.stats_db):
-                if self.filter_start or self.filter_end:
-                    if not record.in_period(self.filter_start, self.filter_end):
-                        continue
-                if record.fio_full:
-                    active_names.add(record.fio_full)
-        except: pass
+        active_names = {
+            record.fio_full
+            for record in self._records_in_period(self.filter_start, self.filter_end)
+            if record.fio_full
+        }
         if not active_names:
             return set()
-        ids = set()
-        try:
-            import sqlite3
-            conn = sqlite3.connect(self.stats_db)
-            cur = conn.cursor()
-            for s in read_students_from_db(self.stats_db, academic_year=self.academic_year or None):
-                full = f"{s['lname']} {s['fname']} {s['och']}".strip()
-                if full in active_names:
-                    ids.add(int(s["id"]))
-            conn.close()
-        except: pass
-        return ids
+        return {
+            int(student["id"])
+            for student in self._student_rows
+            if f"{student['lname']} {student['fname']} {student['och']}".strip()
+            in active_names
+        }
 
     def _gather_solutions(self, date_from, date_to):
-        solved, total = [0]*10, [0]*10
-        if not self.stats_db or not os.path.exists(self.stats_db):
-            return list(range(1, 11)), [0]*10
-        try:
-            for record in load_chart_records(self.stats_db):
-                if date_from or date_to:
-                    if not record.in_period(date_from, date_to):
-                        continue
-                for i, value in enumerate(record.scores):
-                    if value is None:
-                        continue
-                    total[i] += 1
-                    if value == 1:
-                        solved[i] += 1
-        except: pass
-        return list(range(1, 11)), [round(s/t*100, 1) if t else 0 for s, t in zip(solved, total)]
+        records = self._records_in_period(date_from, date_to)
+        num_tasks = max(
+            (len(record.scores) for record in records),
+            default=current_profile().task_count,
+        )
+        solved, total = [0] * num_tasks, [0] * num_tasks
+        for record in records:
+            for i, value in enumerate(record.scores):
+                if i >= num_tasks or value is None:
+                    continue
+                total[i] += 1
+                if value == 1:
+                    solved[i] += 1
+        return (
+            list(range(1, num_tasks + 1)),
+            [round(s / t * 100, 1) if t else 0 for s, t in zip(solved, total)],
+        )
 
     def _solutions(self):
         self.sol_left, self.pct_left = self._gather_solutions(self.period_60, self.period_30)
         _, self.pct_right = self._gather_solutions(self.period_30, self.today)
 
     def _students(self):
+        if not self.stats_db:
+            return
+        counts = Counter(
+            record.fio_full
+            for record in self._records_in_period(self.filter_start, self.filter_end)
+            if record.fio_full
+        )
         students = []
-        if not self.stats_db: return
-        try:
-            tc = Counter()
-            for record in load_chart_records(self.stats_db):
-                if self.filter_start or self.filter_end:
-                    if not record.in_period(self.filter_start, self.filter_end):
-                        continue
-                if not record.fio_full: continue
-                tc[record.fio_full] += 1
-            for s in read_students_from_db(self.stats_db, academic_year=self.academic_year or None):
-                sid = int(s["id"])
-                if (self.filter_start or self.filter_end) and sid not in self._active_student_ids:
-                    continue
-                key = f"{s['lname']} {s['fname']}".strip()
-                students.append({
-                    "name": key, "class": s["klass"],
-                    "avg": float(s["avg"]), "count": tc.get(f"{s['lname']} {s['fname']} {s['och']}".strip(), 0),
-                    "level": int(s["level"]),
-                })
-            if students:
-                ml = max(s["level"] for s in students) or 1
-                mc = max(s["count"] for s in students) or 1
-                ma = max(s["avg"] for s in students) or 5.0
-                for s in students:
-                    s["score"] = (s["level"]/ml)*0.5 + (s["count"]/mc)*0.25 + (s["avg"]/ma)*0.25
-                students.sort(key=lambda x: x["score"], reverse=True)
-        except: pass
+        for s in self._student_rows:
+            sid = int(s["id"])
+            if (self.filter_start or self.filter_end) and sid not in self._active_student_ids:
+                continue
+            students.append({
+                "name": f"{s['lname']} {s['fname']}".strip(),
+                "class": s["klass"],
+                "avg": float(s["avg"]),
+                "count": counts.get(f"{s['lname']} {s['fname']} {s['och']}".strip(), 0),
+                "level": int(s["level"]),
+            })
+        if students:
+            ml = max(s["level"] for s in students) or 1
+            mc = max(s["count"] for s in students) or 1
+            ma = max(s["avg"] for s in students) or 5.0
+            for s in students:
+                s["score"] = (s["level"]/ml)*0.5 + (s["count"]/mc)*0.25 + (s["avg"]/ma)*0.25
+            students.sort(key=lambda x: x["score"], reverse=True)
         self.students = students
 
     def _class_averages(self):
-        if not self.stats_db: return
-        try:
-            from collections import defaultdict
-            class_scores = defaultdict(list)
-            conn = sqlite3.connect(self.stats_db)
-            cur = conn.cursor()
-            if self.academic_year:
-                cur.execute(
-                    "SELECT id, COALESCE(klass, ''), COALESCE(avg, 0.0) FROM students WHERE klass IS NOT NULL AND TRIM(klass) <> '' AND academic_year = ?",
-                    (self.academic_year,),
-                )
-            else:
-                cur.execute("SELECT id, COALESCE(klass, ''), COALESCE(avg, 0.0) FROM students WHERE klass IS NOT NULL AND TRIM(klass) <> ''")
-            for sid, klass, avg in cur.fetchall():
-                if (self.filter_start or self.filter_end) and int(sid) not in self._active_student_ids:
-                    continue
-                class_scores[klass].append(float(avg))
-            conn.close()
-            if class_scores:
-                avgs = {cls: round(sum(s)/len(s), 2) for cls, s in class_scores.items()}
-                keys = sorted(avgs.keys())
-                self.class_names = keys
-                self.class_avgs = [avgs[k] for k in keys]
-        except: pass
-        try:
-            tc = Utils.collect_class_test_counts(
-                self.stats_db, self.filter_start, self.filter_end, academic_year=self.academic_year or None
-            )
-            if tc:
-                pairs = sorted(tc.items())
-                self.class_test_names = [x[0] for x in pairs]
-                self.class_test_counts = [x[1] for x in pairs]
-        except: pass
+        if not self.stats_db:
+            return
+        class_scores = defaultdict(list)
+        for student in self._student_rows:
+            klass = str(student.get("klass") or "").strip()
+            if not klass:
+                continue
+            sid = int(student["id"])
+            if (self.filter_start or self.filter_end) and sid not in self._active_student_ids:
+                continue
+            class_scores[klass].append(float(student.get("avg") or 0.0))
+        if class_scores:
+            avgs = {cls: round(sum(values) / len(values), 2) for cls, values in class_scores.items()}
+            keys = sorted(avgs)
+            self.class_names = keys
+            self.class_avgs = [avgs[k] for k in keys]
+
+        counts = Counter(
+            record.klass
+            for record in self._records_in_period(self.filter_start, self.filter_end)
+            if record.klass
+        )
+        if counts:
+            pairs = sorted(counts.items())
+            self.class_test_names = [x[0] for x in pairs]
+            self.class_test_counts = [x[1] for x in pairs]
 
     def _class_skills(self):
-        if not self.stats_db: return
+        if not self.stats_db:
+            return
+        classes: dict[str, list[int]] = {}
+        for student in self._student_rows:
+            sid = int(student["id"])
+            if (self.filter_start or self.filter_end) and sid not in self._active_student_ids:
+                continue
+            klass = str(student.get("klass") or "").strip()
+            if klass:
+                classes.setdefault(klass, []).append(sid)
+        if not classes:
+            return
+
+        skills_by_id: dict[int, str] = {}
         try:
-            cs = {}
-            as_ = {}
-            for s in read_students_from_db(self.stats_db, academic_year=self.academic_year or None):
-                sid = int(s["id"])
-                if (self.filter_start or self.filter_end) and sid not in self._active_student_ids:
-                    continue
-                cn = s["klass"]
-                if cn: as_.setdefault(cn, []).append(sid)
             conn = sqlite3.connect(self.stats_db)
-            cur = conn.cursor()
-            for cn, ids in as_.items():
-                tp, cc = 0, 0
-                for sid in ids:
-                    cur.execute("SELECT skills FROM students WHERE id=?", (sid,))
-                    r = cur.fetchone()
-                    if r and r[0]:
-                        try:
-                            sd = json.loads(r[0])
-                            act = {k: v for k, v in sd.items() if v > 0}
-                            if act:
-                                tp += sum(act.values())/len(act)*100
-                                cc += 1
-                        except: pass
-                cs[cn] = tp/cc if cc else 0
-            conn.close()
-            if cs:
-                pairs = sorted(cs.items())
-                self.skill_names = [x[0] for x in pairs]
-                self.skill_values = [x[1] for x in pairs]
-        except: pass
+            try:
+                skills_by_id = {
+                    int(sid): raw
+                    for sid, raw in conn.execute("SELECT id, skills FROM students")
+                }
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return
+
+        by_class: dict[str, float] = {}
+        for klass, ids in classes.items():
+            progress = 0.0
+            with_skills = 0
+            for sid in ids:
+                raw = skills_by_id.get(sid)
+                if not raw:
+                    continue
+                try:
+                    data = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                active = {}
+                for key, value in data.items():
+                    try:
+                        number = float(value)
+                    except (TypeError, ValueError):
+                        continue
+                    if number > 0:
+                        active[key] = number
+                if active:
+                    progress += sum(active.values()) / len(active) * 100
+                    with_skills += 1
+            by_class[klass] = progress / with_skills if with_skills else 0
+        if by_class:
+            pairs = sorted(by_class.items())
+            self.skill_names = [x[0] for x in pairs]
+            self.skill_values = [x[1] for x in pairs]
 
     def _dynamics(self):
         if not self.stats_db: return
@@ -344,7 +287,7 @@ class _ChartData:
             theory = {}
             dyn_start = self.filter_start or (self.today - timedelta(days=29))
             dyn_end = self.filter_end or self.today
-            for record in load_chart_records(self.stats_db):
+            for record in self._records:
                 if (
                     record.record_date is not None
                     and dyn_start <= record.record_date <= dyn_end
@@ -365,7 +308,8 @@ class _ChartData:
                 pairs = sorted(theory.items())
                 self.theory_names = [x[0] for x in pairs]
                 self.theory_counts = [x[1] for x in pairs]
-        except: pass
+        except Exception:
+            pass
 
     def _top_bar_stats(self):
         self.total_tasks = 0
@@ -373,316 +317,363 @@ class _ChartData:
         self.top_tests = 0
         self.total_tests = 0
         try:
-            self.total_tasks = max(0, count_tasks(_state.filepath) - 1)
-        except: pass
-        if not self.stats_db: return
+            self.total_tasks = max(0, count_tasks(_state.filepath))
+        except Exception:
+            pass
+        if not self.stats_db:
+            return
         try:
-            counts = {}
-            total_all = 0
-            for record in load_chart_records(self.stats_db):
-                total_all += 1
-                if self.filter_start or self.filter_end:
-                    if not record.in_period(self.filter_start, self.filter_end):
-                        continue
-                if record.fio_full:
-                    counts[record.fio_full] = counts.get(record.fio_full, 0) + 1
+            counts = Counter(
+                record.fio_full
+                for record in self._records_in_period(self.filter_start, self.filter_end)
+                if record.fio_full
+            )
             if counts:
-                top = max(counts.items(), key=lambda x: x[1])
-                self.top_student, self.top_tests = top
-            self.total_tests = total_all
-        except: pass
+                self.top_student, self.top_tests = max(counts.items(), key=lambda x: x[1])
+            self.total_tests = count_records(self.stats_db)
+        except Exception:
+            pass
 
 
 class ChartPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         self.data = _ChartData()
         self.data.collect()
+        self._data_signature = self._signature()
         self._setup_ui()
 
+    @staticmethod
+    def _signature():
+        """Быстрый признак «данные для графиков не менялись»."""
+        path = os.path.join(_state.filepath, "database.db") if _state.filepath else ""
+        try:
+            stat = os.stat(path)
+            db_part = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            db_part = (None, None)
+        return (path, *db_part, _state.GRAPH_START_DATE, _state.GRAPH_END_DATE)
+
     def refresh(self):
+        signature = self._signature()
+        if hasattr(self, "grid") and signature == self._data_signature:
+            return
         self.data = _ChartData()
         self.data.collect()
-        layout = self.layout()
-        if layout is None:
+        self._data_signature = signature
+        if not hasattr(self, "grid"):
             self._setup_ui()
             return
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w:
-                w.deleteLater()
-        self._rebuild_cards(layout)
+        self.summary_strip.update_data(self.data)
+        self.grid.clear()
+        self._rebuild_cards()
 
-    def _make_header(self, title: str, icon_name: str) -> QWidget:
-        w = QWidget()
-        w.setFixedHeight(32)
-        w.setStyleSheet(f"background-color: transparent; border-bottom: 1px solid {Theme.BORDER};")
-        l = QHBoxLayout(w)
-        l.setContentsMargins(12, 0, 12, 0)
-        l.setSpacing(6)
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        self._schedule_redraw()
 
-        try:
-            icon = qta.icon(icon_name, color=Theme.PRIMARY)
-            il = QLabel()
-            il.setPixmap(icon.pixmap(14, 14))
-            l.addWidget(il, alignment=Qt.AlignVCenter)
-        except: pass
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        self._schedule_redraw()
 
-        lbl = QLabel(title)
-        lbl.setAlignment(Qt.AlignCenter)
-        lbl.setStyleSheet(f"color: {Theme.TEXT_PRIMARY}; font-size: 12px; font-weight: 600; font-family: {Theme.FONT_FAMILY}; background: transparent;")
-        l.addWidget(lbl, alignment=Qt.AlignCenter)
-        return w
+    def _schedule_redraw(self) -> None:
+        # Окно с системной рамкой получает финальный размер уже после показа,
+        # и canvas успевает отрисоваться с «схлопнутыми» осями.
+        if not hasattr(self, "grid"):
+            return
+        timer = getattr(self, "_redraw_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setInterval(150)
+            timer.timeout.connect(self._redraw_canvases)
+            self._redraw_timer = timer
+        timer.start()
 
-    def _card(self, title, icon) -> tuple[QFrame, QVBoxLayout, Figure, FigureCanvasQTAgg]:
-        card = QFrame()
-        card.setObjectName("chart-card")
-        _shadow(card)
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        layout.addWidget(self._make_header(title, icon))
-        fig, canvas = _create_canvas()
-        layout.addWidget(canvas)
-        return card, layout, fig, canvas
+    def _redraw_canvases(self) -> None:
+        for canvas in self.grid.findChildren(_ChartCanvas):
+            # resizeEvent matplotlib уже перерисовывает canvas; повторный
+            # draw_idle нужен только если размер изменился после последней
+            # отрисовки (окно получило финальную геометрию).
+            if canvas._last_draw_size != canvas.size():
+                canvas.draw_idle()
 
     def _setup_ui(self):
-        grid = QGridLayout(self)
-        grid.setContentsMargins(20, 0, 20, 20)
-        grid.setSpacing(16)
-        self._rebuild_cards(grid)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 16, 20, 20)
+        root.setSpacing(12)
 
-    def _rebuild_cards(self, grid):
-        cards = [
+        self.summary_strip = SummaryStrip(_state.vers or "")
+        self.summary_strip.update_data(self.data)
+        root.addWidget(self.summary_strip)
+
+        self.grid = ResponsiveGrid(min_column_width=320, spacing=16, max_columns=3)
+        root.addWidget(self.grid, 1)
+        self._rebuild_cards()
+
+    def _rebuild_cards(self):
+        for card in (
             self._build_solutions(),
             self._build_top_rating(),
             self._build_class_averages(),
             self._build_skills(),
             self._build_top_avg(),
             self._build_dynamics(),
-        ]
+        ):
+            self.grid.addWidget(card)
 
-        for i, card in enumerate(cards):
-            r, c = i // 3, i % 3
-            grid.addWidget(card, r, c)
-            grid.setRowStretch(r, 1)
-            grid.setColumnStretch(c, 1)
+    def _card(self, title, icon):
+        card = ChartCard(title, icon)
+        card.setMinimumHeight(250)
+        fig, canvas = _create_canvas()
+        card.addWidget(canvas, 1)
+        return card, fig, canvas
 
+    # ------------------------------------------------------------------ #
     def _build_solutions(self):
         d = self.data
-        card, layout, fig, canvas = self._card("Решаемость заданий", "fa5s.chart-bar")
+        card, fig, _ = self._card("Решаемость заданий", "fa5s.chart-bar")
         ax = fig.add_subplot(111)
-        _add_grid(ax)
-        _style_ax(ax)
+        if not d.sol_left or (not any(d.pct_left) and not any(d.pct_right)):
+            show_empty(ax, "Нет данных за выбранный период")
+            return card
 
         x = np.arange(len(d.sol_left))
-        w = 0.35
-        l1 = f"{d.period_60.strftime('%d.%m')} - {d.period_30.strftime('%d.%m')}"
-        l2 = f"{d.period_30.strftime('%d.%m')} - {d.today.strftime('%d.%m')}"
-
-        b1 = ax.bar(x - w/2, d.pct_left, w, color=Theme.CHART_PERIOD_LEFT, edgecolor='none', label=l1)
-        b2 = ax.bar(x + w/2, d.pct_right, w, color=Theme.CHART_PERIOD_RIGHT, edgecolor='none', label=l2)
-
-        ax.set_xticks(x)
-        ax.set_xticklabels(d.sol_left, fontsize=8)
+        width = 0.38
+        label_left = f"{d.period_60.strftime('%d.%m')}–{d.period_30.strftime('%d.%m')}"
+        label_right = f"{d.period_30.strftime('%d.%m')}–{d.today.strftime('%d.%m')}"
+        ax.bar(
+            x - width / 2, d.pct_left, width,
+            color=Theme.CHART_PERIOD_LEFT, edgecolor="none", label=label_left,
+        )
+        ax.bar(
+            x + width / 2, d.pct_right, width,
+            color=Theme.CHART_PERIOD_RIGHT, edgecolor="none", label=label_right,
+        )
+        step = max(1, (len(x) + 9) // 10)
+        ax.set_xticks(x[::step])
+        ax.set_xticklabels([str(v) for v in d.sol_left[::step]], fontsize=8)
+        ax.set_ylim(0, 105)
         ax.set_ylabel("Решаемость, %", fontsize=9)
-        ax.set_ylim(0, 100)
-        ax.legend(fontsize=8, loc='upper right', frameon=False)
-        fig.subplots_adjust(left=0.08, right=0.96, top=0.88, bottom=0.15)
-        _add_bar_gradient(b1, ax)
-        _add_bar_gradient(b2, ax)
-        canvas.draw()
+        ax.legend(fontsize=8, loc="upper right", frameon=False, ncol=2)
+        polish_axes(ax)
         return card
 
     def _build_top_rating(self):
         d = self.data
-        card, layout, fig, canvas = self._card("Топ учеников (рейтинг)", "fa5s.trophy")
+        card, fig, _ = self._card("Топ учеников (рейтинг)", "fa5s.trophy")
         ax = fig.add_subplot(111)
-        _style_ax(ax)
-
         students = d.students[:5]
         if not students:
-            ax.text(0.5, 0.5, "Нет данных", ha='center', va='center', transform=ax.transAxes, color=Theme.TEXT_TERTIARY)
-            canvas.draw()
+            show_empty(ax, "Нет данных об учениках")
             return card
 
-        names = [s["name"] for s in students]
-        scores = [s["score"] for s in students]
-        levels = [s["level"] for s in students]
-        counts = [s["count"] for s in students]
-        colors = [Theme.CHART_LEADERS[i % len(Theme.CHART_LEADERS)] for i in range(len(students))]
-
-        bars = ax.bar(range(len(students)), scores, color=colors, edgecolor='none', width=0.55)
-        name_texts = []
-        for i, (bar, name, level, cnt) in enumerate(zip(bars, names, levels, counts)):
-            text = ax.text(
-                bar.get_x() + bar.get_width()/2,
-                bar.get_height()/2,
-                name,
-                ha='center',
-                va='center',
-                rotation='vertical',
-                fontsize=8,
-                color='black',
+        ordered = list(reversed(students))
+        names = [truncate_label(s["name"], 18) for s in ordered]
+        scores = [s["score"] for s in ordered]
+        colors = [
+            Theme.CHART_LEADERS[(len(ordered) - 1 - i) % len(Theme.CHART_LEADERS)]
+            for i in range(len(ordered))
+        ]
+        bars = ax.barh(range(len(ordered)), scores, color=colors, height=0.6)
+        ax.set_yticks(range(len(ordered)))
+        ax.set_yticklabels(names, fontsize=8)
+        top = max(scores) if scores else 0
+        ax.set_xlim(0, top * 1.9 if top else 1)
+        for bar, student in zip(bars, ordered):
+            ax.text(
+                bar.get_width() + (top * 0.02 if top else 0.01),
+                bar.get_y() + bar.get_height() / 2,
+                f"{student['score']:.2f} · ур.{student['level']} · {student['count']} тест.",
+                va="center", fontsize=8, color=Theme.TEXT_SECONDARY,
             )
-            name_texts.append(text)
-            ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.05,
-                    f"Ур.{level} ({cnt})", ha='center', va='bottom', fontsize=7, color=Theme.TEXT_TERTIARY)
-
-        ax.set_xticks(range(len(students)))
-        ax.set_xticklabels([f"{i+1} место" for i in range(len(students))], fontsize=8)
-        ax.set_ylabel("Рейтинг", fontsize=9)
-        ax.set_ylim(0, max(scores)*1.25)
-        fig.subplots_adjust(left=0.08, right=0.96, top=0.85, bottom=0.15)
-        _add_bar_gradient(bars, ax)
-        _fit_vertical_bar_labels(name_texts, bars, canvas)
-        canvas.draw()
+        polish_axes(ax, grid_axis="x")
+        ax.tick_params(axis="x", labelbottom=False)
+        ax.spines["bottom"].set_visible(False)
         return card
 
     def _build_class_averages(self):
         d = self.data
-        card, layout, fig, canvas = self._card("Аналитика по классам", "fa5s.layer-group")
-        has_avg = len(d.class_names) > 0
-        has_tests = len(d.class_test_names) > 0
+        card, fig, _ = self._card("Аналитика по классам", "fa5s.layer-group")
+        has_avg = bool(d.class_names)
+        has_tests = bool(d.class_test_names)
+
+        if not has_avg and not has_tests:
+            show_empty(fig.add_subplot(111), "Нет данных по классам")
+            return card
+
+        axes = fig.subplots(2, 1) if has_avg and has_tests else [fig.add_subplot(111)]
+        index = 0
 
         if has_avg:
-            ax1 = fig.add_subplot(211)
-            _add_grid(ax1)
-            _style_ax(ax1)
+            ax = axes[index]
+            index += 1
             x = range(len(d.class_avgs))
-            ax1.plot(x, d.class_avgs, color=Theme.CHART_LINE_CLASS_AVG, linewidth=2.5, marker='o', markersize=6, markerfacecolor='white', markeredgecolor=Theme.CHART_LINE_CLASS_AVG, markeredgewidth=2)
-            ax1.fill_between(x, d.class_avgs, alpha=0.12, color=Theme.CHART_LINE_CLASS_AVG)
-            for i, v in enumerate(d.class_avgs):
-                ax1.text(i, v + 0.08, f"{v:.2f}", ha='center', va='bottom', fontsize=8, color=Theme.TEXT_SECONDARY)
-            ax1.set_xticks(range(len(d.class_names)))
-            ax1.set_xticklabels(d.class_names, fontsize=8)
-            ax1.set_ylabel("Ср. балл", fontsize=9)
-            ax1.set_ylim(0, max(d.class_avgs)*1.25)
+            ax.plot(
+                x, d.class_avgs, color=Theme.CHART_LINE_CLASS_AVG,
+                linewidth=2.2, marker="o", markersize=5,
+                markerfacecolor="white", markeredgecolor=Theme.CHART_LINE_CLASS_AVG,
+                markeredgewidth=1.6,
+            )
+            ax.fill_between(x, d.class_avgs, alpha=0.12, color=Theme.CHART_LINE_CLASS_AVG)
+            for i, value in enumerate(d.class_avgs):
+                ax.text(
+                    i, value + 0.08, f"{value:.2f}",
+                    ha="center", va="bottom", fontsize=8, color=Theme.TEXT_SECONDARY,
+                )
+            ax.set_xticks(list(x))
+            ax.set_xticklabels(d.class_names, fontsize=8)
+            ax.set_ylabel("Ср. балл", fontsize=9)
+            ax.set_ylim(0, max(d.class_avgs) * 1.28 or 1)
+            ax.set_title("Средний балл", fontsize=9, loc="left", color=Theme.TEXT_SECONDARY)
+            polish_axes(ax)
 
         if has_tests:
-            ax2 = fig.add_subplot(212) if has_avg else fig.add_subplot(111)
-            _add_grid(ax2)
-            _style_ax(ax2)
+            ax = axes[index]
             x = range(len(d.class_test_counts))
-            ax2.plot(x, d.class_test_counts, color=Theme.CHART_LINE_CLASS_TESTS, linewidth=2.5, marker='o', markersize=6, markerfacecolor='white', markeredgecolor=Theme.CHART_LINE_CLASS_TESTS, markeredgewidth=2)
-            ax2.fill_between(x, d.class_test_counts, alpha=0.12, color=Theme.CHART_LINE_CLASS_TESTS)
-            for i, v in enumerate(d.class_test_counts):
-                ax2.text(i, v + (max(d.class_test_counts)*0.08), str(v), ha='center', va='bottom', fontsize=8, color=Theme.TEXT_SECONDARY)
-            ax2.set_xticks(range(len(d.class_test_names)))
-            ax2.set_xticklabels(d.class_test_names, fontsize=8)
-            ax2.set_ylabel("Тесты", fontsize=9)
-
-        fig.subplots_adjust(left=0.08, right=0.96, top=0.90, bottom=0.10, hspace=0.45)
-        canvas.draw()
+            ax.plot(
+                x, d.class_test_counts, color=Theme.CHART_LINE_CLASS_TESTS,
+                linewidth=2.2, marker="o", markersize=5,
+                markerfacecolor="white", markeredgecolor=Theme.CHART_LINE_CLASS_TESTS,
+                markeredgewidth=1.6,
+            )
+            ax.fill_between(x, d.class_test_counts, alpha=0.12, color=Theme.CHART_LINE_CLASS_TESTS)
+            top = max(d.class_test_counts) or 1
+            for i, value in enumerate(d.class_test_counts):
+                ax.text(
+                    i, value + top * 0.06, str(value),
+                    ha="center", va="bottom", fontsize=8, color=Theme.TEXT_SECONDARY,
+                )
+            ax.set_xticks(list(x))
+            ax.set_xticklabels(d.class_test_names, fontsize=8)
+            ax.set_ylabel("Тесты", fontsize=9)
+            ax.set_ylim(0, top * 1.3)
+            ax.set_title("Количество тестов", fontsize=9, loc="left", color=Theme.TEXT_SECONDARY)
+            polish_axes(ax)
         return card
 
     def _build_skills(self):
         d = self.data
-        card, layout, fig, canvas = self._card("Навыки (успеваемость)", "fa5s.chart-pie")
+        card, fig, _ = self._card("Навыки (успеваемость)", "fa5s.chart-pie")
         ax = fig.add_subplot(111)
-        _add_grid(ax)
-        _style_ax(ax)
-
         if not d.skill_names:
-            ax.text(0.5, 0.5, "Нет данных", ha='center', va='center', transform=ax.transAxes, color=Theme.TEXT_TERTIARY)
-            canvas.draw()
+            show_empty(ax, "Нет данных о навыках")
             return card
 
-        colors = [Theme.CHART_SKILLS[i % len(Theme.CHART_SKILLS)] for i in range(len(d.skill_names))]
-        bars = ax.bar(range(len(d.skill_names)), d.skill_values, color=colors, edgecolor='none', width=0.55)
-        for bar in bars:
-            h = bar.get_height()
-            ax.text(bar.get_x() + bar.get_width()/2, h + 2, f'{h:.0f}%', ha='center', va='bottom', fontsize=8, color=Theme.TEXT_SECONDARY)
-
-        ax.set_xticks(range(len(d.skill_names)))
-        ax.set_xticklabels(d.skill_names, fontsize=8)
+        positions = list(range(len(d.skill_names)))
+        colors = [Theme.CHART_SKILLS[i % len(Theme.CHART_SKILLS)] for i in positions]
+        bars = ax.bar(positions, d.skill_values, color=colors, edgecolor="none", width=0.58)
+        for bar, value in zip(bars, d.skill_values):
+            ax.text(
+                bar.get_x() + bar.get_width() / 2, bar.get_height() + 2,
+                f"{value:.0f}%", ha="center", va="bottom",
+                fontsize=8, color=Theme.TEXT_SECONDARY,
+            )
+        ax.set_xticks(positions)
+        ax.set_xticklabels(
+            [truncate_label(name, 12) for name in d.skill_names],
+            fontsize=8,
+            rotation=25 if len(positions) > 4 else 0,
+            ha="right" if len(positions) > 4 else "center",
+        )
+        ax.set_ylim(0, 110)
         ax.set_ylabel("Прогресс, %", fontsize=9)
-        ax.set_ylim(0, 105)
-        fig.subplots_adjust(left=0.08, right=0.96, top=0.88, bottom=0.15)
-        _add_bar_gradient(bars, ax)
-        canvas.draw()
+        polish_axes(ax)
         return card
 
     def _build_top_avg(self):
         d = self.data
-        card, layout, fig, canvas = self._card("Топ учеников (ср. балл)", "fa5s.star")
+        card, fig, _ = self._card("Топ учеников (ср. балл)", "fa5s.star")
         ax = fig.add_subplot(111)
-        _style_ax(ax)
-
         students = sorted(d.students, key=lambda x: x["avg"], reverse=True)[:5]
         if not students:
-            ax.text(0.5, 0.5, "Нет данных", ha='center', va='center', transform=ax.transAxes, color=Theme.TEXT_TERTIARY)
-            canvas.draw()
+            show_empty(ax, "Нет данных об учениках")
             return card
 
-        names = [s["name"] for s in students]
-        avgs = [s["avg"] for s in students]
-        counts = [s["count"] for s in students]
-        colors = [Theme.CHART_AVG_COLORS[i % len(Theme.CHART_AVG_COLORS)] for i in range(len(students))]
-
-        bars = ax.bar(range(len(students)), avgs, color=colors, edgecolor='none', width=0.55)
-        name_texts = []
-        for i, (bar, name, cnt) in enumerate(zip(bars, names, counts)):
-            text = ax.text(
-                bar.get_x() + bar.get_width()/2,
-                bar.get_height()/2,
-                name,
-                ha='center',
-                va='center',
-                rotation='vertical',
-                fontsize=8,
-                color='black',
+        ordered = list(reversed(students))
+        names = [truncate_label(s["name"], 18) for s in ordered]
+        values = [s["avg"] for s in ordered]
+        colors = [
+            Theme.CHART_AVG_COLORS[(len(ordered) - 1 - i) % len(Theme.CHART_AVG_COLORS)]
+            for i in range(len(ordered))
+        ]
+        bars = ax.barh(range(len(ordered)), values, color=colors, height=0.6)
+        ax.set_yticks(range(len(ordered)))
+        ax.set_yticklabels(names, fontsize=8)
+        top = max(values) if values else 5
+        ax.set_xlim(0, top * 1.35)
+        for bar, student in zip(bars, ordered):
+            ax.text(
+                bar.get_width() + top * 0.02,
+                bar.get_y() + bar.get_height() / 2,
+                f"{student['avg']:.2f} · {student['count']} тест.",
+                va="center", fontsize=8, color=Theme.TEXT_SECONDARY,
             )
-            name_texts.append(text)
-            ax.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 0.1,
-                    f"{avgs[i]:.1f} ({cnt})", ha='center', va='bottom', fontsize=7, color=Theme.TEXT_TERTIARY)
-
-        ax.set_xticks(range(len(students)))
-        ax.set_xticklabels([f"{i+1} место" for i in range(len(students))], fontsize=8)
-        ax.set_ylabel("Средний балл", fontsize=9)
-        ax.set_ylim(0, 5.5)
-        fig.subplots_adjust(left=0.08, right=0.96, top=0.85, bottom=0.15)
-        _add_bar_gradient(bars, ax)
-        _fit_vertical_bar_labels(name_texts, bars, canvas)
-        canvas.draw()
+        polish_axes(ax, grid_axis="x")
+        ax.tick_params(axis="x", labelbottom=False)
+        ax.spines["bottom"].set_visible(False)
         return card
 
     def _build_dynamics(self):
         d = self.data
-        card, layout, fig, canvas = self._card("Динамика активности", "fa5s.chart-line")
+        card, fig, _ = self._card("Динамика активности", "fa5s.chart-line")
         has_dyn = any(c > 0 for c in d.dyn_counts)
-        has_theory = len(d.theory_names) > 0
+        has_theory = bool(d.theory_names)
+
+        if not has_dyn and not has_theory:
+            show_empty(fig.add_subplot(111), "Нет активности за выбранный период")
+            return card
+
+        axes = fig.subplots(2, 1) if has_dyn and has_theory else [fig.add_subplot(111)]
+        index = 0
 
         if has_dyn:
-            ax1 = fig.add_subplot(211)
-            _add_grid(ax1)
-            _style_ax(ax1)
+            ax = axes[index]
+            index += 1
             x = range(len(d.dyn_counts))
-            ax1.plot(x, d.dyn_counts, color=Theme.CHART_LINE_DYN_TESTS, linewidth=2.5, marker='o', markersize=6, markerfacecolor='white', markeredgecolor=Theme.CHART_LINE_DYN_TESTS, markeredgewidth=2)
-            ax1.fill_between(x, d.dyn_counts, alpha=0.18, color=Theme.CHART_LINE_DYN_TESTS)
-            for i, v in enumerate(d.dyn_counts):
-                if v > 0:
-                    ax1.text(i, v + (max(d.dyn_counts)*0.08), str(v), ha='center', va='bottom', fontsize=7, color=Theme.TEXT_SECONDARY)
-            ax1.set_xticks(list(x))
-            ax1.set_xticklabels(d.dyn_dates, fontsize=6, rotation=0)
-            ax1.set_ylabel("Тесты", fontsize=9)
+            ax.plot(
+                x, d.dyn_counts, color=Theme.CHART_LINE_DYN_TESTS,
+                linewidth=2.2, marker="o", markersize=4,
+                markerfacecolor="white", markeredgecolor=Theme.CHART_LINE_DYN_TESTS,
+                markeredgewidth=1.4,
+            )
+            ax.fill_between(x, d.dyn_counts, alpha=0.16, color=Theme.CHART_LINE_DYN_TESTS)
+            top = max(d.dyn_counts) or 1
+            for i, value in enumerate(d.dyn_counts):
+                if value > 0:
+                    ax.text(
+                        i, value + top * 0.06, str(value),
+                        ha="center", va="bottom", fontsize=7, color=Theme.TEXT_SECONDARY,
+                    )
+            ax.set_xticks(list(x))
+            ax.set_xticklabels(d.dyn_dates, fontsize=7)
+            ax.set_ylabel("Тесты", fontsize=9)
+            ax.set_ylim(0, top * 1.3)
+            ax.set_title("Тесты по дням", fontsize=9, loc="left", color=Theme.TEXT_SECONDARY)
+            polish_axes(ax)
 
         if has_theory:
-            ax2 = fig.add_subplot(212) if has_dyn else fig.add_subplot(111)
-            _add_grid(ax2)
-            _style_ax(ax2)
+            ax = axes[index]
             x = range(len(d.theory_counts))
-            ax2.plot(x, d.theory_counts, color=Theme.CHART_LINE_DYN_THEORY, linewidth=2.5, marker='s', markersize=6, markerfacecolor='white', markeredgecolor=Theme.CHART_LINE_DYN_THEORY, markeredgewidth=2)
-            ax2.fill_between(x, d.theory_counts, alpha=0.18, color=Theme.CHART_LINE_DYN_THEORY)
-            for i, v in enumerate(d.theory_counts):
-                if v > 0:
-                    ax2.text(i, v + (max(d.theory_counts)*0.08), str(v), ha='center', va='bottom', fontsize=7, color=Theme.TEXT_SECONDARY)
-            ax2.set_xticks(range(len(d.theory_names)))
-            ax2.set_xticklabels(d.theory_names, fontsize=8)
-            ax2.set_ylabel("Теория", fontsize=9)
-
-        fig.subplots_adjust(left=0.08, right=0.96, top=0.90, bottom=0.10, hspace=0.45)
-        canvas.draw()
+            ax.plot(
+                x, d.theory_counts, color=Theme.CHART_LINE_DYN_THEORY,
+                linewidth=2.2, marker="s", markersize=4,
+                markerfacecolor="white", markeredgecolor=Theme.CHART_LINE_DYN_THEORY,
+                markeredgewidth=1.4,
+            )
+            ax.fill_between(x, d.theory_counts, alpha=0.16, color=Theme.CHART_LINE_DYN_THEORY)
+            top = max(d.theory_counts) or 1
+            for i, value in enumerate(d.theory_counts):
+                if value > 0:
+                    ax.text(
+                        i, value + top * 0.06, str(value),
+                        ha="center", va="bottom", fontsize=7, color=Theme.TEXT_SECONDARY,
+                    )
+            ax.set_xticks(list(x))
+            ax.set_xticklabels(d.theory_names, fontsize=8)
+            ax.set_ylabel("Теория", fontsize=9)
+            ax.set_ylim(0, top * 1.3)
+            ax.set_title("Использование теории", fontsize=9, loc="left", color=Theme.TEXT_SECONDARY)
+            polish_axes(ax)
         return card

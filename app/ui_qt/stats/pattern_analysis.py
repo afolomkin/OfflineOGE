@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import datetime
 
-import numpy as np
 from PySide6.QtCore import QDate, Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
@@ -19,7 +18,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
-    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -27,8 +25,10 @@ from PySide6.QtWidgets import (
 
 from app.stats import scope
 from app.stats.data.teacher_reports import load_pattern_data
-from app.ui_qt.common import apply_card, btn_style, set_icon
+from app.ui_qt.design.charts import ChartCard, polish_axes, show_empty
+from app.ui_qt.design.widgets import page_background, apply_card, make_button
 from app.ui_qt.stats.common import (
+    build_filter_card,
     build_header,
     chart_color,
     combo_style,
@@ -68,7 +68,7 @@ class PatternAnalysisPage(QWidget):
         QTimer.singleShot(0, self._init_defaults)
 
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
@@ -81,11 +81,7 @@ class PatternAnalysisPage(QWidget):
             )
         )
 
-        filter_card, filters = QFrame(), QHBoxLayout()
-        filter_card.setLayout(filters)
-        apply_card(filter_card, 12)
-        filters.setContentsMargins(16, 10, 16, 10)
-        filters.setSpacing(8)
+        filter_card, filters = build_filter_card()
 
         filters.addWidget(filter_label("Класс:"))
         self.class_combo = QComboBox()
@@ -114,11 +110,7 @@ class PatternAnalysisPage(QWidget):
         )
         filters.addWidget(self.info_label)
 
-        analyze_btn = QPushButton("Анализировать")
-        analyze_btn.setCursor(Qt.PointingHandCursor)
-        analyze_btn.setFixedHeight(34)
-        analyze_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(analyze_btn, "fa5s.search", "white", 14)
+        analyze_btn = make_button("Анализировать", "primary", "fa5s.search")
         analyze_btn.clicked.connect(self.refresh)
         filters.addWidget(analyze_btn)
         outer.addWidget(filter_card)
@@ -238,55 +230,48 @@ class PatternAnalysisPage(QWidget):
         fig, canvas = make_figure()
         fig.set_size_inches(11, 3.2)
         ax = fig.add_subplot(111)
-        bars = ax.bar(
-            [titles[t] for t in types],
-            [counts[t] for t in types],
-            color=[colors[t] for t in types],
-            alpha=0.9,
-        )
-        for bar in bars:
-            ax.text(
-                bar.get_x() + bar.get_width() / 2,
-                bar.get_height(),
-                str(int(bar.get_height())),
-                ha="center",
-                va="bottom",
-                fontsize=10,
-                fontweight="bold",
+        if any(counts.values()):
+            bars = ax.bar(
+                [titles[t] for t in types],
+                [counts[t] for t in types],
+                color=[colors[t] for t in types],
+                alpha=0.9,
             )
-        ax.set_title(
-            f"Ученики с сигналами — {klass} класс ({start} — {end})",
-            fontsize=12,
-            fontweight="bold",
-        )
-        ax.set_ylabel("Учеников")
-        for spine in ("top", "right"):
-            ax.spines[spine].set_visible(False)
-        ax.grid(True, axis="y", linestyle="--", alpha=0.6, color=Theme.BORDER)
-        ax.set_axisbelow(True)
-        fig.tight_layout()
+            for bar in bars:
+                ax.text(
+                    bar.get_x() + bar.get_width() / 2,
+                    bar.get_height(),
+                    str(int(bar.get_height())),
+                    ha="center",
+                    va="bottom",
+                    fontsize=10,
+                    fontweight="bold",
+                )
+            ax.set_ylabel("Учеников")
+            polish_axes(ax, grid_axis="y", labelsize=9, left_spine=True)
+        else:
+            show_empty(ax, "Сигналов не обнаружено")
+        fig.subplots_adjust(left=0.07, right=0.99, top=0.94, bottom=0.18)
 
-        card = QFrame()
-        apply_card(card, 12)
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(8, 8, 8, 8)
-        card_layout.addWidget(canvas)
+        card = ChartCard(
+            f"Ученики с сигналами — {klass} класс",
+            "fa5s.project-diagram",
+            f"{start} — {end}",
+        )
+        card.addWidget(canvas)
         canvas.setFixedHeight(280)
 
         detail_row = QHBoxLayout()
-        detail_row.setContentsMargins(8, 0, 8, 8)
-        detail_row.addWidget(QLabel("Детализация по типу сигнала:"))
+        detail_row.setContentsMargins(14, 0, 14, 10)
+        detail_row.addWidget(filter_label("Детализация по типу сигнала:"))
         for issue_type in types:
-            btn = QPushButton(titles[issue_type])
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setFixedHeight(28)
-            btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
+            btn = make_button(titles[issue_type], "secondary", height=28)
             btn.clicked.connect(
                 lambda _checked=False, t=issue_type: self._open_detail(results, t, klass)
             )
             detail_row.addWidget(btn)
         detail_row.addStretch()
-        card_layout.addLayout(detail_row)
+        card.addLayout(detail_row)
 
         self.chart_layout.addWidget(card)
 
@@ -311,29 +296,36 @@ class PatternAnalysisPage(QWidget):
         dialog = QDialog(self)
         dialog.setWindowTitle(f"{titles[chart_key]} — {klass} класс")
         dialog.resize(900, 600)
-        dialog.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(dialog)
         layout = QVBoxLayout(dialog)
         fig, canvas = make_figure()
         fig.set_size_inches(9, max(4.0, len(names) * 0.35 + 1.0))
         ax = fig.add_subplot(111)
-        y_pos = range(len(names))
-        bars = ax.barh(y_pos, values, color=colors_map[chart_key], alpha=0.9,
-                       edgecolor="white", height=0.6)
-        ax.set_yticks(list(y_pos))
-        ax.set_yticklabels(names, fontsize=9)
-        ax.invert_yaxis()
-        ax.set_xlabel("Количество случаев", fontsize=11, fontweight="bold")
-        ax.set_title(f"{titles[chart_key]}\n{klass} класс", fontsize=13, fontweight="bold")
-        if values:
+        if not names:
+            show_empty(ax, "Нет сигналов этого типа")
+        else:
+            y_pos = range(len(names))
+            bars = ax.barh(y_pos, values, color=colors_map[chart_key], alpha=0.9,
+                           edgecolor="white", height=0.6)
+            ax.set_yticks(list(y_pos))
+            ax.set_yticklabels(names, fontsize=9)
+            ax.invert_yaxis()
+            ax.set_xlabel("Количество случаев", fontsize=11, fontweight="bold")
             ax.set_xlim(0, max(max(values), 0.5) + 1)
-        for bar, value in zip(bars, values):
-            if value > 0:
-                ax.text(value + 0.1, bar.get_y() + bar.get_height() / 2,
-                        str(value), va="center", fontsize=9, fontweight="bold")
-        for spine in ("top", "right"):
-            ax.spines[spine].set_visible(False)
-        fig.tight_layout()
-        layout.addWidget(canvas)
+            for bar, value in zip(bars, values):
+                if value > 0:
+                    ax.text(value + 0.1, bar.get_y() + bar.get_height() / 2,
+                            str(value), va="center", fontsize=9, fontweight="bold")
+            polish_axes(ax, grid_axis="x", labelsize=9)
+            ax.spines["bottom"].set_visible(False)
+            ax.tick_params(axis="x", labelbottom=False)
+        max_name = max((len(name) for name in names), default=10)
+        left = min(0.34, 0.03 + max_name * 0.008)
+        fig.subplots_adjust(left=left, right=0.99, top=0.95, bottom=0.10)
+
+        card = ChartCard(titles[chart_key], "fa5s.project-diagram", f"{klass} класс")
+        card.addWidget(canvas)
+        layout.addWidget(card)
         dialog.exec()
 
     def _add_student_card(self, result) -> None:
@@ -357,7 +349,7 @@ class PatternAnalysisPage(QWidget):
 
         # Мини-график: доля ошибок по заданиям
         fig, canvas = make_figure()
-        fig.set_size_inches(10, 1.8)
+        fig.set_size_inches(10, 2.0)
         ax = fig.add_subplot(111)
         positions = sorted(result.error_rates.keys(), key=lambda p: int(p) if p.isdigit() else 0)
         values = [result.error_rates[pos] for pos in positions]
@@ -367,9 +359,8 @@ class PatternAnalysisPage(QWidget):
         ax.set_ylim(0, 1)
         ax.set_yticks([0, 0.5, 1.0])
         ax.set_yticklabels(["0%", "50%", "100%"], fontsize=7)
-        for spine in ("top", "right"):
-            ax.spines[spine].set_visible(False)
-        fig.tight_layout()
+        polish_axes(ax, grid_axis="y", labelsize=8)
+        fig.subplots_adjust(left=0.06, right=0.99, top=0.96, bottom=0.14)
 
         chart_frame = QFrame()
         chart_frame.setStyleSheet("background: transparent;")
@@ -377,7 +368,7 @@ class PatternAnalysisPage(QWidget):
         chart_inner.setContentsMargins(15, 8, 15, 0)
         chart_inner.addWidget(canvas)
         card_layout.addWidget(chart_frame)
-        canvas.setFixedHeight(150)
+        canvas.setFixedHeight(200)
 
         text_area = QFrame()
         text_area.setStyleSheet("background: transparent;")
@@ -390,7 +381,7 @@ class PatternAnalysisPage(QWidget):
             )
             label = QLabel(icon + issue.detail)
             label.setStyleSheet(
-                f"font-size: 10px; color: {issue_color}; background: transparent;"
+                f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {issue_color}; background: transparent;"
             )
             text_layout.addWidget(label)
         card_layout.addWidget(text_area)

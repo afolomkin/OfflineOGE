@@ -17,6 +17,8 @@ from reportlab.pdfgen import canvas as pdf_canvas
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 
+from app.core.task_storage import TaskStorage
+
 
 def _setup_font(c: pdf_canvas.Canvas, size: int = 14, bold: bool = False) -> None:
     """Arial из системных шрифтов Windows, иначе Helvetica (как в легаси)."""
@@ -90,25 +92,24 @@ def generate_batch_variants(
     ``progress(done: float, text: str)`` — колбэк для прогресса.
     Возвращает список путей к созданным PDF.
     """
-    import glob
     import random
 
-    num_tasks = 10
+    num_tasks = len(counts)
     all_images: list[tuple[int, list[str]]] = []
     current_date = datetime.now().strftime("%d.%m.%Y")
 
     if progress:
         progress(0.0, "Загрузка изображений...")
 
+    storage = TaskStorage(filepath)
     for task_num in range(1, num_tasks + 1):
         if counts[task_num - 1] == 0:
             continue
-        task_dir = os.path.join(filepath, str(task_num))
-        if not os.path.isdir(task_dir):
-            continue
-        images: list[str] = []
-        for ext in ("*.png", "*.jpg", "*.jpeg"):
-            images.extend(glob.glob(os.path.join(task_dir, ext)))
+        images = [
+            full
+            for _logical, full in storage.task_files(task_num)
+            if full.lower().endswith((".png", ".jpg", ".jpeg"))
+        ]
         if images:
             all_images.append((task_num, images))
 

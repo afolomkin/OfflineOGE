@@ -5,6 +5,8 @@ import os
 import sqlite3
 
 from app.core.db_pool import close_connection, get_connection
+from app.core.subject_profile import current_profile
+from app.core.task_storage import TaskStorage, normalize_task_rel_path
 
 
 TASKS_TABLE_SQL = """
@@ -54,20 +56,16 @@ def ensure_tasks_table(db_path):
 
 def normalize_image_path(image_path):
     """Нормализует путь картинки для хранения в БД."""
-    return str(image_path).strip().replace("\\", "/").lstrip("/")
+    return normalize_task_rel_path(image_path)
 
 
-def find_image_path(base_path, image_name):
+def find_image_path(base_path, image_name, task_numbers=None):
     """Находит относительный путь картинки по имени файла."""
     image_name = normalize_image_path(image_name)
     if "/" in image_name:
         return image_name
-
-    for task_number in range(1, 11):
-        candidate = os.path.join(base_path, str(task_number), image_name)
-        if os.path.isfile(candidate):
-            return f"{task_number}/{image_name}"
-    return image_name
+    storage = TaskStorage(base_path, task_numbers=task_numbers)
+    return storage.resolve_rel(image_name) or image_name
 
 
 def _task_file_key(image_path):
@@ -78,36 +76,25 @@ def _task_file_key(image_path):
 def scan_task_files(base_path):
     """Строит индекс файлов заданий: ``ключ -> время изменения``.
 
-    Вместо отдельных ``isfile()``/``getmtime()`` для каждого задания
-    читает папки 1–10 один раз. Это особенно важно для сетевых папок.
+    Читает корень и папки заданий обеих раскладок (``tasks/1..N`` и
+    ``1..N``) по одному разу. Это важно для сетевых папок и защищает
+    «удаление без файлов» от ложных срабатываний после смены раскладки.
     """
     files = {}
     if not base_path:
         return files
 
-    directories = [(base_path, "")]
-    directories.extend(
-        (os.path.join(base_path, str(task_number)), f"{task_number}/")
-        for task_number in range(1, 11)
-    )
-
-    for directory, prefix in directories:
+    storage = TaskStorage(base_path)
+    for logical, physical in storage.scan_entries():
         try:
-            with os.scandir(directory) as entries:
-                for entry in entries:
-                    try:
-                        if not entry.is_file():
-                            continue
-                        mtime = entry.stat().st_mtime
-                    except OSError:
-                        continue
-                    files[_task_file_key(f"{prefix}{entry.name}")] = mtime
+            mtime = os.stat(physical).st_mtime
         except OSError:
             continue
+        files[_task_file_key(logical)] = mtime
     return files
 
 
-def resolve_task_path_from_files(image_path, files):
+def resolve_task_path_from_files(image_path, files, task_numbers=None):
     """Находит путь задания в готовом индексе файлов."""
     image_name = normalize_image_path(image_path)
     if not image_name:
@@ -119,54 +106,44 @@ def resolve_task_path_from_files(image_path, files):
     if "/" in image_name:
         return None
 
-    for task_number in range(1, 11):
+    if task_numbers is None:
+        task_numbers = current_profile().task_numbers()
+    for task_number in task_numbers:
         candidate = f"{task_number}/{image_name}"
         if _task_file_key(candidate) in files:
             return candidate
     return None
 
 
-def get_task_file_mtime(files, image_path):
+def get_task_file_mtime(files, image_path, task_numbers=None):
     """Возвращает mtime задания из индекса или ``None``."""
-    task_path = resolve_task_path_from_files(image_path, files)
+    task_path = resolve_task_path_from_files(image_path, files, task_numbers)
     if not task_path:
         return None
     return files.get(_task_file_key(task_path))
 
 
 def resolve_existing_task_path(base_path, image_path):
-    """Возвращает путь к существующему файлу задания или ``None``.
+    """Возвращает логический путь к существующему файлу задания или ``None``.
 
-    Для пути без папки дополнительно ищет файл в папках заданий 1–10.
+    Учитывает обе раскладки: ``tasks/<n>/<файл>`` и ``<n>/<файл>``.
     """
     image_name = normalize_image_path(image_path)
     if not image_name:
         return None
-
-    candidate = os.path.join(base_path, image_name.replace("/", os.sep))
-    if os.path.isfile(candidate):
-        return image_name
-
-    if "/" in image_name:
-        return None
-
-    found = find_image_path(base_path, image_name)
-    if found == image_name:
-        return None
-
-    found_candidate = os.path.join(base_path, found.replace("/", os.sep))
-    if os.path.isfile(found_candidate):
-        return found
-    return None
+    return TaskStorage(base_path).resolve_rel(image_name)
 
 
 def list_tasks_without_files(base_path):
     """Возвращает задания, для которых в папке данных нет файла."""
     files = scan_task_files(base_path)
+    task_numbers = TaskStorage(base_path).discover_task_numbers()
     return [
         task
         for task in list_tasks(base_path)
-        if resolve_task_path_from_files(task["image_path"], files) is None
+        if resolve_task_path_from_files(
+            task["image_path"], files, task_numbers
+        ) is None
     ]
 
 
@@ -414,12 +391,13 @@ def replace_tasks_from_text(base_path, tasks_text):
     rows = []
     skipped = 0
     files = scan_task_files(base_path)
+    task_numbers = TaskStorage(base_path).discover_task_numbers()
     for line in tasks_text.splitlines():
         parsed = parse_task_line(line)
         if not parsed:
             continue
         image_path, answer, level, reference_level = parsed
-        task_path = resolve_task_path_from_files(image_path, files)
+        task_path = resolve_task_path_from_files(image_path, files, task_numbers)
         if not task_path:
             skipped += 1
             continue
@@ -455,13 +433,14 @@ def migrate_lines_to_tasks(base_path, lines):
     """Переносит строки старого формата Otvet.txt в таблицу tasks."""
     rows_by_image_path = {}
     files = scan_task_files(base_path)
+    task_numbers = TaskStorage(base_path).discover_task_numbers()
     for line in lines:
         parsed = parse_task_line(line)
         if not parsed:
             continue
 
         image_path, answer, level, _ = parsed
-        task_path = resolve_task_path_from_files(image_path, files)
+        task_path = resolve_task_path_from_files(image_path, files, task_numbers)
         if not task_path:
             continue
         rows_by_image_path[task_path] = (task_path, answer, level, level)

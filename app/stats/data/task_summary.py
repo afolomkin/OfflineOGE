@@ -1,7 +1,7 @@
 """Данные для раздела «Статистика по заданиям».
 
 Повторяет выборку legacy-панели ``app/stats/task_summary.py``: записи
-класса за период с результатом 0/1 по каждому из 10 заданий.
+класса за период с результатом 0/1 по каждому заданию.
 """
 
 from __future__ import annotations
@@ -10,8 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from app.core import test_history_repo
-
-NUM_TASKS = 10
+from app.stats.data.task_slots import task_count_for_records
 
 
 @dataclass(frozen=True)
@@ -35,16 +34,21 @@ def load_task_records(
     date_to: date | None,
     *,
     academic_year: str | None = None,
+    task_count: int | None = None,
 ) -> list[TaskRecord]:
     """Записи тестов за период; класс и даты можно не фильтровать (None)."""
+    raw_records = list(
+        test_history_repo.iter_records(
+            db_path,
+            klass=klass,
+            date_from=date_from.isoformat() if date_from else None,
+            date_to=date_to.isoformat() if date_to else None,
+            academic_year=academic_year or None,
+        )
+    )
+    num_tasks = task_count_for_records(raw_records, task_count)
     records: list[TaskRecord] = []
-    for record in test_history_repo.iter_records(
-        db_path,
-        klass=klass,
-        date_from=date_from.isoformat() if date_from else None,
-        date_to=date_to.isoformat() if date_to else None,
-        academic_year=academic_year or None,
-    ):
+    for record in raw_records:
         try:
             record_date = datetime.strptime(
                 str(record.get("test_date", "")).strip(), "%Y-%m-%d"
@@ -54,7 +58,7 @@ def load_task_records(
 
         tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
         results = []
-        for index in range(NUM_TASKS):
+        for index in range(num_tasks):
             task = tasks.get(str(index + 1)) or {}
             try:
                 value = int(task.get("is_solved", 0) or 0)
@@ -83,4 +87,4 @@ def load_task_records(
     return records
 
 
-__all__ = ["NUM_TASKS", "TaskRecord", "load_task_records"]
+__all__ = ["TaskRecord", "load_task_records"]

@@ -8,8 +8,6 @@
 
 from __future__ import annotations
 
-import os
-import subprocess
 import textwrap
 
 import numpy as np
@@ -21,21 +19,21 @@ from PySide6.QtWidgets import (
     QDialog,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPushButton,
     QScrollArea,
     QSplitter,
     QStackedWidget,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from app import _state
+from app.core.task_storage import TaskStorage
 from app.stats import scope
 from app.stats.data.homework import (
     default_homework_skills,
@@ -46,16 +44,19 @@ from app.stats.data.skills import (
     load_student_skills,
     read_classes,
 )
-from app.ui_qt.common import apply_card, btn_style, set_icon
+from app.ui_qt.design.charts import ChartCard
+from app.ui_qt.design.widgets import page_background, make_button
 from app.ui_qt.stats.common import (
+    build_filter_card,
     build_header,
     open_file,
-    checkbox_style,
     combo_style,
     db_path,
     empty_state,
     filter_label,
     make_figure,
+    stats_table,
+    summary_chip,
 )
 from app.ui_qt.theme import Theme
 
@@ -76,6 +77,7 @@ class StudentSkillsPage(QWidget):
         super().__init__(parent)
         self._classes: dict = {}
         self._report = None
+        self._graphs_dirty = True
         self.selected_skills: set[str] = set()
         self.custom_tasks: dict[int, str] = {}  # task_type -> task_id
         self._updating_checks = False
@@ -84,7 +86,7 @@ class StudentSkillsPage(QWidget):
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
@@ -97,11 +99,7 @@ class StudentSkillsPage(QWidget):
             )
         )
 
-        filter_card, filters = QFrame(), QHBoxLayout()
-        filter_card.setLayout(filters)
-        apply_card(filter_card, 12)
-        filters.setContentsMargins(16, 10, 16, 10)
-        filters.setSpacing(8)
+        filter_card, filters = build_filter_card()
 
         filters.addWidget(filter_label("Класс:"))
         self.class_combo = QComboBox()
@@ -135,21 +133,13 @@ class StudentSkillsPage(QWidget):
         filters.addWidget(self.patronymic_combo)
 
         filters.addStretch()
-        report_btn = QPushButton("Показать отчёт")
-        report_btn.setCursor(Qt.PointingHandCursor)
-        report_btn.setFixedHeight(34)
-        report_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(report_btn, "fa5s.chart-pie", "white", 14)
+        report_btn = make_button("Показать отчёт", "primary", "fa5s.chart-pie")
         report_btn.clicked.connect(self._open_report)
         filters.addWidget(report_btn)
         outer.addWidget(filter_card)
 
         # Панель домашней работы
-        hw_card, hw_row = QFrame(), QHBoxLayout()
-        hw_card.setLayout(hw_row)
-        apply_card(hw_card, 12)
-        hw_row.setContentsMargins(16, 8, 16, 8)
-        hw_row.setSpacing(8)
+        hw_card, hw_row = build_filter_card()
 
         hw_title = QLabel("<b>Домашняя работа:</b>")
         hw_title.setStyleSheet("background: transparent;")
@@ -163,39 +153,23 @@ class StudentSkillsPage(QWidget):
         hw_row.addWidget(self.hw_counter)
 
         hw_row.addSpacing(12)
-        default_btn = QPushButton("ДЗ по умолчанию")
+        default_btn = make_button("ДЗ по умолчанию", "primary", "fa5s.star", height=32)
         default_btn.setToolTip("Автоподбор: по одному неосвоенному навыку на задание")
-        default_btn.setCursor(Qt.PointingHandCursor)
-        default_btn.setFixedHeight(32)
-        default_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(default_btn, "fa5s.star", "white", 13)
         default_btn.clicked.connect(self._select_default_homework)
         hw_row.addWidget(default_btn)
 
-        pick_btn = QPushButton("Выбрать задание")
+        pick_btn = make_button("Выбрать задание", "secondary", "fa5s.bullseye", height=32)
         pick_btn.setToolTip("Выбрать конкретную задачу для выделенного навыка")
-        pick_btn.setCursor(Qt.PointingHandCursor)
-        pick_btn.setFixedHeight(32)
-        pick_btn.setStyleSheet(btn_style(Theme.INFO, "#0284C7"))
-        set_icon(pick_btn, "fa5s.bullseye", "white", 13)
         pick_btn.clicked.connect(self._open_task_picker)
         hw_row.addWidget(pick_btn)
 
-        mail_btn = QPushButton("По почте")
+        mail_btn = make_button("По почте", "success", "fa5s.envelope", height=32)
         mail_btn.setToolTip("Отправить задания во внутреннюю почту ученику")
-        mail_btn.setCursor(Qt.PointingHandCursor)
-        mail_btn.setFixedHeight(32)
-        mail_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#059669"))
-        set_icon(mail_btn, "fa5s.envelope", "white", 13)
         mail_btn.clicked.connect(self._send_homework_by_mail)
         hw_row.addWidget(mail_btn)
 
-        pdf_btn = QPushButton("Сформировать PDF")
+        pdf_btn = make_button("Сформировать PDF", "secondary", "fa5s.file-pdf", height=32)
         pdf_btn.setToolTip("Создать PDF с заданиями (по одному изображению)")
-        pdf_btn.setCursor(Qt.PointingHandCursor)
-        pdf_btn.setFixedHeight(32)
-        pdf_btn.setStyleSheet(btn_style("#8B5CF6", "#7C3AED"))
-        set_icon(pdf_btn, "fa5s.file-pdf", "white", 13)
         pdf_btn.clicked.connect(self._generate_homework_pdf)
         hw_row.addWidget(pdf_btn)
 
@@ -213,36 +187,41 @@ class StudentSkillsPage(QWidget):
         table_layout.setContentsMargins(0, 0, 0, 0)
         table_layout.setSpacing(6)
 
-        self.table = QTableWidget()
-        self.table.setColumnCount(len(TABLE_HEADERS))
-        self.table.setHorizontalHeaderLabels(TABLE_HEADERS)
-        self.table.setStyleSheet(_table_style_with_status_colors())
-        self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(28)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table = stats_table(TABLE_HEADERS)
         self.table.setColumnWidth(0, 46)
         self.table.setColumnWidth(1, 70)
         self.table.setColumnWidth(2, 500)
         self.table.setColumnWidth(3, 100)
         self.table.setColumnWidth(4, 90)
         self.table.setColumnWidth(5, 110)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.doubleClicked.connect(self._on_row_double_click)
-        table_layout.addWidget(self.table, 1)
-
-        self.summary_label = QLabel("")
-        self.summary_label.setStyleSheet(
-            f"font-size: 12px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+        self.table_stack = QStackedWidget()
+        self.table_stack.addWidget(self.table)
+        self.table_empty = empty_state(
+            "Отчёт ещё не загружен",
+            "Выберите ученика и нажмите «Показать отчёт»",
         )
-        graphs_btn = QPushButton("Графики")
-        graphs_btn.setCursor(Qt.PointingHandCursor)
-        graphs_btn.setFixedHeight(30)
-        graphs_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
-        graphs_btn.clicked.connect(lambda: self.body.setCurrentIndex(1))
+        self.table_stack.addWidget(self.table_empty)
+        self.table_stack.setCurrentIndex(1)
+        table_layout.addWidget(self.table_stack, 1)
+
+        self._summary_labels: dict[str, QLabel] = {}
         summary_row = QHBoxLayout()
-        summary_row.addWidget(self.summary_label)
+        summary_row.setSpacing(8)
+        for key, caption, color in (
+            ("total", "Показано", Theme.PRIMARY),
+            ("mastered", "Освоено", Theme.SUCCESS),
+            ("progress", "В процессе", Theme.WARNING),
+            ("new", "Не начато", Theme.DANGER),
+        ):
+            chip, value_label = summary_chip(caption, "0", color)
+            self._summary_labels[key] = value_label
+            summary_row.addWidget(chip)
         summary_row.addStretch()
+        graphs_btn = make_button("Графики", "secondary", "fa5s.chart-pie", height=30)
+        graphs_btn.clicked.connect(self._show_graphs)
         summary_row.addWidget(graphs_btn)
         table_layout.addLayout(summary_row)
         self.body.addWidget(table_page)
@@ -256,10 +235,7 @@ class StudentSkillsPage(QWidget):
 
         graphs_bar = QHBoxLayout()
         graphs_bar.addStretch()
-        back_btn = QPushButton("К таблице")
-        back_btn.setCursor(Qt.PointingHandCursor)
-        back_btn.setFixedHeight(32)
-        back_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
+        back_btn = make_button("К таблице", "secondary", "fa5s.table", height=32)
         back_btn.clicked.connect(lambda: self.body.setCurrentIndex(0))
         graphs_bar.addWidget(back_btn)
         graphs_layout.addLayout(graphs_bar)
@@ -365,7 +341,7 @@ class StudentSkillsPage(QWidget):
         self.custom_tasks = {}
         self._select_default_homework(update_checks=True)
         self._fill_table()
-        self._draw_radar_graphs()
+        self._graphs_dirty = True
         self.body.setCurrentIndex(0)
 
     # ------------------------------------------------------------------ ДЗ
@@ -584,10 +560,18 @@ class StudentSkillsPage(QWidget):
         report = self._report
         if report is None:
             return
+        self.table_stack.setCurrentIndex(0)
         skills = sorted(
             report.skills.values(),
             key=lambda skill: (skill.task_type, skill.skill_name),
         )
+        if not skills:
+            self.table_empty.setText("У ученика нет данных по навыкам")
+            self.table_stack.setCurrentIndex(1)
+            for value_label in self._summary_labels.values():
+                value_label.setText("0")
+            self._update_counter()
+            return
         self._updating_checks = True
         self.table.setRowCount(len(skills))
         for row_index, skill in enumerate(skills):
@@ -625,11 +609,16 @@ class StudentSkillsPage(QWidget):
         total = len(skills)
         mastered = sum(1 for s in skills if s.status == "Освоен")
         in_progress = sum(1 for s in skills if s.status == "В процессе")
-        self.summary_label.setText(
-            f"Показано: {total}  |  Освоено: {mastered}  "
-            f"В процессе: {in_progress}  Не начато: {total - mastered - in_progress}"
-        )
+        self._summary_labels["total"].setText(str(total))
+        self._summary_labels["mastered"].setText(str(mastered))
+        self._summary_labels["progress"].setText(str(in_progress))
+        self._summary_labels["new"].setText(str(total - mastered - in_progress))
         self._update_counter()
+
+    def _show_graphs(self) -> None:
+        if self._graphs_dirty:
+            self._draw_radar_graphs()
+        self.body.setCurrentIndex(1)
 
     def _draw_radar_graphs(self) -> None:
         while self.graphs_layout.count():
@@ -660,7 +649,7 @@ class StudentSkillsPage(QWidget):
             plot_angles = angles + angles[:1]
 
             fig, canvas = make_figure()
-            fig.set_size_inches(7, 6)
+            fig.set_size_inches(7, 4.8)
             ax = fig.add_subplot(111, polar=True)
             ax.fill(plot_angles, plot_values, color=Theme.PRIMARY, alpha=0.25)
             ax.plot(plot_angles, plot_values, color=Theme.PRIMARY, linewidth=2)
@@ -676,19 +665,16 @@ class StudentSkillsPage(QWidget):
             ax.set_ylim(0, 100)
             ax.set_yticks([25, 50, 75, 100])
             ax.set_yticklabels(["25%", "50%", "75%", "100%"], fontsize=8)
-            ax.set_title(
-                f"Задание {task_type}",
-                fontsize=14,
-                fontweight="bold",
-                pad=30,
-            )
-            fig.tight_layout()
+            ax.tick_params(pad=14)
+            ax.grid(True, alpha=0.6, linewidth=0.8)
+            fig.subplots_adjust(left=0.16, right=0.84, top=0.86, bottom=0.14)
 
-            card = QFrame()
-            apply_card(card, 12)
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(8, 8, 8, 8)
-            card_layout.addWidget(canvas)
+            card = ChartCard(
+                f"Задание {task_type}",
+                "fa5s.chart-pie",
+                f"{len(skills_list)} навыков",
+            )
+            card.addWidget(canvas)
             canvas.setFixedHeight(480)
             self.graphs_layout.addWidget(card)
 
@@ -697,6 +683,7 @@ class StudentSkillsPage(QWidget):
                 empty_state("Нет навыков с ненулевым прогрессом")
             )
         self.graphs_layout.addStretch()
+        self._graphs_dirty = False
 
 
 class TaskPickerDialog(QDialog):
@@ -715,7 +702,7 @@ class TaskPickerDialog(QDialog):
         self.selected_task: str | None = None
         self.setWindowTitle(f"Задания навыка: {skill.skill_name}")
         self.resize(1000, 640)
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
@@ -771,24 +758,15 @@ class TaskPickerDialog(QDialog):
         )
         info_row.addWidget(self.info_label, 1)
 
-        select_btn = QPushButton("Выбрать")
-        select_btn.setCursor(Qt.PointingHandCursor)
-        select_btn.setFixedHeight(34)
-        select_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#059669"))
+        select_btn = make_button("Выбрать", "success")
         select_btn.clicked.connect(self._select)
         info_row.addWidget(select_btn)
 
-        clear_btn = QPushButton("Снять выбор")
-        clear_btn.setCursor(Qt.PointingHandCursor)
-        clear_btn.setFixedHeight(34)
-        clear_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
+        clear_btn = make_button("Снять выбор", "secondary")
         clear_btn.clicked.connect(lambda: self._select(clear=True))
         info_row.addWidget(clear_btn)
 
-        close_btn = QPushButton("Закрыть")
-        close_btn.setCursor(Qt.PointingHandCursor)
-        close_btn.setFixedHeight(34)
-        close_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
+        close_btn = make_button("Закрыть", "secondary")
         close_btn.clicked.connect(self.reject)
         info_row.addWidget(close_btn)
         layout.addLayout(info_row)
@@ -799,11 +777,12 @@ class TaskPickerDialog(QDialog):
         from PIL.ImageQt import ImageQt
 
         tasks = load_skill_tasks(db_path(), self.skill.skill_id)
+        storage = TaskStorage(_state.filepath)
         for task in tasks:
             item = QListWidgetItem(f"{task['task_id']}")
             pixmap = QPixmap()
-            full = os.path.join(_state.filepath, task["task_id"])
-            if os.path.isfile(full):
+            full = storage.resolve_abs(task["task_id"])
+            if full:
                 try:
                     from PIL import Image as PILImage
 
@@ -829,7 +808,7 @@ class TaskPickerDialog(QDialog):
         if item is None:
             return
         task = item.data(Qt.UserRole)
-        full = os.path.join(_state.filepath, task["task_id"])
+        full = TaskStorage(_state.filepath).resolve_abs(task["task_id"]) or ""
         pixmap = QPixmap(full)
         if pixmap.isNull():
             self.preview.setText("Изображение недоступно")
@@ -858,18 +837,6 @@ class TaskPickerDialog(QDialog):
         else:
             self.selected_task = item.data(Qt.UserRole)["task_id"]
         self.accept()
-
-
-def _table_style_with_status_colors() -> str:
-    """Базовый стиль таблицы + особый цвет выделения (строки уже цветные)."""
-    from app.ui_qt.stats.common import TABLE_STYLE
-
-    return TABLE_STYLE + f"""
-        QTableWidget::item:selected {{
-            background-color: {Theme.PRIMARY_LIGHT};
-            color: {Theme.TEXT_PRIMARY};
-        }}
-    """
 
 
 __all__ = ["StudentSkillsPage", "TaskPickerDialog"]

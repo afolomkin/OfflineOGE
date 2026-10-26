@@ -17,7 +17,7 @@ from scipy.cluster.hierarchy import fcluster, linkage
 from scipy.spatial.distance import pdist
 
 from app.core import test_history_repo
-from app.stats.data.time_check import NUM_TASKS
+from app.core.subject_profile import current_profile
 
 PRIO_ORDER = {"высокий": 0, "высок": 0, "средний": 1, "сред": 1, "низкий": 2, "низк": 2}
 
@@ -94,8 +94,8 @@ def load_weekly_progress(
 
         tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
         state = progression[fio]
-        for pos in (str(i) for i in range(1, NUM_TASKS + 1)):
-            task = tasks.get(pos)
+        for pos, task in tasks.items():
+            pos = str(pos)
             if not isinstance(task, dict) or task.get("is_solved", 0) != 1:
                 continue
             image = task.get("image", "")
@@ -221,8 +221,8 @@ def load_error_matrix(
     for record in records:
         fio = f"{record.get('lname', '')} {record.get('fname', '')}"
         tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
-        for pos in (str(i) for i in range(1, NUM_TASKS + 1)):
-            task = tasks.get(pos)
+        for pos, task in tasks.items():
+            pos = str(pos)
             if not isinstance(task, dict):
                 continue
             image = task.get("image", "")
@@ -366,11 +366,13 @@ def load_fatigue_data(
             continue
         duration = _parse_duration(record.get("duration", ""))
         total = int(record.get("total_score", 0) or 0)
+        tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
+        task_count = len(tasks) or current_profile().task_count
         by_student[fio].append(
             FatiguePoint(
                 record_date=parsed,
                 duration_minutes=duration,
-                errors=NUM_TASKS - total,
+                errors=max(0, task_count - total),
                 grade=int(record.get("grade", 0) or 0),
             )
         )
@@ -438,8 +440,8 @@ def load_pattern_data(
     for record in records:
         fio = f"{record.get('lname', '')} {record.get('fname', '')}"
         tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
-        for pos in (str(i) for i in range(1, NUM_TASKS + 1)):
-            task = tasks.get(pos)
+        for pos, task in tasks.items():
+            pos = str(pos)
             if not isinstance(task, dict):
                 continue
             attempts[fio][pos].append(1 if task.get("is_solved", 0) == 1 else 0)
@@ -457,7 +459,9 @@ def load_pattern_data(
     for fio in sorted(attempts.keys()):
         issues: list[PatternIssue] = []
         error_rates: dict[str, float] = {}
-        for pos in (str(i) for i in range(1, NUM_TASKS + 1)):
+        positions = {str(i) for i in current_profile().task_numbers()}
+        positions.update(attempts[fio])
+        for pos in sorted(positions, key=lambda value: int(value) if value.isdigit() else 0):
             student_attempts = attempts[fio].get(pos, [])
             student_times = times[fio].get(pos, [])
             error_rates[pos] = (

@@ -8,15 +8,13 @@
 
 from __future__ import annotations
 
-import numpy as np
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QMessageBox,
-    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -28,8 +26,10 @@ from app.stats.data.teacher_reports import (
     describe_clusters,
     load_error_matrix,
 )
-from app.ui_qt.common import apply_card, btn_style, set_icon
+from app.ui_qt.common import apply_card
+from app.ui_qt.design.widgets import page_background, make_button
 from app.ui_qt.stats.common import (
+    build_filter_card,
     build_header,
     combo_style,
     db_path,
@@ -59,7 +59,7 @@ class ErrorAnalysisPage(QWidget):
         QTimer.singleShot(0, self._init_defaults)
 
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
@@ -72,11 +72,7 @@ class ErrorAnalysisPage(QWidget):
             )
         )
 
-        filter_card, filters = QFrame(), QHBoxLayout()
-        filter_card.setLayout(filters)
-        apply_card(filter_card, 12)
-        filters.setContentsMargins(16, 10, 16, 10)
-        filters.setSpacing(8)
+        filter_card, filters = build_filter_card()
 
         filters.addWidget(filter_label("Класс:"))
         self.class_combo = QComboBox()
@@ -92,11 +88,7 @@ class ErrorAnalysisPage(QWidget):
         )
         filters.addWidget(self.info_label)
 
-        analyze_btn = QPushButton("Анализировать")
-        analyze_btn.setCursor(Qt.PointingHandCursor)
-        analyze_btn.setFixedHeight(34)
-        analyze_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(analyze_btn, "fa5s.search", "white", 14)
+        analyze_btn = make_button("Анализировать", "primary", "fa5s.search")
         analyze_btn.clicked.connect(self.refresh)
         filters.addWidget(analyze_btn)
         outer.addWidget(filter_card)
@@ -121,6 +113,13 @@ class ErrorAnalysisPage(QWidget):
             index = self.class_combo.findText(selected)
             if index >= 0:
                 self.class_combo.setCurrentIndex(index)
+        self.holder_layout.addWidget(
+            empty_state(
+                "Нажмите «Анализировать»",
+                "Группы учеников появятся после анализа ошибок класса",
+            )
+        )
+        self.holder_layout.addStretch()
 
     def _clear(self) -> None:
         while self.holder_layout.count():
@@ -224,7 +223,7 @@ class ErrorAnalysisPage(QWidget):
                 name_label = QLabel(name)
                 name_label.setFixedWidth(360)
                 name_label.setStyleSheet(
-                    f"font-size: 10px; color: {Theme.TEXT_PRIMARY}; background: transparent;"
+                    f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_PRIMARY}; background: transparent;"
                 )
                 row.addWidget(name_label)
                 bar = QFrame()
@@ -239,7 +238,7 @@ class ErrorAnalysisPage(QWidget):
                 row.addWidget(bar)
                 pct = QLabel(f"{rate * 100:.0f}%")
                 pct.setStyleSheet(
-                    f"font-size: 10px; font-weight: bold;"
+                    f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
                     f"color: {_error_color(rate)}; background: transparent;"
                 )
                 row.addWidget(pct)
@@ -248,7 +247,7 @@ class ErrorAnalysisPage(QWidget):
         else:
             empty = QLabel("Нет навыков с ошибками > 20%")
             empty.setStyleSheet(
-                f"font-size: 10px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+                f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
             )
             skills_col.addWidget(empty)
         skills_col.addStretch()
@@ -259,11 +258,9 @@ class ErrorAnalysisPage(QWidget):
             btn_row = QHBoxLayout()
             btn_row.setContentsMargins(15, 0, 15, 10)
             btn_row.addStretch()
-            variant_btn = QPushButton("Сформировать вариант")
-            variant_btn.setCursor(Qt.PointingHandCursor)
-            variant_btn.setFixedHeight(32)
-            variant_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-            set_icon(variant_btn, "fa5s.file-pdf", "white", 13)
+            variant_btn = make_button(
+                "Сформировать вариант", "primary", "fa5s.file-pdf"
+            )
             problem_sids = [sid for _n, _r, sid in cluster.problem_skills]
             variant_btn.clicked.connect(
                 lambda _checked=False, sids=problem_sids: self._open_group_variant(sids, klass)

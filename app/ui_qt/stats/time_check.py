@@ -14,21 +14,20 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
-    QFrame,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
+from app.core.subject_profile import current_profile
 from app.stats import scope
 from app.stats.data.time_check import TimeCheckRow, load_time_check
-from app.ui_qt.common import apply_card, btn_style, set_icon
+from app.ui_qt.design.widgets import page_background, make_button
 from app.ui_qt.stats.common import (
+    build_filter_card,
     build_header,
     combo_style,
     db_path,
@@ -39,16 +38,16 @@ from app.ui_qt.stats.common import (
 )
 from app.ui_qt.theme import Theme
 
-# Цвета ячеек — как в legacy: быстро+неверно и просто быстро.
-FAST_WRONG_BG = "#E6B0AA"
-FAST_RIGHT_BG = Theme.DANGER
+# Быстро и неверно — ошибка (красный), быстро и верно — подозрительно (янтарный).
+FAST_WRONG_BG = Theme.DANGER
+FAST_RIGHT_BG = Theme.WARNING
 
-NUM_TASKS = 10
-TABLE_HEADERS = (
-    ["№", "Вариант", "Фамилия Имя", "Оценка", "Дата"]
-    + [str(index) for index in range(1, NUM_TASKS + 1)]
-    + ["Общее время", "Сумма", "Теория"]
-)
+def _table_headers(num_tasks: int) -> list[str]:
+    return (
+        ["№", "Вариант", "Фамилия Имя", "Оценка", "Дата"]
+        + [str(index) for index in range(1, num_tasks + 1)]
+        + ["Общее время", "Сумма", "Теория"]
+    )
 
 
 def _qdate_to_date(value: QDate) -> datetime.date:
@@ -60,11 +59,12 @@ class TimeCheckPage(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._num_tasks = current_profile().task_count
         self._build_ui()
         QTimer.singleShot(0, self._init_defaults)
 
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
@@ -77,11 +77,7 @@ class TimeCheckPage(QWidget):
             )
         )
 
-        filter_card, filters = QFrame(), QHBoxLayout()
-        filter_card.setLayout(filters)
-        apply_card(filter_card, 12)
-        filters.setContentsMargins(16, 10, 16, 10)
-        filters.setSpacing(8)
+        filter_card, filters = build_filter_card()
 
         filters.addWidget(filter_label("Класс:"))
         self.class_combo = QComboBox()
@@ -108,40 +104,41 @@ class TimeCheckPage(QWidget):
         self.threshold_edit = QLineEdit("1.0")
         self.threshold_edit.setFixedWidth(70)
         self.threshold_edit.setFixedHeight(34)
-        self.threshold_edit.setStyleSheet(combo_style())
         filters.addWidget(self.threshold_edit)
 
         filters.addStretch()
-        show_btn = QPushButton("Показать таблицу")
-        show_btn.setCursor(Qt.PointingHandCursor)
-        show_btn.setFixedHeight(34)
-        show_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#059669"))
-        set_icon(show_btn, "fa5s.table", "white", 14)
+        show_btn = make_button("Показать таблицу", "success", "fa5s.table")
         show_btn.clicked.connect(self.refresh)
         filters.addWidget(show_btn)
 
         # Легенда
         legend = QLabel(
-            f"<span style='color:{FAST_WRONG_BG};font-size:14px'>■</span> быстро неверно"
+            f"<span style='color:{FAST_WRONG_BG};font-size:14px'>■</span> быстро и неверно"
             "&nbsp;&nbsp;&nbsp;"
-            f"<span style='color:{FAST_RIGHT_BG};font-size:14px'>■</span> быстро верно"
+            f"<span style='color:{FAST_RIGHT_BG};font-size:14px'>■</span> быстро и верно"
         )
         legend.setStyleSheet(f"color: {Theme.TEXT_TERTIARY}; background: transparent;")
         filters.addWidget(legend)
         outer.addWidget(filter_card)
 
-        self.table = stats_table(TABLE_HEADERS)
-        self.table.setColumnWidth(0, 40)
-        self.table.setColumnWidth(1, 80)
-        self.table.setColumnWidth(2, 200)
-        self.table.setColumnWidth(3, 70)
-        self.table.setColumnWidth(4, 90)
-        for column in range(5, 5 + NUM_TASKS):
-            self.table.setColumnWidth(column, 55)
-        self.table.setColumnWidth(15, 90)
-        self.table.setColumnWidth(16, 60)
-        self.table.setColumnWidth(17, 64)
+        self.table = stats_table(_table_headers(self._num_tasks))
+        self._apply_table_layout()
         outer.addWidget(self.table, 1)
+
+    def _apply_table_layout(self) -> None:
+        table = self.table
+        table.setColumnCount(5 + self._num_tasks + 3)
+        table.setHorizontalHeaderLabels(_table_headers(self._num_tasks))
+        table.setColumnWidth(0, 40)
+        table.setColumnWidth(1, 80)
+        table.setColumnWidth(2, 200)
+        table.setColumnWidth(3, 70)
+        table.setColumnWidth(4, 90)
+        for column in range(5, 5 + self._num_tasks):
+            table.setColumnWidth(column, 55)
+        table.setColumnWidth(5 + self._num_tasks, 90)      # Общее время
+        table.setColumnWidth(5 + self._num_tasks + 1, 60)  # Сумма
+        table.setColumnWidth(5 + self._num_tasks + 2, 64)  # Теория
 
     def _init_defaults(self) -> None:
         values = load_class_list()
@@ -181,10 +178,12 @@ class TimeCheckPage(QWidget):
         if not rows:
             self.table.setRowCount(0)
             self.table.setRowCount(1)
-            self.table.setSpan(0, 0, 1, len(TABLE_HEADERS))
+            self.table.setSpan(0, 0, 1, self.table.columnCount())
             self.table.setItem(0, 0, QTableWidgetItem("Записей не найдено."))
             return
 
+        self._num_tasks = len(rows[0].times)
+        self._apply_table_layout()
         self.table.clearSpans()
         self.table.setRowCount(len(rows))
         for row_index, row in enumerate(rows):
@@ -201,7 +200,7 @@ class TimeCheckPage(QWidget):
                     item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
                 self.table.setItem(row_index, column, item)
 
-            for index in range(NUM_TASKS):
+            for index in range(self._num_tasks):
                 time_value = row.times[index]
                 is_too_fast = 0 < time_value < threshold
                 text = str(time_value)
@@ -215,7 +214,7 @@ class TimeCheckPage(QWidget):
                     item.setFont(font)
                 elif is_too_fast:
                     item.setBackground(QColor(FAST_RIGHT_BG))
-                    item.setForeground(QColor("white"))
+                    item.setForeground(QColor(Theme.TEXT_PRIMARY))
                     font = item.font()
                     font.setBold(True)
                     item.setFont(font)
@@ -225,9 +224,16 @@ class TimeCheckPage(QWidget):
             font = total_item.font()
             font.setBold(True)
             total_item.setFont(font)
-            self.table.setItem(row_index, 15, total_item)
-            self.table.setItem(row_index, 16, QTableWidgetItem(str(row.total)))
-            self.table.setItem(row_index, 17, QTableWidgetItem(str(row.theory_total)))
+            total_column = 5 + self._num_tasks
+            self.table.setItem(row_index, total_column, total_item)
+            self.table.setItem(
+                row_index, total_column + 1, QTableWidgetItem(str(row.total))
+            )
+            self.table.setItem(
+                row_index,
+                total_column + 2,
+                QTableWidgetItem(str(row.theory_total)),
+            )
 
 
 __all__ = ["TimeCheckPage"]

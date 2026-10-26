@@ -21,28 +21,26 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from app import _state
 from app.core import test_history_repo
 from app.stats import scope
-from app.ui_qt.common import btn_style
+from app.stats.data.task_slots import task_count_for_records
+from app.ui_qt.design.widgets import make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
     combo_style,
     db_path,
+    empty_state,
     page_background,
     stats_table,
 )
 from app.ui_qt.theme import Theme
 
-
-TASK_COUNT = 10
 
 INTENSITY_COLORS = {
     "high": QColor("#BE123C"),
@@ -95,13 +93,7 @@ class TheoryReportPage(QWidget):
         tabs.addWidget(self.tab_class_btn)
         tabs.addWidget(self.tab_student_btn)
         tabs.addStretch()
-        refresh_btn = QPushButton("Обновить")
-        refresh_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.BG_CARD}; color:"
-            f" {Theme.TEXT_SECONDARY}; border: 1px solid {Theme.BORDER};"
-            f" border-radius: 8px; padding: 5px 12px; font-size: 13px; }}"
-            f" QPushButton:hover {{ background-color: {Theme.BORDER}; }}"
-        )
+        refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt")
         refresh_btn.clicked.connect(self._refresh)
         tabs.addWidget(refresh_btn)
         layout.addLayout(tabs)
@@ -130,18 +122,22 @@ class TheoryReportPage(QWidget):
         self.date_to.setDisplayFormat("yyyy-MM-dd")
         self.date_to.setStyleSheet(combo_style())
         frow.addWidget(self.date_to)
-        show_btn = QPushButton("Показать")
-        show_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        show_btn = make_button("Показать", "primary", "fa5s.search")
         show_btn.clicked.connect(self._run_report)
         frow.addWidget(show_btn)
-        export_btn = QPushButton("Экспорт CSV")
-        export_btn.setStyleSheet(btn_style("#34D399", "#10B981"))
+        export_btn = make_button("Экспорт CSV", "success", "fa5s.file-csv")
         export_btn.clicked.connect(self._export_csv)
         frow.addWidget(export_btn)
         frow.addStretch()
         layout.addWidget(filter_frame)
 
+        self.empty_label = empty_state(
+            "Нажмите «Показать», чтобы построить отчёт по теории"
+        )
+        layout.addWidget(self.empty_label, 1)
+
         self.table = stats_table([])
+        self.table.hide()
         layout.addWidget(self.table, 1)
 
         self.summary_label = QLabel("")
@@ -227,6 +223,8 @@ class TheoryReportPage(QWidget):
         self._clear_results()
 
     def _clear_results(self) -> None:
+        self.table.hide()
+        self.empty_label.show()
         self.table.clear()
         self.table.setRowCount(0)
         self.table.setColumnCount(0)
@@ -235,10 +233,10 @@ class TheoryReportPage(QWidget):
         self._last_headers = []
 
     @staticmethod
-    def _extract_per_task_theory(rec: dict) -> dict[int, int]:
+    def _extract_per_task_theory(rec: dict, task_count: int) -> dict[int, int]:
         tasks = rec.get("tasks") or {}
         per_task: dict[int, int] = {}
-        for i in range(1, TASK_COUNT + 1):
+        for i in range(1, task_count + 1):
             slot = tasks.get(str(i)) or {}
             if not isinstance(slot, dict):
                 per_task[i] = 0
@@ -250,10 +248,14 @@ class TheoryReportPage(QWidget):
         per_task_sum = sum(per_task.values())
         theory_total = int(rec.get("theory_total", 0) or 0)
         if per_task_sum == 0 and theory_total > 0:
-            base, extra = divmod(theory_total, TASK_COUNT)
-            for i in range(1, TASK_COUNT + 1):
+            base, extra = divmod(theory_total, task_count)
+            for i in range(1, task_count + 1):
                 per_task[i] = base + (1 if i <= extra else 0)
         return per_task
+
+    def _task_count(self) -> int:
+        """Число заданий профиля, расширенное номерами из самих записей."""
+        return task_count_for_records(self._records)
 
     def _period(self) -> tuple | None:
         return (
@@ -282,8 +284,9 @@ class TheoryReportPage(QWidget):
         if not klass:
             return
         d_from, d_to = self._period()
+        task_count = self._task_count()
 
-        agg = {i: {"total": 0, "students": set(), "sessions": 0} for i in range(1, TASK_COUNT + 1)}
+        agg = {i: {"total": 0, "students": set(), "sessions": 0} for i in range(1, task_count + 1)}
         total_theory = 0
         total_sessions = 0
 
@@ -295,8 +298,8 @@ class TheoryReportPage(QWidget):
             fio = f"{rec.get('lname', '')} {rec.get('fname', '')}".strip()
             total_sessions += 1
             total_theory += int(rec.get("theory_total", 0) or 0)
-            per_task = self._extract_per_task_theory(rec)
-            for i in range(1, TASK_COUNT + 1):
+            per_task = self._extract_per_task_theory(rec, task_count)
+            for i in range(1, task_count + 1):
                 if per_task[i] > 0:
                     agg[i]["total"] += per_task[i]
                     agg[i]["students"].add(fio)
@@ -304,7 +307,7 @@ class TheoryReportPage(QWidget):
 
         headers = ["Задание", "Всего открытий", "Уч-ков", "Сессий", "Среднее на уч-ка"]
         rows = []
-        for i in range(1, TASK_COUNT + 1):
+        for i in range(1, task_count + 1):
             d = agg[i]
             n_students = len(d["students"])
             avg = f"{d['total'] / n_students:.1f}" if n_students else "0"
@@ -323,8 +326,9 @@ class TheoryReportPage(QWidget):
         if not klass or not fio:
             return
         d_from, d_to = self._period()
+        task_count = self._task_count()
 
-        agg = {i: {"total": 0, "sessions": 0} for i in range(1, TASK_COUNT + 1)}
+        agg = {i: {"total": 0, "sessions": 0} for i in range(1, task_count + 1)}
         total_theory = 0
         total_sessions = 0
 
@@ -337,15 +341,15 @@ class TheoryReportPage(QWidget):
                 continue
             total_sessions += 1
             total_theory += int(rec.get("theory_total", 0) or 0)
-            per_task = self._extract_per_task_theory(rec)
-            for i in range(1, TASK_COUNT + 1):
+            per_task = self._extract_per_task_theory(rec, task_count)
+            for i in range(1, task_count + 1):
                 if per_task[i] > 0:
                     agg[i]["total"] += per_task[i]
                     agg[i]["sessions"] += 1
 
         headers = ["Задание", "Всего открытий", "Тестов с открытием", "Среднее на тест"]
         rows = []
-        for i in range(1, TASK_COUNT + 1):
+        for i in range(1, task_count + 1):
             d = agg[i]
             avg = f"{d['total'] / total_sessions:.1f}" if total_sessions else "0"
             rows.append([f"Задание {i}", str(d["total"]), str(d["sessions"]), avg])
@@ -356,9 +360,14 @@ class TheoryReportPage(QWidget):
         )
 
     def _show_table(self, headers: list[str], rows: list[list[str]], value_col: int) -> None:
+        self.empty_label.hide()
+        self.table.show()
         self.table.clear()
         self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(headers)
+        for col, width in enumerate((100, 150, 100, 100)[: max(0, len(headers) - 1)]):
+            self.table.setColumnWidth(col, width)
+        self.table.horizontalHeader().setStretchLastSection(True)
         max_total = max((int(r[value_col]) for r in rows), default=1) or 1
         self.table.setRowCount(len(rows))
         for row_idx, row in enumerate(rows):

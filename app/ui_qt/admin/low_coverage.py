@@ -16,13 +16,10 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
-    QHBoxLayout,
     QHeaderView,
     QLabel,
     QMessageBox,
-    QPushButton,
     QSpinBox,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -31,7 +28,12 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.ui.theme import Theme as TkTheme
 from app.ui_qt.admin.skill_tasks_dialog import SkillTasksDialog
-from app.ui_qt.common import btn_style
+from app.ui_qt.design.widgets import (
+    PageHeader,
+    build_filter_card,
+    filter_label,
+    make_button,
+)
 from app.ui_qt.stats.common import (
     checkbox_style,
     combo_style,
@@ -70,24 +72,21 @@ class LowCoveragePage(QWidget):
         layout.setContentsMargins(16, 16, 16, 12)
         layout.setSpacing(10)
 
-        top = QHBoxLayout()
-        title = QLabel("Проблемные микронавыки")
-        title.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
-        top.addWidget(title, 1)
-        csv_btn = QPushButton("Экспорт CSV")
-        csv_btn.setStyleSheet(btn_style("#34D399", "#10B981"))
+        header = PageHeader(
+            "Проблемные микронавыки",
+            "Навыки с малым числом привязанных заданий",
+            "fa5s.exclamation-triangle",
+        )
+        csv_btn = make_button("Экспорт CSV", "success", "fa5s.file-csv")
         csv_btn.clicked.connect(self._export_csv)
-        top.addWidget(csv_btn)
-        refresh_btn = QPushButton("Обновить")
-        refresh_btn.setStyleSheet(btn_style("#60A5FA", "#3B82F6"))
+        header.layout().addWidget(csv_btn)
+        refresh_btn = make_button("Обновить", "secondary", "fa5s.sync")
         refresh_btn.clicked.connect(self._load_report)
-        top.addWidget(refresh_btn)
-        layout.addLayout(top)
+        header.layout().addWidget(refresh_btn)
+        layout.addWidget(header)
 
-        filters = QHBoxLayout()
-        cap = QLabel("Не более заданий:")
-        cap.setStyleSheet(f"font-size: 12px; font-weight: bold; color: #334155;")
-        filters.addWidget(cap)
+        filter_frame, filters = build_filter_card()
+        filters.addWidget(filter_label("Не более заданий:"))
         self.threshold_spin = QSpinBox()
         self.threshold_spin.setRange(0, 99)
         self.threshold_spin.setValue(self.MAX_TASKS)
@@ -100,13 +99,19 @@ class LowCoveragePage(QWidget):
         self.only_problem_check.setStyleSheet(checkbox_style())
         self.only_problem_check.toggled.connect(lambda _v: self._load_report())
         filters.addWidget(self.only_problem_check)
-        filters.addSpacing(10)
         self.summary_label = QLabel("")
-        self.summary_label.setStyleSheet(f"font-size: 12px; color: #475569;")
-        filters.addWidget(self.summary_label, 1)
-        layout.addLayout(filters)
+        self.summary_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_SECONDARY};"
+            "background: transparent;"
+        )
+        filters.addWidget(self.summary_label)
+        layout.addWidget(filter_frame)
 
         self.table = stats_table(HEADERS)
+        self.table.setColumnWidth(0, 140)
+        self.table.setColumnWidth(1, 70)
+        self.table.setColumnWidth(2, 120)
+        self.table.setColumnWidth(4, 120)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         self.table.setSortingEnabled(True)
         self.table.doubleClicked.connect(self._on_double_click)

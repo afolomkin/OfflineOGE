@@ -1,0 +1,552 @@
+"""Базовые компоненты дизайн-системы: кнопки, карточки, шапки, фильтры."""
+
+from __future__ import annotations
+
+import html
+
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QTableWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.ui_qt.design.flow import FlowLayout
+from app.ui_qt.design.icons import set_icon
+from app.ui_qt.theme import Theme
+
+
+# ---------------------------------------------------------------------- #
+# Карточки и фон
+# ---------------------------------------------------------------------- #
+
+def tint(color: str, alpha: float = 0.10) -> str:
+    """Полупрозрачный оттенок токена: Qt не понимает суффикс #RRGGBBAA."""
+    from PySide6.QtGui import QColor
+
+    c = QColor(color)
+    return f"rgba({c.red()},{c.green()},{c.blue()},{alpha})"
+
+
+def card_style(radius: int = Theme.RADIUS_LG) -> str:
+    return f"""
+        QFrame#card {{
+            background-color: {Theme.BG_PANEL};
+            border: 1px solid {Theme.BORDER};
+            border-radius: {radius}px;
+        }}
+    """
+
+
+def apply_card(frame: QFrame, radius: int = Theme.RADIUS_LG) -> None:
+    """Красит только сам фрейм, не задевая QLabel-потомки."""
+    frame.setObjectName("card")
+    frame.setStyleSheet(card_style(radius))
+
+
+class Card(QFrame):
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        radius: int = Theme.RADIUS_LG,
+        margins: tuple[int, int, int, int] = (16, 14, 16, 14),
+        spacing: int = 10,
+    ) -> None:
+        super().__init__(parent)
+        apply_card(self, radius)
+        self.body = QVBoxLayout(self)
+        self.body.setContentsMargins(*margins)
+        self.body.setSpacing(spacing)
+
+
+def page_background(widget: QWidget) -> None:
+    """Фон только у самого контейнера: без селектора правило красит всех потомков."""
+    name = widget.objectName() or f"pageRoot{id(widget):x}"
+    widget.setObjectName(name)
+    widget.setAttribute(Qt.WA_StyledBackground, True)
+    widget.setStyleSheet(
+        f"QWidget#{name} {{ background-color: {Theme.BG_BASE}; }}"
+    )
+
+
+# ---------------------------------------------------------------------- #
+# Кнопки
+# ---------------------------------------------------------------------- #
+
+_BUTTON_KINDS = {
+    "primary": (Theme.PRIMARY, Theme.PRIMARY_HOVER, Theme.TEXT_ON_PRIMARY, Theme.PRIMARY),
+    "success": (Theme.SUCCESS, Theme.SUCCESS_DARK, "#FFFFFF", Theme.SUCCESS),
+    "warning": (Theme.WARNING, "#EA580C", Theme.TEXT_PRIMARY, Theme.WARNING),
+    "danger": (Theme.DANGER, Theme.DANGER_DARK, "#FFFFFF", Theme.DANGER),
+    "secondary": (Theme.BG_PANEL, Theme.BG_CARD, Theme.TEXT_SECONDARY, Theme.BORDER),
+    "ghost": ("transparent", Theme.BG_CARD, Theme.TEXT_SECONDARY, "transparent"),
+}
+
+
+def _button_qss(kind: str) -> str:
+    bg, hover, fg, border = _BUTTON_KINDS.get(kind, _BUTTON_KINDS["secondary"])
+    return f"""
+        QPushButton {{
+            background-color: {bg}; color: {fg};
+            border: 1px solid {border}; border-radius: {Theme.RADIUS_SM}px;
+            padding: 0 14px; font-size: {Theme.FONT_SIZE_BODY}px;
+            font-weight: {'bold' if kind in ('primary', 'success', 'warning', 'danger') else '500'};
+        }}
+        QPushButton:hover {{ background-color: {hover}; }}
+        QPushButton:pressed {{ background-color: {hover}; }}
+        QPushButton:focus {{ border: 2px solid {Theme.PRIMARY_HOVER}; }}
+        QPushButton:disabled {{
+            background-color: {Theme.BG_CARD}; color: {Theme.TEXT_MUTED};
+            border: 1px solid {Theme.BORDER};
+        }}
+    """
+
+
+def _apply_button_icon(button: QPushButton, icon: str, kind: str) -> None:
+    _bg, _hover, fg, _border = _BUTTON_KINDS.get(kind, _BUTTON_KINDS["secondary"])
+    icon_color = fg if fg != "transparent" else Theme.TEXT_SECONDARY
+    button.setProperty("designIcon", icon)
+    try:
+        import qtawesome as qta
+
+        button.setIcon(
+            qta.icon(icon, color=icon_color, color_disabled=Theme.TEXT_MUTED)
+        )
+        button.setIconSize(QSize(14, 14))
+    except Exception:
+        set_icon(button, icon, icon_color, 14)
+
+
+def make_button(
+    text: str,
+    kind: str = "secondary",
+    icon: str | None = None,
+    height: int = Theme.CONTROL_HEIGHT,
+    parent: QWidget | None = None,
+) -> QPushButton:
+    button = QPushButton(text, parent)
+    button.setCursor(Qt.PointingHandCursor)
+    button.setFixedHeight(height)
+    button.setProperty("designKind", kind)
+    button.setStyleSheet(_button_qss(kind))
+    if icon:
+        _apply_button_icon(button, icon, kind)
+    return button
+
+
+def restyle_button(
+    button: QPushButton, kind: str, icon: str | None = None
+) -> None:
+    """Перекрашивает кнопку из make_button (для кнопок-переключателей)."""
+    button.setProperty("designKind", kind)
+    button.setStyleSheet(_button_qss(kind))
+    current_icon = icon or button.property("designIcon")
+    if current_icon:
+        _apply_button_icon(button, current_icon, kind)
+
+
+# ---------------------------------------------------------------------- #
+# Шапка страницы и фильтры
+# ---------------------------------------------------------------------- #
+
+class PageHeader(QFrame):
+    """Шапка страницы. layout() — QHBoxLayout, действия добавляются справа."""
+
+    def __init__(
+        self,
+        title: str,
+        subtitle: str = "",
+        icon: str = "fa5s.chart-bar",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        apply_card(self, 14)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(20, 14, 20, 14)
+        layout.setSpacing(14)
+
+        badge = QLabel()
+        badge.setFixedSize(44, 44)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setStyleSheet(
+            f"background-color: {Theme.PRIMARY_LIGHT}; border-radius: 12px;"
+        )
+        if icon:
+            try:
+                import qtawesome as qta
+
+                badge.setPixmap(qta.icon(icon, color=Theme.PRIMARY).pixmap(22, 22))
+            except Exception:
+                pass
+        layout.addWidget(badge)
+
+        text = QVBoxLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setSpacing(2)
+        title_label = QLabel(title)
+        title_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_TITLE}px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY}; background: transparent;"
+        )
+        text.addWidget(title_label)
+        if subtitle:
+            subtitle_label = QLabel(subtitle)
+            subtitle_label.setWordWrap(True)
+            subtitle_label.setStyleSheet(
+                f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_TERTIARY};"
+                "background: transparent;"
+            )
+            text.addWidget(subtitle_label)
+        layout.addLayout(text, 1)
+
+
+class FilterBar(QFrame):
+    """Карточка фильтров с переносом контролов на узких экранах.
+
+    Совместима с прежним API QHBoxLayout: addWidget/addSpacing/addStretch/addLayout.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        apply_card(self, Theme.RADIUS_LG)
+        self._flow = FlowLayout(h_spacing=10, v_spacing=8)
+        self._flow.setContentsMargins(14, 10, 14, 10)
+        self.setLayout(self._flow)
+        policy = QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+    def addWidget(self, widget: QWidget, stretch: int = 0, alignment=None) -> None:  # noqa: N802
+        if stretch:
+            widget.setSizePolicy(QSizePolicy.Expanding, widget.sizePolicy().verticalPolicy())
+        self._flow.addWidget(widget)
+
+    def addSpacing(self, amount: int) -> None:  # noqa: N802
+        self._flow.addSpacing(amount)
+
+    def addStretch(self, stretch: int = 0) -> None:  # noqa: N802
+        # В потоке выравнивание всегда слева; вызов оставлен для совместимости.
+        return
+
+    def addLayout(self, layout) -> None:  # noqa: N802
+        holder = QWidget()
+        holder.setLayout(layout)
+        self._flow.addWidget(holder)
+
+
+def filter_label(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setStyleSheet(
+        f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_SECONDARY};"
+        "background: transparent;"
+    )
+    return label
+
+
+def build_filter_card() -> tuple[FilterBar, FilterBar]:
+    bar = FilterBar()
+    return bar, bar
+
+
+def build_header(title: str, subtitle: str, icon: str = "fa5s.chart-bar") -> PageHeader:
+    return PageHeader(title, subtitle, icon)
+
+
+# ---------------------------------------------------------------------- #
+# KPI и сводки
+# ---------------------------------------------------------------------- #
+
+class KpiCard(QFrame):
+    def __init__(
+        self,
+        caption: str,
+        value: str = "0",
+        hint: str = "",
+        icon: str = "fa5s.chart-bar",
+        color: str = Theme.PRIMARY,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        apply_card(self, Theme.RADIUS_LG)
+        self.setMinimumHeight(88)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(12)
+
+        badge = QLabel()
+        badge.setFixedSize(40, 40)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setStyleSheet(
+            f"background-color: {tint(color)}; border-radius: 10px;"
+        )
+        if icon:
+            try:
+                import qtawesome as qta
+
+                badge.setPixmap(qta.icon(icon, color=color).pixmap(20, 20))
+            except Exception:
+                pass
+        layout.addWidget(badge)
+
+        text = QVBoxLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setSpacing(1)
+        self.value_label = QLabel(value)
+        self.value_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_DISPLAY}px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY}; background: transparent;"
+        )
+        text.addWidget(self.value_label)
+        caption_label = QLabel(caption)
+        caption_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
+        )
+        text.addWidget(caption_label)
+        if hint:
+            hint_label = QLabel(hint)
+            hint_label.setStyleSheet(
+                f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_MUTED};"
+                "background: transparent;"
+            )
+            text.addWidget(hint_label)
+        layout.addLayout(text, 1)
+
+    def set_value(self, value: str) -> None:
+        self.value_label.setText(value)
+
+
+class SummaryStrip(QFrame):
+    """Горизонтальная сводка над графиками: задания, лидер, тесты, версия."""
+
+    def __init__(self, version: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("summary-strip")
+        self.setFixedHeight(46)
+        self.setStyleSheet(
+            "QFrame#summary-strip {"
+            "background: qlineargradient(x1:0, y1:0, x2:1, y2:0,"
+            f" stop:0 {Theme.PRIMARY_LIGHT}, stop:0.35 {Theme.BG_PANEL},"
+            f" stop:1 {Theme.BG_PANEL});"
+            f"border: 1px solid {Theme.BORDER}; border-radius: {Theme.RADIUS_MD}px;"
+            "}"
+        )
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(14, 6, 14, 6)
+        layout.setSpacing(10)
+
+        self.tasks_value = QLabel()
+        self.top_value = QLabel()
+        self.tests_value = QLabel()
+
+        layout.addWidget(
+            self._segment("fa5s.tasks", Theme.PRIMARY, "Заданий в тренажёре", self.tasks_value)
+        )
+        layout.addWidget(self._divider())
+        layout.addWidget(
+            self._segment("fa5s.trophy", Theme.WARNING, "Самый трудолюбивый", self.top_value)
+        )
+        layout.addWidget(self._divider())
+        layout.addWidget(
+            self._segment("fa5s.check-circle", Theme.SUCCESS, "Тестов пройдено", self.tests_value)
+        )
+        layout.addStretch()
+
+        if version:
+            version_label = QLabel(version)
+            version_label.setStyleSheet(
+                f"color: {Theme.TEXT_MUTED}; font-size: {Theme.FONT_SIZE_CAPTION}px;"
+                "background: transparent;"
+            )
+            layout.addWidget(version_label)
+
+    @staticmethod
+    def _divider() -> QFrame:
+        line = QFrame()
+        line.setFixedSize(1, 20)
+        line.setStyleSheet(f"background-color: {Theme.DIVIDER}; border: none;")
+        return line
+
+    def _segment(
+        self, icon: str, color: str, caption: str, value_label: QLabel
+    ) -> QWidget:
+        segment = QWidget()
+        segment.setStyleSheet("background: transparent;")
+        layout = QHBoxLayout(segment)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(7)
+
+        badge = QLabel()
+        badge.setFixedSize(24, 24)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setStyleSheet(f"background-color: {tint(color)}; border-radius: 7px;")
+        try:
+            import qtawesome as qta
+
+            badge.setPixmap(qta.icon(icon, color=color).pixmap(13, 13))
+        except Exception:
+            pass
+        layout.addWidget(badge)
+
+        text = QLabel(
+            f'<span style="color:{Theme.TEXT_TERTIARY}; font-size:11px;">'
+            f"{html.escape(caption)}:</span>"
+        )
+        text.setTextFormat(Qt.RichText)
+        layout.addWidget(text)
+
+        value_label.setTextFormat(Qt.RichText)
+        value_label.setStyleSheet("background: transparent;")
+        layout.addWidget(value_label)
+        return segment
+
+    def update_data(self, data) -> None:
+        tasks = getattr(data, "total_tasks", 0)
+        tests = getattr(data, "total_tests", 0)
+        student = str(getattr(data, "top_student", "") or "").strip()
+        student_tests = int(getattr(data, "top_tests", 0) or 0)
+
+        self.tasks_value.setText(self._value(str(tasks)))
+        self.tests_value.setText(self._value(str(tests)))
+        if not student or student == "Нет данных":
+            self.top_value.setText(
+                self._value("нет данных", Theme.TEXT_TERTIARY, bold=False)
+            )
+            self.top_value.setToolTip("")
+        else:
+            short = student if len(student) <= 26 else student[:25].rstrip() + "…"
+            suffix = f" ({student_tests} шт)" if student_tests else ""
+            self.top_value.setText(self._value(short + suffix))
+            self.top_value.setToolTip(
+                f"{student} — {student_tests} тестов" if student_tests else student
+            )
+
+    @staticmethod
+    def _value(text: str, color: str = Theme.TEXT_PRIMARY, bold: bool = True) -> str:
+        weight = "600" if bold else "400"
+        return (
+            f'<span style="color:{color}; font-size:12px; font-weight:{weight};">'
+            f"{html.escape(text)}</span>"
+        )
+
+
+def summary_chip(
+    caption: str, value: str, color: str = Theme.PRIMARY
+) -> tuple[QFrame, QLabel]:
+    """Компактная плашка «подпись / значение» для шапок и сводок."""
+    frame = QFrame()
+    apply_card(frame, Theme.RADIUS_MD)
+    frame.setMinimumWidth(78)
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(12, 6, 12, 6)
+    layout.setSpacing(0)
+
+    value_label = QLabel(value)
+    value_label.setStyleSheet(
+        f"font-size: 18px; font-weight: bold; color: {color}; background: transparent;"
+    )
+    caption_label = QLabel(caption)
+    caption_label.setStyleSheet(
+        f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+        "background: transparent;"
+    )
+    layout.addWidget(value_label)
+    layout.addWidget(caption_label)
+    return frame, value_label
+
+
+def empty_state(text: str, hint: str = "") -> QLabel:
+    label = QLabel(f"{text}\n{hint}".strip())
+    label.setAlignment(Qt.AlignCenter)
+    label.setWordWrap(True)
+    label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+    label.setStyleSheet(
+        f"font-size: 14px; color: {Theme.TEXT_TERTIARY};"
+        "background: transparent; padding: 40px 20px;"
+    )
+    return label
+
+
+# ---------------------------------------------------------------------- #
+# Таблицы
+# ---------------------------------------------------------------------- #
+
+TABLE_STYLE = f"""
+    QTableWidget, QTableView {{
+        background-color: {Theme.BG_PANEL};
+        alternate-background-color: {Theme.BG_CARD};
+        border: none;
+        gridline-color: {Theme.DIVIDER};
+        color: {Theme.TEXT_PRIMARY};
+        font-size: 12px;
+    }}
+    QTableWidget::item, QTableView::item {{ padding: 4px 8px; }}
+    QTableWidget::item:selected, QTableView::item:selected {{
+        background-color: {Theme.PRIMARY_LIGHT};
+        color: {Theme.TEXT_PRIMARY};
+    }}
+    QHeaderView::section {{
+        background-color: {Theme.BG_CARD};
+        color: {Theme.TEXT_SECONDARY};
+        border: none;
+        border-bottom: 1px solid {Theme.BORDER};
+        padding: 6px 8px;
+        font-size: 12px;
+        font-weight: bold;
+    }}
+"""
+
+
+def apply_table_style(table: QTableWidget) -> None:
+    table.setStyleSheet(TABLE_STYLE)
+    table.setAlternatingRowColors(True)
+    table.verticalHeader().setVisible(False)
+    table.verticalHeader().setDefaultSectionSize(30)
+    table.setWordWrap(False)
+    header = table.horizontalHeader()
+    header.setDefaultAlignment(Qt.AlignCenter)
+    header.setHighlightSections(False)
+
+
+def make_table(headers: list[str], parent: QWidget | None = None) -> QTableWidget:
+    table = QTableWidget(parent)
+    table.setColumnCount(len(headers))
+    table.setHorizontalHeaderLabels(headers)
+    apply_table_style(table)
+    table.setSelectionBehavior(QTableWidget.SelectRows)
+    table.setEditTriggers(QTableWidget.NoEditTriggers)
+    table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+    return table
+
+
+__all__ = [
+    "Card",
+    "FilterBar",
+    "KpiCard",
+    "PageHeader",
+    "TABLE_STYLE",
+    "apply_card",
+    "apply_table_style",
+    "build_filter_card",
+    "build_header",
+    "card_style",
+    "empty_state",
+    "filter_label",
+    "make_button",
+    "make_table",
+    "page_background",
+    "restyle_button",
+    "set_icon",
+    "summary_chip",
+]

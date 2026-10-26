@@ -7,11 +7,12 @@
 
 from __future__ import annotations
 
-import glob
 import os
 import random
 import sqlite3
 
+from app.core.subject_profile import current_profile
+from app.core.task_storage import TaskStorage
 from app.stats.data.skills import SkillInfo
 
 PRIORITY_ORDER = {
@@ -33,10 +34,11 @@ def find_task_image(
     Возвращает ``(rel_path, full_path)``; rel_path вида ``1/1_1.jpg``.
     """
     # 1. Задача, выбранная учителем вручную.
+    storage = TaskStorage(filepath)
     if custom_task_id:
         normalized = str(custom_task_id).replace("\\", "/").lstrip("/")
-        full = os.path.normpath(os.path.join(filepath, normalized))
-        if os.path.isfile(full):
+        full = storage.resolve_abs(normalized)
+        if full:
             return normalized, full
 
     # 2. По навыку из таблицы task_skills (по весу).
@@ -52,24 +54,21 @@ def find_task_image(
             for (task_id,) in rows:
                 if task_id:
                     normalized = str(task_id).replace("\\", "/").lstrip("/")
-                    full = os.path.normpath(os.path.join(filepath, normalized))
-                    if os.path.isfile(full):
+                    full = storage.resolve_abs(normalized)
+                    if full:
                         return normalized, full
         except Exception:
             pass
 
     # 3. Первая картинка в папке задания.
-    task_dir = os.path.normpath(os.path.join(filepath, str(task_type)))
-    if os.path.isdir(task_dir):
-        for candidate in (f"{task_type}_1.jpg", f"{task_type}_1.png", f"{task_type}_2.jpg"):
-            full = os.path.join(task_dir, candidate)
-            if os.path.isfile(full):
-                return f"{task_type}/{candidate}", full
-        for ext in ("*.jpg", "*.jpeg", "*.png"):
-            images = sorted(glob.glob(os.path.join(task_dir, ext)))
-            if images:
-                chosen = images[0]
-                return f"{task_type}/{os.path.basename(chosen)}", chosen
+    entries = storage.task_files(task_type)
+    files_by_name = {name: full for name, full in entries}
+    for candidate in (f"{task_type}_1.jpg", f"{task_type}_1.png", f"{task_type}_2.jpg"):
+        if candidate in files_by_name:
+            return f"{task_type}/{candidate}", files_by_name[candidate]
+    if entries:
+        _logical, full = entries[0]
+        return f"{task_type}/{os.path.basename(full)}", full
     return None, None
 
 
@@ -140,13 +139,17 @@ def load_skill_tasks(db_path: str, skill_id: str) -> list[dict]:
 def build_group_variant(
     filepath: str, db_path: str, problem_sids: list[str]
 ) -> list[str]:
-    """Собрать 10 картинок варианта по проблемным навыкам группы.
+    """Собрать вариант по проблемным навыкам группы.
 
-    Для каждой позиции 1–10 берётся случайное задание из связанных с
+    Для каждой позиции профиля берётся случайное задание из связанных с
     навыками; недостающие добираются случайными из папок позиций.
     Возвращает полные пути к изображениям.
     """
-    candidates_by_pos: dict[str, list[str]] = {str(i): [] for i in range(1, 11)}
+    task_numbers = tuple(current_profile().task_numbers())
+    storage = TaskStorage(filepath, task_numbers=task_numbers)
+    candidates_by_pos: dict[str, list[str]] = {
+        str(i): [] for i in task_numbers
+    }
     try:
         conn = sqlite3.connect(db_path)
         placeholders = ",".join("?" for _ in problem_sids)
@@ -164,36 +167,34 @@ def build_group_variant(
         pass
 
     images: list[str] = []
-    for pos in range(1, 11):
+    for pos in task_numbers:
         candidates = candidates_by_pos.get(str(pos), [])
         if candidates:
             chosen = random.choice(candidates)
-            full = os.path.join(filepath, chosen)
-            if os.path.isfile(full):
+            full = storage.resolve_abs(chosen)
+            if full:
                 images.append(full)
                 continue
-        fallback = _pick_random_task(filepath, pos)
+        fallback = _pick_random_task(storage, pos)
         if fallback:
             images.append(fallback)
 
-    while len(images) < 10:
-        fallback = _pick_random_task(filepath, len(images) + 1)
+    while len(images) < len(task_numbers):
+        fallback = _pick_random_task(storage, len(images) + 1)
         if not fallback:
             break
         images.append(fallback)
-    return images[:10]
+    return images[: len(task_numbers)]
 
 
-def _pick_random_task(filepath: str, pos: int) -> str | None:
-    task_dir = os.path.join(filepath, str(pos))
-    if not os.path.isdir(task_dir):
-        return None
+def _pick_random_task(storage: TaskStorage, pos: int) -> str | None:
     files = [
-        f for f in os.listdir(task_dir)
-        if f.lower().endswith((".jpg", ".jpeg", ".png", ".gif", ".bmp"))
+        full
+        for _logical, full in storage.task_files(pos)
+        if full.lower().endswith((".jpg", ".jpeg", ".png", ".gif", ".bmp"))
     ]
     if files:
-        return os.path.join(task_dir, random.choice(files))
+        return random.choice(files)
     return None
 
 

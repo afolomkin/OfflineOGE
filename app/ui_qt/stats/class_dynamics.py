@@ -4,15 +4,13 @@ from __future__ import annotations
 
 import datetime
 
-from PySide6.QtCore import QDate, QTimer, Qt
+from PySide6.QtCore import QDate, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
     QFrame,
     QHBoxLayout,
-    QLabel,
     QMessageBox,
-    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -22,7 +20,8 @@ from app import _state
 from app.core.utils import Utils
 from app.stats import scope
 from app.stats.data.class_dynamics import StudentDynamics, load_class_dynamics
-from app.ui_qt.common import apply_card, btn_style, set_icon
+from app.ui_qt.design.charts import ChartCard, polish_axes
+from app.ui_qt.design.widgets import page_background, make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -66,7 +65,7 @@ class ClassDynamicsPage(QWidget):
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
@@ -106,11 +105,7 @@ class ClassDynamicsPage(QWidget):
 
         filters.addStretch()
 
-        self.show_btn = QPushButton("Показать")
-        self.show_btn.setCursor(Qt.PointingHandCursor)
-        self.show_btn.setFixedHeight(34)
-        self.show_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(self.show_btn, "fa5s.sync-alt", "white", 14)
+        self.show_btn = make_button("Показать", "primary", "fa5s.sync-alt")
         self.show_btn.clicked.connect(self.refresh)
         filters.addWidget(self.show_btn)
         outer.addWidget(filter_card)
@@ -214,14 +209,6 @@ class ClassDynamicsPage(QWidget):
         height_inches = max(3.4, count * per_student + 1.0)
         fig.set_size_inches(12, height_inches)
 
-        fig.suptitle(
-            f"Динамика баллов: {klass} класс",
-            fontsize=15,
-            fontweight="bold",
-            color=Theme.TEXT_PRIMARY,
-            y=0.995,
-        )
-
         for index, student in enumerate(data, 1):
             ax = fig.add_subplot(count, 1, index)
             dates = [point.record_date.strftime("%d.%m") for point in student.points]
@@ -272,28 +259,28 @@ class ClassDynamicsPage(QWidget):
             ax.set_xlabel("Дата", fontsize=11, labelpad=8)
             ax.set_ylim(-1, 13)
             ax.set_yticks(range(0, 13))
-            ax.set_yticklabels(range(0, 13), fontsize=10)
+            ax.set_yticklabels([str(value) for value in range(0, 13)])
+            polish_axes(ax, grid_axis="y", labelsize=9, left_spine=True)
             ax.tick_params(axis="x", rotation=30, labelsize=9, pad=5)
-            ax.grid(True, color=Theme.BORDER, linestyle="--", alpha=0.8)
-            ax.set_axisbelow(True)
             ax.legend(loc="upper right", fontsize=10)
 
         fig.subplots_adjust(
             left=0.09,
             right=0.97,
-            top=0.88,
-            bottom=0.14,
+            top=0.92,
+            bottom=0.22,
             hspace=0.6,
         )
 
         canvas.setFixedHeight(int(height_inches * 100) + 30)
         canvas.setMinimumWidth(600)
 
-        card = QFrame()
-        apply_card(card, 12)
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(10, 10, 10, 10)
-        card_layout.addWidget(canvas)
+        card = ChartCard(
+            f"Динамика баллов — {klass} класс",
+            "fa5s.chart-line",
+            "Каждый график — один ученик",
+        )
+        card.addWidget(canvas)
         self.chart_layout.addWidget(card)
         self.chart_layout.addStretch()
 

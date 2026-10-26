@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMessageBox,
-    QPushButton,
     QScrollArea,
     QSplitter,
     QVBoxLayout,
@@ -27,7 +26,8 @@ from PySide6.QtWidgets import (
 
 from app.stats import scope
 from app.stats.data.teacher_reports import load_fatigue_data
-from app.ui_qt.common import apply_card, btn_style, set_icon
+from app.ui_qt.design.charts import ChartCard, polish_axes
+from app.ui_qt.design.widgets import page_background, apply_card, make_button
 from app.ui_qt.stats.common import (
     build_header,
     checkbox_style,
@@ -55,7 +55,7 @@ class FatigueAnalysisPage(QWidget):
         QTimer.singleShot(0, self._init_defaults)
 
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
@@ -99,13 +99,9 @@ class FatigueAnalysisPage(QWidget):
         panel.addLayout(row)
 
         select_row = QHBoxLayout()
-        select_all_btn = QPushButton("Все")
-        select_all_btn.setFixedHeight(28)
-        select_all_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
+        select_all_btn = make_button("Все", "secondary", height=28)
         select_all_btn.clicked.connect(lambda: self._set_all_checked(True))
-        clear_btn = QPushButton("Снять")
-        clear_btn.setFixedHeight(28)
-        clear_btn.setStyleSheet(btn_style(Theme.BG_CARD, Theme.BORDER))
+        clear_btn = make_button("Снять", "secondary", height=28)
         clear_btn.clicked.connect(lambda: self._set_all_checked(False))
         select_row.addWidget(select_all_btn)
         select_row.addWidget(clear_btn)
@@ -126,11 +122,7 @@ class FatigueAnalysisPage(QWidget):
         self.students_scroll.setWidget(self.students_holder)
         panel.addWidget(self.students_scroll, 1)
 
-        build_btn = QPushButton("Построить график")
-        build_btn.setCursor(Qt.PointingHandCursor)
-        build_btn.setFixedHeight(34)
-        build_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(build_btn, "fa5s.chart-line", "white", 14)
+        build_btn = make_button("Построить график", "primary", "fa5s.chart-line")
         build_btn.clicked.connect(self.refresh)
         panel.addWidget(build_btn)
         splitter.addWidget(filter_panel)
@@ -168,6 +160,10 @@ class FatigueAnalysisPage(QWidget):
         self.start_edit.setDate(QDate(start.year, start.month, start.day))
         self.end_edit.setDate(QDate(end.year, end.month, end.day))
         self._on_class_changed()
+        self.chart_layout.addWidget(
+            empty_state("Выберите учеников и постройте график")
+        )
+        self.chart_layout.addStretch()
 
     def _on_class_changed(self) -> None:
         klass = self.class_combo.currentText().strip()
@@ -236,7 +232,7 @@ class FatigueAnalysisPage(QWidget):
         self.info_label.setText(f"Учеников: {len(data)} | Период: {start} — {end}")
 
         fig, canvas = make_figure()
-        fig.set_size_inches(13, 6)
+        fig.set_size_inches(13, 4.8)
         ax1 = fig.add_subplot(111)
         ax2 = ax1.twinx()
 
@@ -262,19 +258,17 @@ class FatigueAnalysisPage(QWidget):
         ax2.set_ylabel("Количество ошибок", color=Theme.DANGER)
         ax1.tick_params(axis="y", labelcolor=Theme.PRIMARY)
         ax2.tick_params(axis="y", labelcolor=Theme.DANGER)
-        ax1.set_title(f"Анализ утомляемости — {klass} класс", fontweight="bold")
-        ax1.grid(True, linestyle="--", alpha=0.7, color=Theme.BORDER)
-        ax1.set_axisbelow(True)
-        for spine in ("top",):
-            ax1.spines[spine].set_visible(False)
-            ax2.spines[spine].set_visible(False)
+        polish_axes(ax1, grid_axis="y", labelsize=9, left_spine=True)
+        ax2.spines["top"].set_visible(False)
+        ax2.spines["right"].set_color(Theme.BORDER)
         fig.tight_layout()
 
-        card = QFrame()
-        apply_card(card, 12)
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(8, 8, 8, 8)
-        card_layout.addWidget(canvas)
+        card = ChartCard(
+            f"Анализ утомляемости — {klass} класс",
+            "fa5s.battery-quarter",
+            "Время выполнения и ошибки по датам",
+        )
+        card.addWidget(canvas)
         canvas.setFixedHeight(480)
         self.chart_layout.addWidget(card)
         self.chart_layout.addStretch()

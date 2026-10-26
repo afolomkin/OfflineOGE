@@ -18,14 +18,11 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
-    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -35,12 +32,16 @@ from app import _state
 from app.core import settings_repo
 from app.core.data_manager import read_students_from_db
 from app.editors.student_import import ImportStudent, bulk_insert, parse_file
-from app.ui_qt.common import apply_card, ask_yes_no, btn_style, set_icon
+from app.ui_qt.common import ask_yes_no
+from app.ui_qt.design.widgets import (
+    Card,
+    filter_label,
+    make_button,
+    make_table,
+)
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
-    combo_style,
-    db_path,
     empty_state,
     page_background,
     summary_chip,
@@ -62,51 +63,6 @@ COLUMNS = (
     ("Сдаёт ОГЭ", 110, False, Qt.AlignCenter),
 )
 
-EDITABLE_ROWS_STYLES = f"""
-    QTableWidget {{
-        background-color: {Theme.BG_PANEL};
-        alternate-background-color: {Theme.BG_CARD};
-        border: none;
-        gridline-color: {Theme.DIVIDER};
-        color: {Theme.TEXT_PRIMARY};
-        font-size: 12px;
-    }}
-    QTableWidget::item {{ padding: 4px 8px; }}
-    QTableWidget::item:selected {{
-        background-color: {Theme.PRIMARY_LIGHT};
-        color: {Theme.TEXT_PRIMARY};
-    }}
-    QHeaderView::section {{
-        background-color: {Theme.PRIMARY};
-        color: white;
-        border: none;
-        border-right: 1px solid #93C5FD;
-        padding: 7px 8px;
-        font-size: 12px;
-        font-weight: bold;
-    }}
-"""
-
-
-_SECONDARY_QSS = f"""
-    QPushButton {{
-        background-color: {Theme.BG_CARD}; color: {Theme.TEXT_SECONDARY};
-        border: 1px solid {Theme.BORDER}; border-radius: 8px;
-        padding: 5px 10px; font-size: 13px;
-    }}
-    QPushButton:hover {{ background-color: {Theme.BORDER}; }}
-"""
-
-
-def _pbutton(text: str, bg: str, hover: str, compact: bool = False) -> QPushButton:
-    button = QPushButton(text)
-    button.setCursor(Qt.PointingHandCursor)
-    button.setStyleSheet(
-        btn_style(bg, hover)
-        .replace("padding: 8px 14px", "padding: 5px 10px" if compact else "padding: 8px 14px")
-    )
-    return button
-
 
 class StudentsPage(QWidget):
     """База учащихся: классы, учебный год, школа и статус ОГЭ."""
@@ -127,73 +83,50 @@ class StudentsPage(QWidget):
         layout.setSpacing(10)
 
         # Шапка со сводкой и кнопкой сохранения.
-        header = QFrame()
-        apply_card(header, 14)
-        h = QHBoxLayout(header)
-        h.setContentsMargins(20, 14, 20, 14)
-        h.setSpacing(14)
-        badge = QLabel()
-        badge.setFixedSize(44, 44)
-        badge.setAlignment(Qt.AlignCenter)
-        badge.setStyleSheet(f"background-color: {Theme.PRIMARY_LIGHT}; border-radius: 12px;")
-        try:
-            from qtawesome import icon as qta_icon
-            badge.setPixmap(qta_icon("fa5s.users", color=Theme.PRIMARY).pixmap(22, 22))
-        except Exception:
-            pass
-        h.addWidget(badge)
-        title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        t1 = QLabel("Пользователи")
-        t1.setStyleSheet(f"font-size: 20px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
-        t2 = QLabel("База учащихся: классы, учебный год, школа и статус ОГЭ")
-        t2.setStyleSheet(f"font-size: 12px; color: {Theme.TEXT_TERTIARY};")
-        title_box.addWidget(t1)
-        title_box.addWidget(t2)
-        h.addLayout(title_box, 1)
+        header = build_header(
+            "Пользователи",
+            "База учащихся: классы, учебный год, школа и статус ОГЭ",
+            "fa5s.users",
+        )
+        h = header.layout()
         self.chip_total, self.chip_total_val = summary_chip("Всего", "0")
         self.chip_visible, self.chip_visible_val = summary_chip("Показано", "0")
         self.chip_exam, self.chip_exam_val = summary_chip("Сдают ОГЭ", "0", "#10B981")
         self.chip_avg, self.chip_avg_val = summary_chip("Средний балл", "0.00", "#F59E0B")
         for chip in (self.chip_total, self.chip_visible, self.chip_exam, self.chip_avg):
             h.addWidget(chip)
-        self.save_btn = _pbutton("Сохранить изменения", Theme.PRIMARY, Theme.PRIMARY_HOVER)
-        set_icon(self.save_btn, "fa5s.save", "white", 13)
+        self.save_btn = make_button(
+            "Сохранить изменения", "primary", icon="fa5s.save"
+        )
         self.save_btn.clicked.connect(self._save_data)
         h.addWidget(self.save_btn)
         layout.addWidget(header)
 
         # Фильтры.
         filter_frame, frow = build_filter_card()
-        frow.addWidget(QLabel("Поиск:"))
+        frow.addWidget(filter_label("Поиск:"))
         self.search_entry = QLineEdit()
         self.search_entry.setPlaceholderText("ФИО, класс, школа…")
         self.search_entry.setClearButtonEnabled(True)
         self.search_entry.setFixedWidth(220)
-        self.search_entry.setStyleSheet(
-            f"QLineEdit {{ background-color: {Theme.BG_PANEL}; border: 1px solid"
-            f" {Theme.BORDER}; border-radius: 8px; padding: 4px 12px; font-size: 13px;"
-            f" color: {Theme.TEXT_PRIMARY}; }} QLineEdit:focus {{ border-color:"
-            f" {Theme.PRIMARY}; }}"
-        )
         self.search_entry.textChanged.connect(lambda _t: self._populate())
         frow.addWidget(self.search_entry)
 
-        frow.addWidget(QLabel("Класс:"))
+        frow.addWidget(filter_label("Класс:"))
         self.class_combo = QComboBox()
-        self.class_combo.setStyleSheet(combo_style())
+        self.class_combo.setMinimumWidth(110)
         self.class_combo.currentTextChanged.connect(lambda _t: self._populate())
         frow.addWidget(self.class_combo)
 
-        frow.addWidget(QLabel("Уч. год:"))
+        frow.addWidget(filter_label("Уч. год:"))
         self.year_combo = QComboBox()
-        self.year_combo.setStyleSheet(combo_style())
+        self.year_combo.setMinimumWidth(120)
         self.year_combo.currentTextChanged.connect(lambda _t: self._populate())
         frow.addWidget(self.year_combo)
 
-        frow.addWidget(QLabel("Экзамен:"))
+        frow.addWidget(filter_label("Экзамен:"))
         self.exam_combo = QComboBox()
-        self.exam_combo.setStyleSheet(combo_style())
+        self.exam_combo.setMinimumWidth(140)
         self.exam_combo.addItems(["Все", "Сдающие ОГЭ", "Не сдающие"])
         self.exam_combo.currentTextChanged.connect(lambda _t: self._populate())
         frow.addWidget(self.exam_combo)
@@ -201,16 +134,11 @@ class StudentsPage(QWidget):
         frow.addStretch()
         self.selected_label = QLabel("")
         self.selected_label.setStyleSheet(
-            f"font-size: 12px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
         )
         frow.addWidget(self.selected_label)
-        clear_btn = _pbutton("Сбросить", Theme.BG_CARD, Theme.BORDER, compact=True)
-        clear_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.BG_CARD}; color:"
-            f" {Theme.TEXT_SECONDARY}; border: 1px solid {Theme.BORDER};"
-            f" border-radius: 8px; padding: 5px 10px; font-size: 13px; }}"
-            f" QPushButton:hover {{ background-color: {Theme.BORDER}; }}"
-        )
+        clear_btn = make_button("Сбросить", "secondary", icon="fa5s.undo", height=30)
         clear_btn.clicked.connect(self._clear_filters)
         frow.addWidget(clear_btn)
         layout.addWidget(filter_frame)
@@ -219,61 +147,52 @@ class StudentsPage(QWidget):
         actions = QHBoxLayout()
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(8)
-        add_btn = _pbutton("Добавить учеников", Theme.PRIMARY, Theme.PRIMARY_HOVER)
-        set_icon(add_btn, "fa5s.user-plus", "white", 13)
+        add_btn = make_button(
+            "Добавить учеников", "primary", icon="fa5s.user-plus"
+        )
         add_btn.clicked.connect(self._add_students)
         actions.addWidget(add_btn)
 
-        del_btn = _pbutton("Удалить выбранных", "#EF4444", "#DC2626")
-        set_icon(del_btn, "fa5s.trash-alt", "white", 13)
+        del_btn = make_button(
+            "Удалить выбранных", "danger", icon="fa5s.trash-alt"
+        )
         del_btn.clicked.connect(self._delete_selected)
         actions.addWidget(del_btn)
         actions.addSpacing(6)
 
-        exam_btn = _pbutton("Сдаёт ОГЭ", Theme.BG_CARD, Theme.BORDER, compact=True)
-        exam_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.BG_CARD}; color: #B45309;"
-            f" border: 1px solid {Theme.BORDER}; border-radius: 8px; padding: 5px 10px;"
-            f" font-size: 13px; }} QPushButton:hover {{ background-color: #FEF3C7; }}"
+        exam_btn = make_button(
+            "Сдаёт ОГЭ", "success", icon="fa5s.check", height=30
         )
         exam_btn.clicked.connect(lambda: self._toggle_exam(1))
         actions.addWidget(exam_btn)
-        unexam_btn = _pbutton("Снять отметку", Theme.BG_CARD, Theme.BORDER, compact=True)
-        unexam_btn.setStyleSheet(exam_btn.styleSheet().replace("#B45309", Theme.TEXT_SECONDARY))
+        unexam_btn = make_button("Снять отметку", "secondary", height=30)
         unexam_btn.clicked.connect(lambda: self._toggle_exam(0))
         actions.addWidget(unexam_btn)
         actions.addSpacing(6)
 
-        recalc_btn = None
         if _state.utils is not None and hasattr(_state.utils, "refresh_student_progress"):
-            recalc_btn = _pbutton("Пересчитать ср. балл", Theme.BG_CARD, Theme.BORDER, compact=True)
-            recalc_btn.setStyleSheet(_SECONDARY_QSS)
+            recalc_btn = make_button(
+                "Пересчитать ср. балл", "secondary", icon="fa5s.calculator", height=30
+            )
             recalc_btn.clicked.connect(self._recalc_averages)
             actions.addWidget(recalc_btn)
 
-        refresh_btn = _pbutton("Обновить", Theme.BG_CARD, Theme.BORDER, compact=True)
-        refresh_btn.setStyleSheet(_SECONDARY_QSS)
-        set_icon(refresh_btn, "fa5s.sync-alt", Theme.TEXT_SECONDARY, 12)
+        refresh_btn = make_button(
+            "Обновить", "secondary", icon="fa5s.sync-alt", height=30
+        )
         refresh_btn.clicked.connect(self._load_data)
         actions.addWidget(refresh_btn)
         actions.addStretch()
         layout.addLayout(actions)
 
         # Таблица.
-        self.table = QTableWidget(0, len(COLUMNS))
-        self.table.setHorizontalHeaderLabels([c[0] for c in COLUMNS])
-        self.table.setStyleSheet(EDITABLE_ROWS_STYLES)
-        self.table.setAlternatingRowColors(True)
-        self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(30)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table = make_table([c[0] for c in COLUMNS])
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.table.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
-        self.table.setWordWrap(False)
+        self.table.setEditTriggers(
+            QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed
+        )
         self.table.setSortingEnabled(True)
         header_view = self.table.horizontalHeader()
-        header_view.setDefaultAlignment(Qt.AlignCenter)
-        header_view.setHighlightSections(False)
         for col, (_title, width, _editable, _align) in enumerate(COLUMNS):
             mode = (
                 QHeaderView.Stretch
@@ -300,7 +219,8 @@ class StudentsPage(QWidget):
             "Изменения применяются кнопкой «Сохранить изменения»."
         )
         hint.setStyleSheet(
-            f"font-size: 11px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
         )
         layout.addWidget(hint)
 
@@ -390,7 +310,14 @@ class StudentsPage(QWidget):
         rows = self._visible_students()
         self._loading = True
         self.table.setSortingEnabled(False)
+        self.table.setUpdatesEnabled(False)
         self.table.setRowCount(len(rows))
+        flags = [
+            Qt.ItemIsSelectable | Qt.ItemIsEnabled
+            | (Qt.ItemIsEditable if editable else Qt.NoItemFlags)
+            for _title, _w, editable, _align in COLUMNS
+        ]
+        alignments = [align | Qt.AlignVCenter for _t, _w, _e, align in COLUMNS]
         for r, s in enumerate(rows):
             is_exam = int(s.get("is_exam", 0) or 0)
             avg = s.get("avg", 3.0)
@@ -412,23 +339,22 @@ class StudentsPage(QWidget):
             )
             for col, value in enumerate(values):
                 item = QTableWidgetItem(value)
-                _title, _w, editable, align = COLUMNS[col]
-                item.setTextAlignment(align | Qt.AlignVCenter)
-                item.setFlags(
-                    Qt.ItemIsSelectable | Qt.ItemIsEnabled
-                    | (Qt.ItemIsEditable if editable else Qt.NoItemFlags)
-                )
-                if not editable:
+                item.setTextAlignment(alignments[col])
+                item.setFlags(flags[col])
+                if not COLUMNS[col][2]:
                     item.setData(Qt.UserRole, "locked")
                 self.table.setItem(r, col, item)
+        self.table.setUpdatesEnabled(True)
         self.table.setSortingEnabled(True)
         self._loading = False
-        self._update_badges(len(rows))
+        self._update_badges(len(rows), rows)
         self.empty_label.setVisible(not rows)
         self.table.setVisible(bool(rows))
 
-    def _update_badges(self, visible: int) -> None:
-        exam_count = sum(1 for s in self._visible_students() if int(s.get("is_exam", 0) or 0) == 1)
+    def _update_badges(self, visible: int, visible_rows: list[dict]) -> None:
+        exam_count = sum(
+            1 for s in visible_rows if int(s.get("is_exam", 0) or 0) == 1
+        )
         values = []
         for s in self.students:
             try:
@@ -529,7 +455,7 @@ class StudentsPage(QWidget):
             if item is not None:
                 item.setText("✔ Да" if new_val else "—")
         self._loading = False
-        self._update_badges(self.table.rowCount())
+        self._update_badges(self.table.rowCount(), self._visible_students())
 
     def _save_data(self) -> None:
         """Синхронизирует self.students (с правками таблицы) с базой."""
@@ -676,17 +602,24 @@ class AddStudentsDialog(QDialog):
 
         header = QHBoxLayout()
         title_box = QVBoxLayout()
+        title_box.setSpacing(2)
         t1 = QLabel("Добавление новых учеников")
-        t1.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
+        t1.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_TITLE}px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY};"
+        )
         t2 = QLabel("Заполните анкету слева и добавьте учеников в список перед сохранением")
-        t2.setStyleSheet(f"font-size: 12px; color: {Theme.TEXT_TERTIARY};")
+        t2.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_TERTIARY};"
+        )
         title_box.addWidget(t1)
         title_box.addWidget(t2)
         header.addLayout(title_box, 1)
         self.pending_badge = QLabel("В списке: 0 учеников")
         self.pending_badge.setStyleSheet(
             f"background-color: {Theme.PRIMARY_LIGHT}; color: {Theme.PRIMARY};"
-            "border-radius: 8px; padding: 6px 14px; font-weight: bold; font-size: 12px;"
+            "border-radius: 8px; padding: 6px 14px; font-weight: bold;"
+            f"font-size: {Theme.FONT_SIZE_BODY}px;"
         )
         header.addWidget(self.pending_badge)
         layout.addLayout(header)
@@ -695,13 +628,13 @@ class AddStudentsDialog(QDialog):
         body.setSpacing(10)
 
         # Анкета.
-        form_card = QFrame()
-        apply_card(form_card)
-        form = QVBoxLayout(form_card)
-        form.setContentsMargins(16, 14, 16, 14)
-        form.setSpacing(6)
+        form_card = Card(margins=(16, 14, 16, 14), spacing=6)
+        form = form_card.body
         ft = QLabel("Анкета ученика")
-        ft.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
+        ft.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_LARGE}px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY};"
+        )
         form.addWidget(ft)
 
         existing_classes = sorted(
@@ -714,7 +647,6 @@ class AddStudentsDialog(QDialog):
 
         self.class_combo = QComboBox()
         self.class_combo.setEditable(True)
-        self.class_combo.setStyleSheet(combo_style())
         self.class_combo.addItems(existing_classes)
         self.year_edit = QLineEdit(str(getattr(_state, "current_academic_year", "") or ""))
         self.school_edit = QLineEdit(str(getattr(_state, "current_school", "") or ""))
@@ -730,66 +662,50 @@ class AddStudentsDialog(QDialog):
             ("Школа", self.school_edit),
         ):
             cap = QLabel(label_text)
-            cap.setStyleSheet(f"font-weight: bold; font-size: 12px; color: {Theme.TEXT_PRIMARY};")
-            form.addWidget(cap)
-            widget.setStyleSheet(
-                f"QLineEdit, QComboBox {{ border: 1px solid {Theme.BORDER};"
-                f" border-radius: 8px; padding: 5px 10px; font-size: 13px;"
-                f" background: {Theme.BG_PANEL}; color: {Theme.TEXT_PRIMARY}; }}"
+            cap.setStyleSheet(
+                f"font-weight: bold; font-size: {Theme.FONT_SIZE_BODY}px;"
+                f"color: {Theme.TEXT_PRIMARY};"
             )
+            form.addWidget(cap)
             form.addWidget(widget)
 
         self.form_status = QLabel("")
-        self.form_status.setStyleSheet(f"font-size: 11px; color: {Theme.DANGER};")
+        self.form_status.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.DANGER};"
+        )
         form.addWidget(self.form_status)
 
-        add_btn = QPushButton("Добавить в список →")
-        add_btn.setCursor(Qt.PointingHandCursor)
-        add_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        add_btn = make_button("Добавить в список", "primary", icon="fa5s.arrow-right")
         add_btn.clicked.connect(self._add_to_list)
         form.addWidget(add_btn)
         form.addStretch()
         body.addWidget(form_card, 0)
 
         # Очередь.
-        list_card = QFrame()
-        apply_card(list_card)
-        list_layout = QVBoxLayout(list_card)
-        list_layout.setContentsMargins(14, 12, 14, 12)
-        list_layout.setSpacing(8)
+        list_card = Card(margins=(14, 12, 14, 12), spacing=8)
+        list_layout = list_card.body
         lt = QLabel("Подготовленные записи к внесению")
-        lt.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
+        lt.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_LARGE}px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY};"
+        )
         list_layout.addWidget(lt)
 
-        self.pending_table = QTableWidget(0, 7)
-        self.pending_table.setHorizontalHeaderLabels(
+        self.pending_table = make_table(
             ["№", "Класс", "Фамилия", "Имя", "Отчество", "Уч. год", "Школа"]
         )
-        self.pending_table.verticalHeader().setVisible(False)
-        self.pending_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.pending_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.pending_table.setAlternatingRowColors(True)
         self.pending_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         list_layout.addWidget(self.pending_table, 1)
 
         btns = QHBoxLayout()
-        import_btn = QPushButton("Импорт из файла")
-        import_btn.setCursor(Qt.PointingHandCursor)
-        import_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        btns.setSpacing(8)
+        import_btn = make_button("Импорт из файла", "primary", icon="fa5s.file-import")
         import_btn.clicked.connect(self._import_file)
         btns.addWidget(import_btn)
-        del_one = QPushButton("Удалить выбранного")
-        del_one.setCursor(Qt.PointingHandCursor)
-        del_one.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.BG_CARD}; color: {Theme.TEXT_PRIMARY};"
-            f" border: 1px solid {Theme.BORDER}; border-radius: 9px; padding: 8px 14px;"
-            f" font-size: 14px; }} QPushButton:hover {{ background-color: {Theme.BORDER}; }}"
-        )
+        del_one = make_button("Удалить выбранного", "secondary")
         del_one.clicked.connect(self._delete_pending)
         btns.addWidget(del_one)
-        clear_btn = QPushButton("Очистить список")
-        clear_btn.setCursor(Qt.PointingHandCursor)
-        clear_btn.setStyleSheet(del_one.styleSheet())
+        clear_btn = make_button("Очистить список", "secondary")
         clear_btn.clicked.connect(self._clear_pending)
         btns.addWidget(clear_btn)
         btns.addStretch()
@@ -798,21 +714,18 @@ class AddStudentsDialog(QDialog):
         layout.addLayout(body, 1)
 
         footer = QHBoxLayout()
+        footer.setSpacing(8)
         note = QLabel("Ученики из списка будут внесены в общую таблицу по нажатию кнопки справа.")
-        note.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
-        footer.addWidget(note, 1)
-        cancel_btn = QPushButton("Отмена")
-        cancel_btn.setCursor(Qt.PointingHandCursor)
-        cancel_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.BG_CARD}; color: {Theme.TEXT_PRIMARY};"
-            f" border: 1px solid {Theme.BORDER}; border-radius: 9px; padding: 8px 14px;"
-            f" font-size: 14px; }} QPushButton:hover {{ background-color: {Theme.BORDER}; }}"
+        note.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
         )
+        footer.addWidget(note, 1)
+        cancel_btn = make_button("Отмена", "secondary")
         cancel_btn.clicked.connect(self.reject)
         footer.addWidget(cancel_btn)
-        self.commit_btn = QPushButton("Внести в общую таблицу (0)")
-        self.commit_btn.setCursor(Qt.PointingHandCursor)
-        self.commit_btn.setStyleSheet(btn_style("#10B981", "#059669"))
+        self.commit_btn = make_button(
+            "Внести в общую таблицу (0)", "success", icon="fa5s.check"
+        )
         self.commit_btn.clicked.connect(self._commit)
         footer.addWidget(self.commit_btn)
         layout.addLayout(footer)
@@ -828,7 +741,9 @@ class AddStudentsDialog(QDialog):
         if not (klass and lname and fname and och):
             if show_error:
                 self.form_status.setText("Заполните класс, фамилию, имя и отчество.")
-                self.form_status.setStyleSheet(f"font-size: 11px; color: {Theme.DANGER};")
+                self.form_status.setStyleSheet(
+                    f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.DANGER};"
+                )
             return None
         self.form_status.setText("")
         return {
@@ -846,7 +761,9 @@ class AddStudentsDialog(QDialog):
         self.fname_edit.clear()
         self.och_edit.clear()
         self.form_status.setText(f"{record['Фамилия']} {record['Имя']} добавлен в список.")
-        self.form_status.setStyleSheet(f"font-size: 11px; color: #059669;")
+        self.form_status.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.SUCCESS_DARK};"
+        )
         self._refresh_pending()
         self.lname_edit.setFocus()
 
@@ -943,7 +860,9 @@ class AddStudentsDialog(QDialog):
 
         self._refresh_pending()
         self.form_status.setText(f"Загружено {len(imported)} уч. из файла.")
-        self.form_status.setStyleSheet("font-size: 11px; color: #059669;")
+        self.form_status.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.SUCCESS_DARK};"
+        )
 
     def _commit(self) -> None:
         uncommitted = self._form_record(show_error=False)

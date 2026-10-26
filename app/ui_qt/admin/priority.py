@@ -23,14 +23,14 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from app import _state
-from app.ui_qt.common import apply_card, ask_yes_no, btn_style
+from app.ui_qt.common import apply_card, ask_yes_no
+from app.ui_qt.design.widgets import PageHeader, make_button
 from app.ui_qt.stats.common import (
     checkbox_style,
     combo_style,
@@ -47,17 +47,6 @@ PRIORITY_COLORS = {
     "средний": ("#FEF3C7", "#B45309"),
     "высокий": ("#DFF6DD", "#059669"),
 }
-
-_SECONDARY_QSS = f"""
-    QPushButton {{
-        background-color: {Theme.BG_CARD}; color: {Theme.TEXT_SECONDARY};
-        border: 1px solid {Theme.BORDER}; border-radius: 8px;
-        padding: 5px 10px; font-size: 12px;
-    }}
-    QPushButton:hover {{ background-color: {Theme.BORDER}; }}
-    QPushButton:disabled {{ color: #94A3B8; }}
-"""
-
 
 def get_db_path() -> str:
     if _state.filepath:
@@ -133,8 +122,7 @@ class PriorityEditDialog(QDialog):
         layout.addWidget(cur_cap)
         layout.addLayout(self._prio_row(self.current_value, self._set_current))
         cur_actions = QHBoxLayout()
-        equal_ref = QPushButton("Сделать равным эталону")
-        equal_ref.setStyleSheet(_SECONDARY_QSS)
+        equal_ref = make_button("Сделать равным эталону", "secondary")
         equal_ref.clicked.connect(lambda: self._set_current(skill["reference_priority"]))
         cur_actions.addWidget(equal_ref)
         cur_actions.addStretch()
@@ -146,12 +134,10 @@ class PriorityEditDialog(QDialog):
         layout.addWidget(ref_cap)
         layout.addLayout(self._prio_row(self.ref_value, self._set_ref))
         ref_actions = QHBoxLayout()
-        equal_cur = QPushButton("Сделать равным текущему")
-        equal_cur.setStyleSheet(_SECONDARY_QSS)
+        equal_cur = make_button("Сделать равным текущему", "secondary")
         equal_cur.clicked.connect(lambda: self._set_ref(self.current_value))
         ref_actions.addWidget(equal_cur)
-        reset_def = QPushButton("Сбросить эталон к «Средний»")
-        reset_def.setStyleSheet(_SECONDARY_QSS)
+        reset_def = make_button("Сбросить эталон к «Средний»", "secondary")
         reset_def.clicked.connect(lambda: self._set_ref("средний"))
         ref_actions.addWidget(reset_def)
         ref_actions.addStretch()
@@ -159,12 +145,10 @@ class PriorityEditDialog(QDialog):
 
         buttons = QHBoxLayout()
         buttons.addStretch()
-        cancel = QPushButton("Отмена")
-        cancel.setStyleSheet(_SECONDARY_QSS)
+        cancel = make_button("Отмена", "secondary")
         cancel.clicked.connect(self.reject)
         buttons.addWidget(cancel)
-        save = QPushButton("Сохранить")
-        save.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        save = make_button("Сохранить", "primary", "fa5s.save")
         save.clicked.connect(self._save)
         buttons.addWidget(save)
         layout.addLayout(buttons)
@@ -244,20 +228,21 @@ class PriorityPage(QWidget):
         layout.setContentsMargins(16, 16, 16, 12)
         layout.setSpacing(10)
 
-        top = QHBoxLayout()
-        title = QLabel("Эталонные приоритеты микронавыков")
-        title.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
-        top.addWidget(title, 1)
-        self.reset_all_btn = QPushButton("Откатить все к эталону")
-        self.reset_all_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        header = PageHeader(
+            "Эталонные приоритеты микронавыков",
+            "Текущие и эталонные приоритеты, откат отклонений",
+            "fa5s.sort-amount-down",
+        )
+        self.reset_all_btn = make_button(
+            "Откатить все к эталону", "secondary", "fa5s.undo"
+        )
         self.reset_all_btn.clicked.connect(self._reset_all)
         self.reset_all_btn.setEnabled(False)
-        top.addWidget(self.reset_all_btn)
-        refresh_btn = QPushButton("Обновить")
-        refresh_btn.setStyleSheet(_SECONDARY_QSS)
+        header.layout().addWidget(self.reset_all_btn)
+        refresh_btn = make_button("Обновить", "secondary", "fa5s.sync")
         refresh_btn.clicked.connect(self._load_data)
-        top.addWidget(refresh_btn)
-        layout.addLayout(top)
+        header.layout().addWidget(refresh_btn)
+        layout.addWidget(header)
 
         stats = QHBoxLayout()
         self.card_total = self._stat_badge(stats, "Всего", Theme.TEXT_PRIMARY)
@@ -288,8 +273,7 @@ class PriorityPage(QWidget):
         self.changed_only.setStyleSheet(checkbox_style())
         self.changed_only.toggled.connect(lambda _v: self._refresh_tree())
         filters.addWidget(self.changed_only)
-        reset_filters = QPushButton("Сбросить")
-        reset_filters.setStyleSheet(_SECONDARY_QSS)
+        reset_filters = make_button("Сбросить", "secondary", "fa5s.undo")
         reset_filters.clicked.connect(self._reset_filters)
         filters.addWidget(reset_filters)
         filters.addStretch(1)
@@ -311,13 +295,11 @@ class PriorityPage(QWidget):
         self.sel_label = QLabel("Выберите микронавык в списке для редактирования")
         self.sel_label.setStyleSheet(f"font-size: 12px; color: {Theme.TEXT_MUTED};")
         actions.addWidget(self.sel_label, 1)
-        edit_ref_btn = QPushButton("Изменить приоритеты")
-        edit_ref_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
+        edit_ref_btn = make_button("Изменить приоритеты", "primary", "fa5s.pen")
         edit_ref_btn.clicked.connect(self._open_edit_dialog)
         actions.addWidget(edit_ref_btn)
         self._edit_ref_btn = edit_ref_btn
-        reset_one_btn = QPushButton("Откатить к эталону")
-        reset_one_btn.setStyleSheet(_SECONDARY_QSS)
+        reset_one_btn = make_button("Откатить к эталону", "secondary", "fa5s.undo")
         reset_one_btn.clicked.connect(self._reset_one)
         actions.addWidget(reset_one_btn)
         self._reset_one_btn = reset_one_btn
@@ -330,7 +312,9 @@ class PriorityPage(QWidget):
         box.setContentsMargins(14, 6, 14, 6)
         box.setSpacing(0)
         cap = QLabel(title)
-        cap.setStyleSheet(f"font-size: 10px; color: {Theme.TEXT_MUTED};")
+        cap.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_MUTED};"
+        )
         value = QLabel("0")
         value.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {color};")
         box.addWidget(value)

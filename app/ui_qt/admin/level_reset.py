@@ -10,13 +10,10 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QMessageBox,
-    QPushButton,
-    QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -25,8 +22,15 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core.tasks_repository import list_tasks, reset_all_levels_to_reference
 from app.ui_qt.admin.level_recalc import _format_level
-from app.ui_qt.common import apply_card, ask_yes_no, btn_style
-from app.ui_qt.stats.common import db_path, stats_table, summary_chip
+from app.ui_qt.common import ask_yes_no
+from app.ui_qt.design.widgets import make_button
+from app.ui_qt.stats.common import (
+    build_header,
+    db_path,
+    page_background,
+    stats_table,
+    summary_chip,
+)
 from app.ui_qt.theme import Theme
 
 
@@ -47,6 +51,7 @@ class LevelResetPage(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        page_background(self)
         self.db = db_path()
         self._diff_tasks: list[dict] = []
         self._raised_tasks: list[dict] = []
@@ -59,31 +64,15 @@ class LevelResetPage(QWidget):
         layout.setContentsMargins(16, 16, 16, 12)
         layout.setSpacing(10)
 
-        header = QFrame()
-        apply_card(header, 14)
-        h = QHBoxLayout(header)
-        h.setContentsMargins(20, 12, 20, 12)
-        box = QVBoxLayout()
-        t1 = QLabel("Сброс уровней к эталонным")
-        t1.setStyleSheet(f"font-size: 17px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
-        t2 = QLabel(
+        header = build_header(
+            "Сброс уровней к эталонным",
             "Показаны задания, у которых текущий уровень отличается от эталонного. "
-            "Сброс возвращает эталонные значения и необратим."
+            "Сброс возвращает эталонные значения и необратим.",
+            "fa5s.undo-alt",
         )
-        t2.setWordWrap(True)
-        t2.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
-        box.addWidget(t1)
-        box.addWidget(t2)
-        h.addLayout(box, 1)
-        refresh_btn = QPushButton("Обновить")
-        refresh_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.BG_CARD}; color:"
-            f" {Theme.TEXT_SECONDARY}; border: 1px solid {Theme.BORDER};"
-            f" border-radius: 8px; padding: 5px 12px; font-size: 13px; }}"
-            f" QPushButton:hover {{ background-color: {Theme.BORDER}; }}"
-        )
+        refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt")
         refresh_btn.clicked.connect(self._load_preview)
-        h.addWidget(refresh_btn)
+        header.layout().addWidget(refresh_btn)
         layout.addWidget(header)
 
         stats = QHBoxLayout()
@@ -94,8 +83,7 @@ class LevelResetPage(QWidget):
         for chip in (self.chip_total, self.chip_raised, self.chip_lowered, self.chip_reset):
             stats.addWidget(chip)
         stats.addStretch()
-        self.apply_btn = QPushButton("Сбросить уровни")
-        self.apply_btn.setStyleSheet(btn_style(Theme.SUCCESS, "#15803D"))
+        self.apply_btn = make_button("Сбросить уровни", "success", "fa5s.undo-alt")
         self.apply_btn.setEnabled(False)
         self.apply_btn.clicked.connect(self._apply_reset)
         stats.addWidget(self.apply_btn)
@@ -103,6 +91,9 @@ class LevelResetPage(QWidget):
 
         self.table = stats_table(["№", "Задание", "Текущий уровень", "Эталон", "Действие"])
         self.table.setColumnWidth(0, 50)
+        self.table.setColumnWidth(2, 130)
+        self.table.setColumnWidth(3, 100)
+        self.table.setColumnWidth(4, 110)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         layout.addWidget(self.table, 1)
 

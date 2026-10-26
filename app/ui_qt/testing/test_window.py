@@ -24,23 +24,49 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
+from app.ui_qt.design.widgets import (
+    Card,
+    apply_card,
+    make_button,
+    page_background,
+    restyle_button,
+    summary_chip,
+    tint,
+)
 from app.ui_qt.theme import Theme
 from app.ui_qt.testing.canvas import TaskCanvas
 from app.ui_qt.testing.common import (
     ScaledImageLabel,
-    apply_card as _apply_card,
     ask_yes_no as _ask_yes_no,
-    TitleBar,
-    btn_style as _btn_style,
     pil_to_pixmap as _pil_to_pixmap,
-    set_icon as _set_icon,
-    shadow as _shadow,
 )
 from app.ui_qt.testing.draft_review import DraftReviewWindow
 from app.ui_qt.testing.session import TestResult, TestSession
 
 
 # --------------------------------------------------------------------- helpers
+def _task_button_qss(state: str) -> str:
+    if state == "current":
+        bg, hover, fg = Theme.PRIMARY, Theme.PRIMARY_HOVER, "#FFFFFF"
+        border = Theme.PRIMARY
+    elif state == "filled":
+        bg, hover, fg = (
+            tint(Theme.SUCCESS, 0.14),
+            tint(Theme.SUCCESS, 0.22),
+            Theme.SUCCESS_DARK,
+        )
+        border = tint(Theme.SUCCESS, 0.45)
+    else:
+        bg, hover, fg = Theme.BG_PANEL, Theme.BG_CARD, Theme.TEXT_PRIMARY
+        border = Theme.BORDER
+    return (
+        f"QPushButton {{ background-color: {bg}; color: {fg};"
+        f"border: 1px solid {border}; border-radius: {Theme.RADIUS_SM}px;"
+        "font-weight: 600; padding: 0; }"
+        f"QPushButton:hover {{ background-color: {hover}; }}"
+    )
+
+
 class TheoryDialog(QDialog):
     def __init__(self, image_path: str, task_num: int, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -48,10 +74,22 @@ class TheoryDialog(QDialog):
         self.setWindowFlag(Qt.Window, True)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.resize(1000, 800)
+        page_background(self)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(ScaledImageLabel(QPixmap(image_path), self))
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(10)
+
+        title = QLabel(f"Теория к заданию №{task_num}")
+        title.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_TITLE}px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY}; background: transparent;"
+        )
+        layout.addWidget(title)
+
+        card = Card(margins=(8, 8, 8, 8), spacing=0)
+        card.body.addWidget(ScaledImageLabel(QPixmap(image_path)))
+        layout.addWidget(card, 1)
 
 
 # --------------------------------------------------------------------- result
@@ -74,8 +112,8 @@ class ResultChart(QWidget):
         height = max(1, self.height())
         bar_w = max(18, int(width * 0.055))
         gap = max(8, int((width - count * bar_w) / (count + 1)))
-        max_h = int(height * 0.62)
-        base_y = height - 58
+        max_h = int(height * 0.68)
+        base_y = height - 34
         return count, bar_w, gap, max_h, base_y
 
     def paintEvent(self, event) -> None:  # noqa: N802
@@ -130,15 +168,6 @@ class ResultChart(QWidget):
                 str(i + 1),
             )
 
-        p.setPen(QColor(Theme.TEXT_SECONDARY))
-        font = p.font()
-        font.setPointSize(10)
-        p.setFont(font)
-        p.drawText(
-            QRectF(0, base_y + 26, self.width(), 24),
-            Qt.AlignHCenter | Qt.AlignVCenter,
-            "Нажмите на столбик, чтобы посмотреть решение и черновик",
-        )
         p.end()
 
     def _bar_at(self, x: float) -> int:
@@ -175,80 +204,131 @@ class ResultPage(QWidget):
     def __init__(self, result: TestResult, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.result = result
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         self._build()
 
     def _build(self) -> None:
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(24, 18, 24, 18)
+        outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
 
-        header = QFrame()
-        _apply_card(header, 14)
-        _shadow(header)
-        hl = QVBoxLayout(header)
-        hl.setContentsMargins(20, 14, 20, 14)
-        hl.setSpacing(2)
-
         color = Theme.SUCCESS if self.result.grade >= 4 else Theme.DANGER
-        grade = QLabel(f"Оценка: {self.result.grade}")
+        header = Card(margins=(20, 16, 20, 16), spacing=14)
+        hl = QHBoxLayout()
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(16)
+
+        grade = QLabel(str(self.result.grade))
+        grade.setFixedSize(72, 72)
         grade.setAlignment(Qt.AlignCenter)
         grade.setStyleSheet(
-            f"font-size: 40px; font-weight: bold; color: {color}; background: transparent;"
+            f"background-color: {tint(color, 0.12)}; color: {color};"
+            f"border: 1px solid {tint(color, 0.35)}; border-radius: {Theme.RADIUS_LG}px;"
+            "font-size: 34px; font-weight: bold;"
         )
         hl.addWidget(grade)
 
-        score = QLabel(
-            f"Правильных ответов: {self.result.total_score} из {self.result.total_tasks}"
+        text = QVBoxLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setSpacing(2)
+        title = QLabel("Тест завершён")
+        title.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_TITLE}px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY}; background: transparent;"
         )
-        score.setAlignment(Qt.AlignCenter)
-        score.setStyleSheet(
-            f"font-size: 15px; color: {Theme.TEXT_SECONDARY}; background: transparent;"
+        text.addWidget(title)
+        who = " · ".join(
+            part for part in (self.result.student_fio, self.result.klass) if part
         )
-        hl.addWidget(score)
+        subtitle = QLabel(who or f"Вариант №{self.result.variant}")
+        subtitle.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
+        )
+        text.addWidget(subtitle)
+        hl.addLayout(text)
 
-        time_label = QLabel(f"Время: {self.result.time_str}")
-        time_label.setAlignment(Qt.AlignCenter)
-        time_label.setStyleSheet(
-            f"font-size: 12px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+        hl.addStretch()
+
+        score_chip, _ = summary_chip(
+            "Правильных",
+            f"{self.result.total_score} из {self.result.total_tasks}",
+            color,
         )
-        hl.addWidget(time_label)
+        time_chip, _ = summary_chip("Время", self.result.time_str)
+        hl.addWidget(score_chip)
+        hl.addWidget(time_chip)
+
+        back = make_button("Вернуться в меню", "primary", "fa5s.home")
+        back.clicked.connect(self.back_requested.emit)
+        hl.addWidget(back)
+
+        header.body.addLayout(hl)
         outer.addWidget(header)
 
-        chart_card = QFrame()
-        _apply_card(chart_card, 14)
-        _shadow(chart_card)
-        cl = QVBoxLayout(chart_card)
-        cl.setContentsMargins(12, 8, 12, 4)
+        chart_card = Card(margins=(16, 12, 16, 10), spacing=8)
+        chart_head = QHBoxLayout()
+        chart_head.setContentsMargins(0, 0, 0, 0)
+        chart_head.setSpacing(8)
+        chart_title = QLabel("Результаты по заданиям")
+        chart_title.setStyleSheet(
+            f"font-size: 15px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+            "background: transparent;"
+        )
+        chart_head.addWidget(chart_title)
+        chart_head.addStretch()
+        chart_hint = QLabel("Клик по столбику — решение и черновик")
+        chart_hint.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_MUTED};"
+            "background: transparent;"
+        )
+        chart_head.addWidget(chart_hint)
+        chart_card.body.addLayout(chart_head)
+
         self.chart = ResultChart(self.result.scores, chart_card)
         self.chart.bar_clicked.connect(self.review_requested.emit)
-        cl.addWidget(self.chart)
+        chart_card.body.addWidget(self.chart, 1)
         outer.addWidget(chart_card, 3)
 
         if self.result.compliment:
+            compliment_card = Card(margins=(16, 12, 16, 12), spacing=0)
             compliment = QLabel(self.result.compliment)
             compliment.setWordWrap(True)
             compliment.setAlignment(Qt.AlignCenter)
             compliment.setStyleSheet(
-                f"font-size: 16px; color: {Theme.TEXT_PRIMARY};"
-                f"background-color: {Theme.BG_PANEL}; border: 1px solid {Theme.BORDER};"
-                "border-radius: 12px; padding: 12px 20px;"
+                f"font-size: 15px; color: {Theme.TEXT_PRIMARY}; background: transparent;"
             )
-            outer.addWidget(compliment)
+            compliment_card.body.addWidget(compliment)
+            outer.addWidget(compliment_card)
 
-        rec_card = QFrame()
-        _apply_card(rec_card, 14)
-        _shadow(rec_card)
-        rl = QVBoxLayout(rec_card)
-        rl.setContentsMargins(16, 10, 16, 10)
-        rl.setSpacing(6)
+        rec_card = Card(margins=(16, 12, 16, 12), spacing=8)
+        rec_head = QHBoxLayout()
+        rec_head.setContentsMargins(0, 0, 0, 0)
+        rec_head.setSpacing(8)
+        rec_icon = QLabel()
+        rec_icon.setFixedSize(22, 22)
+        rec_icon.setAlignment(Qt.AlignCenter)
+        rec_icon.setStyleSheet(
+            f"background-color: {tint(Theme.WARNING)};"
+            f"border-radius: {Theme.RADIUS_SM // 2}px;"
+        )
+        try:
+            import qtawesome as qta
 
+            rec_icon.setPixmap(
+                qta.icon("fa5s.lightbulb", color=Theme.WARNING).pixmap(12, 12)
+            )
+        except Exception:
+            pass
+        rec_head.addWidget(rec_icon)
         rec_title = QLabel("Рекомендации")
         rec_title.setStyleSheet(
             f"font-size: 15px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
             "background: transparent;"
         )
-        rl.addWidget(rec_title)
+        rec_head.addWidget(rec_title)
+        rec_head.addStretch()
+        rec_card.body.addLayout(rec_head)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -278,18 +358,8 @@ class ResultPage(QWidget):
             il.addWidget(empty)
         il.addStretch()
         scroll.setWidget(inner)
-        rl.addWidget(scroll, 1)
-        outer.addWidget(rec_card, 4)
-
-        back = QPushButton("Вернуться в меню")
-        back.setCursor(Qt.PointingHandCursor)
-        back.setFixedHeight(48)
-        back.setStyleSheet(
-            _btn_style(Theme.TEXT_PRIMARY, "#1E293B", "white")
-            + "QPushButton { font-size: 15px; }"
-        )
-        back.clicked.connect(self.back_requested.emit)
-        outer.addWidget(back)
+        rec_card.body.addWidget(scroll, 1)
+        outer.addWidget(rec_card, 2)
 
 
 # --------------------------------------------------------------------- test
@@ -297,8 +367,6 @@ class TestWindow(QMainWindow):
     """Полноэкранное окно теста: задания, ответы, теория, черновики, результат."""
 
     closed = Signal()
-    speech_done = Signal(int, str)
-    speech_error = Signal(int)
 
     def __init__(self, pending: dict | None = None) -> None:
         super().__init__()
@@ -313,12 +381,8 @@ class TestWindow(QMainWindow):
         self._review_win: DraftReviewWindow | None = None
         self._chat_win = None
 
-        self.speech_done.connect(self._apply_speech)
-        self.speech_error.connect(self._speech_failed)
-
         title = _state.oge_title or "Тестирование"
         self.setWindowTitle(f"{title} | Вариант №{self.session.variant}")
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
         self.setMinimumSize(1000, 650)
         self.resize(1400, 900)
 
@@ -335,94 +399,88 @@ class TestWindow(QMainWindow):
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
         central = QWidget()
-        central.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(central)
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        root.addWidget(self._build_title_bar())
+        root.addWidget(self._build_top_bar())
 
         self.stack = QStackedWidget()
         self.stack.setStyleSheet("background: transparent;")
         self.test_page = self._build_test_page()
         self.stack.addWidget(self.test_page)
         root.addWidget(self.stack, 1)
+        self._update_toolbar_compact()
 
-    def _build_title_bar(self) -> QWidget:
-        bar = TitleBar()
-        bar.set_toggle_callback(self._toggle_max)
-        bar.setFixedHeight(52)
+    def _build_top_bar(self) -> QWidget:
+        bar = QFrame()
+        bar.setObjectName("test-topbar")
+        bar.setFixedHeight(58)
         bar.setStyleSheet(
-            f"QFrame {{ background-color: {Theme.BG_PANEL};"
+            f"QFrame#test-topbar {{ background-color: {Theme.BG_PANEL};"
             f"border-bottom: 1px solid {Theme.BORDER}; }}"
         )
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(16, 0, 10, 0)
-        layout.setSpacing(10)
+        layout.setContentsMargins(20, 0, 20, 0)
+        layout.setSpacing(12)
 
-        title = QLabel(self.windowTitle())
-        title.setStyleSheet(
-            f"font-size: 14px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+        info = QVBoxLayout()
+        info.setContentsMargins(0, 0, 0, 0)
+        info.setSpacing(0)
+        student = QLabel(f"{self.session.lname} {self.session.fname}")
+        student.setStyleSheet(
+            f"font-size: 15px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
             "background: transparent;"
         )
-        title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        layout.addWidget(title)
+        info.addWidget(student)
+        meta = QLabel(
+            f"{self.session.klass} · Вариант №{self.session.variant}"
+            f" · {self.session.test_date}"
+        )
+        meta.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
+        )
+        info.addWidget(meta)
+        layout.addLayout(info)
         layout.addStretch()
 
         self.timer_label = QLabel("00:00")
         self.timer_label.setFixedHeight(36)
         self.timer_label.setAlignment(Qt.AlignCenter)
         self.timer_label.setStyleSheet(self._timer_qss(Theme.TEXT_PRIMARY))
-        self.timer_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         layout.addWidget(self.timer_label)
-        layout.addStretch()
-
-        for text, callback, tooltip in (
-            ("—", self.showMinimized, "Свернуть"),
-            ("□", self._toggle_max, "Развернуть"),
-            ("✕", self._request_close, "Закрыть"),
-        ):
-            btn = QPushButton(text)
-            btn.setFixedSize(38, 32)
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setToolTip(tooltip)
-            btn.setStyleSheet(
-                f"QPushButton {{ background: transparent; color: {Theme.TEXT_SECONDARY};"
-                "border: none; border-radius: 7px; font-size: 15px; font-weight: bold; }\n"
-                f"QPushButton:hover {{ background-color: {Theme.BG_CARD}; }}"
-            )
-            btn.clicked.connect(callback)
-            layout.addWidget(btn)
-
         return bar
 
     def _timer_qss(self, color: str) -> str:
         return (
             f"background-color: {Theme.BG_CARD}; border: 1px solid {Theme.BORDER};"
-            "border-radius: 10px; padding: 4px 16px; font-size: 19px;"
+            f"border-radius: {Theme.RADIUS_MD}px; padding: 4px 18px;"
+            "font-size: 19px;"
             f"font-weight: bold; color: {color};"
         )
 
     def _build_test_page(self) -> QWidget:
         page = QWidget()
-        page.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page.setStyleSheet("background: transparent;")
         layout = QHBoxLayout(page)
-        layout.setContentsMargins(10, 10, 0, 10)
-        layout.setSpacing(10)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(12)
 
         left = QWidget()
         left.setStyleSheet("background: transparent;")
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
-        ll.setSpacing(8)
+        ll.setSpacing(10)
 
         header = QFrame()
-        _apply_card(header, 10)
-        header.setFixedHeight(62)
+        apply_card(header, Theme.RADIUS_LG)
+        header.setFixedHeight(56)
         hl = QHBoxLayout(header)
         hl.setContentsMargins(16, 8, 12, 8)
-        hl.setSpacing(6)
+        hl.setSpacing(8)
 
         self.task_title = QLabel("Задание № 1")
         self.task_title.setStyleSheet(
@@ -433,43 +491,32 @@ class TestWindow(QMainWindow):
         hl.addStretch()
 
         if self.session.theory_available:
-            self.theory_btn = self._header_button("Теория", Theme.PRIMARY, Theme.PRIMARY_HOVER)
-            _set_icon(self.theory_btn, "fa5s.book-open")
+            self.theory_btn = make_button("Теория", "primary", "fa5s.book-open")
             self.theory_btn.clicked.connect(self._open_theory)
             hl.addWidget(self.theory_btn)
 
-        self.chat_btn = self._header_button("Почта", Theme.PRIMARY, Theme.PRIMARY_HOVER)
-        _set_icon(self.chat_btn, "fa5s.envelope")
+        self.chat_btn = make_button("Почта", "primary", "fa5s.envelope")
         self.chat_btn.clicked.connect(self._open_chat)
         hl.addWidget(self.chat_btn)
 
-        self.clear_btn = self._header_button(
-            "Очистить", Theme.BG_PANEL, Theme.BG_CARD, Theme.TEXT_PRIMARY,
-            f"1px solid {Theme.BORDER}",
-        )
-        _set_icon(self.clear_btn, "fa5s.eraser", Theme.TEXT_PRIMARY)
+        self.clear_btn = make_button("Очистить", "secondary", "fa5s.eraser")
         self.clear_btn.clicked.connect(self._clear_drawings)
         hl.addWidget(self.clear_btn)
 
-        self.draw_btn = self._header_button("Черновик", Theme.DANGER, "#BE123C")
-        _set_icon(self.draw_btn, "fa5s.pen")
+        self.draw_btn = make_button("Черновик", "danger", "fa5s.pen")
         self.draw_btn.clicked.connect(self._toggle_drawing)
         hl.addWidget(self.draw_btn)
 
-        self.zoom_btn = self._header_button(
-            "", Theme.BG_PANEL, Theme.BG_CARD, Theme.TEXT_PRIMARY,
-            f"1px solid {Theme.BORDER}",
-        )
+        self.zoom_btn = make_button("", "secondary", "fa5s.search-minus")
         self.zoom_btn.setFixedWidth(46)
         self.zoom_btn.setToolTip("Уменьшить изображение")
-        _set_icon(self.zoom_btn, "fa5s.search-minus", Theme.TEXT_PRIMARY)
         self.zoom_btn.clicked.connect(self._toggle_compact)
         hl.addWidget(self.zoom_btn)
 
         ll.addWidget(header)
 
         self.canvas_card = QFrame()
-        _apply_card(self.canvas_card, 10)
+        apply_card(self.canvas_card, Theme.RADIUS_LG)
         canvas_layout = QVBoxLayout(self.canvas_card)
         canvas_layout.setContentsMargins(5, 5, 5, 5)
         self.canvas = TaskCanvas(self.canvas_card)
@@ -489,53 +536,35 @@ class TestWindow(QMainWindow):
         layout.addWidget(self._build_sidebar())
         return page
 
-    def _header_button(
-        self,
-        text: str,
-        bg: str,
-        hover: str,
-        fg: str = "white",
-        border: str = "none",
-    ) -> QPushButton:
-        btn = QPushButton(text)
-        btn.setCursor(Qt.PointingHandCursor)
-        btn.setFixedHeight(38)
-        btn.setStyleSheet(_btn_style(bg, hover, fg, border))
-        return btn
-
     def _build_sidebar(self) -> QWidget:
         sidebar = QFrame()
         sidebar.setFixedWidth(340)
-        sidebar.setObjectName("sidebar")
+        sidebar.setObjectName("answers-sidebar")
         sidebar.setStyleSheet(
-            f"QFrame#sidebar {{ background-color: {Theme.BG_CARD};"
+            f"QFrame#answers-sidebar {{ background-color: {Theme.BG_CARD};"
             f"border-left: 1px solid {Theme.BORDER}; }}\n"
             "QLabel { background: transparent; }"
         )
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(12, 10, 12, 12)
-        layout.setSpacing(8)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
 
-        info = QFrame()
-        _apply_card(info, 9)
-        il = QVBoxLayout(info)
-        il.setContentsMargins(14, 9, 14, 9)
-        il.setSpacing(1)
-
+        info = Card(margins=(14, 10, 14, 10), spacing=2)
         name = QLabel(f"{self.session.lname} {self.session.fname}")
         name.setStyleSheet(
             f"font-size: 16px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
             "background: transparent;"
         )
-        il.addWidget(name)
+        info.body.addWidget(name)
 
         meta = QLabel(
             f"Класс: {self.session.klass}  |  Вариант: {self.session.variant}"
         )
         meta.setStyleSheet(
-            f"font-size: 11px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
         )
-        il.addWidget(meta)
+        info.body.addWidget(meta)
         layout.addWidget(info)
 
         scroll = QScrollArea()
@@ -550,12 +579,10 @@ class TestWindow(QMainWindow):
 
         self.entries: list[QLineEdit] = []
         self.task_buttons: list[QPushButton] = []
-        self.mic_buttons: list[QPushButton | None] = []
-        voice_enabled = self._voice_enabled()
 
         for i in range(self.session.total_tasks):
             row = QFrame()
-            _apply_card(row, 8)
+            apply_card(row, Theme.RADIUS_SM)
             rl = QHBoxLayout(row)
             rl.setContentsMargins(5, 4, 5, 4)
             rl.setSpacing(6)
@@ -569,11 +596,11 @@ class TestWindow(QMainWindow):
 
             entry = QLineEdit()
             entry.setPlaceholderText("Ответ")
-            entry.setMinimumHeight(34)
+            entry.setMinimumHeight(Theme.CONTROL_HEIGHT)
             entry.setText(self.session.answers[i])
             entry.setStyleSheet(
                 f"QLineEdit {{ background-color: {Theme.BG_PANEL};"
-                f"border: 1px solid {Theme.BORDER}; border-radius: 7px;"
+                f"border: 1px solid {Theme.BORDER}; border-radius: {Theme.RADIUS_SM}px;"
                 "padding: 5px 9px; font-size: 14px;"
                 f"color: {Theme.TEXT_PRIMARY}; }}"
                 f"QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
@@ -583,60 +610,30 @@ class TestWindow(QMainWindow):
             rl.addWidget(entry, 1)
             self.entries.append(entry)
 
-            mic = None
-            if voice_enabled:
-                mic = QPushButton("")
-                mic.setFixedSize(36, 34)
-                mic.setCursor(Qt.PointingHandCursor)
-                mic.setToolTip("Голосовой ввод")
-                mic.setStyleSheet(
-                    "QPushButton { background-color: #DBEAFE; border: none;"
-                    "border-radius: 7px; padding: 0; }"
-                    "QPushButton:hover { background-color: #BFDBFE; }"
-                    "QPushButton:disabled { background-color: #E2E8F0; }"
-                )
-                _set_icon(mic, "fa5s.microphone", Theme.PRIMARY, 14)
-                mic.clicked.connect(lambda checked=False, i=i: self._start_speech(i))
-                rl.addWidget(mic)
-            self.mic_buttons.append(mic)
-
             rows.addWidget(row)
 
         rows.addStretch()
         scroll.setWidget(inner)
         layout.addWidget(scroll, 1)
 
-        later = QPushButton("Отложить")
-        self.later_btn = later
-        later.setCursor(Qt.PointingHandCursor)
-        later.setFixedHeight(44)
-        later.setStyleSheet(_btn_style(Theme.WARNING, "#EA580C", "white"))
-        _set_icon(later, "fa5s.clock")
-        later.clicked.connect(self._save_for_later)
-        layout.addWidget(later)
-
-        self.finish_btn = QPushButton("Сдать работу")
-        self.finish_btn.setCursor(Qt.PointingHandCursor)
-        self.finish_btn.setFixedHeight(54)
-        self.finish_btn.setStyleSheet(
-            _btn_style(Theme.SUCCESS, "#15803D", "white")
-            + "QPushButton { font-size: 17px; }"
+        self.later_btn = make_button(
+            "Отложить", "warning", "fa5s.clock", height=42
         )
-        _set_icon(self.finish_btn, "fa5s.check-circle")
+        self.later_btn.clicked.connect(self._save_for_later)
+        layout.addWidget(self.later_btn)
+
+        self.finish_btn = make_button(
+            "Сдать работу", "success", "fa5s.check-circle", height=50
+        )
+        self.finish_btn.setStyleSheet(
+            self.finish_btn.styleSheet() + "QPushButton { font-size: 16px; }"
+        )
         self.finish_btn.clicked.connect(self._finish)
         layout.addWidget(self.finish_btn)
 
         self._update_task_buttons()
         self._update_badge()
         return sidebar
-
-    def _voice_enabled(self) -> bool:
-        try:
-            from app.core import settings_repo
-
-            return settings_repo.get_int_setting(_state.filepath, "voice_input", 0) == 1
-        except Exception:
-            return False
 
     # ------------------------------------------------------------------ plant
     def _load_plant(self) -> None:
@@ -687,25 +684,7 @@ class TestWindow(QMainWindow):
         self.canvas.set_strokes(strokes, self.session.canvas_size)
 
         self.task_title.setText(f"Задание № {index + 1}")
-        _set_icon(
-            self.zoom_btn,
-            "fa5s.search-plus" if compact else "fa5s.search-minus",
-            "white" if compact else Theme.TEXT_PRIMARY,
-        )
-        self.zoom_btn.setToolTip(
-            "Увеличить изображение" if compact else "Уменьшить изображение"
-        )
-        if compact:
-            self.zoom_btn.setStyleSheet(
-                _btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER, "white")
-            )
-        else:
-            self.zoom_btn.setStyleSheet(
-                _btn_style(
-                    Theme.BG_PANEL, Theme.BG_CARD, Theme.TEXT_PRIMARY,
-                    f"1px solid {Theme.BORDER}",
-                )
-            )
+        self._update_zoom_button(compact)
         self._update_task_buttons()
 
     def _persist_canvas(self) -> None:
@@ -735,15 +714,34 @@ class TestWindow(QMainWindow):
     def _update_task_buttons(self) -> None:
         for i, btn in enumerate(self.task_buttons):
             if i == self._current_index:
-                style = _btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER, "white")
+                state = "current"
             elif self.session.answer_is_filled(i):
-                style = _btn_style("#DCFCE7", "#BBF7D0", "#15803D", "1px solid #86EFAC")
+                state = "filled"
             else:
-                style = _btn_style(
-                    Theme.BG_PANEL, Theme.BG_CARD, Theme.TEXT_PRIMARY,
-                    f"1px solid {Theme.BORDER}",
-                )
-            btn.setStyleSheet(style + "QPushButton { padding: 0; }")
+                state = "empty"
+            btn.setStyleSheet(_task_button_qss(state))
+
+    def _update_toolbar_compact(self) -> None:
+        """На узком окне оставляет у второстепенных кнопок только иконки."""
+        compact = self.width() < 1180
+        for button, text in (
+            (getattr(self, "theory_btn", None), "Теория"),
+            (getattr(self, "clear_btn", None), "Очистить"),
+        ):
+            if button is None:
+                continue
+            button.setText("" if compact else text)
+            button.setToolTip(text)
+
+    def _update_zoom_button(self, compact: bool) -> None:
+        restyle_button(
+            self.zoom_btn,
+            "primary" if compact else "secondary",
+            "fa5s.search-plus" if compact else "fa5s.search-minus",
+        )
+        self.zoom_btn.setToolTip(
+            "Увеличить изображение" if compact else "Уменьшить изображение"
+        )
 
     def _on_answer_changed(self, index: int, text: str) -> None:
         self.session.set_answer(index, text)
@@ -758,14 +756,10 @@ class TestWindow(QMainWindow):
         self.canvas.set_drawing_enabled(self._drawing)
         if self._drawing:
             self.draw_btn.setText("Рисование")
-            self.draw_btn.setStyleSheet(
-                _btn_style(Theme.SUCCESS, "#15803D", "white")
-            )
+            restyle_button(self.draw_btn, "success")
         else:
             self.draw_btn.setText("Черновик")
-            self.draw_btn.setStyleSheet(
-                _btn_style(Theme.DANGER, "#BE123C", "white")
-            )
+            restyle_button(self.draw_btn, "danger")
 
     def _clear_drawings(self) -> None:
         if self._current_index is None:
@@ -786,25 +780,7 @@ class TestWindow(QMainWindow):
         else:
             self._compact.discard(index)
         self.canvas.set_compact(compact)
-        _set_icon(
-            self.zoom_btn,
-            "fa5s.search-plus" if compact else "fa5s.search-minus",
-            "white" if compact else Theme.TEXT_PRIMARY,
-        )
-        self.zoom_btn.setToolTip(
-            "Увеличить изображение" if compact else "Уменьшить изображение"
-        )
-        if compact:
-            self.zoom_btn.setStyleSheet(
-                _btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER, "white")
-            )
-        else:
-            self.zoom_btn.setStyleSheet(
-                _btn_style(
-                    Theme.BG_PANEL, Theme.BG_CARD, Theme.TEXT_PRIMARY,
-                    f"1px solid {Theme.BORDER}",
-                )
-            )
+        self._update_zoom_button(compact)
 
     # ------------------------------------------------------------------ timer
     def _start_timer(self) -> None:
@@ -817,9 +793,10 @@ class TestWindow(QMainWindow):
     def _tick(self) -> None:
         elapsed = self.session.elapsed_total()
         self.timer_label.setText(self.session.elapsed_text())
-        if elapsed >= 3000:
+        total = max(1, int(self.session.duration_minutes) * 60)
+        if elapsed >= total / 3:
             color = Theme.DANGER
-        elif elapsed >= 1800:
+        elif elapsed >= total / 5:
             color = Theme.WARNING
         else:
             color = Theme.TEXT_PRIMARY
@@ -850,6 +827,12 @@ class TestWindow(QMainWindow):
             QMessageBox.showerror("Ошибка", "Не удалось определить ученика")
             return
 
+        if self._chat_win is not None:
+            self._chat_win.show()
+            self._chat_win.raise_()
+            self._chat_win.activateWindow()
+            return
+
         try:
             from app.ui_qt.testing.chat_window import StudentChatWindow
 
@@ -867,7 +850,7 @@ class TestWindow(QMainWindow):
                 self.session.filepath,
                 parent=self,
             )
-            self._chat_win.closed.connect(self._update_badge)
+            self._chat_win.closed.connect(self._on_chat_closed)
             self._chat_win.show()
             self._chat_win.raise_()
             self._chat_win.activateWindow()
@@ -881,6 +864,10 @@ class TestWindow(QMainWindow):
             return
         QTimer.singleShot(700, self._update_badge)
 
+    def _on_chat_closed(self) -> None:
+        self._chat_win = None
+        self._update_badge()
+
     def _update_badge(self) -> None:
         try:
             from app.core.messaging import MessageManager
@@ -890,41 +877,6 @@ class TestWindow(QMainWindow):
             self.chat_btn.setText(f"Почта ({unread})" if unread else "Почта")
         except Exception:
             pass
-
-    # ------------------------------------------------------------------ speech
-    def _start_speech(self, index: int) -> None:
-        mic = self.mic_buttons[index] if index < len(self.mic_buttons) else None
-        if mic is None:
-            return
-        mic.setEnabled(False)
-        _set_icon(mic, "fa5s.spinner", Theme.PRIMARY, 14)
-
-        def _done(text: str) -> None:
-            self.speech_done.emit(index, text)
-
-        def _error() -> None:
-            self.speech_error.emit(index)
-
-        try:
-            from app.core.speech_input import start_recording
-
-            start_recording(_done, _error)
-        except Exception:
-            self._speech_failed(index)
-
-    def _apply_speech(self, index: int, text: str) -> None:
-        if 0 <= index < len(self.entries):
-            self.entries[index].setText(text)
-        mic = self.mic_buttons[index] if index < len(self.mic_buttons) else None
-        if mic is not None:
-            mic.setEnabled(True)
-            _set_icon(mic, "fa5s.microphone", Theme.PRIMARY, 14)
-
-    def _speech_failed(self, index: int) -> None:
-        mic = self.mic_buttons[index] if index < len(self.mic_buttons) else None
-        if mic is not None:
-            mic.setEnabled(True)
-            _set_icon(mic, "fa5s.microphone", Theme.PRIMARY, 14)
 
     # ------------------------------------------------------------------ finish
     def _save_for_later(self) -> None:
@@ -1022,15 +974,6 @@ class TestWindow(QMainWindow):
         self._review_win.activateWindow()
 
     # ------------------------------------------------------------------ window
-    def _toggle_max(self) -> None:
-        if self.isMaximized():
-            self.showNormal()
-        else:
-            self.showMaximized()
-
-    def _request_close(self) -> None:
-        self.close()
-
     def closeEvent(self, event) -> None:  # noqa: N802
         if not self._finished and not self._closing:
             if not _ask_yes_no(
@@ -1065,3 +1008,4 @@ class TestWindow(QMainWindow):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._position_plant()
+        self._update_toolbar_compact()

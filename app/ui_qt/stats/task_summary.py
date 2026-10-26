@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QPushButton,
     QScrollArea,
     QSplitter,
     QTabWidget,
@@ -30,9 +29,12 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core.data_manager import read_students_from_db
+from app.core.subject_profile import current_profile
 from app.stats import scope
-from app.stats.data.task_summary import NUM_TASKS, TaskRecord, load_task_records
-from app.ui_qt.common import apply_card, btn_style, set_icon
+from app.stats.data.task_summary import TaskRecord, load_task_records
+from app.ui_qt.common import apply_card
+from app.ui_qt.design.charts import ChartCard, polish_axes
+from app.ui_qt.design.widgets import page_background, FilterBar, make_button
 from app.ui_qt.stats.common import (
     build_header,
     combo_style,
@@ -73,7 +75,7 @@ def _step_label(text: str) -> QLabel:
     return label
 
 
-def _class_row(layout: QHBoxLayout, on_change=None) -> QComboBox:
+def _class_row(layout, on_change=None) -> QComboBox:
     layout.addWidget(filter_label("Класс:"))
     combo = QComboBox()
     combo.setMinimumWidth(120)
@@ -85,7 +87,7 @@ def _class_row(layout: QHBoxLayout, on_change=None) -> QComboBox:
     return combo
 
 
-def _date_pair(layout: QHBoxLayout) -> tuple[QDateEdit, QDateEdit]:
+def _date_pair(layout) -> tuple[QDateEdit, QDateEdit]:
     layout.addSpacing(8)
     layout.addWidget(filter_label("Период с:"))
     start = QDateEdit()
@@ -128,12 +130,14 @@ class TaskSummaryPage(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._heatmap_dirty = True
+        self._growth_dirty = True
         self._build_ui()
         QTimer.singleShot(0, self._init_defaults)
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
@@ -147,37 +151,18 @@ class TaskSummaryPage(QWidget):
         )
 
         self.tabs = QTabWidget()
-        self.tabs.setStyleSheet(
-            f"""
-            QTabWidget::pane {{
-                border: 1px solid {Theme.BORDER};
-                border-radius: 12px;
-                background-color: {Theme.BG_BASE};
-                top: -1px;
-            }}
-            QTabBar::tab {{
-                background-color: {Theme.BG_CARD};
-                color: {Theme.TEXT_SECONDARY};
-                padding: 8px 18px;
-                margin-right: 4px;
-                border: 1px solid {Theme.BORDER};
-                border-bottom: none;
-                border-top-left-radius: 10px;
-                border-top-right-radius: 10px;
-                font-size: 13px;
-            }}
-            QTabBar::tab:selected {{
-                background-color: {Theme.BG_PANEL};
-                color: {Theme.PRIMARY};
-                font-weight: bold;
-            }}
-            """
-        )
 
         self.tabs.addTab(self._build_heatmap_tab(), "Карта проблем")
         self.tabs.addTab(self._build_student_tab(), "По ученику")
         self.tabs.addTab(self._build_class_tab(), "Рост класса")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
         outer.addWidget(self.tabs, 1)
+
+    def _on_tab_changed(self, index: int) -> None:
+        if index == 0 and self._heatmap_dirty:
+            self._draw_heatmap()
+        elif index == 2 and self._growth_dirty:
+            self._draw_class_growth()
 
     # ------------------------------------------------------------- heatmap
     def _build_heatmap_tab(self) -> QWidget:
@@ -187,24 +172,20 @@ class TaskSummaryPage(QWidget):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(8)
 
-        controls = QHBoxLayout()
+        controls = FilterBar()
         self.heatmap_class = _class_row(controls)
         self.heatmap_start, self.heatmap_end = _date_pair(controls)
-        controls.addStretch()
-        build_btn = QPushButton("Построить карту")
-        build_btn.setCursor(Qt.PointingHandCursor)
-        build_btn.setFixedHeight(34)
-        build_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(build_btn, "fa5s.fire", "white", 14)
+        build_btn = make_button("Построить карту", "primary", "fa5s.fire")
         build_btn.clicked.connect(self._draw_heatmap)
         controls.addWidget(build_btn)
-        layout.addLayout(controls)
+        layout.addWidget(controls)
 
         self.heatmap_holder, self.heatmap_layout = self._scroll_holder()
         layout.addWidget(self.heatmap_holder, 1)
         return page
 
     def _draw_heatmap(self) -> None:
+        self._heatmap_dirty = False
         self._clear_layout(self.heatmap_layout)
         klass = self.heatmap_class.currentText().strip()
         if not klass or klass == "Нет данных":
@@ -247,24 +228,17 @@ class TaskSummaryPage(QWidget):
         image = ax.imshow(
             smoothed, aspect="auto", cmap="YlOrRd", interpolation="bicubic"
         )
-        ax.set_xticks(range(NUM_TASKS))
-        ax.set_xticklabels([f"#{i + 1}" for i in range(NUM_TASKS)])
+        num_tasks = matrix.shape[1] if matrix.ndim == 2 else 0
+        ax.set_xticks(range(num_tasks))
+        ax.set_xticklabels([f"#{i + 1}" for i in range(num_tasks)])
         ax.set_yticks(range(len(display_dates)))
         ax.set_yticklabels(display_dates, fontsize=8)
-        ax.set_title(
-            f"Карта ошибок: {klass}",
-            color=Theme.TEXT_PRIMARY,
-            fontweight="bold",
-        )
         colorbar = fig.colorbar(image, ax=ax, label="Концентрация ошибок")
         colorbar.outline.set_edgecolor(Theme.BORDER)
-        fig.tight_layout()
+        fig.subplots_adjust(left=0.07, right=0.93, top=0.96, bottom=0.08)
 
-        card = QFrame()
-        apply_card(card, 12)
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(8, 8, 8, 8)
-        card_layout.addWidget(canvas)
+        card = ChartCard(f"Карта ошибок: {klass}", "fa5s.fire")
+        card.addWidget(canvas)
         canvas.setMinimumHeight(360)
         self.heatmap_layout.addWidget(card)
         self.heatmap_layout.addStretch()
@@ -324,11 +298,7 @@ class TaskSummaryPage(QWidget):
         row2.addWidget(self.student_end, 1)
         panel_layout.addLayout(row2)
 
-        build_btn = QPushButton("Построить графики")
-        build_btn.setCursor(Qt.PointingHandCursor)
-        build_btn.setFixedHeight(34)
-        build_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(build_btn, "fa5s.chart-area", "white", 14)
+        build_btn = make_button("Построить графики", "primary", "fa5s.chart-area")
         build_btn.clicked.connect(self._draw_student_charts)
         panel_layout.addWidget(build_btn)
         panel_layout.addStretch()
@@ -376,14 +346,15 @@ class TaskSummaryPage(QWidget):
             self.student_layout.addStretch()
             return
 
+        num_tasks = current_profile().task_count
         tasks_text = self.tasks_edit.text().strip()
         if not tasks_text:
-            target_tasks = list(range(1, NUM_TASKS + 1))
+            target_tasks = list(range(1, num_tasks + 1))
         else:
             target_tasks = [
                 int(part.strip())
                 for part in tasks_text.split(",")
-                if part.strip().isdigit() and 1 <= int(part.strip()) <= NUM_TASKS
+                if part.strip().isdigit() and 1 <= int(part.strip()) <= num_tasks
             ]
 
         data = load_task_records(
@@ -411,7 +382,7 @@ class TaskSummaryPage(QWidget):
             sorted_dates = sorted(date_results)
 
             fig, canvas = make_figure()
-            fig.set_size_inches(10, 3.4)
+            fig.set_size_inches(10, 2.8)
             ax = fig.add_subplot(111)
 
             for position, day in enumerate(sorted_dates):
@@ -450,12 +421,6 @@ class TaskSummaryPage(QWidget):
             ax.set_ylabel("Попытки", fontsize=10, fontweight="bold")
             ax.set_ylim(0, 1.1)
             ax.set_yticks([])
-            ax.set_title(
-                f"Задание №{task_num}",
-                fontsize=12,
-                fontweight="bold",
-                color=Theme.TEXT_PRIMARY,
-            )
 
             from matplotlib.patches import Patch
 
@@ -468,17 +433,11 @@ class TaskSummaryPage(QWidget):
                 fontsize=8,
                 frameon=False,
             )
-            ax.yaxis.grid(True, linestyle="--", alpha=0.7, color=Theme.BORDER)
-            ax.set_axisbelow(True)
-            for spine in ("top", "right"):
-                ax.spines[spine].set_visible(False)
-            fig.tight_layout()
+            polish_axes(ax, grid_axis="y")
+            fig.subplots_adjust(left=0.06, right=0.99, top=0.93, bottom=0.20)
 
-            card = QFrame()
-            apply_card(card, 12)
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(8, 8, 8, 8)
-            card_layout.addWidget(canvas)
+            card = ChartCard(f"Задание №{task_num}", "fa5s.tasks", student)
+            card.addWidget(canvas)
             canvas.setFixedHeight(280)
             self.student_layout.addWidget(card)
 
@@ -492,24 +451,20 @@ class TaskSummaryPage(QWidget):
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(8)
 
-        controls = QHBoxLayout()
+        controls = FilterBar()
         self.growth_class = _class_row(controls)
         self.growth_start, self.growth_end = _date_pair(controls)
-        controls.addStretch()
-        build_btn = QPushButton("Показать рост")
-        build_btn.setCursor(Qt.PointingHandCursor)
-        build_btn.setFixedHeight(34)
-        build_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER))
-        set_icon(build_btn, "fa5s.chart-line", "white", 14)
+        build_btn = make_button("Показать рост", "primary", "fa5s.chart-line")
         build_btn.clicked.connect(self._draw_class_growth)
         controls.addWidget(build_btn)
-        layout.addLayout(controls)
+        layout.addWidget(controls)
 
         self.growth_holder, self.growth_layout = self._scroll_holder()
         layout.addWidget(self.growth_holder, 1)
         return page
 
     def _draw_class_growth(self) -> None:
+        self._growth_dirty = False
         self._clear_layout(self.growth_layout)
         klass = self.growth_class.currentText().strip()
         if not klass or klass == "Нет данных":
@@ -537,7 +492,7 @@ class TaskSummaryPage(QWidget):
         ]
 
         fig, canvas = make_figure()
-        fig.set_size_inches(11, 5.5)
+        fig.set_size_inches(11, 4.2)
         ax = fig.add_subplot(111)
         ax.plot(
             [day.strftime("%d.%m") for day in sorted_dates],
@@ -548,27 +503,15 @@ class TaskSummaryPage(QWidget):
             markersize=6,
             label="Средний балл",
         )
-        ax.set_title(
-            f"Рост класса: {klass}",
-            fontsize=14,
-            fontweight="bold",
-            color=Theme.TEXT_PRIMARY,
-        )
         ax.set_xlabel("Дата")
         ax.set_ylabel("Средний балл")
         ax.set_ylim(0, 11)
-        ax.grid(True, alpha=0.7, color=Theme.BORDER, linestyle="--")
-        ax.set_axisbelow(True)
-        for spine in ("top", "right"):
-            ax.spines[spine].set_visible(False)
+        polish_axes(ax, grid_axis="y")
         ax.legend(frameon=False)
-        fig.tight_layout()
+        fig.subplots_adjust(left=0.07, right=0.99, top=0.94, bottom=0.14)
 
-        card = QFrame()
-        apply_card(card, 12)
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(8, 8, 8, 8)
-        card_layout.addWidget(canvas)
+        card = ChartCard(f"Рост класса: {klass}", "fa5s.chart-line")
+        card.addWidget(canvas)
         canvas.setFixedHeight(420)
         self.growth_layout.addWidget(card)
         self.growth_layout.addStretch()
@@ -609,7 +552,6 @@ class TaskSummaryPage(QWidget):
             _apply_period(start, end)
         self._update_students_list()
         self._draw_heatmap()
-        self._draw_class_growth()
 
 
 __all__ = ["TaskSummaryPage"]

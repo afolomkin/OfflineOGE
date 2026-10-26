@@ -21,15 +21,20 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core.messaging import MessageManager
-from app.core.utils import Utils
+from app.core.task_storage import TaskStorage
+from app.ui_qt.design.widgets import make_button, page_background, tint
 from app.ui_qt.theme import Theme
-from app.ui_qt.testing.common import (
-    TitleBar,
-    apply_card,
-    btn_style,
-    set_icon,
-)
 from app.ui_qt.testing.image_dialogs import ImageZoomDialog, TaskImagePickerDialog
+
+
+def _mini_button(text: str, kind: str, size: int = 28) -> QPushButton:
+    """Компактная квадратная кнопка для превью и цитат."""
+    button = make_button(text, kind, height=size)
+    button.setFixedWidth(size)
+    button.setStyleSheet(
+        button.styleSheet() + "QPushButton { padding: 0; font-size: 11px; }"
+    )
+    return button
 
 
 class _ChatInput(QTextEdit):
@@ -59,12 +64,14 @@ class StudentChatWindow(QMainWindow):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.student_id = student_id
         self.student_info = student_info or []
         self.filepath = filepath or _state.filepath
         self.db_path = os.path.join(self.filepath, "database.db")
         self.msg_manager = MessageManager(self.db_path)
         self.loaded_message_ids: set[int] = set()
+        self._last_message_id = 0
         self.selected_task_image: str | None = None
         self.reply_to_message: dict | None = None
 
@@ -72,7 +79,6 @@ class StudentChatWindow(QMainWindow):
         self.current_variant = (self.saved_data or {}).get("variant")
 
         self.setWindowTitle("Чат с учителем")
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window)
         self.setMinimumSize(600, 500)
         self.resize(1000, 800)
 
@@ -100,63 +106,56 @@ class StudentChatWindow(QMainWindow):
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
         central = QWidget()
-        central.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+        page_background(central)
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        root.addWidget(self._build_title_bar())
+        root.addWidget(self._build_header())
         root.addWidget(self._build_messages_area(), 1)
         root.addWidget(self._build_input_panel())
 
-    def _build_title_bar(self) -> QWidget:
-        bar = TitleBar()
-        bar.set_toggle_callback(self._toggle_max)
-        bar.setFixedHeight(60)
+    def _build_header(self) -> QWidget:
+        bar = QFrame()
+        bar.setObjectName("chat-header")
+        bar.setFixedHeight(64)
         bar.setStyleSheet(
-            f"QFrame {{ background-color: {Theme.BG_PANEL};"
+            f"QFrame#chat-header {{ background-color: {Theme.BG_PANEL};"
             f"border-bottom: 1px solid {Theme.BORDER}; }}"
         )
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(20, 0, 10, 0)
-        layout.setSpacing(8)
+        layout.setContentsMargins(20, 0, 16, 0)
+        layout.setSpacing(12)
 
+        text = QVBoxLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setSpacing(1)
         title = QLabel("Чат с учителем")
         title.setStyleSheet(
-            "font-size: 18px; font-weight: bold;"
-            f"color: {Theme.TEXT_PRIMARY}; background: transparent;"
+            f"font-size: 17px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+            "background: transparent;"
         )
-        title.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        layout.addWidget(title)
+        text.addWidget(title)
+
+        info = list(self.student_info) + [""] * 4
+        fio = " ".join(part for part in info[1:4] if part).strip()
+        subtitle_text = " · ".join(part for part in (fio, info[0]) if part) or (
+            "Переписка во время теста"
+        )
+        subtitle = QLabel(subtitle_text)
+        subtitle.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
+        )
+        text.addWidget(subtitle)
+        layout.addLayout(text)
         layout.addStretch()
 
-        refresh_btn = self._bar_button("⟳", "Обновить")
+        refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt")
         refresh_btn.clicked.connect(self._load_messages)
         layout.addWidget(refresh_btn)
-        layout.addSpacing(4)
-
-        for text, callback in (
-            ("—", self.showMinimized),
-            ("□", self._toggle_max),
-            ("✕", self.close),
-        ):
-            btn = self._bar_button(text, {"—": "Свернуть", "□": "Развернуть", "✕": "Закрыть"}[text])
-            btn.clicked.connect(callback)
-            layout.addWidget(btn)
         return bar
-
-    def _bar_button(self, text: str, tooltip: str) -> QPushButton:
-        btn = QPushButton(text)
-        btn.setFixedSize(40, 38)
-        btn.setCursor(Qt.PointingHandCursor)
-        btn.setToolTip(tooltip)
-        btn.setStyleSheet(
-            f"QPushButton {{ background: transparent; color: {Theme.TEXT_SECONDARY};"
-            "border: none; border-radius: 7px; font-size: 16px; font-weight: bold; }\n"
-            f"QPushButton:hover {{ background-color: {Theme.BG_CARD}; }}"
-        )
-        return btn
 
     def _build_messages_area(self) -> QWidget:
         self._messages_scroll = QScrollArea()
@@ -205,15 +204,9 @@ class StudentChatWindow(QMainWindow):
         row = QHBoxLayout()
         row.setSpacing(10)
 
-        attach_btn = QPushButton("📎")
-        attach_btn.setFixedSize(45, 70)
-        attach_btn.setCursor(Qt.PointingHandCursor)
+        attach_btn = make_button("", "secondary", "fa5s.paperclip", height=64)
+        attach_btn.setFixedWidth(56)
         attach_btn.setToolTip("Прикрепить изображение задания")
-        attach_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.BG_CARD}; border: 1px solid {Theme.BORDER};"
-            "border-radius: 10px; font-size: 18px; }\n"
-            f"QPushButton:hover {{ background-color: {Theme.BG_BASE}; }}"
-        )
         attach_btn.clicked.connect(self._open_task_selector)
         row.addWidget(attach_btn)
 
@@ -222,17 +215,17 @@ class StudentChatWindow(QMainWindow):
         self.input_textbox.setAcceptRichText(False)
         self.input_textbox.setStyleSheet(
             f"QTextEdit {{ background-color: {Theme.BG_CARD}; border: 1px solid {Theme.BORDER};"
-            f"border-radius: 10px; padding: 8px 10px; font-size: 13px;"
+            f"border-radius: {Theme.RADIUS_MD}px; padding: 8px 10px; font-size: 13px;"
             f"color: {Theme.TEXT_PRIMARY}; }}\n"
             f"QTextEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
         )
         self.input_textbox.submit.connect(self._send_message)
         row.addWidget(self.input_textbox, 1)
 
-        send_btn = QPushButton("Отправить")
-        send_btn.setFixedSize(120, 70)
-        send_btn.setCursor(Qt.PointingHandCursor)
-        send_btn.setStyleSheet(btn_style(Theme.PRIMARY, Theme.PRIMARY_HOVER, "white"))
+        send_btn = make_button(
+            "Отправить", "primary", "fa5s.paper-plane", height=64
+        )
+        send_btn.setFixedWidth(132)
         send_btn.clicked.connect(self._send_message)
         row.addWidget(send_btn)
 
@@ -251,6 +244,7 @@ class StudentChatWindow(QMainWindow):
         """Полная перезагрузка ленты (кнопка ⟳ и после отправки)."""
         self._clear_messages()
         self.loaded_message_ids.clear()
+        self._last_message_id = 0
 
         try:
             messages = self.msg_manager.get_messages(self.student_id)
@@ -277,30 +271,37 @@ class StudentChatWindow(QMainWindow):
             if first_unread_idx is not None and idx == first_unread_idx:
                 self._messages_layout.addWidget(self._make_unread_separator())
             self._messages_layout.addWidget(self._make_bubble(msg))
-            self.loaded_message_ids.add(msg["message_id"])
+            message_id = int(msg["message_id"])
+            self.loaded_message_ids.add(message_id)
+            self._last_message_id = max(self._last_message_id, message_id)
 
         self._scroll_to_bottom()
 
     def _add_new_messages(self) -> None:
-        """Автообновление: добавляет только новые сообщения."""
+        """Автообновление: запрашивает только сообщения после последнего."""
+        # если лента пуста (плейсхолдер) — полная перезагрузка
+        if not self.loaded_message_ids:
+            self._load_messages()
+            return
         try:
-            messages = self.msg_manager.get_messages(self.student_id)
+            messages = self.msg_manager.get_messages(
+                self.student_id, after_id=self._last_message_id
+            )
         except Exception:
             return
-        new = [m for m in messages if m["message_id"] not in self.loaded_message_ids]
-        if not new:
+        if not messages:
             return
         try:
             self.msg_manager.mark_all_as_read(self.student_id, reader_type="student")
         except Exception:
             pass
-        # если лента пуста (плейсхолдер) — полная перезагрузка
-        if not self.loaded_message_ids:
-            self._load_messages()
-            return
-        for msg in new:
+        for msg in messages:
+            message_id = int(msg["message_id"])
+            if message_id in self.loaded_message_ids:
+                continue
             self._messages_layout.addWidget(self._make_bubble(msg))
-            self.loaded_message_ids.add(msg["message_id"])
+            self.loaded_message_ids.add(message_id)
+            self._last_message_id = max(self._last_message_id, message_id)
         self._scroll_to_bottom()
 
     def _make_unread_separator(self) -> QWidget:
@@ -342,8 +343,9 @@ class StudentChatWindow(QMainWindow):
 
         # вложенное изображение
         if msg.get("task_image"):
+            image_file = TaskStorage(self.filepath).resolve_abs(msg["task_image"])
             image_widget = self._make_message_image(
-                os.path.join(self.filepath, msg["task_image"]), is_teacher
+                image_file or "", is_teacher
             )
             if image_widget is not None:
                 bl.addWidget(image_widget)
@@ -375,13 +377,11 @@ class StudentChatWindow(QMainWindow):
         bottom.addWidget(time_label)
         bottom.addStretch()
         if is_teacher:
-            reply_btn = QPushButton("Ответить")
-            reply_btn.setFixedSize(80, 24)
-            reply_btn.setCursor(Qt.PointingHandCursor)
+            reply_btn = make_button("Ответить", "success", height=24)
+            reply_btn.setFixedWidth(78)
             reply_btn.setStyleSheet(
-                f"QPushButton {{ background-color: {Theme.SUCCESS}; color: white; border: none;"
-                "border-radius: 5px; font-size: 11px; }\n"
-                f"QPushButton:hover {{ background-color: #15803D; }}"
+                reply_btn.styleSheet()
+                + "QPushButton { font-size: 11px; padding: 0 8px; }"
             )
             reply_btn.clicked.connect(lambda checked=False, m=dict(msg): self._set_reply_to_message(m))
             bottom.addWidget(reply_btn)
@@ -511,14 +511,7 @@ class StudentChatWindow(QMainWindow):
         label = QLabel(display)
         label.setStyleSheet(f"color: {Theme.TEXT_PRIMARY}; font-size: 11px;")
         pl.addWidget(label, 1)
-        cancel = QPushButton("✕")
-        cancel.setFixedSize(28, 28)
-        cancel.setCursor(Qt.PointingHandCursor)
-        cancel.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.DANGER}; color: white; border: none;"
-            "border-radius: 4px; font-size: 11px; font-weight: bold; }\n"
-            f"QPushButton:hover {{ background-color: #BE123C; }}"
-        )
+        cancel = _mini_button("✕", "danger")
         cancel.clicked.connect(self._cancel_reply)
         pl.addWidget(cancel)
         self._reply_layout.addWidget(preview)
@@ -565,8 +558,8 @@ class StudentChatWindow(QMainWindow):
         pl.setContentsMargins(6, 3, 4, 3)
         pl.setSpacing(6)
 
-        image_path = os.path.join(self.filepath, self.selected_task_image)
-        if os.path.exists(image_path):
+        image_path = TaskStorage(self.filepath).resolve_abs(self.selected_task_image)
+        if image_path:
             pixmap = QPixmap(image_path)
             if not pixmap.isNull():
                 thumb = QLabel()
@@ -578,14 +571,7 @@ class StudentChatWindow(QMainWindow):
         label = QLabel(f"📎 {os.path.basename(self.selected_task_image)}")
         label.setStyleSheet(f"color: {Theme.TEXT_PRIMARY}; font-size: 11px;")
         pl.addWidget(label, 1)
-        remove = QPushButton("✕")
-        remove.setFixedSize(28, 28)
-        remove.setCursor(Qt.PointingHandCursor)
-        remove.setStyleSheet(
-            f"QPushButton {{ background-color: {Theme.DANGER}; color: white; border: none;"
-            "border-radius: 4px; font-size: 11px; font-weight: bold; }\n"
-            f"QPushButton:hover {{ background-color: #BE123C; }}"
-        )
+        remove = _mini_button("✕", "danger")
         remove.clicked.connect(self._remove_attachment)
         pl.addWidget(remove)
         self._attach_layout.addWidget(preview)
@@ -624,12 +610,6 @@ class StudentChatWindow(QMainWindow):
         self._load_messages()
 
     # ------------------------------------------------------------------ window
-    def _toggle_max(self) -> None:
-        if self.isMaximized():
-            self.showNormal()
-        else:
-            self.showMaximized()
-
     def closeEvent(self, event) -> None:  # noqa: N802
         self._refresh_timer.stop()
         self.closed.emit()

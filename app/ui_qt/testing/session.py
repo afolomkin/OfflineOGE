@@ -17,6 +17,7 @@ from datetime import datetime
 
 from app import _state
 from app.core import adaptive, drafts_repo, settings_repo, test_history_repo
+from app.core.subject_profile import current_profile
 from app.core.tasks_repository import get_answer_map
 from app.core.utils import Utils
 from app.testing.compliments import pick_compliment
@@ -99,10 +100,13 @@ class TestSession:
         self.student_key = f"{self.klass}_{self.lname}_{self.fname}_{self.och}"
         self.student_fio = f"{self.lname} {self.fname} {self.och}".strip()
 
+        profile = current_profile()
+        self.task_count = profile.task_count
+        self.duration_minutes = profile.duration_minutes
         self.images = [str(x) for x in pending.get("images", [])]
         if not self.images:
             raise ValueError("Для варианта не найдено ни одного задания")
-        self.total_tasks = max(1, min(10, len(self.images)))
+        self.total_tasks = max(1, min(self.task_count, len(self.images)))
         self.images = self.images[: self.total_tasks]
 
         self.answers = [""] * self.total_tasks
@@ -152,8 +156,8 @@ class TestSession:
         self.restored = True
         images = list(saved.get("images") or self.images)
         if images:
-            self.images = [str(x) for x in images[:10]]
-            self.total_tasks = max(1, min(10, len(self.images)))
+            self.images = [str(x) for x in images[: self.task_count]]
+            self.total_tasks = max(1, min(self.task_count, len(self.images)))
             self.images = self.images[: self.total_tasks]
 
         answers = list(saved.get("answers") or [])
@@ -707,6 +711,7 @@ class TestSession:
                 current_tasks=current_tasks,
                 level=self.level,
                 theory_available=self.theory_available,
+                duration_minutes=self.duration_minutes,
             )
         except Exception as ex:
             print(f"[TestSession] Ошибка рекомендаций: {ex}")
