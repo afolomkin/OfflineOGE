@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QLinearGradie
 
 from app import _state
 from app.core import settings_repo
-from app.ui_qt.design.shell import LightTitleBar, Sidebar
+from app.ui_qt.design.shell import Sidebar
 from app.ui_qt.design.widgets import page_background
 from app.ui_qt.theme import Theme
 from app.ui_qt.main_charts import ChartPanel
@@ -284,10 +284,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         win_title = f"OfflineOGE — {_state.oge_title}" if _state.oge_title else "OfflineOGE"
-        if _state.vers:
-            win_title += f" {_state.vers}"
         self.setWindowTitle(win_title)
-        self.setWindowFlags(Qt.FramelessWindowHint)
 
         screen = QApplication.primaryScreen().geometry()
         w, h = int(screen.width() * 0.92), int(screen.height() * 0.88)
@@ -301,13 +298,6 @@ class MainWindow(QMainWindow):
         outer = QVBoxLayout(central)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-
-        self.title_bar = LightTitleBar(win_title, "Главная")
-        self.title_bar.set_toggle_callback(self._toggle_max)
-        self.title_bar.min_btn.clicked.connect(self.showMinimized)
-        self.title_bar.max_btn.clicked.connect(self._toggle_max)
-        self.title_bar.close_btn.clicked.connect(self._exit_app)
-        outer.addWidget(self.title_bar)
 
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
@@ -353,7 +343,6 @@ class MainWindow(QMainWindow):
             else ""
         )
         sections = [
-            ("group", "Разделы"),
             ("home", "Главная", "fa5s.home"),
             ("testing", "Тестирование", "fa5s.play-circle"),
             ("stats", "Статистика", "fa5s.chart-bar"),
@@ -367,23 +356,20 @@ class MainWindow(QMainWindow):
             footer_text=org_name,
             on_exit=self._exit_app,
             on_brand_click=self._show_about,
+            width=280,
+            brand="large",
+            item_height=46,
         )
         sidebar.selected.connect(self._nav_click)
         return sidebar
 
-    def _set_section(self, text: str) -> None:
-        if hasattr(self.title_bar, "subtitle_label"):
-            self.title_bar.subtitle_label.setText(text)
-
     def _nav_click(self, key: str):
         if key == "home":
             self.stacked.setCurrentWidget(self.chart_panel)
-            self._set_section("Главная")
             return
         if key == "testing":
             self.stacked.setCurrentWidget(self.testing_panel)
             self.testing_panel._load_students()
-            self._set_section("Тестирование")
             return
         if key == "stats":
             self._open_stats_window()
@@ -452,14 +438,6 @@ class MainWindow(QMainWindow):
         layout.setSpacing(0)
         layout.addWidget(self.stacked, 1)
         return panel
-
-    def _toggle_max(self):
-        if self.isMaximized():
-            self.showNormal()
-            self.title_bar.max_btn.setText("□")
-        else:
-            self.showMaximized()
-            self.title_bar.max_btn.setText("❐")
 
     def _exit_app(self):
         try:

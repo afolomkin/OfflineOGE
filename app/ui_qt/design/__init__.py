@@ -14,7 +14,7 @@ from app.ui_qt.design.charts import (
 )
 from app.ui_qt.design.flow import FlowLayout, ResponsiveGrid
 from app.ui_qt.design.qss import build_app_qss
-from app.ui_qt.design.shell import LightTitleBar, NavItem, ShellWindow, Sidebar
+from app.ui_qt.design.shell import NavItem, ShellWindow, Sidebar
 from app.ui_qt.design.widgets import (
     TABLE_STYLE,
     Card,
@@ -43,7 +43,6 @@ __all__ = [
     "FilterBar",
     "FlowLayout",
     "KpiCard",
-    "LightTitleBar",
     "NavItem",
     "PageHeader",
     "ResponsiveGrid",

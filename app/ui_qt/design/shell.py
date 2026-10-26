@@ -6,8 +6,8 @@ import os
 
 import qtawesome as qta
 
-from PySide6.QtCore import QPoint, QSize, Qt, Signal
-from PySide6.QtGui import QMouseEvent, QPixmap
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -86,6 +86,8 @@ class Sidebar(QFrame):
         on_exit=None,
         on_brand_click=None,
         width: int = 250,
+        brand: str = "compact",
+        item_height: int = 40,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -103,13 +105,13 @@ class Sidebar(QFrame):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        brand = self._build_brand(title, subtitle, logo_path)
+        brand_widget = self._build_brand(title, subtitle, logo_path, brand)
         if on_brand_click is not None:
-            brand.setCursor(Qt.PointingHandCursor)
-            brand.mousePressEvent = lambda event: (
+            brand_widget.setCursor(Qt.PointingHandCursor)
+            brand_widget.mousePressEvent = lambda event: (
                 on_brand_click() if event.button() == Qt.LeftButton else None
             )
-        root.addWidget(brand)
+        root.addWidget(brand_widget)
         root.addWidget(self._divider())
 
         scroll = QScrollArea()
@@ -133,7 +135,7 @@ class Sidebar(QFrame):
                 continue
             key, text, *rest = section
             icon = rest[0] if rest else None
-            item = NavItem(str(text), icon)
+            item = NavItem(str(text), icon, height=item_height)
             item.clicked.connect(lambda _checked=False, k=str(key): self._on_click(k))
             self._buttons[str(key)] = item
             nav.addWidget(item)
@@ -159,7 +161,12 @@ class Sidebar(QFrame):
             root.addWidget(exit_item)
 
     # ------------------------------------------------------------------ UI
-    def _build_brand(self, title: str, subtitle: str, logo_path: str) -> QWidget:
+    def _build_brand(
+        self, title: str, subtitle: str, logo_path: str, variant: str = "compact"
+    ) -> QWidget:
+        if variant == "large":
+            return self._build_large_brand(title, subtitle, logo_path)
+
         brand = QWidget()
         brand.setFixedHeight(68)
         layout = QHBoxLayout(brand)
@@ -205,6 +212,66 @@ class Sidebar(QFrame):
         layout.addLayout(text, 1)
         return brand
 
+    def _build_large_brand(self, title: str, subtitle: str, logo_path: str) -> QWidget:
+        """Крупный логотип для главного окна — как в прежней версии."""
+        brand = QWidget()
+        brand.setFixedHeight(252)
+        layout = QVBoxLayout(brand)
+        layout.setContentsMargins(16, 16, 16, 8)
+        layout.setSpacing(8)
+        layout.setAlignment(Qt.AlignHCenter)
+
+        size = 180
+        logo = QLabel()
+        logo.setFixedSize(size, size)
+        logo.setAlignment(Qt.AlignCenter)
+        logo.setStyleSheet("background: transparent;")
+
+        pixmap = QPixmap(logo_path) if logo_path and os.path.exists(logo_path) else QPixmap()
+        if not pixmap.isNull():
+            scaled = pixmap.scaled(
+                size, size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation
+            )
+            rounded = QPixmap(size, size)
+            rounded.fill(Qt.transparent)
+            painter = QPainter(rounded)
+            painter.setRenderHint(QPainter.Antialiasing)
+            clip = QPainterPath()
+            clip.addEllipse(0, 0, size, size)
+            painter.setClipPath(clip)
+            painter.drawPixmap(
+                (size - scaled.width()) // 2,
+                (size - scaled.height()) // 2,
+                scaled,
+            )
+            painter.end()
+            logo.setPixmap(rounded)
+        else:
+            logo.setText("ОГЭ")
+            logo.setStyleSheet(
+                f"background-color: {Theme.PRIMARY_LIGHT}; border-radius: {size // 2}px;"
+                f"color: {Theme.PRIMARY}; font-size: 34px; font-weight: bold;"
+            )
+        layout.addWidget(logo, alignment=Qt.AlignHCenter)
+
+        title_label = QLabel(title)
+        title_label.setAlignment(Qt.AlignCenter)
+        title_label.setStyleSheet(
+            f"color: {Theme.TEXT_PRIMARY}; font-size: 17px; font-weight: bold;"
+            "background: transparent;"
+        )
+        layout.addWidget(title_label)
+
+        if subtitle:
+            subtitle_label = QLabel(subtitle)
+            subtitle_label.setAlignment(Qt.AlignCenter)
+            subtitle_label.setStyleSheet(
+                f"color: {Theme.TEXT_MUTED}; font-size: {Theme.FONT_SIZE_CAPTION}px;"
+                "background: transparent;"
+            )
+            layout.addWidget(subtitle_label)
+        return brand
+
     def _group_label(self, text: str) -> QLabel:
         label = QLabel(text.upper())
         label.setStyleSheet(
@@ -231,85 +298,6 @@ class Sidebar(QFrame):
 
     def current_key(self) -> str:
         return self._current
-
-
-class LightTitleBar(QFrame):
-    """Заголовок frameless-окна: перетаскивание и кнопки управления."""
-
-    def __init__(
-        self,
-        title: str = "",
-        subtitle: str = "",
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self.setFixedHeight(44)
-        self.setStyleSheet(
-            f"background-color: {Theme.BG_PANEL};"
-            f"border-bottom: 1px solid {Theme.BORDER};"
-        )
-        self._drag_pos = QPoint()
-        self._toggle_cb = None
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(16, 0, 0, 0)
-        layout.setSpacing(10)
-
-        self.title_label = QLabel(title)
-        self.title_label.setStyleSheet(
-            f"color: {Theme.TEXT_PRIMARY}; font-size: 13px; font-weight: bold;"
-            "background: transparent;"
-        )
-        layout.addWidget(self.title_label)
-        if subtitle:
-            self.subtitle_label = QLabel(subtitle)
-            self.subtitle_label.setStyleSheet(
-                f"color: {Theme.TEXT_MUTED}; font-size: 11px; background: transparent;"
-            )
-            layout.addWidget(self.subtitle_label)
-        layout.addStretch()
-
-        self.close_btn = self._control("✕", "Закрыть", close=True)
-        self.max_btn = self._control("□", "Развернуть")
-        self.min_btn = self._control("─", "Свернуть")
-        layout.addWidget(self.min_btn)
-        layout.addWidget(self.max_btn)
-        layout.addWidget(self.close_btn)
-
-    def _control(self, text: str, tooltip: str, close: bool = False) -> QPushButton:
-        button = QPushButton(text)
-        button.setToolTip(tooltip)
-        button.setCursor(Qt.PointingHandCursor)
-        button.setFixedSize(46, 43)
-        hover = Theme.DANGER if close else Theme.HOVER
-        hover_fg = "#FFFFFF" if close else Theme.TEXT_PRIMARY
-        button.setStyleSheet(
-            f"""
-            QPushButton {{
-                background: transparent; color: {Theme.TEXT_SECONDARY};
-                border: none; border-radius: 0; font-size: 15px;
-            }}
-            QPushButton:hover {{ background-color: {hover}; color: {hover_fg}; }}
-            """
-        )
-        return button
-
-    def set_toggle_callback(self, callback) -> None:
-        self._toggle_cb = callback
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if event.button() == Qt.LeftButton:
-            handle = self.window().windowHandle()
-            if handle is not None:
-                handle.startSystemMove()
-                return
-        super().mousePressEvent(event)
-
-    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if event.button() == Qt.LeftButton and self._toggle_cb:
-            self._toggle_cb()
-            return
-        super().mouseDoubleClickEvent(event)
 
 
 class ShellWindow(QMainWindow):
@@ -366,4 +354,4 @@ class ShellWindow(QMainWindow):
         return self.sidebar.current_key() if self.sidebar is not None else ""
 
 
-__all__ = ["LightTitleBar", "NavItem", "ShellWindow", "Sidebar"]
+__all__ = ["NavItem", "ShellWindow", "Sidebar"]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import html
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
@@ -23,6 +25,14 @@ from app.ui_qt.theme import Theme
 # ---------------------------------------------------------------------- #
 # Карточки и фон
 # ---------------------------------------------------------------------- #
+
+def tint(color: str, alpha: float = 0.10) -> str:
+    """Полупрозрачный оттенок токена: Qt не понимает суффикс #RRGGBBAA."""
+    from PySide6.QtGui import QColor
+
+    c = QColor(color)
+    return f"rgba({c.red()},{c.green()},{c.blue()},{alpha})"
+
 
 def card_style(radius: int = Theme.RADIUS_LG) -> str:
     return f"""
@@ -245,7 +255,7 @@ class KpiCard(QFrame):
         badge.setFixedSize(40, 40)
         badge.setAlignment(Qt.AlignCenter)
         badge.setStyleSheet(
-            f"background-color: {color}18; border-radius: 10px;"
+            f"background-color: {tint(color)}; border-radius: 10px;"
         )
         if icon:
             try:
@@ -282,6 +292,121 @@ class KpiCard(QFrame):
 
     def set_value(self, value: str) -> None:
         self.value_label.setText(value)
+
+
+class SummaryStrip(QFrame):
+    """Горизонтальная сводка над графиками: задания, лидер, тесты, версия."""
+
+    def __init__(self, version: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("summary-strip")
+        self.setFixedHeight(46)
+        self.setStyleSheet(
+            "QFrame#summary-strip {"
+            "background: qlineargradient(x1:0, y1:0, x2:1, y2:0,"
+            f" stop:0 {Theme.PRIMARY_LIGHT}, stop:0.35 {Theme.BG_PANEL},"
+            f" stop:1 {Theme.BG_PANEL});"
+            f"border: 1px solid {Theme.BORDER}; border-radius: {Theme.RADIUS_MD}px;"
+            "}"
+        )
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(14, 6, 14, 6)
+        layout.setSpacing(10)
+
+        self.tasks_value = QLabel()
+        self.top_value = QLabel()
+        self.tests_value = QLabel()
+
+        layout.addWidget(
+            self._segment("fa5s.tasks", Theme.PRIMARY, "Заданий в тренажёре", self.tasks_value)
+        )
+        layout.addWidget(self._divider())
+        layout.addWidget(
+            self._segment("fa5s.trophy", Theme.WARNING, "Самый трудолюбивый", self.top_value)
+        )
+        layout.addWidget(self._divider())
+        layout.addWidget(
+            self._segment("fa5s.check-circle", Theme.SUCCESS, "Тестов пройдено", self.tests_value)
+        )
+        layout.addStretch()
+
+        if version:
+            version_label = QLabel(version)
+            version_label.setStyleSheet(
+                f"color: {Theme.TEXT_MUTED}; font-size: {Theme.FONT_SIZE_CAPTION}px;"
+                "background: transparent;"
+            )
+            layout.addWidget(version_label)
+
+    @staticmethod
+    def _divider() -> QFrame:
+        line = QFrame()
+        line.setFixedSize(1, 20)
+        line.setStyleSheet(f"background-color: {Theme.DIVIDER}; border: none;")
+        return line
+
+    def _segment(
+        self, icon: str, color: str, caption: str, value_label: QLabel
+    ) -> QWidget:
+        segment = QWidget()
+        segment.setStyleSheet("background: transparent;")
+        layout = QHBoxLayout(segment)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(7)
+
+        badge = QLabel()
+        badge.setFixedSize(24, 24)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setStyleSheet(f"background-color: {tint(color)}; border-radius: 7px;")
+        try:
+            import qtawesome as qta
+
+            badge.setPixmap(qta.icon(icon, color=color).pixmap(13, 13))
+        except Exception:
+            pass
+        layout.addWidget(badge)
+
+        text = QLabel(
+            f'<span style="color:{Theme.TEXT_TERTIARY}; font-size:11px;">'
+            f"{html.escape(caption)}:</span>"
+        )
+        text.setTextFormat(Qt.RichText)
+        layout.addWidget(text)
+
+        value_label.setTextFormat(Qt.RichText)
+        value_label.setStyleSheet("background: transparent;")
+        layout.addWidget(value_label)
+        return segment
+
+    def update_data(self, data) -> None:
+        tasks = getattr(data, "total_tasks", 0)
+        tests = getattr(data, "total_tests", 0)
+        student = str(getattr(data, "top_student", "") or "").strip()
+        student_tests = int(getattr(data, "top_tests", 0) or 0)
+
+        self.tasks_value.setText(self._value(str(tasks)))
+        self.tests_value.setText(self._value(str(tests)))
+        if not student or student == "Нет данных":
+            self.top_value.setText(
+                self._value("нет данных", Theme.TEXT_TERTIARY, bold=False)
+            )
+            self.top_value.setToolTip("")
+        else:
+            short = student if len(student) <= 26 else student[:25].rstrip() + "…"
+            suffix = f" ({student_tests} шт)" if student_tests else ""
+            self.top_value.setText(self._value(short + suffix))
+            self.top_value.setToolTip(
+                f"{student} — {student_tests} тестов" if student_tests else student
+            )
+
+    @staticmethod
+    def _value(text: str, color: str = Theme.TEXT_PRIMARY, bold: bool = True) -> str:
+        weight = "600" if bold else "400"
+        return (
+            f'<span style="color:{color}; font-size:12px; font-weight:{weight};">'
+            f"{html.escape(text)}</span>"
+        )
 
 
 def summary_chip(

@@ -9,8 +9,8 @@ import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QSizePolicy
-from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QSizePolicy
+from PySide6.QtCore import Qt, QTimer
 
 from app import _state
 from app.core.data_manager import read_students_from_db
@@ -24,7 +24,7 @@ from app.ui_qt.design.charts import (
     truncate_label,
 )
 from app.ui_qt.design.flow import ResponsiveGrid
-from app.ui_qt.design.widgets import page_background, KpiCard
+from app.ui_qt.design.widgets import SummaryStrip, page_background
 from app.ui_qt.theme import Theme
 
 from app.stats.data.main_charts import load_chart_records
@@ -33,6 +33,7 @@ from app.stats.data.main_charts import load_chart_records
 class _ChartCanvas(FigureCanvasQTAgg):
     def __init__(self, fig):
         super().__init__(fig)
+        self.setMinimumSize(240, 140)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setStyleSheet("background: transparent;")
 
@@ -300,44 +301,6 @@ class _ChartData:
         except: pass
 
 
-class KpiRow(QWidget):
-    """Четыре ключевых показателя над графиками."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(12)
-        self.cards = {
-            "tasks": KpiCard(
-                "Заданий в тренажёре", "0", "доступно для решения",
-                "fa5s.tasks", Theme.PRIMARY,
-            ),
-            "tests": KpiCard(
-                "Тестов пройдено", "0", "в базе данных",
-                "fa5s.check-circle", Theme.SUCCESS,
-            ),
-            "students": KpiCard(
-                "Учеников", "0", "за выбранный период",
-                "fa5s.users", Theme.INFO,
-            ),
-            "avg": KpiCard(
-                "Средний балл", "0.00", "по выбранным ученикам",
-                "fa5s.star", Theme.WARNING,
-            ),
-        }
-        for card in self.cards.values():
-            layout.addWidget(card, 1)
-
-    def update_data(self, data) -> None:
-        students = getattr(data, "students", [])
-        average = sum(s["avg"] for s in students) / len(students) if students else 0.0
-        self.cards["tasks"].set_value(str(getattr(data, "total_tasks", 0)))
-        self.cards["tests"].set_value(str(getattr(data, "total_tests", 0)))
-        self.cards["students"].set_value(str(len(students)))
-        self.cards["avg"].set_value(f"{average:.2f}")
-
-
 class ChartPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -352,18 +315,36 @@ class ChartPanel(QWidget):
         if not hasattr(self, "grid"):
             self._setup_ui()
             return
-        self.kpi_row.update_data(self.data)
+        self.summary_strip.update_data(self.data)
         self.grid.clear()
         self._rebuild_cards()
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        self._schedule_redraw()
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        self._schedule_redraw()
+
+    def _schedule_redraw(self) -> None:
+        # Окно с системной рамкой получает финальный размер уже после показа,
+        # и canvas успевает отрисоваться с «схлопнутыми» осями.
+        if hasattr(self, "grid"):
+            QTimer.singleShot(0, self._redraw_canvases)
+
+    def _redraw_canvases(self) -> None:
+        for canvas in self.grid.findChildren(_ChartCanvas):
+            canvas.draw_idle()
 
     def _setup_ui(self):
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 20)
         root.setSpacing(12)
 
-        self.kpi_row = KpiRow()
-        self.kpi_row.update_data(self.data)
-        root.addWidget(self.kpi_row)
+        self.summary_strip = SummaryStrip(_state.vers or "")
+        self.summary_strip.update_data(self.data)
+        root.addWidget(self.summary_strip)
 
         self.grid = ResponsiveGrid(min_column_width=320, spacing=16, max_columns=3)
         root.addWidget(self.grid, 1)
