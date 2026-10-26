@@ -16,6 +16,7 @@ from app import _state
 from app.core.data_manager import read_students_from_db
 from app.core.subject_profile import current_profile
 from app.core.tasks_repository import count_tasks
+from app.core.test_history_repo import count_records
 from app.ui_qt.design.charts import (
     ChartCard,
     polish_axes,
@@ -32,9 +33,14 @@ from app.stats.data.main_charts import load_chart_records
 class _ChartCanvas(FigureCanvasQTAgg):
     def __init__(self, fig):
         super().__init__(fig)
+        self._last_draw_size = None
         self.setMinimumSize(240, 140)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setStyleSheet("background: transparent;")
+
+    def draw(self):
+        self._last_draw_size = self.size()
+        super().draw()
 
 
 def _create_canvas():
@@ -72,12 +78,18 @@ class _ChartData:
             self.period_60 = self.today - timedelta(days=60)
             self.period_30 = self.today - timedelta(days=30)
 
-        # Вся история читается один раз; графики фильтруют её в памяти.
+        # Записи читаются один раз в диапазоне, покрывающем фильтры графиков;
+        # дальше графики фильтруют их в памяти.
         self._records = []
         self._student_rows = []
         if self.stats_db and os.path.exists(self.stats_db):
+            # В SQL отдаём диапазон, покрывающий все фильтры графиков,
+            # чтобы не разбирать JSON задач для записей вне периода.
+            sql_to = max(self.filter_end, self.today) if self.filter_end else None
             try:
-                self._records = load_chart_records(self.stats_db)
+                self._records = load_chart_records(
+                    self.stats_db, self.filter_start, sql_to
+                )
             except Exception:
                 self._records = []
             try:
@@ -318,7 +330,7 @@ class _ChartData:
             )
             if counts:
                 self.top_student, self.top_tests = max(counts.items(), key=lambda x: x[1])
-            self.total_tests = len(self._records)
+            self.total_tests = count_records(self.stats_db)
         except Exception:
             pass
 
@@ -381,7 +393,11 @@ class ChartPanel(QWidget):
 
     def _redraw_canvases(self) -> None:
         for canvas in self.grid.findChildren(_ChartCanvas):
-            canvas.draw_idle()
+            # resizeEvent matplotlib уже перерисовывает canvas; повторный
+            # draw_idle нужен только если размер изменился после последней
+            # отрисовки (окно получило финальную геометрию).
+            if canvas._last_draw_size != canvas.size():
+                canvas.draw_idle()
 
     def _setup_ui(self):
         root = QVBoxLayout(self)

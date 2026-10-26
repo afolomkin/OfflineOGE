@@ -42,7 +42,13 @@ def load_chart_records(
     date_to: date | None = None,
 ) -> list[ChartRecord]:
     """Записи тестов для панелей графиков (фильтр по датам опционален)."""
-    raw_records = list(test_history_repo.iter_records(db_path))
+    raw_records = list(
+        test_history_repo.iter_records(
+            db_path,
+            date_from=date_from.isoformat() if date_from else None,
+            date_to=date_to.isoformat() if date_to else None,
+        )
+    )
     num_tasks = task_count_for_records(raw_records)
     result: list[ChartRecord] = []
     for record in raw_records:

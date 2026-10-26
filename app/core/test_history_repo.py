@@ -299,6 +299,23 @@ def iter_records(
     return (_row_to_record(row) for row in rows)
 
 
+def count_records(db_path: str, *, include_blocked: bool = False) -> int:
+    """Число записей ``test_history`` без чтения и разбора JSON задач."""
+    if not os.path.exists(db_path):
+        return 0
+    conn = _connect(db_path)
+    try:
+        if not _table_exists(conn):
+            return 0
+        sql = "SELECT COUNT(*) FROM test_history"
+        if not include_blocked:
+            sql += " WHERE COALESCE(blocked, 0) = 0"
+        return int(conn.execute(sql).fetchone()[0])
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+
+
 def _format_legacy_line(record: dict) -> str:
     """Преобразует словарь записи в строку формата
     ``variant/statistic.txt``: 53 поля, разделённых ``|``.
