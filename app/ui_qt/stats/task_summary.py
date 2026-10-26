@@ -130,6 +130,8 @@ class TaskSummaryPage(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._heatmap_dirty = True
+        self._growth_dirty = True
         self._build_ui()
         QTimer.singleShot(0, self._init_defaults)
 
@@ -153,7 +155,14 @@ class TaskSummaryPage(QWidget):
         self.tabs.addTab(self._build_heatmap_tab(), "Карта проблем")
         self.tabs.addTab(self._build_student_tab(), "По ученику")
         self.tabs.addTab(self._build_class_tab(), "Рост класса")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
         outer.addWidget(self.tabs, 1)
+
+    def _on_tab_changed(self, index: int) -> None:
+        if index == 0 and self._heatmap_dirty:
+            self._draw_heatmap()
+        elif index == 2 and self._growth_dirty:
+            self._draw_class_growth()
 
     # ------------------------------------------------------------- heatmap
     def _build_heatmap_tab(self) -> QWidget:
@@ -176,6 +185,7 @@ class TaskSummaryPage(QWidget):
         return page
 
     def _draw_heatmap(self) -> None:
+        self._heatmap_dirty = False
         self._clear_layout(self.heatmap_layout)
         klass = self.heatmap_class.currentText().strip()
         if not klass or klass == "Нет данных":
@@ -225,7 +235,7 @@ class TaskSummaryPage(QWidget):
         ax.set_yticklabels(display_dates, fontsize=8)
         colorbar = fig.colorbar(image, ax=ax, label="Концентрация ошибок")
         colorbar.outline.set_edgecolor(Theme.BORDER)
-        fig.tight_layout()
+        fig.subplots_adjust(left=0.07, right=0.93, top=0.96, bottom=0.08)
 
         card = ChartCard(f"Карта ошибок: {klass}", "fa5s.fire")
         card.addWidget(canvas)
@@ -424,7 +434,7 @@ class TaskSummaryPage(QWidget):
                 frameon=False,
             )
             polish_axes(ax, grid_axis="y")
-            fig.tight_layout()
+            fig.subplots_adjust(left=0.06, right=0.99, top=0.93, bottom=0.20)
 
             card = ChartCard(f"Задание №{task_num}", "fa5s.tasks", student)
             card.addWidget(canvas)
@@ -454,6 +464,7 @@ class TaskSummaryPage(QWidget):
         return page
 
     def _draw_class_growth(self) -> None:
+        self._growth_dirty = False
         self._clear_layout(self.growth_layout)
         klass = self.growth_class.currentText().strip()
         if not klass or klass == "Нет данных":
@@ -497,7 +508,7 @@ class TaskSummaryPage(QWidget):
         ax.set_ylim(0, 11)
         polish_axes(ax, grid_axis="y")
         ax.legend(frameon=False)
-        fig.tight_layout()
+        fig.subplots_adjust(left=0.07, right=0.99, top=0.94, bottom=0.14)
 
         card = ChartCard(f"Рост класса: {klass}", "fa5s.chart-line")
         card.addWidget(canvas)
@@ -541,7 +552,6 @@ class TaskSummaryPage(QWidget):
             _apply_period(start, end)
         self._update_students_list()
         self._draw_heatmap()
-        self._draw_class_growth()
 
 
 __all__ = ["TaskSummaryPage"]

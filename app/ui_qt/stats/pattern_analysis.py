@@ -251,7 +251,7 @@ class PatternAnalysisPage(QWidget):
             polish_axes(ax, grid_axis="y", labelsize=9, left_spine=True)
         else:
             show_empty(ax, "Сигналов не обнаружено")
-        fig.tight_layout()
+        fig.subplots_adjust(left=0.07, right=0.99, top=0.94, bottom=0.18)
 
         card = ChartCard(
             f"Ученики с сигналами — {klass} класс",
@@ -319,7 +319,9 @@ class PatternAnalysisPage(QWidget):
             polish_axes(ax, grid_axis="x", labelsize=9)
             ax.spines["bottom"].set_visible(False)
             ax.tick_params(axis="x", labelbottom=False)
-        fig.tight_layout()
+        max_name = max((len(name) for name in names), default=10)
+        left = min(0.34, 0.03 + max_name * 0.008)
+        fig.subplots_adjust(left=left, right=0.99, top=0.95, bottom=0.10)
 
         card = ChartCard(titles[chart_key], "fa5s.project-diagram", f"{klass} класс")
         card.addWidget(canvas)
@@ -358,7 +360,7 @@ class PatternAnalysisPage(QWidget):
         ax.set_yticks([0, 0.5, 1.0])
         ax.set_yticklabels(["0%", "50%", "100%"], fontsize=7)
         polish_axes(ax, grid_axis="y", labelsize=8)
-        fig.tight_layout()
+        fig.subplots_adjust(left=0.06, right=0.99, top=0.96, bottom=0.14)
 
         chart_frame = QFrame()
         chart_frame.setStyleSheet("background: transparent;")

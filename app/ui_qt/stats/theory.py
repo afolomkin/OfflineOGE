@@ -412,7 +412,7 @@ class TheoryGraphPage(QWidget):
             for index, (period_start, period_end, title) in enumerate(periods, 1):
                 ax = fig.add_subplot(1, len(periods), index)
                 self._draw_class_data(ax, klass, period_start, period_end, title, use_smooth, show_sum)
-            fig.tight_layout()
+            fig.subplots_adjust(left=0.07, right=0.99, top=0.90, bottom=0.20)
 
             card = ChartCard(
                 f"Класс {klass}", "fa5s.book", "Периоды 1 и 2"

@@ -77,6 +77,7 @@ class StudentSkillsPage(QWidget):
         super().__init__(parent)
         self._classes: dict = {}
         self._report = None
+        self._graphs_dirty = True
         self.selected_skills: set[str] = set()
         self.custom_tasks: dict[int, str] = {}  # task_type -> task_id
         self._updating_checks = False
@@ -220,7 +221,7 @@ class StudentSkillsPage(QWidget):
             summary_row.addWidget(chip)
         summary_row.addStretch()
         graphs_btn = make_button("Графики", "secondary", "fa5s.chart-pie", height=30)
-        graphs_btn.clicked.connect(lambda: self.body.setCurrentIndex(1))
+        graphs_btn.clicked.connect(self._show_graphs)
         summary_row.addWidget(graphs_btn)
         table_layout.addLayout(summary_row)
         self.body.addWidget(table_page)
@@ -340,7 +341,7 @@ class StudentSkillsPage(QWidget):
         self.custom_tasks = {}
         self._select_default_homework(update_checks=True)
         self._fill_table()
-        self._draw_radar_graphs()
+        self._graphs_dirty = True
         self.body.setCurrentIndex(0)
 
     # ------------------------------------------------------------------ ДЗ
@@ -614,6 +615,11 @@ class StudentSkillsPage(QWidget):
         self._summary_labels["new"].setText(str(total - mastered - in_progress))
         self._update_counter()
 
+    def _show_graphs(self) -> None:
+        if self._graphs_dirty:
+            self._draw_radar_graphs()
+        self.body.setCurrentIndex(1)
+
     def _draw_radar_graphs(self) -> None:
         while self.graphs_layout.count():
             item = self.graphs_layout.takeAt(0)
@@ -661,7 +667,7 @@ class StudentSkillsPage(QWidget):
             ax.set_yticklabels(["25%", "50%", "75%", "100%"], fontsize=8)
             ax.tick_params(pad=14)
             ax.grid(True, alpha=0.6, linewidth=0.8)
-            fig.tight_layout(pad=1.4)
+            fig.subplots_adjust(left=0.16, right=0.84, top=0.86, bottom=0.14)
 
             card = ChartCard(
                 f"Задание {task_type}",
@@ -677,6 +683,7 @@ class StudentSkillsPage(QWidget):
                 empty_state("Нет навыков с ненулевым прогрессом")
             )
         self.graphs_layout.addStretch()
+        self._graphs_dirty = False
 
 
 class TaskPickerDialog(QDialog):

@@ -78,7 +78,11 @@ def load_theory_summary(
     start2, end2 = period2
 
     for record in test_history_repo.iter_records(
-        db_path, klass=klass, academic_year=academic_year or None
+        db_path,
+        klass=klass,
+        date_from=min(start1, start2).isoformat(),
+        date_to=max(end1, end2).isoformat(),
+        academic_year=academic_year or None,
     ):
         try:
             record_date = datetime.strptime(
@@ -116,7 +120,11 @@ def load_theory_daily(
     used_sum: dict[date, int] = defaultdict(int)
 
     for record in test_history_repo.iter_records(
-        db_path, klass=klass, academic_year=academic_year or None
+        db_path,
+        klass=klass,
+        date_from=date_from.isoformat(),
+        date_to=date_to.isoformat(),
+        academic_year=academic_year or None,
     ):
         try:
             record_date = datetime.strptime(

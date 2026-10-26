@@ -243,7 +243,9 @@ class ClassProgressPage(QWidget):
         polish_axes(ax, grid_axis="", labelsize=9, left_spine=True)
         colorbar = fig.colorbar(image, ax=ax, shrink=0.7, pad=0.02)
         colorbar.set_label("Сформированность навыка", fontsize=9)
-        fig.tight_layout()
+        max_name = max((len(name) for name in data.students), default=10)
+        left = min(0.28, 0.03 + max_name * 0.006)
+        fig.subplots_adjust(left=left, right=0.90, top=0.95, bottom=0.08)
 
         card = ChartCard(
             "Прогресс класса по неделям",

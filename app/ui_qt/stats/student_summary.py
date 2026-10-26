@@ -560,7 +560,7 @@ class StudentSummaryPage(QWidget):
         ax.set_ylabel("Попытки", fontsize=10, fontweight="bold")
         polish_axes(ax, grid_axis="y")
         ax.legend(loc="upper right", fontsize=8, frameon=False)
-        fig.tight_layout()
+        fig.subplots_adjust(left=0.06, right=0.99, top=0.94, bottom=0.15)
 
         canvas.setFixedHeight(300)
         self.chart_layout.addWidget(canvas)

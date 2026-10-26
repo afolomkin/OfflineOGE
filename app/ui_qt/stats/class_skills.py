@@ -55,6 +55,7 @@ class ClassSkillsPage(QWidget):
         super().__init__(parent)
         self._rows: list[ClassSkillsRow] = []
         self._skill_names: dict[str, str] = {}
+        self._graphs_dirty = True
         self._build_ui()
         QTimer.singleShot(0, self._init_defaults)
 
@@ -180,10 +181,13 @@ class ClassSkillsPage(QWidget):
             self._set_empty("В классе нет учеников с начатыми навыками")
             return
         self._fill_table()
-        self._draw_histogram()
+        self._graphs_dirty = True
+        if self.body.currentIndex() == 1:
+            self._draw_histogram()
 
     def _set_empty(self, text: str) -> None:
         self._rows = []
+        self._graphs_dirty = False
         self.table.setRowCount(0)
         self.table_empty.setText(text)
         self.table_stack.setCurrentIndex(1)
@@ -265,6 +269,8 @@ class ClassSkillsPage(QWidget):
     def _toggle_view(self) -> None:
         if self.body.currentIndex() == 0:
             self.body.setCurrentIndex(1)
+            if self._graphs_dirty:
+                self._draw_histogram()
             self.graphs_btn.setText("Показать таблицу")
         else:
             self.body.setCurrentIndex(0)
@@ -293,6 +299,7 @@ class ClassSkillsPage(QWidget):
                     }
                 )
         if not skill_data:
+            self._graphs_dirty = False
             self.graphs_layout.addWidget(empty_state("Нет навыков с прогрессом > 0"))
             self.graphs_layout.addStretch()
             return
@@ -300,9 +307,9 @@ class ClassSkillsPage(QWidget):
         progress_values = [item["progress"] for item in skill_data]
         colormap = None
         try:
-            import matplotlib.cm as cm
+            from matplotlib import colormaps
 
-            colormap = cm.get_cmap("RdYlGn")
+            colormap = colormaps.get_cmap("RdYlGn")
         except Exception:
             colormap = None
         colors = (
@@ -323,13 +330,22 @@ class ClassSkillsPage(QWidget):
             edgecolor="white",
             linewidth=0.5,
         )
-        ax.set_yticks(range(len(skill_data)))
-        ax.set_yticklabels(
-            [truncate_label(item["name"], 38) for item in skill_data],
-            fontsize=8,
-        )
+        # Ручные подписи и отступы вместо Tick-объектов/tight_layout:
+        # на 90+ навыках это была самая дорогая часть построения.
+        ax.set_yticks([])
+        ax.set_ylim(-0.5, len(skill_data) - 0.5)
+        for index, item in enumerate(skill_data):
+            ax.text(
+                -0.01,
+                index,
+                truncate_label(item["name"], 38),
+                transform=ax.get_yaxis_transform(),
+                ha="right",
+                va="center",
+                fontsize=8,
+            )
         ax.set_xlabel("Средний прогресс (%)", fontsize=10, fontweight="bold")
-        ax.set_xlim(0, 100)
+        ax.set_xlim(0, 115)  # запас справа под подписи значений
         for index, (bar, value, item) in enumerate(
             zip(bars, progress_values, skill_data)
         ):
@@ -344,7 +360,7 @@ class ClassSkillsPage(QWidget):
         polish_axes(ax, grid_axis="x", labelsize=9)
         ax.spines["bottom"].set_visible(False)
         ax.tick_params(axis="x", labelbottom=False)
-        fig.tight_layout(pad=1.0)
+        fig.subplots_adjust(left=0.36, right=0.99, top=0.98, bottom=0.03)
 
         card = ChartCard(
             "Прогресс по микронавыкам",
@@ -355,6 +371,7 @@ class ClassSkillsPage(QWidget):
         canvas.setFixedHeight(int(fig_height * 100) + 20)
         self.graphs_layout.addWidget(card)
         self.graphs_layout.addStretch()
+        self._graphs_dirty = False
 
 
 __all__ = ["ClassSkillsPage"]

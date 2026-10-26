@@ -357,7 +357,7 @@ class ClassSummaryPage(QWidget):
                 fontsize=8,
             )
         polish_axes(ax, grid_axis="y")
-        fig.tight_layout()
+        fig.subplots_adjust(left=0.05, right=0.995, top=0.95, bottom=0.14)
 
         canvas.setFixedHeight(int(2.8 * 100) + 10)
         self.chart_layout.addWidget(canvas)
