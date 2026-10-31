@@ -4,11 +4,32 @@ from __future__ import annotations
 
 import math
 
+from PIL import Image, ImageFilter
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
+from app.ui_qt.common import pil_to_pixmap
 from app.ui_qt.theme import Theme
+
+# Увеличение сверх этих долей уже не даёт деталей, только размывает штрихи,
+# поэтому для апскейла дополнительно поднимаем локальный контраст.
+SHARPEN_MIN_SCALE = 1.15
+SHARPEN_RADIUS = 1.0
+SHARPEN_PERCENT = 50
+SHARPEN_THRESHOLD = 3
+
+
+def _pixmap_to_pil(pixmap: QPixmap) -> Image.Image:
+    image = pixmap.toImage().convertToFormat(QImage.Format_RGBA8888)
+    return Image.frombytes(
+        "RGBA",
+        (image.width(), image.height()),
+        bytes(image.constBits()),
+        "raw",
+        "RGBA",
+        image.bytesPerLine(),
+    )
 
 
 class TaskCanvas(QWidget):
@@ -29,6 +50,8 @@ class TaskCanvas(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
 
         self._pixmap: QPixmap | None = None
+        self._scaled: QPixmap | None = None
+        self._scaled_key: tuple[int, int, float] | None = None
         self._placeholder = "Изображение задания не найдено"
         self._compact = False
 
@@ -65,6 +88,8 @@ class TaskCanvas(QWidget):
 
     def set_pixmap(self, pixmap: QPixmap | None, compact: bool | None = None) -> None:
         self._pixmap = pixmap
+        self._scaled = None
+        self._scaled_key = None
         if compact is not None:
             self._compact = bool(compact)
         self.update()
@@ -75,6 +100,8 @@ class TaskCanvas(QWidget):
 
     def set_compact(self, compact: bool) -> None:
         self._compact = bool(compact)
+        self._scaled = None
+        self._scaled_key = None
         self.update()
 
     def is_compact(self) -> bool:
@@ -170,21 +197,63 @@ class TaskCanvas(QWidget):
             return QRectF(pad, pad, target.width(), target.height())
 
         target = self._pixmap.size().scaled(QSize(avail_w, avail_h), Qt.KeepAspectRatio)
-        x = (self.width() - target.width()) / 2.0
+        x = round((self.width() - target.width()) / 2.0)
         return QRectF(x, pad, target.width(), target.height())
+
+    def _scaled_pixmap(self, target: QSize) -> QPixmap:
+        """Ресайзит картинку LANCZOS (как старый Tk-холст) с лёгкой резкостью.
+
+        Кэширует результат ``_display_pixmap``: при перерисовке штрихов и
+        повторной отрисовке кадра ресайз не выполняется.
+        """
+        if self._pixmap is None or self._pixmap.isNull():
+            return QPixmap()
+        if target == self._pixmap.size():
+            return self._pixmap
+
+        source = _pixmap_to_pil(self._pixmap)
+        resized = source.resize(
+            (target.width(), target.height()), Image.Resampling.LANCZOS
+        )
+        if target.width() > source.width * SHARPEN_MIN_SCALE:
+            resized = resized.filter(
+                ImageFilter.UnsharpMask(
+                    radius=SHARPEN_RADIUS,
+                    percent=SHARPEN_PERCENT,
+                    threshold=SHARPEN_THRESHOLD,
+                )
+            )
+        return pil_to_pixmap(resized)
+
+    def _display_pixmap(self, image_rect: QRectF) -> QPixmap | None:
+        dpr = self.devicePixelRatioF()
+        key = (
+            max(1, round(image_rect.width() * dpr)),
+            max(1, round(image_rect.height() * dpr)),
+            dpr,
+        )
+        if self._scaled_key != key or self._scaled is None:
+            scaled = self._scaled_pixmap(QSize(key[0], key[1]))
+            if scaled is self._pixmap and dpr != 1.0:
+                # Исходник отдаётся без ресайза — копия нужна, чтобы не менять
+                # ему devicePixelRatio и не влиять на другие холсты.
+                scaled = scaled.copy()
+            scaled.setDevicePixelRatio(dpr)
+            self._scaled = scaled
+            self._scaled_key = key
+        return self._scaled
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         p.fillRect(self.rect(), QColor("#FFFFFF"))
 
         image_rect = self._image_rect()
         if self._pixmap is not None and not self._pixmap.isNull() and not image_rect.isEmpty():
-            p.drawPixmap(
-                image_rect,
-                self._pixmap,
-                QRectF(self._pixmap.rect()),
-            )
+            displayed = self._display_pixmap(image_rect)
+            if displayed is not None and not displayed.isNull():
+                p.drawPixmap(image_rect.topLeft(), displayed)
         else:
             p.setPen(QColor(Theme.TEXT_MUTED))
             font = p.font()
