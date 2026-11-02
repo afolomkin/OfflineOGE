@@ -42,7 +42,11 @@ from app.ui_qt.testing.common import (
 )
 from app.ui_qt.testing.draft_review import DraftReviewWindow
 from app.ui_qt.testing.session import TestResult, TestSession
-from app.core.offline_exchange import export_result_to_file, PACKAGE_EXTENSION
+from app.core.offline_exchange import (
+    export_result_to_file,
+    export_test_to_file,
+    PACKAGE_EXTENSION,
+)
 
 
 # --------------------------------------------------------------------- helpers
@@ -504,6 +508,18 @@ class TestWindow(QMainWindow):
         self.timer_label.setAlignment(Qt.AlignCenter)
         self.timer_label.setStyleSheet(self._timer_qss(Theme.TEXT_PRIMARY))
         layout.addWidget(self.timer_label)
+
+        self.export_variant_btn = make_button(
+            "Экспортировать вариант",
+            "ghost",
+            "fa5s.file-export",
+            height=28,
+        )
+        self.export_variant_btn.setToolTip(
+            "Сформировать пакет .oge для ученика и закрыть окно (не сохранять в базу)"
+        )
+        self.export_variant_btn.clicked.connect(self._export_variant_for_student)
+        layout.addWidget(self.export_variant_btn)
         return bar
 
     def _timer_qss(self, color: str) -> str:
@@ -513,6 +529,51 @@ class TestWindow(QMainWindow):
             "font-size: 19px;"
             f"font-weight: bold; color: {color};"
         )
+
+    def _export_variant_for_student(self) -> None:
+        """Экспортирует текущий вариант в .oge-файл для ученика.
+
+        Не пишет ничего в базу. После сохранения закрывает окно теста.
+        """
+        from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Сохранить вариант для ученика",
+            f"вариант_{self.session.variant}.oge",
+            f"Пакет ОГЭ (*{PACKAGE_EXTENSION})",
+        )
+        if not path:
+            return
+        if not path.endswith(PACKAGE_EXTENSION):
+            path += PACKAGE_EXTENSION
+
+        student = [
+            self.session.klass,
+            self.session.lname,
+            self.session.fname,
+            self.session.och,
+            self.session.variant,
+            self.session.test_date,
+        ]
+
+        try:
+            export_test_to_file(
+                self.session.filepath,
+                student,
+                self.session.variant,
+                self.session.test_date,
+                list(self.session.images),
+                path,
+            )
+            QMessageBox.information(
+                self,
+                "Готово",
+                f"Вариант сохранён в файл:\n{path}\n\nОкно будет закрыто.",
+            )
+            self.close()
+        except Exception as ex:  # noqa: BLE001
+            QMessageBox.critical(self, "Ошибка экспорта", str(ex))
 
     def _build_test_page(self) -> QWidget:
         page = QWidget()

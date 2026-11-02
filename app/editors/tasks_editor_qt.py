@@ -262,10 +262,18 @@ class TasksEditorQt(QMainWindow):
 
         self._build_text_tab()
         self._build_image_tab()
+        self._build_top_bar()
         # По умолчанию открываем просмотр задания, а не текстовый редактор.
         self.tabs.setCurrentIndex(self._image_tab_index)
 
-        splitter.addWidget(self.tabs)
+        # Правая колонка: планка кнопок над табами «Текст / Просмотр».
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 6, 0, 0)
+        right_layout.setSpacing(4)
+        right_layout.addWidget(self.top_bar)
+        right_layout.addWidget(self.tabs, 1)
+        splitter.addWidget(right)
         splitter.setSizes([360, 840])
 
         layout.addWidget(splitter, 1)
@@ -291,46 +299,42 @@ class TasksEditorQt(QMainWindow):
             }}
         """)
         text_layout.addWidget(self.text_edit, 1)
-
-        btn_bar = QHBoxLayout()
-        btn_bar.setSpacing(8)
-
-        save_text_btn = self._make_btn("💾 Сохранить изменения", accent=True)
-        save_text_btn.clicked.connect(self._save_text_changes)
-        btn_bar.addWidget(save_text_btn)
-
-        add_task_btn = self._make_btn("➕ Добавить задачу")
-        add_task_btn.clicked.connect(self._add_task_dialog)
-        btn_bar.addWidget(add_task_btn)
-
-        errors_btn = self._make_btn("⚠ Управление ошибками")
-        errors_btn.clicked.connect(self._open_errors_window)
-        btn_bar.addWidget(errors_btn)
-
-        refresh_btn = self._make_btn("🔄 Обновить")
-        refresh_btn.clicked.connect(self._refresh_text)
-        btn_bar.addWidget(refresh_btn)
-
-        self.cleanup_btn = self._make_btn("🧹 Удалить без файлов")
-        self.cleanup_btn.clicked.connect(self._delete_tasks_without_files)
-        btn_bar.addWidget(self.cleanup_btn)
-
-        btn_bar.addStretch()
-
-        close_btn = QPushButton("✕ Закрыть")
-        close_btn.setCursor(Qt.PointingHandCursor)
-        close_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {Theme.DANGER}; color: white; border: none;
-                border-radius: 6px; padding: 10px 20px; font-size: 13px; font-weight: bold;
-            }}
-            QPushButton:hover {{ background-color: #BE123C; }}
-        """)
-        close_btn.clicked.connect(self.close)
-        btn_bar.addWidget(close_btn)
-
-        text_layout.addLayout(btn_bar)
         self.tabs.addTab(text_tab, "📄 Текст")
+
+    def _build_top_bar(self):
+        """Планка кнопок редактора над табами «Текст / Просмотр»."""
+        bar = QWidget()
+        row = QHBoxLayout(bar)
+        row.setContentsMargins(8, 4, 8, 4)
+        row.setSpacing(6)
+
+        save_text_btn = self._make_btn("💾 Сохранить изменения", accent=True, compact=True)
+        save_text_btn.clicked.connect(self._save_text_changes)
+        row.addWidget(save_text_btn)
+
+        add_task_btn = self._make_btn("➕ Добавить задачу", compact=True)
+        add_task_btn.clicked.connect(self._add_task_dialog)
+        row.addWidget(add_task_btn)
+
+        errors_btn = self._make_btn("⚠ Управление ошибками", compact=True)
+        errors_btn.clicked.connect(self._open_errors_window)
+        row.addWidget(errors_btn)
+
+        refresh_btn = self._make_btn("🔄 Обновить", compact=True)
+        refresh_btn.clicked.connect(self._refresh_text)
+        row.addWidget(refresh_btn)
+
+        self.cleanup_btn = self._make_btn("🧹 Удалить без файлов", compact=True)
+        self.cleanup_btn.clicked.connect(self._delete_tasks_without_files)
+        row.addWidget(self.cleanup_btn)
+
+        row.addStretch()
+
+        close_btn = self._make_btn("✕ Закрыть", danger=True, compact=True)
+        close_btn.clicked.connect(self.close)
+        row.addWidget(close_btn)
+
+        self.top_bar = bar
 
     def _build_image_tab(self):
         image_tab = QWidget()
@@ -420,23 +424,33 @@ class TasksEditorQt(QMainWindow):
         image_layout.addWidget(info_card, 1)
         self._image_tab_index = self.tabs.addTab(image_tab, "🖼 Просмотр")
 
-    def _make_btn(self, text, accent=False):
+    def _make_btn(self, text, accent=False, danger=False, compact=False):
         btn = QPushButton(text)
         btn.setCursor(Qt.PointingHandCursor)
+        padding = "6px 10px" if compact else "10px 20px"
+        font_size = "12px" if compact else "13px"
         if accent:
             btn.setStyleSheet(f"""
                 QPushButton {{
                     background-color: {Theme.PRIMARY}; color: white; border: none;
-                    border-radius: 6px; padding: 10px 20px; font-size: 13px; font-weight: bold;
+                    border-radius: 6px; padding: {padding}; font-size: {font_size}; font-weight: bold;
                 }}
                 QPushButton:hover {{ background-color: {Theme.PRIMARY_HOVER}; }}
+            """)
+        elif danger:
+            btn.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {Theme.DANGER}; color: white; border: none;
+                    border-radius: 6px; padding: {padding}; font-size: {font_size}; font-weight: bold;
+                }}
+                QPushButton:hover {{ background-color: #BE123C; }}
             """)
         else:
             btn.setStyleSheet(f"""
                 QPushButton {{
                     background-color: {Theme.BG_PANEL}; color: {Theme.TEXT_PRIMARY};
                     border: 1px solid {Theme.BORDER}; border-radius: 6px;
-                    padding: 10px 20px; font-size: 13px;
+                    padding: {padding}; font-size: {font_size};
                 }}
                 QPushButton:hover {{ border-color: {Theme.PRIMARY}; color: {Theme.PRIMARY}; }}
                 QPushButton:disabled {{

@@ -497,66 +497,72 @@ class TestSession:
 
         current_ay = getattr(_state, "current_academic_year", "") or ""
         saved_test_id: int | None = None
+        drafts_to_save: dict | None = None
 
-        # Всегда пишем в локальную БД — и в онлайн, и в офлайн-режиме.
-        try:
-            saved_test_id = test_history_repo.insert_test_record(
-                self.db_path,
-                student_id=self.student_id or 0,
-                test_date=str(self.test_date).strip(),
-                duration=self.time_str,
-                total_score=total_score,
-                grade=grade,
-                theory_total=self.theory_total,
-                computer_name=computer_name,
-                tasks=tasks_payload,
-                explicit_id=int(self.variant) if str(self.variant).isdigit() else None,
-                academic_year=current_ay,
-            )
-        except Exception as ex:
+        if not self.offline_mode:
+            # Онлайн-режим (школа): пишем в общую локальную БД.
             try:
-                self.save_for_later()
-            except Exception:
-                pass
-            raise RuntimeError(f"Не удалось сохранить результат теста: {ex}") from ex
-
-        # Ошибки пишем после успешной записи результата.
-        for task_num, img_name, is_solved in task_results:
-            if is_solved:
-                continue
-            try:
-                self.utils.oshibki(f"/{task_num}/{img_name}\n")
-            except Exception as ex:
-                print(f"[TestSession] Ошибка записи ошибки: {ex}")
-
-        # Удаляем отложенную сессию — результат уже в БД.
-        try:
-            self.utils.delete_student_session(self.student_key)
-        except Exception as ex:
-            print(f"[TestSession] Ошибка удаления сессии: {ex}")
-
-        drafts_to_save = self._collect_drafts(image_names, user_ans_log)
-        if drafts_to_save and saved_test_id is not None:
-            try:
-                drafts_repo.save_test_drafts(
-                    filepath=self.filepath,
-                    test_id=saved_test_id,
+                saved_test_id = test_history_repo.insert_test_record(
+                    self.db_path,
                     student_id=self.student_id or 0,
-                    student_name=self.student_fio,
-                    klass=self.klass,
-                    variant_num=str(self.variant),
                     test_date=str(self.test_date).strip(),
-                    drafts_by_task=drafts_to_save,
+                    duration=self.time_str,
+                    total_score=total_score,
+                    grade=grade,
+                    theory_total=self.theory_total,
+                    computer_name=computer_name,
+                    tasks=tasks_payload,
+                    explicit_id=int(self.variant) if str(self.variant).isdigit() else None,
+                    academic_year=current_ay,
                 )
             except Exception as ex:
-                print(f"[TestSession] Ошибка сохранения черновиков: {ex}")
                 try:
-                    self.utils.filelog(f"Ошибка сохранения черновиков: {ex}")
+                    self.save_for_later()
                 except Exception:
                     pass
+                raise RuntimeError(f"Не удалось сохранить результат теста: {ex}") from ex
 
-        self._refresh_progress(task_results, current_ay, saved_test_id)
-        self._update_plant_stage(grade)
+            # Ошибки пишем после успешной записи результата.
+            for task_num, img_name, is_solved in task_results:
+                if is_solved:
+                    continue
+                try:
+                    self.utils.oshibki(f"/{task_num}/{img_name}\n")
+                except Exception as ex:
+                    print(f"[TestSession] Ошибка записи ошибки: {ex}")
+
+            # Результат уже в БД — удаляем отложенную сессию.
+            try:
+                self.utils.delete_student_session(self.student_key)
+            except Exception as ex:
+                print(f"[TestSession] Ошибка удаления сессии: {ex}")
+
+            drafts_to_save = self._collect_drafts(image_names, user_ans_log)
+            if drafts_to_save and saved_test_id is not None:
+                try:
+                    drafts_repo.save_test_drafts(
+                        filepath=self.filepath,
+                        test_id=saved_test_id,
+                        student_id=self.student_id or 0,
+                        student_name=self.student_fio,
+                        klass=self.klass,
+                        variant_num=str(self.variant),
+                        test_date=str(self.test_date).strip(),
+                        drafts_by_task=drafts_to_save,
+                    )
+                except Exception as ex:
+                    print(f"[TestSession] Ошибка сохранения черновиков: {ex}")
+                    try:
+                        self.utils.filelog(f"Ошибка сохранения черновиков: {ex}")
+                    except Exception:
+                        pass
+
+            self._refresh_progress(task_results, current_ay, saved_test_id)
+            self._update_plant_stage(grade)
+        else:
+            # Офлайн-режим (ученик дома): не пишем в общую БД.
+            # Результат будет собран в TestResult и экспортирован в файл.
+            drafts_to_save = self._collect_drafts(image_names, user_ans_log)
 
         try:
             self.utils.filelog(
