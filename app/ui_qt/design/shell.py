@@ -206,7 +206,7 @@ class Sidebar(QFrame):
         if subtitle:
             subtitle_label = QLabel(subtitle)
             subtitle_label.setStyleSheet(
-                f"color: {Theme.TEXT_MUTED}; font-size: {Theme.FONT_SIZE_CAPTION}px;"
+                f"color: {Theme.SIDEBAR_LIGHT_MUTED}; font-size: {Theme.FONT_SIZE_CAPTION}px;"
             )
             text.addWidget(subtitle_label)
         layout.addLayout(text, 1)
@@ -266,7 +266,7 @@ class Sidebar(QFrame):
             subtitle_label = QLabel(subtitle)
             subtitle_label.setAlignment(Qt.AlignCenter)
             subtitle_label.setStyleSheet(
-                f"color: {Theme.TEXT_MUTED}; font-size: {Theme.FONT_SIZE_CAPTION}px;"
+                f"color: {Theme.SIDEBAR_LIGHT_MUTED}; font-size: {Theme.FONT_SIZE_CAPTION}px;"
                 "background: transparent;"
             )
             layout.addWidget(subtitle_label)
@@ -275,7 +275,7 @@ class Sidebar(QFrame):
     def _group_label(self, text: str) -> QLabel:
         label = QLabel(text.upper())
         label.setStyleSheet(
-            f"color: {Theme.TEXT_MUTED}; font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
+            f"color: {Theme.SIDEBAR_LIGHT_MUTED}; font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
             "padding: 10px 12px 4px 12px; letter-spacing: 0.6px;"
         )
         return label

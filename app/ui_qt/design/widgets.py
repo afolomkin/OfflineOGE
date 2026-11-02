@@ -517,6 +517,58 @@ def apply_table_style(table: QTableWidget) -> None:
     header = table.horizontalHeader()
     header.setDefaultAlignment(Qt.AlignCenter)
     header.setHighlightSections(False)
+    # Колонки тянутся мышью, а не «залипают» в Stretch.
+    header.setSectionResizeMode(QHeaderView.Interactive)
+    header.setMinimumSectionSize(40)
+
+
+def fit_table_columns(
+    table,
+    *,
+    min_width: int = 56,
+    max_width: int = 420,
+    fill_column: int | None = None,
+) -> None:
+    """Подгоняет ширину колонок по содержимому, оставляя их перетаскиваемыми.
+
+    ``fill_column`` добирает остаток ширины таблицы — визуально колонка
+    «растянута», но её по-прежнему можно тянуть мышью.
+    """
+    model = table.model()
+    columns = model.columnCount() if model is not None else 0
+    if columns <= 0:
+        return
+    header = table.horizontalHeader()
+    for column in range(columns):
+        header.setSectionResizeMode(column, QHeaderView.Interactive)
+    table.resizeColumnsToContents()
+    for column in range(columns):
+        width = table.columnWidth(column)
+        if width < min_width:
+            table.setColumnWidth(column, min_width)
+        elif width > max_width:
+            table.setColumnWidth(column, max_width)
+
+    if fill_column is not None and 0 <= fill_column < columns:
+        viewport = table.viewport().width()
+        if viewport > 0:
+            total = sum(table.columnWidth(c) for c in range(columns))
+            extra = viewport - total - 2
+            if extra > 0:
+                table.setColumnWidth(
+                    fill_column, table.columnWidth(fill_column) + extra
+                )
+
+
+def enable_column_resize(table, *, fit: bool = False, min_width: int = 56,
+                         max_width: int = 420) -> None:
+    """Разрешает менять ширину любой колонки (и при желании сразу подгоняет)."""
+    header = table.horizontalHeader()
+    header.setStretchLastSection(False)
+    header.setMinimumSectionSize(40)
+    header.setSectionResizeMode(QHeaderView.Interactive)
+    if fit:
+        fit_table_columns(table, min_width=min_width, max_width=max_width)
 
 
 def make_table(headers: list[str], parent: QWidget | None = None) -> QTableWidget:
@@ -528,6 +580,7 @@ def make_table(headers: list[str], parent: QWidget | None = None) -> QTableWidge
     table.setEditTriggers(QTableWidget.NoEditTriggers)
     table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
     return table
+
 
 
 __all__ = [
@@ -542,7 +595,9 @@ __all__ = [
     "build_header",
     "card_style",
     "empty_state",
+    "enable_column_resize",
     "filter_label",
+    "fit_table_columns",
     "make_button",
     "make_table",
     "page_background",

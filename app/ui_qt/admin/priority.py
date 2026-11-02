@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.ui_qt.common import apply_card, ask_yes_no
-from app.ui_qt.design.widgets import PageHeader, make_button
+from app.ui_qt.design.widgets import PageHeader, fit_table_columns, make_button
 from app.ui_qt.stats.common import (
     checkbox_style,
     combo_style,
@@ -285,7 +285,7 @@ class PriorityPage(QWidget):
         self.table = stats_table(
             ["Тип", "Название навыка", "Текущий", "Эталон", "Заданий", "Статус"]
         )
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Interactive)
         self.table.setSortingEnabled(True)
         self.table.doubleClicked.connect(lambda _i: self._open_edit_dialog())
         self.table.itemSelectionChanged.connect(self._on_row_select)
@@ -387,6 +387,7 @@ class PriorityPage(QWidget):
                 self.table.setItem(row_idx, col, item)
         self.table.setSortingEnabled(True)
         self._update_stats_bar(len(rows))
+        fit_table_columns(self.table, min_width=70, max_width=340, fill_column=1)
 
     def _update_stats_bar(self, shown: int) -> None:
         total = len(self._skills)

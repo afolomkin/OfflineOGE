@@ -139,7 +139,9 @@ class AnalyticsPage(QWidget):
         if current in classes:
             self.class_combo.setCurrentText(current)
         elif classes:
-            self.class_combo.setCurrentIndex(0)
+            from app.stats.scope import pick_default_class
+
+            self.class_combo.setCurrentText(pick_default_class(classes))
         self.class_combo.blockSignals(False)
         self._update_compare_students()
 

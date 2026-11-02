@@ -83,13 +83,14 @@ class Theme:
     INFO_LIGHT = "#E0F2FE"
 
     # --- Светлая навигация ------------------------------------------------
-    SIDEBAR_LIGHT = "#FFFFFF"
-    SIDEBAR_LIGHT_HOVER = "#F1F5F9"
-    SIDEBAR_LIGHT_ACTIVE = "#DBEAFE"
-    SIDEBAR_LIGHT_TEXT = "#334155"
-    SIDEBAR_LIGHT_TEXT_ACTIVE = "#1D4ED8"
-    SIDEBAR_LIGHT_MUTED = "#64748B"
-    SIDEBAR_LIGHT_BORDER = "#E2E8F0"
+    # Панель чуть темнее белого: отделяется от карточек, но остаётся светлой.
+    SIDEBAR_LIGHT = "#E5EBF4"
+    SIDEBAR_LIGHT_HOVER = "#D9E0EB"
+    SIDEBAR_LIGHT_ACTIVE = "#C9DDFA"
+    SIDEBAR_LIGHT_TEXT = "#1F2937"
+    SIDEBAR_LIGHT_TEXT_ACTIVE = "#1E40AF"
+    SIDEBAR_LIGHT_MUTED = "#4A5567"
+    SIDEBAR_LIGHT_BORDER = "#CBD5E3"
 
     @classmethod
     def qss(cls):

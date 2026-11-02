@@ -23,7 +23,13 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.task_storage import TaskStorage
-from app.ui_qt.design.widgets import Card, make_button, page_background, tint
+from app.ui_qt.design.widgets import (
+    Card,
+    fit_table_columns,
+    make_button,
+    page_background,
+    tint,
+)
 from app.ui_qt.stats.common import db_path, stats_table
 from app.ui_qt.theme import Theme
 
@@ -97,7 +103,7 @@ class SkillTasksDialog(QDialog):
         self.table = stats_table(["task_id", "Уровень", "Ответ"])
         self.table.setColumnWidth(0, 110)
         self.table.setColumnWidth(1, 90)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Interactive)
         self.table.itemSelectionChanged.connect(self._on_select)
         table_card.body.addWidget(self.table)
         layout.addWidget(table_card, 5)
@@ -218,6 +224,7 @@ class SkillTasksDialog(QDialog):
                 if col < 2:
                     item.setTextAlignment(Qt.AlignCenter)
                 self.table.setItem(row, col, item)
+        fit_table_columns(self.table, min_width=70, max_width=260, fill_column=2)
         if self.tasks:
             self.table.selectRow(0)
 

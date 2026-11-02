@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import qtawesome as qta
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
@@ -123,15 +123,47 @@ class TitleBar(QFrame):
 
 
 class ScaledImageLabel(QLabel):
-    """QLabel, который сам масштабирует картинку под свой размер."""
+    """QLabel, который сам масштабирует картинку под свой размер.
+
+    Клик по загруженной картинке испускает сигнал :attr:`clicked` — на нём
+    построен полноразмерный просмотр задания в «Записях».
+    """
+
+    clicked = Signal()
 
     def __init__(self, pixmap: QPixmap, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._source = pixmap
+        self._source = QPixmap(pixmap)
         self.setAlignment(Qt.AlignCenter)
         self.setStyleSheet("background: white;")
         self.setMinimumSize(200, 150)
+        self._sync_cursor()
         self._update_pixmap()
+        if self._source.isNull():
+            self.setText("Не удалось открыть изображение")
+
+    # ------------------------------------------------------------- картинка
+    def source_pixmap(self) -> QPixmap:
+        return self._source
+
+    def setPixmap(self, pixmap: QPixmap) -> None:  # noqa: N802
+        """Запоминает источник, иначе resizeEvent затирал его заглушкой."""
+        self._source = QPixmap(pixmap)
+        super().setText("")
+        self._sync_cursor()
+        self._update_pixmap()
+
+    def clear(self) -> None:
+        self._source = QPixmap()
+        super().clear()
+        self._sync_cursor()
+
+    def _sync_cursor(self) -> None:
+        loaded = not self._source.isNull()
+        self.setCursor(Qt.PointingHandCursor if loaded else Qt.ArrowCursor)
+        self.setToolTip(
+            "Нажмите, чтобы открыть изображение целиком" if loaded else ""
+        )
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -139,14 +171,18 @@ class ScaledImageLabel(QLabel):
 
     def _update_pixmap(self) -> None:
         if self._source.isNull():
-            self.setText("Не удалось открыть изображение")
             return
         target = self.size() * 0.94
         if target.width() < 10 or target.height() < 10:
             return
-        self.setPixmap(
+        super().setPixmap(
             self._source.scaled(target, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         )
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.LeftButton and not self._source.isNull():
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
 
 
 __all__ = [

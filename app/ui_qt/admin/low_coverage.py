@@ -32,6 +32,7 @@ from app.ui_qt.design.widgets import (
     PageHeader,
     build_filter_card,
     filter_label,
+    fit_table_columns,
     make_button,
 )
 from app.ui_qt.stats.common import (
@@ -112,7 +113,7 @@ class LowCoveragePage(QWidget):
         self.table.setColumnWidth(1, 70)
         self.table.setColumnWidth(2, 120)
         self.table.setColumnWidth(4, 120)
-        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Interactive)
         self.table.setSortingEnabled(True)
         self.table.doubleClicked.connect(self._on_double_click)
         layout.addWidget(self.table, 1)
@@ -162,6 +163,7 @@ class LowCoveragePage(QWidget):
                 item.setBackground(bg)
                 self.table.setItem(row_idx, col, item)
         self.table.setSortingEnabled(True)
+        fit_table_columns(self.table, min_width=60, max_width=360, fill_column=3)
 
     def _on_double_click(self, index) -> None:
         row = index.row()

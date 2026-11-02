@@ -1366,12 +1366,20 @@ class StatsCalculationDialog(QDialog):
 
         self.class_combo = QComboBox()
         self.class_combo.addItem("Все классы")
+        _classes_for_default = []
         try:
             for cls in test_history_repo.existing_classes(self.db_file):
                 if cls and cls not in ["Все классы"]:
                     self.class_combo.addItem(cls)
+                    _classes_for_default.append(cls)
         except Exception:
             pass
+        # По умолчанию выбираем 9а (или первый 9-й)
+        if _classes_for_default:
+            from app.stats.scope import pick_default_class
+            _def = pick_default_class(_classes_for_default)
+            if _def:
+                self.class_combo.setCurrentText(_def)
         self.class_combo.setStyleSheet(f"""
             QComboBox {{
                 background-color: {Theme.BG_BASE};

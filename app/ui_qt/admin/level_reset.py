@@ -23,7 +23,7 @@ from app import _state
 from app.core.tasks_repository import list_tasks, reset_all_levels_to_reference
 from app.ui_qt.admin.level_recalc import _format_level
 from app.ui_qt.common import ask_yes_no
-from app.ui_qt.design.widgets import make_button
+from app.ui_qt.design.widgets import fit_table_columns, make_button
 from app.ui_qt.stats.common import (
     build_header,
     db_path,
@@ -94,7 +94,7 @@ class LevelResetPage(QWidget):
         self.table.setColumnWidth(2, 130)
         self.table.setColumnWidth(3, 100)
         self.table.setColumnWidth(4, 110)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Interactive)
         layout.addWidget(self.table, 1)
 
         self.status_label = QLabel("")
@@ -171,6 +171,7 @@ class LevelResetPage(QWidget):
                 if col == 4:
                     item.setForeground(color)
                 self.table.setItem(row_idx, col, item)
+        fit_table_columns(self.table, min_width=60, max_width=320, fill_column=1)
 
     def _set_summary(self, total: int, raised: int, lowered: int, reset: int) -> None:
         self.chip_total_val.setText(str(total))

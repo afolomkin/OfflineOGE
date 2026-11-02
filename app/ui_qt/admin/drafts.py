@@ -26,7 +26,7 @@ from app import _state
 from app.core import drafts_repo
 from app.core.subject_profile import current_profile
 from app.ui_qt.common import ask_yes_no
-from app.ui_qt.design.widgets import make_button
+from app.ui_qt.design.widgets import fit_table_columns, make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -109,7 +109,7 @@ class DraftsPage(QWidget):
             ["Дата сдачи", "Класс", "Ученик", "Номер варианта", "Черновики к заданиям"]
         )
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(2, QHeaderView.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.Interactive)
         self.table.setColumnWidth(0, 130)
         self.table.setColumnWidth(1, 90)
         self.table.setColumnWidth(3, 140)
@@ -181,6 +181,7 @@ class DraftsPage(QWidget):
             f"Всего вариантов с черновиками: {len(self.all_sessions)} | "
             f"Отобрано: {len(rows)}"
         )
+        fit_table_columns(self.table, min_width=80, max_width=320, fill_column=2)
 
     # ------------------------------------------------------------- actions
     def _selected_session(self) -> dict | None:

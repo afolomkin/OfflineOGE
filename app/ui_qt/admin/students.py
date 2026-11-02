@@ -36,6 +36,7 @@ from app.ui_qt.common import ask_yes_no
 from app.ui_qt.design.widgets import (
     Card,
     filter_label,
+    fit_table_columns,
     make_button,
     make_table,
 )
@@ -193,15 +194,10 @@ class StudentsPage(QWidget):
         )
         self.table.setSortingEnabled(True)
         header_view = self.table.horizontalHeader()
+        header_view.setStretchLastSection(False)
         for col, (_title, width, _editable, _align) in enumerate(COLUMNS):
-            mode = (
-                QHeaderView.Stretch
-                if _title in ("Фамилия", "Школа")
-                else QHeaderView.Interactive
-            )
-            header_view.setSectionResizeMode(col, mode)
-            if mode == QHeaderView.Interactive:
-                self.table.setColumnWidth(col, width)
+            header_view.setSectionResizeMode(col, QHeaderView.Interactive)
+            self.table.setColumnWidth(col, width)
         self.table.itemSelectionChanged.connect(self._update_selected_label)
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.doubleClicked.connect(self._on_double_click)
@@ -269,6 +265,11 @@ class StudentsPage(QWidget):
                 combo.setCurrentText(current)
             elif combo is self.year_combo and default_year:
                 combo.setCurrentText(default_year)
+            elif combo is self.class_combo and not current:
+                from app.stats.scope import pick_default_class
+                default_cls = pick_default_class(values)
+                if default_cls:
+                    combo.setCurrentText(default_cls)
             combo.blockSignals(False)
 
     def _visible_students(self) -> list[dict]:
@@ -350,6 +351,8 @@ class StudentsPage(QWidget):
         self._update_badges(len(rows), rows)
         self.empty_label.setVisible(not rows)
         self.table.setVisible(bool(rows))
+        if rows:
+            fit_table_columns(self.table, min_width=60, max_width=300, fill_column=2)
 
     def _update_badges(self, visible: int, visible_rows: list[dict]) -> None:
         exam_count = sum(
@@ -694,7 +697,7 @@ class AddStudentsDialog(QDialog):
         self.pending_table = make_table(
             ["№", "Класс", "Фамилия", "Имя", "Отчество", "Уч. год", "Школа"]
         )
-        self.pending_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.pending_table.horizontalHeader().setStretchLastSection(False)
         list_layout.addWidget(self.pending_table, 1)
 
         btns = QHBoxLayout()
@@ -779,6 +782,7 @@ class AddStudentsDialog(QDialog):
                 if c in (0, 1, 5):
                     item.setTextAlignment(Qt.AlignCenter)
                 self.pending_table.setItem(r, c, item)
+        fit_table_columns(self.pending_table, min_width=60, max_width=300, fill_column=2)
         count = len(self.pending)
         self.pending_badge.setText(f"В списке: {count} учеников")
         self.commit_btn.setText(f"Внести в общую таблицу ({count})")

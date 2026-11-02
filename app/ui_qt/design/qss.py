@@ -212,6 +212,75 @@ def build_app_qss() -> str:
     QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
     QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: transparent; }}
 
+    /* --- Календарь (QDateEdit calendarPopup) ------------------------- */
+    /* Явно задаём цвет всем вложенным виджетам, иначе системная палитра
+       делает текст белым на белом фоне. */
+    QCalendarWidget {{
+        background-color: {Theme.BG_PANEL};
+        color: {Theme.TEXT_PRIMARY};
+    }}
+    QCalendarWidget QWidget {{
+        alternate-background-color: {Theme.BG_CARD};
+        color: {Theme.TEXT_PRIMARY};
+    }}
+    QCalendarWidget QAbstractItemView {{
+        background-color: {Theme.BG_PANEL};
+        color: {Theme.TEXT_PRIMARY};
+        selection-background-color: {Theme.PRIMARY};
+        selection-color: #FFFFFF;
+        alternate-background-color: {Theme.BG_CARD};
+        outline: 0;
+        border: none;
+    }}
+    QCalendarWidget QAbstractItemView:enabled {{
+        color: {Theme.TEXT_PRIMARY};
+        background-color: {Theme.BG_PANEL};
+    }}
+    QCalendarWidget QAbstractItemView:disabled {{
+        color: {Theme.TEXT_MUTED};
+    }}
+    /* Без этого padding из общего правила QTableView::item сжимает даты
+       в попапе до «...» — попап узкий, а отступы по 8 px с каждой стороны. */
+    QCalendarWidget QAbstractItemView::item {{
+        padding: 0;
+        color: {Theme.TEXT_PRIMARY};
+    }}
+    /* Заголовки дней недели (Пн, Вт, ...) */
+    QCalendarWidget QHeaderView::section {{
+        background-color: {Theme.BG_CARD};
+        color: {Theme.TEXT_SECONDARY};
+        border: none;
+        padding: 3px;
+        font-size: 11px;
+        font-weight: bold;
+    }}
+    /* Навбар с месяцем/годом */
+    QCalendarWidget QWidget#qt_calendar_navigationbar {{
+        background-color: {Theme.PRIMARY};
+        border-bottom: 1px solid {Theme.PRIMARY_HOVER};
+    }}
+    QCalendarWidget QToolButton {{
+        background: transparent;
+        color: #FFFFFF;
+        border: none;
+        padding: 4px 10px;
+        font-weight: bold;
+        font-size: 13px;
+    }}
+    QCalendarWidget QToolButton:hover {{
+        background-color: {Theme.PRIMARY_HOVER};
+        border-radius: 6px;
+    }}
+    QCalendarWidget QToolButton::menu-indicator {{ image: none; width: 0px; }}
+    QCalendarWidget QSpinBox {{
+        background-color: {Theme.BG_PANEL};
+        border: 1px solid {Theme.BORDER};
+        border-radius: 6px;
+        color: {Theme.TEXT_PRIMARY};
+        selection-background-color: {Theme.PRIMARY_LIGHT};
+        selection-color: {Theme.TEXT_PRIMARY};
+    }}
+
     QToolTip {{
         background-color: {Theme.TEXT_PRIMARY};
         color: #FFFFFF;

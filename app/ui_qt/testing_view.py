@@ -186,6 +186,14 @@ class TestingView(QWidget):
         self.name_combo.combo.blockSignals(False)
         self.patronymic_combo.combo.blockSignals(False)
 
+        # По умолчанию подставляем 9а (или первый 9-й класс), если он есть:
+        # дальше список фамилий наполнится сам по сигналу смены класса.
+        from app.stats.scope import pick_default_class
+
+        default_class = pick_default_class(self.classes.keys())
+        if default_class:
+            self.class_combo.combo.setCurrentText(default_class)
+
     def _on_class_changed(self, text):
         if not text:
             self.surname_combo.combo.clear()
@@ -404,19 +412,13 @@ class TestingView(QWidget):
         return {}
 
     def _load_students(self):
-        self.class_combo.combo.blockSignals(True)
-        self.surname_combo.combo.blockSignals(True)
-        self.name_combo.combo.blockSignals(True)
-        self.patronymic_combo.combo.blockSignals(True)
+        current_class = self.class_combo.combo.currentText().strip()
         self._load_classes()
-        self.class_combo.combo.setCurrentIndex(0)
+        if current_class:
+            self.class_combo.combo.setCurrentText(current_class)
         self.surname_combo.combo.setCurrentIndex(0)
         self.name_combo.combo.setCurrentIndex(0)
         self.patronymic_combo.combo.setCurrentIndex(0)
-        self.class_combo.combo.blockSignals(False)
-        self.surname_combo.combo.blockSignals(False)
-        self.name_combo.combo.blockSignals(False)
-        self.patronymic_combo.combo.blockSignals(False)
         self.start_btn.setEnabled(False)
 
     def _go_home(self):

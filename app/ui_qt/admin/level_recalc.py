@@ -30,7 +30,7 @@ from app import _state
 from app.core import test_history_repo
 from app.core.tasks_repository import list_tasks, update_task_level
 from app.ui_qt.common import apply_card, ask_yes_no
-from app.ui_qt.design.widgets import make_button
+from app.ui_qt.design.widgets import fit_table_columns, make_button
 from app.ui_qt.stats.common import (
     build_header,
     checkbox_style,
@@ -134,7 +134,7 @@ class LevelRecalcPage(QWidget):
         self.table = stats_table(
             ["Задание", "Успехов", "Всего", "% успеха", "Уровень", "Предложение"]
         )
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Interactive)
         layout.addWidget(self.table, 1)
 
         self.status_label = QLabel("Подготовка предварительного просмотра…")
@@ -300,6 +300,7 @@ class LevelRecalcPage(QWidget):
                 if col == 5:
                     item.setForeground(QColor(color))
                 self.table.setItem(row_idx, col, item)
+        fit_table_columns(self.table, min_width=60, max_width=320, fill_column=0)
 
     def _set_summary(self, tests: int, changed: int, tasks_count: int) -> None:
         self.chip_tests_val.setText(str(tests))

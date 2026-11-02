@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 from app.stats import scope
 from app.stats.data.skills import ClassSkillsRow, load_class_skills, load_skill_names
 from app.ui_qt.design.charts import ChartCard, polish_axes, truncate_label
-from app.ui_qt.design.widgets import page_background, make_button
+from app.ui_qt.design.widgets import fit_table_columns, page_background, make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -114,7 +114,7 @@ class ClassSkillsPage(QWidget):
         self.table.setColumnWidth(3, 110)
         self.table.setColumnWidth(4, 110)
         self.table.setColumnWidth(5, 200)
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Interactive)
         self.table_stack = QStackedWidget()
         self.table_stack.addWidget(self.table)
         self.table_empty = empty_state(
@@ -227,6 +227,7 @@ class ClassSkillsPage(QWidget):
                 table.setItem(row_index, column, item)
         table.resizeRowsToContents()
         table.setSortingEnabled(True)
+        fit_table_columns(table, min_width=70, max_width=340, fill_column=0)
         self.summary_label.setText(
             f"Всего учеников с начатыми навыками: {len(self._rows)}"
         )

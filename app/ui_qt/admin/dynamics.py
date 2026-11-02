@@ -80,6 +80,16 @@ class DynamicsPage(QWidget):
         self.patronymic_combo = _Combo()
         frow.addWidget(self.patronymic_combo)
 
+        # Ширина под длинные фамилии и отчества: иначе выбранное значение
+        # обрезается («не умещается»), особенно на узких окнах.
+        for combo, width in (
+            (self.class_combo, 90),
+            (self.surname_combo, 200),
+            (self.name_combo, 140),
+            (self.patronymic_combo, 180),
+        ):
+            combo.setMinimumWidth(width)
+
         frow.addWidget(filter_label("С:"))
         self.date_from = QDateEdit()
         self.date_from.setCalendarPopup(True)
@@ -132,6 +142,13 @@ class DynamicsPage(QWidget):
         self.class_combo.addItem("")
         self.class_combo.addItems(classes)
         self.class_combo.blockSignals(False)
+
+        # По умолчанию — 9а (или первый 9-й класс), как в остальных разделах.
+        from app.stats.scope import pick_default_class
+
+        default_class = pick_default_class(classes)
+        if default_class:
+            self.class_combo.setCurrentText(default_class)
 
         today = QDate.currentDate()
         start = today.addMonths(-1)
@@ -405,4 +422,8 @@ def _Combo():
 
     combo = QComboBox()
     combo.setStyleSheet(combo_style())
+    # Выпадающий список растягивается под самую длинную строку,
+    # а сам контрол не сужает текст (SizeAdjustPolicy).
+    combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+    combo.view().setMinimumWidth(200)
     return combo

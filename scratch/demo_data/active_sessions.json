@@ -1,0 +1,128 @@
+{
+    "9в_Ткачева_Руслана_Сергеевна": {
+        "variant": "3223501",
+        "date": "2026-05-13",
+        "images": [
+            "z:/vs/output/start/_internal/fle\\1\\kr26-7-1_8003663.jpg",
+            "z:/vs/output/start/_internal/fle\\2\\3008_2.jpg",
+            "z:/vs/output/start/_internal/fle\\3\\ars_3_3__3122471.jpg",
+            "z:/vs/output/start/_internal/fle\\4\\kr26-15-4_8291561.jpg",
+            "z:/vs/output/start/_internal/fle\\5\\kry26-3-5_3814263.jpg",
+            "z:/vs/output/start/_internal/fle\\6\\3012_6.jpg",
+            "z:/vs/output/start/_internal/fle\\7\\ars_5_7__2042767.jpg",
+            "z:/vs/output/start/_internal/fle\\8\\3020_8.jpg",
+            "z:/vs/output/start/_internal/fle\\9\\9_22.jpg",
+            "z:/vs/output/start/_internal/fle\\10\\ars_5_10__8122184.jpg"
+        ],
+        "answers": [
+            "чад",
+            "лкоблоса",
+            "3",
+            "7",
+            "",
+            "2",
+            "",
+            "",
+            "",
+            ""
+        ],
+        "elapsed_times": {
+            "0": 253.29230450000614,
+            "1": 399.99928969994653,
+            "2": 145.23451770003885,
+            "3": 293.31395049998537,
+            "4": 85.33305840007961,
+            "5": 207.16324250004254,
+            "6": 227.22155669995118,
+            "7": 67.6186008999357,
+            "8": 86.56071490002796,
+            "9": 77.05548159999307
+        },
+        "theory_total": 0,
+        "total_spent_before": 493.74717919994146
+    },
+    "9в_Тишина_Анна_Александровна": {
+        "variant": "5988765",
+        "date": "2026-05-13",
+        "images": [
+            "z:/vs/output/start/_internal/fle\\1\\K24_8_1.JPG",
+            "z:/vs/output/start/_internal/fle\\2\\K24_1_2.JPG",
+            "z:/vs/output/start/_internal/fle\\3\\K24_10_3.JPG",
+            "z:/vs/output/start/_internal/fle\\4\\ars_5_4__2285217.jpg",
+            "z:/vs/output/start/_internal/fle\\5\\K24_20_5.JPG",
+            "z:/vs/output/start/_internal/fle\\6\\K24_18_6.JPG",
+            "z:/vs/output/start/_internal/fle\\7\\K24_3_7.JPG",
+            "z:/vs/output/start/_internal/fle\\8\\K24_10_8.JPG",
+            "z:/vs/output/start/_internal/fle\\9\\K24_17_9.JPG",
+            "z:/vs/output/start/_internal/fle\\10\\ars_10_10__1625901.jpg"
+        ],
+        "answers": [
+            "милли",
+            "водолаз",
+            "",
+            "11",
+            "3",
+            "",
+            "7163245",
+            "1100",
+            "",
+            ""
+        ],
+        "elapsed_times": {
+            "0": 706.404210200024,
+            "1": 155.65764049999416,
+            "2": 71.00928250006109,
+            "3": 932.9239564999152,
+            "4": 265.5790349999879,
+            "5": 131.5802237999742,
+            "6": 280.2170696000103,
+            "7": 158.7344724999857,
+            "8": 578.7733430000808,
+            "9": 23.27688649998163
+        },
+        "theory_total": 0,
+        "total_spent_before": 3306.529542000004
+    },
+    "9а_Леньшина_Алина_Сергеевна": {
+        "variant": "6384170",
+        "date": "2026-05-13",
+        "images": [
+            "z:/vs/output/start/_internal/fle\\1\\3011_1.jpg",
+            "z:/vs/output/start/_internal/fle\\2\\3016_2.jpg",
+            "z:/vs/output/start/_internal/fle\\3\\3008_3.jpg",
+            "z:/vs/output/start/_internal/fle\\4\\3010_4.jpg",
+            "z:/vs/output/start/_internal/fle\\5\\ars_3_5__7464389.jpg",
+            "z:/vs/output/start/_internal/fle\\6\\kr26-19-6_5557088.jpg",
+            "z:/vs/output/start/_internal/fle\\7\\3004_7.jpg",
+            "z:/vs/output/start/_internal/fle\\8\\3011_8.jpg",
+            "z:/vs/output/start/_internal/fle\\9\\kr26-14-9_5066819.jpg",
+            "z:/vs/output/start/_internal/fle\\10\\3004_10.jpg"
+        ],
+        "answers": [
+            "слон",
+            "аобаксл",
+            "20",
+            "9",
+            "2211222",
+            "4",
+            "7451236",
+            "740",
+            "4",
+            "46"
+        ],
+        "elapsed_times": {
+            "0": 23.369591200000286,
+            "1": 187.46431209999992,
+            "2": 24.627810099999806,
+            "3": 164.5041072999993,
+            "4": 406.3112288000011,
+            "5": 79.88662390000081,
+            "6": 59.89090519999991,
+            "7": 14643.4520662,
+            "8": 181.781649999999,
+            "9": 186.99435230000108
+        },
+        "theory_total": 0,
+        "total_spent_before": 15982.645485500001
+    }
+}

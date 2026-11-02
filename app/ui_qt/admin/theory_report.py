@@ -367,7 +367,7 @@ class TheoryReportPage(QWidget):
         self.table.setHorizontalHeaderLabels(headers)
         for col, width in enumerate((100, 150, 100, 100)[: max(0, len(headers) - 1)]):
             self.table.setColumnWidth(col, width)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.horizontalHeader().setStretchLastSection(False)
         max_total = max((int(r[value_col]) for r in rows), default=1) or 1
         self.table.setRowCount(len(rows))
         for row_idx, row in enumerate(rows):

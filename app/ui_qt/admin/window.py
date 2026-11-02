@@ -1,13 +1,13 @@
 """Qt-окно «Панель администратора».
 
 Оболочка общая с остальным приложением: нативная рамка ОС, светлый
-сайдбар с прокруткой, стек страниц. Неперенесённые разделы показывают
-заглушку, «Редактор заданий» и «Редактор навыков» открывают уже готовые
-Qt-окна.
+сайдбар с прокруткой, стек страниц. «Редактор заданий» и «Редактор
+навыков» открываются сразу отдельными окнами при выборе пункта меню.
 """
 
 from __future__ import annotations
 
+import importlib
 import os
 
 import qtawesome as qta
@@ -74,6 +74,7 @@ PAGE_MODULES = {
     "analytics": ("app.ui_qt.admin.analytics", "AnalyticsPage"),
     "theory_report": ("app.ui_qt.admin.theory_report", "TheoryReportPage"),
     "messages": ("app.ui_qt.admin.messages", "MessagesPage"),
+    "skills": ("app.ui_qt.stats.student_skills", "StudentSkillsPage"),
     "level_recalc": ("app.ui_qt.admin.level_recalc", "LevelRecalcPage"),
     "level_reset": ("app.ui_qt.admin.level_reset", "LevelResetPage"),
     "settings": ("app.ui_qt.admin.settings_page", "SettingsPage"),
@@ -95,13 +96,7 @@ def _try_import_page(section: str) -> QWidget | None:
     return cls()
 
 
-STUB_TEXTS = {
-    "skills": (
-        "Раздел перенесён в центр статистики",
-        "Главное окно → вкладка «Статистика» → «Навыки ученика». "
-        "Там же доступна домашняя работа (подбор, почта, PDF).",
-    ),
-}
+STUB_TEXTS = {}
 
 
 class PasswordDialog(QDialog):
@@ -210,59 +205,6 @@ class StubPage(QWidget):
         layout.addWidget(text_label)
 
 
-class EditorLauncherPage(StubPage):
-    """Страница-запускатель уже готового Qt-окна (редакторы заданий/навыков)."""
-
-    def __init__(
-        self,
-        title: str,
-        description: str,
-        module: str,
-        class_name: str,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(title, description, "fa5s.edit", Theme.PRIMARY, parent)
-        self._module = module
-        self._class_name = class_name
-        self._editor_window = None
-
-        button = make_button(
-            "Открыть редактор", "primary", icon="fa5s.external-link-alt"
-        )
-        button.clicked.connect(self._open_editor)
-        self.layout().addSpacing(6)
-        self.layout().addWidget(button, 0, Qt.AlignCenter)
-
-    def _open_editor(self) -> None:
-        import importlib
-
-        window = self._editor_window
-        if window is not None:
-            try:
-                window.showMaximized()
-                window.raise_()
-                window.activateWindow()
-                return
-            except RuntimeError:
-                self._editor_window = None
-        try:
-            cls = getattr(importlib.import_module(self._module), self._class_name)
-            window = cls()
-            window.setAttribute(Qt.WA_DeleteOnClose, True)
-            window.destroyed.connect(self._on_editor_destroyed)
-            self._editor_window = window
-            window.showMaximized()
-            window.raise_()
-            window.activateWindow()
-        except Exception as exc:
-            QMessageBox.critical(
-                self, "Ошибка", f"Не удалось открыть редактор:\n{exc}"
-            )
-
-    def _on_editor_destroyed(self, *_args) -> None:
-        self._editor_window = None
-
-
 class AdminWindow(ShellWindow):
     """Окно администратора на общей оболочке с нативной рамкой."""
 
@@ -272,6 +214,8 @@ class AdminWindow(ShellWindow):
         super().__init__("Панель администратора", min_size=(1180, 680), parent=parent)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self._closed_emitted = False
+        self._last_section = DEFAULT_SECTION
+        self._editor_windows: dict[str, QWidget] = {}
 
         logo_path = (
             os.path.join(_state.filepath, "logo.png") if _state.filepath else ""
@@ -296,24 +240,49 @@ class AdminWindow(ShellWindow):
 
     # ------------------------------------------------------------- sections
     def navigate(self, section: str) -> None:
+        if section in WINDOW_SECTIONS:
+            # Редакторы живут отдельными окнами: открываем сразу, раздел
+            # в стеке не создаём, а подсветку меню возвращаем на прежний.
+            self._open_window_section(section)
+            self.sidebar.set_current(self._last_section)
+            return
         page = self.select(section)
         if page is None:
             return
+        self._last_section = section
         title = next(
             (item[1] for item in NAV_ITEMS if item[0] == section), "Администратор"
         )
         self.setWindowTitle(f"Администратор — {title}")
 
-    def _create_page(self, section: str) -> QWidget:
-        if section in WINDOW_SECTIONS:
-            name, module, class_name = WINDOW_SECTIONS[section]
-            return EditorLauncherPage(
-                name,
-                "Редактор уже работает на Qt — открывается отдельным окном "
-                "(как и раньше, из этого раздела).",
-                module,
-                class_name,
+    def _open_window_section(self, section: str) -> None:
+        name, module, class_name = WINDOW_SECTIONS[section]
+        window = self._editor_windows.get(section)
+        if window is not None:
+            try:
+                window.showMaximized()
+                window.raise_()
+                window.activateWindow()
+                return
+            except RuntimeError:
+                self._editor_windows.pop(section, None)
+        try:
+            cls = getattr(importlib.import_module(module), class_name)
+            window = cls()
+            window.setAttribute(Qt.WA_DeleteOnClose, True)
+            window.destroyed.connect(
+                lambda *_args, key=section: self._editor_windows.pop(key, None)
             )
+            self._editor_windows[section] = window
+            window.showMaximized()
+            window.raise_()
+            window.activateWindow()
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Ошибка", f"Не удалось открыть «{name}»:\n{exc}"
+            )
+
+    def _create_page(self, section: str) -> QWidget:
         if section in STUB_TEXTS:
             title, text = STUB_TEXTS[section]
             return StubPage(title, text, "fa5s.star", Theme.WARNING)

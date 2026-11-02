@@ -45,7 +45,7 @@ from app.stats.data.skills import (
     read_classes,
 )
 from app.ui_qt.design.charts import ChartCard
-from app.ui_qt.design.widgets import page_background, make_button
+from app.ui_qt.design.widgets import fit_table_columns, page_background, make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -194,7 +194,7 @@ class StudentSkillsPage(QWidget):
         self.table.setColumnWidth(3, 100)
         self.table.setColumnWidth(4, 90)
         self.table.setColumnWidth(5, 110)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Interactive)
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.doubleClicked.connect(self._on_row_double_click)
         self.table_stack = QStackedWidget()
@@ -604,6 +604,7 @@ class StudentSkillsPage(QWidget):
                     item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
                 self.table.setItem(row_index, column, item)
         self.table.resizeRowsToContents()
+        fit_table_columns(self.table, min_width=56, max_width=340, fill_column=2)
         self._updating_checks = False
 
         total = len(skills)

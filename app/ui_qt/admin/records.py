@@ -54,6 +54,7 @@ from app.ui_qt.design.widgets import (
     Card,
     apply_table_style,
     filter_label,
+    fit_table_columns,
     make_button,
     make_table,
 )
@@ -197,7 +198,6 @@ class CascadeDialog(QDialog):
         table = make_table(
             ["Ученик", "Класс", "Дата", "Задание", "Был балл", "Станет балл"]
         )
-        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         for data in affected:
             for change in data["changes"]:
                 row = table.rowCount()
@@ -211,6 +211,7 @@ class CascadeDialog(QDialog):
                     if col > 0:
                         item.setTextAlignment(Qt.AlignCenter)
                     table.setItem(row, col, item)
+        fit_table_columns(table, min_width=80, max_width=260)
         layout.addWidget(table, 1)
 
         buttons = QHBoxLayout()
@@ -343,15 +344,17 @@ class RecordsPage(QWidget):
         actions.addWidget(self.delete_btn)
         layout.addLayout(actions)
 
-        # Рабочая область: список слева, детали справа.
-        splitter = QSplitter(Qt.Horizontal)
+        # Рабочая область: сверху все попытки, снизу — данные выбранного варианта.
+        # Вертикальная компоновка даёт обеим таблицам всю ширину окна, поэтому
+        # и список учеников, и превью задания заметно крупнее.
+        splitter = QSplitter(Qt.Vertical)
         splitter.setStyleSheet(
-            f"QSplitter::handle {{ background-color: {Theme.BG_BASE}; width: 6px; }}"
+            f"QSplitter::handle {{ background-color: {Theme.BG_BASE}; height: 6px; }}"
         )
 
-        # Левая карточка: таблица записей.
+        # Верхняя карточка: таблица записей во всю ширину.
         left = Card(margins=(12, 10, 12, 10), spacing=8)
-        left.setMinimumWidth(380)
+        left.setMinimumHeight(200)
         left_layout = left.body
         left_head = QHBoxLayout()
         left_title = QLabel("Ученики и попытки")
@@ -374,8 +377,11 @@ class RecordsPage(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setSortingEnabled(False)
         hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(3, QHeaderView.Stretch)
-        for col, width in ((0, 88), (1, 55), (2, 48), (4, 68), (5, 52), (6, 60), (7, 58)):
+        hh.setStretchLastSection(False)
+        for col, width in (
+            (0, 96), (1, 62), (2, 54), (3, 300),
+            (4, 82), (5, 62), (6, 70), (7, 78),
+        ):
             self.table.setColumnWidth(col, width)
         self.table.selectionModel().selectionChanged.connect(
             lambda *_args: self._on_record_select()
@@ -387,13 +393,19 @@ class RecordsPage(QWidget):
         self.empty_label.hide()
         splitter.addWidget(left)
 
-        # Правая карточка: детали записи.
+        # Нижняя карточка: детали записи на всю ширину.
         right = Card(margins=(12, 10, 12, 10), spacing=8)
-        right.setMinimumWidth(500)
+        right.setMinimumHeight(280)
         right_layout = right.body
 
         right_head = QHBoxLayout()
         detail_box = QVBoxLayout()
+        section_label = QLabel("Данные варианта")
+        section_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
+            f"color: {Theme.TEXT_TERTIARY}; letter-spacing: 0.4px;"
+        )
+        detail_box.addWidget(section_label)
         self.detail_name_label = QLabel("Выберите запись")
         self.detail_name_label.setStyleSheet(
             f"font-size: 16px; font-weight: bold;"
@@ -441,8 +453,8 @@ class RecordsPage(QWidget):
         right_layout.addWidget(self.tabs, 1)
         splitter.addWidget(right)
         splitter.setChildrenCollapsible(False)
-        splitter.setSizes([520, 554])
-        splitter.setStretchFactor(0, 1)
+        splitter.setSizes([300, 480])
+        splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         layout.addWidget(splitter, 1)
 
@@ -493,8 +505,10 @@ class RecordsPage(QWidget):
             ["№", "Файл", "Ответ", "Верно", "Балл", "Время", "Итог"]
         )
         self.tasks_table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.tasks_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        for col, width in ((0, 26), (2, 50), (3, 52), (4, 42), (5, 48), (6, 41)):
+        self.tasks_table.horizontalHeader().setStretchLastSection(False)
+        for col, width in (
+            (0, 42), (1, 320), (2, 84), (3, 96), (4, 62), (5, 74), (6, 62),
+        ):
             self.tasks_table.setColumnWidth(col, width)
         self.tasks_table.itemSelectionChanged.connect(self._on_task_select)
         self.tasks_table.doubleClicked.connect(lambda _i: self._open_selected_draft())
@@ -506,6 +520,13 @@ class RecordsPage(QWidget):
             f"font-weight: bold; font-size: {Theme.FONT_SIZE_BODY}px;"
         )
         image_head.addWidget(self.image_title_label, 1)
+        self.expand_image_btn = make_button(
+            "Развернуть", "secondary", icon="fa5s.expand", height=28
+        )
+        self.expand_image_btn.setToolTip("Открыть изображение задания целиком")
+        self.expand_image_btn.clicked.connect(self._open_image_viewer)
+        self.expand_image_btn.setEnabled(False)
+        image_head.addWidget(self.expand_image_btn)
         self.image_status_label = QLabel("")
         self.image_status_label.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
@@ -522,6 +543,7 @@ class RecordsPage(QWidget):
         self.image_label = ScaledImageLabel(QPixmap())
         self.image_label.setMinimumSize(160, 120)
         self.image_label.setWordWrap(True)
+        self.image_label.clicked.connect(self._open_image_viewer)
         image_scroll = QScrollArea()
         image_scroll.setWidgetResizable(True)
         image_scroll.setFrameShape(QScrollArea.NoFrame)
@@ -1046,6 +1068,19 @@ class RecordsPage(QWidget):
             self.current_record_index = -1
             self._clear_details()
 
+        QTimer.singleShot(0, self._fit_records_columns)
+
+    def _fit_records_columns(self) -> None:
+        """«Ученик» добирает остаток ширины — колонки остаются перетаскиваемыми."""
+        width = self.table.viewport().width()
+        if width <= 0 or not self.table.isVisible():
+            return
+        fixed = 0
+        for column in range(self._records_model.columnCount()):
+            if column != 3:
+                fixed += self.table.columnWidth(column)
+        self.table.setColumnWidth(3, max(200, width - fixed - 4))
+
     def _select_row(self, row_idx: int) -> None:
         if 0 <= row_idx < self._records_model.rowCount():
             self.table.selectRow(row_idx)
@@ -1140,7 +1175,7 @@ class RecordsPage(QWidget):
 
     def _clear_details(self) -> None:
         self.detail_name_label.setText("Выберите запись")
-        self.detail_meta_label.setText("Слева выберите попытку ученика")
+        self.detail_meta_label.setText("Сверху выберите попытку ученика")
         self.detail_status_label.setText("")
         self.detail_score_label.setText("—")
         self.detail_grade_label.setText("")
@@ -1157,6 +1192,7 @@ class RecordsPage(QWidget):
             self.open_draft_btn,
             self.view_task_btn,
             self.send_image_btn,
+            self.expand_image_btn,
         ):
             button.setEnabled(False)
         self.save_btn.setEnabled(False)
@@ -1352,6 +1388,7 @@ class RecordsPage(QWidget):
         )
         self.send_image_btn.setEnabled(False)
         self.view_task_btn.setEnabled(False)
+        self.expand_image_btn.setEnabled(False)
 
     def _preview_task(self, task_num: int) -> None:
         task = next(
@@ -1379,7 +1416,19 @@ class RecordsPage(QWidget):
 
         image_path = TaskStorage(self.filepath).resolve_abs(image_name)
         if not image_path:
-            self._show_image_placeholder(f"Файл не найден:\n{image_name}")
+            # Имя в записи могло разойтись с файлом на диске (переименование,
+            # старый вариант базы) — берём любое изображение этой папки задания.
+            storage = TaskStorage(self.filepath)
+            for _logical, full in storage.task_files(task_num):
+                if full.lower().endswith((".jpg", ".jpeg", ".png", ".bmp")):
+                    image_path = full
+                    break
+        if not image_path:
+            # Показываем полное имя файла для диагностики
+            self._show_image_placeholder(
+                f"Файл задания не найден:\n{image_name}\n"
+                f"(Ищем в папке: {self.filepath})"
+            )
             return
 
         try:
@@ -1390,8 +1439,25 @@ class RecordsPage(QWidget):
             self._current_task_number = task_num
             self.send_image_btn.setEnabled(True)
             self.view_task_btn.setEnabled(True)
+            self.expand_image_btn.setEnabled(True)
         except Exception as exc:
-            self._show_image_placeholder(f"Не удалось открыть изображение:\n{exc}")
+            self._show_image_placeholder(
+                f"Не удалось открыть изображение:\n"
+                f"{os.path.basename(image_path)}\n{exc}"
+            )
+
+    def _open_image_viewer(self) -> None:
+        """Полноразмерный просмотр картинки (клик по превью или «Развернуть»)."""
+        if not self._current_image_path:
+            return
+        from app.ui_qt.design.image_viewer import ImageViewerDialog
+
+        title = (
+            f"Задание {self._current_task_number}"
+            if self._current_task_number
+            else "Изображение задания"
+        )
+        ImageViewerDialog(self._current_image_path, title, self).exec()
 
     def show_image_for_task(self, field_index: int) -> None:
         self.show_image_for_task_num(field_index - 6)
