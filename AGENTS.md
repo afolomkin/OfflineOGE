@@ -32,3 +32,11 @@
 - `app/main.py` и `app/_main_body.py` — легаси-путь на Tkinter/customtkinter.
 - Python 3.11+, БД — SQLite (`app/core/*_repo.py`, `app/core/db_pool.py`).
 - Формального набора тестов нет; проверка — ручной запуск GUI.
+
+## Развертывание на новом ПК
+
+Создать виртуальное окружение: python -m venv .venv
+
+Активировать: .\.venv\Scripts\Activate.ps1
+
+Установить зависимости: pip install -r requirements.txt

@@ -1,0 +1,13 @@
+Pillow
+reportlab
+matplotlib
+numpy
+scipy
+pandas
+seaborn
+plotly
+chardet
+PySide6
+customtkinter
+qtawesome
+qtpy
