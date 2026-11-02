@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core.data_manager import read_students_from_db
 from app.core import test_history_repo
+from app.core.offline_exchange import import_test_from_file, PACKAGE_EXTENSION
 from app.core.utils import Utils
 from app.testing.adaptive_variant import build_adaptive_variant
 from app.ui_qt.design.widgets import (
@@ -118,6 +119,16 @@ class TestingView(QWidget):
         self.start_btn.setEnabled(False)
         self.start_btn.clicked.connect(self._on_start)
         buttons.addWidget(self.start_btn)
+
+        self.import_test_btn = make_button(
+            "Импортировать тест от учителя",
+            "secondary",
+            "fa5s.file-import",
+            height=Theme.CONTROL_HEIGHT_LG,
+        )
+        self.import_test_btn.setMinimumWidth(200)
+        self.import_test_btn.clicked.connect(self._on_import_test)
+        buttons.addWidget(self.import_test_btn)
         card.body.addLayout(buttons)
 
         center.addWidget(card)
@@ -313,6 +324,34 @@ class TestingView(QWidget):
             except Exception:
                 pass
         self._go_home()
+
+    def _on_import_test(self) -> None:
+        """Импортирует .oge-файл с тестом от учителя и запускает его."""
+        from PySide6.QtWidgets import QFileDialog
+        from app.ui_qt.testing.test_window import TestWindow
+
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Выберите файл теста от учителя",
+            "",
+            f"Пакет ОГЭ (*{PACKAGE_EXTENSION})",
+        )
+        if not path:
+            return
+        try:
+            pending = import_test_from_file(path, _state.filepath)
+            _state.pending_test_data = pending
+            window = TestWindow(pending)
+            self._test_window = window
+            window.closed.connect(lambda: self._on_test_closed(window))
+            main = self.window()
+            if main is not None and main is not self:
+                main.hide()
+            window.showMaximized()
+            window.raise_()
+            window.activateWindow()
+        except Exception as ex:  # noqa: BLE001
+            QMessageBox.critical(self, "Ошибка импорта", str(ex))
 
     def _generate_variant_number(self):
         db_path = os.path.join(_state.filepath, "database.db")

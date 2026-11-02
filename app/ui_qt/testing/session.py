@@ -59,6 +59,9 @@ class TestResult:
     plant_stage: int
     level: int
     images: list[str] = field(default_factory=list)
+    drawing_data: dict = field(default_factory=dict)
+    per_task_seconds: list[float] = field(default_factory=list)
+    theory_used: dict[int, int] = field(default_factory=dict)
 
     def draft_review_payload(self) -> dict:
         return {
@@ -108,6 +111,11 @@ class TestSession:
             raise ValueError("Для варианта не найдено ни одного задания")
         self.total_tasks = max(1, min(self.task_count, len(self.images)))
         self.images = self.images[: self.total_tasks]
+
+        self.offline_mode = bool(pending.get("offline_mode", False))
+        self.offline_answer_map: dict[str, str] = {
+            str(k): str(v) for k, v in pending.get("answer_map", {}).items()
+        }
 
         self.answers = [""] * self.total_tasks
         self.scores = [0] * self.total_tasks
@@ -429,10 +437,12 @@ class TestSession:
         self.time_str = f"{int(total_seconds // 60):02d}:{int(total_seconds % 60):02d}"
 
         image_names = [os.path.basename(path) for path in self.images]
+
+        # Правильные ответы берём из локальной базы (у ученика та же копия).
+        # offline_mode только отключает запись в общую БД.
         try:
             correct_answers = get_answer_map(self.filepath)
         except Exception as ex:
-            # Не превращаем сбой БД в «все ответы неверные» и не теряем сессию.
             try:
                 self.save_for_later()
             except Exception:
@@ -452,6 +462,7 @@ class TestSession:
         total_score = sum(self.scores)
         grade = self.utils.calculate_grade(total_score)
 
+        # Всегда обновляем навыки — и в школе, и дома (локальная копия базы).
         try:
             Utils.update_student_skills_after_test(
                 self.student_key,
@@ -486,6 +497,8 @@ class TestSession:
 
         current_ay = getattr(_state, "current_academic_year", "") or ""
         saved_test_id: int | None = None
+
+        # Всегда пишем в локальную БД — и в онлайн, и в офлайн-режиме.
         try:
             saved_test_id = test_history_repo.insert_test_record(
                 self.db_path,
@@ -501,17 +514,13 @@ class TestSession:
                 academic_year=current_ay,
             )
         except Exception as ex:
-            # Сохраняем ответы на диск: ученик сможет продолжить даже после
-            # перезапуска приложения, а не потеряет всю работу.
             try:
                 self.save_for_later()
             except Exception:
                 pass
-            # Сессия НЕ удаляется: ученик сможет повторить сдачу без потери ответов.
             raise RuntimeError(f"Не удалось сохранить результат теста: {ex}") from ex
 
-        # Ошибки пишем только после успешной записи результата: при повторе
-        # сдачи после сбоя БД они не задвоятся.
+        # Ошибки пишем после успешной записи результата.
         for task_num, img_name, is_solved in task_results:
             if is_solved:
                 continue
@@ -520,7 +529,7 @@ class TestSession:
             except Exception as ex:
                 print(f"[TestSession] Ошибка записи ошибки: {ex}")
 
-        # Результат уже в БД — только теперь можно удалить отложенную сессию.
+        # Удаляем отложенную сессию — результат уже в БД.
         try:
             self.utils.delete_student_session(self.student_key)
         except Exception as ex:
@@ -594,7 +603,10 @@ class TestSession:
             theory_total=self.theory_total,
             plant_stage=self.plant_stage,
             level=self.level,
+            theory_used=self.theory_used,
             images=list(self.images),
+            drawing_data=self.drawing_data,
+            per_task_seconds=self.per_task_seconds,
         )
 
     def _collect_drafts(self, image_names: list[str], user_ans_log: list[str]) -> dict:

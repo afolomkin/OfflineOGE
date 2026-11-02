@@ -42,6 +42,7 @@ from app.ui_qt.testing.common import (
 )
 from app.ui_qt.testing.draft_review import DraftReviewWindow
 from app.ui_qt.testing.session import TestResult, TestSession
+from app.core.offline_exchange import export_result_to_file, PACKAGE_EXTENSION
 
 
 # --------------------------------------------------------------------- helpers
@@ -263,6 +264,12 @@ class ResultPage(QWidget):
         back.clicked.connect(self.back_requested.emit)
         hl.addWidget(back)
 
+        export_btn = make_button(
+            "Экспорт результата", "secondary", icon="fa5s.file-export", height=28
+        )
+        export_btn.clicked.connect(self._export_result)
+        hl.addWidget(export_btn)
+
         header.body.addLayout(hl)
         outer.addWidget(header)
 
@@ -360,6 +367,51 @@ class ResultPage(QWidget):
         scroll.setWidget(inner)
         rec_card.body.addWidget(scroll, 1)
         outer.addWidget(rec_card, 2)
+
+    def _export_result(self) -> None:
+        """Экспортирует результат теста в .oge-файл для передачи учителю."""
+        from PySide6.QtWidgets import QFileDialog
+
+        r = self.result
+        result_data = {
+            "student_klass": r.klass,
+            "student_lname": r.student_fio.split(" ")[0] if r.student_fio else "",
+            "student_fname": r.student_fio.split(" ")[1] if len(r.student_fio.split(" ")) > 1 else "",
+            "student_och": r.student_fio.split(" ")[2] if len(r.student_fio.split(" ")) > 2 else "",
+            "variant": r.variant,
+            "test_date": r.test_date,
+            "grade": r.grade,
+            "total_score": r.total_score,
+            "total_tasks": r.total_tasks,
+            "time_str": r.time_str,
+            "duration_seconds": r.duration_seconds,
+            "scores": r.scores,
+            "answers": [t.get("answer", "") for t in r.tasks_payload.values()],
+            "tasks_payload": r.tasks_payload,
+            "drafts": r.drafts,
+            "drawing_data": getattr(r, "drawing_data", {}),
+            "per_task_seconds": getattr(r, "per_task_seconds", []),
+            "theory_used": {int(k): int(v) for k, v in r.theory_used.items()},
+            "theory_total": getattr(r, "theory_total", 0),
+        }
+
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Сохранить результат для учителя",
+            f"результат_{r.variant}.oge",
+            f"Пакет ОГЭ (*{PACKAGE_EXTENSION})",
+        )
+        if not path:
+            return
+        if not path.endswith(PACKAGE_EXTENSION):
+            path += PACKAGE_EXTENSION
+        try:
+            export_result_to_file(result_data, path)
+            QMessageBox.information(
+                self, "Готово", f"Результат сохранён в файл:\n{path}"
+            )
+        except Exception as ex:  # noqa: BLE001
+            QMessageBox.critical(self, "Ошибка экспорта", str(ex))
 
 
 # --------------------------------------------------------------------- test

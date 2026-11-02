@@ -43,6 +43,11 @@ from app import _state
 from app.core import drafts_repo
 from app.core import test_history_repo
 from app.core.messaging import MessageManager
+from app.core.offline_exchange import (
+    PACKAGE_EXTENSION,
+    export_test_to_file,
+    import_result_from_file,
+)
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import get_answer_map
@@ -463,6 +468,19 @@ class RecordsPage(QWidget):
         self.delete_btn.setEnabled(False)
         right_head.addWidget(self.delete_btn)
 
+        self.export_test_btn = make_button(
+            "Экспорт теста", "primary", icon="fa5s.file-export", height=28
+        )
+        self.export_test_btn.clicked.connect(self.export_test_for_student)
+        self.export_test_btn.setEnabled(False)
+        right_head.addWidget(self.export_test_btn)
+
+        self.import_result_btn = make_button(
+            "Импорт результата", "secondary", icon="fa5s.file-import", height=28
+        )
+        self.import_result_btn.clicked.connect(self.import_result_from_student)
+        right_head.addWidget(self.import_result_btn)
+
         score_box = QVBoxLayout()
         score_box.setSpacing(0)
         self.detail_score_label = QLabel("—")
@@ -549,7 +567,7 @@ class RecordsPage(QWidget):
         )
         self.tasks_table.verticalHeader().setDefaultSectionSize(26)
         self.tasks_table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.tasks_table.horizontalHeader().setStretchLastSection(False)
+        self.tasks_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         for col, width in (
             (0, 36), (1, 230), (2, 70), (3, 76), (4, 50), (5, 62), (6, 50),
         ):
@@ -591,7 +609,6 @@ class RecordsPage(QWidget):
         image_scroll = QScrollArea()
         image_scroll.setWidgetResizable(True)
         image_scroll.setFrameShape(QScrollArea.NoFrame)
-        image_scroll.setMinimumWidth(160)
         image_scroll.setStyleSheet(
             f"QScrollArea {{ background-color: {Theme.BG_CARD}; border-radius:"
             f" {Theme.RADIUS_SM}px; border: none; }}"
@@ -610,11 +627,17 @@ class RecordsPage(QWidget):
         self.send_image_btn.setEnabled(False)
         preview_box.addWidget(self.send_image_btn)
 
-        body = QHBoxLayout()
-        body.setSpacing(8)
-        body.addWidget(self.tasks_table, 7)
-        body.addLayout(preview_box, 3)
-        layout.addLayout(body, 1)
+        preview_host = QWidget()
+        preview_host.setLayout(preview_box)
+
+        body = QSplitter(Qt.Horizontal)
+        body.setChildrenCollapsible(False)
+        body.setHandleWidth(8)
+        body.addWidget(self.tasks_table)
+        body.addWidget(preview_host)
+        body.setStretchFactor(0, 3)
+        body.setStretchFactor(1, 7)
+        layout.addWidget(body, 1)
 
         self._show_image_placeholder("Выберите задание — изображение появится здесь")
         return widget
@@ -1151,6 +1174,7 @@ class RecordsPage(QWidget):
             self.block_btn,
             self.cancel_btn,
             self.open_draft_btn,
+            self.export_test_btn,
         ):
             button.setEnabled(True)
         self.save_btn.setEnabled(self.edited)
@@ -1237,6 +1261,7 @@ class RecordsPage(QWidget):
             self.view_task_btn,
             self.send_image_btn,
             self.expand_image_btn,
+            self.export_test_btn,
         ):
             button.setEnabled(False)
         self.save_btn.setEnabled(False)
@@ -1594,8 +1619,72 @@ class RecordsPage(QWidget):
         self.delete_btn.setEnabled(False)
         self.block_btn.setEnabled(False)
         self.cancel_btn.setEnabled(False)
+        self.export_test_btn.setEnabled(False)
         self._clear_details()
         self.apply_filter()
+
+    def export_test_for_student(self) -> None:
+        """Экспортирует выбранную запись в .oge-файл для передачи ученику."""
+        if self.current_record_index == -1:
+            return
+        info = self._build_session_info(self.records[self.current_record_index])
+        images = [t.get("image", "") for t in info.get("tasks", {}).values() if t.get("image")]
+        student = [
+            info.get("klass", ""),
+            info.get("student_name", "").split(" ")[0] if info.get("student_name") else "",
+            info.get("student_name", "").split(" ")[1] if len(info.get("student_name", "").split(" ")) > 1 else "",
+            info.get("student_name", "").split(" ")[2] if len(info.get("student_name", "").split(" ")) > 2 else "",
+        ]
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Сохранить тест для ученика",
+            f"тест_{info.get('variant_num', 'variant')}.oge",
+            f"Пакет ОГЭ (*{PACKAGE_EXTENSION})",
+        )
+        if not path:
+            return
+        if not path.endswith(PACKAGE_EXTENSION):
+            path += PACKAGE_EXTENSION
+        try:
+            export_test_to_file(
+                self.filepath,
+                student,
+                str(info.get("variant_num", "")),
+                info.get("test_date", ""),
+                images,
+                path,
+            )
+            QMessageBox.information(
+                self, "Готово", f"Тест сохранён в файл:\n{path}"
+            )
+        except Exception as ex:  # noqa: BLE001
+            QMessageBox.critical(self, "Ошибка экспорта", str(ex))
+
+    def import_result_from_student(self) -> None:
+        """Импортирует .oge-файл с результатом от ученика в общую базу."""
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Выберите файл результата ученика",
+            "",
+            f"Пакет ОГЭ (*{PACKAGE_EXTENSION})",
+        )
+        if not path:
+            return
+        try:
+            result = import_result_from_file(path, self.filepath)
+            QMessageBox.information(
+                self,
+                "Результат импортирован",
+                f"Ученик: {result['student_fio']}\n"
+                f"Вариант: {result['variant']}\n"
+                f"Оценка: {result['grade']}\n"
+                f"Балл: {result['total_score']} из {result['total_tasks']}",
+            )
+            self.apply_filter()
+        except Exception as ex:  # noqa: BLE001
+            QMessageBox.critical(self, "Ошибка импорта", str(ex))
 
     def cancel_changes(self) -> None:
         if self.current_record_index != -1:
