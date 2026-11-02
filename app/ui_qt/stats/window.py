@@ -68,6 +68,10 @@ class StatisticsWindow(ShellWindow):
         self.navigate(DEFAULT_SECTION)
 
     # ------------------------------------------------------------- sections
+    def on_sidebar_selected(self, section: str) -> None:
+        """Клик в меню обновляет и страницу, и заголовок окна."""
+        self.navigate(section)
+
     def navigate(self, section: str) -> None:
         page = self.select(section)
         if page is None:

@@ -331,7 +331,15 @@ class ShellWindow(QMainWindow):
         self.sidebar = sidebar
         self._root.addWidget(sidebar)
         self._root.addWidget(self.stack, 1)
-        sidebar.selected.connect(self.select)
+        sidebar.selected.connect(self.on_sidebar_selected)
+
+    def on_sidebar_selected(self, key: str) -> None:
+        """Реакция на клик в меню: по умолчанию просто меняет страницу.
+
+        Окна, которым нужно другое поведение (например, открытие раздела
+        отдельным окном), переопределяют этот метод.
+        """
+        self.select(key)
 
     def add_page(self, key: str, page) -> None:
         self._factories[key] = page

@@ -157,15 +157,27 @@ class ClassSkillsRow:
     skills: dict[str, float]
 
 
-def load_class_skills(db_path: str, klass: str) -> list[ClassSkillsRow]:
-    """Сводка по навыкам учеников класса (только начавшие навыки)."""
+def load_class_skills(
+    db_path: str, klass: str, academic_year: str | None = None
+) -> list[ClassSkillsRow]:
+    """Сводка по навыкам учеников класса (только начавшие навыки).
+
+    ``academic_year`` ограничивает выборку текущим учебным годом из
+    админ-настроек — иначе в один класс («9а») попадают и прошлогодние
+    ученики с их навыками.
+    """
     conn = sqlite3.connect(db_path)
     try:
-        rows = conn.execute(
+        sql = (
             "SELECT lname, fname, skills, level, avg FROM students "
-            "WHERE klass = ? ORDER BY lname, fname",
-            (klass,),
-        ).fetchall()
+            "WHERE klass = ?"
+        )
+        params: list = [klass]
+        if academic_year:
+            sql += " AND academic_year = ?"
+            params.append(academic_year)
+        sql += " ORDER BY lname, fname"
+        rows = conn.execute(sql, params).fetchall()
     finally:
         conn.close()
 

@@ -332,7 +332,7 @@ class SummaryStrip(QFrame):
     def __init__(self, version: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("summary-strip")
-        self.setFixedHeight(46)
+        self.setMinimumHeight(58)
         self.setStyleSheet(
             "QFrame#summary-strip {"
             "background: qlineargradient(x1:0, y1:0, x2:1, y2:0,"
@@ -343,23 +343,24 @@ class SummaryStrip(QFrame):
         )
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(14, 6, 14, 6)
-        layout.setSpacing(10)
+        layout.setContentsMargins(16, 8, 16, 8)
+        layout.setSpacing(14)
 
         self.tasks_value = QLabel()
         self.top_value = QLabel()
         self.tests_value = QLabel()
 
         layout.addWidget(
-            self._segment("fa5s.tasks", Theme.PRIMARY, "Заданий в тренажёре", self.tasks_value)
+            self._segment("fa5s.tasks", Theme.PRIMARY, "Заданий в тренажёре", self.tasks_value),
+            0,
         )
         layout.addWidget(self._divider())
         layout.addWidget(
-            self._segment("fa5s.trophy", Theme.WARNING, "Самый трудолюбивый", self.top_value)
+            self._segment("fa5s.trophy", Theme.WARNING, "Самый трудолюбивый", self.top_value), 1
         )
         layout.addWidget(self._divider())
         layout.addWidget(
-            self._segment("fa5s.check-circle", Theme.SUCCESS, "Тестов пройдено", self.tests_value)
+            self._segment("fa5s.check-circle", Theme.SUCCESS, "Тестов пройдено", self.tests_value), 0
         )
         layout.addStretch()
 
@@ -408,6 +409,9 @@ class SummaryStrip(QFrame):
 
         value_label.setTextFormat(Qt.RichText)
         value_label.setStyleSheet("background: transparent;")
+        value_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        value_label.setMinimumWidth(0)
+        value_label.setWordWrap(False)
         layout.addWidget(value_label)
         return segment
 
@@ -425,9 +429,8 @@ class SummaryStrip(QFrame):
             )
             self.top_value.setToolTip("")
         else:
-            short = student if len(student) <= 26 else student[:25].rstrip() + "…"
             suffix = f" ({student_tests} шт)" if student_tests else ""
-            self.top_value.setText(self._value(short + suffix))
+            self.top_value.setText(self._value(student + suffix))
             self.top_value.setToolTip(
                 f"{student} — {student_tests} тестов" if student_tests else student
             )

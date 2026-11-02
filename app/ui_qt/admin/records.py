@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
+    QFrame,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
@@ -52,6 +53,7 @@ from app.ui_qt.common import (
 )
 from app.ui_qt.design.widgets import (
     Card,
+    apply_card,
     apply_table_style,
     filter_label,
     fit_table_columns,
@@ -64,7 +66,6 @@ from app.ui_qt.stats.common import (
     db_path,
     empty_state,
     page_background,
-    summary_chip,
 )
 from app.ui_qt.theme import Theme
 
@@ -104,6 +105,39 @@ TABLE_HEADERS = [
 
 # Состояние строки в модели: обычная / заблокированная / проблемная.
 _ROW_NORMAL, _ROW_BLOCKED, _ROW_PROBLEM = 0, 1, 2
+
+HOTKEYS_HINT = "Ctrl+S — сохранить · Ctrl+F — поиск · F5 — обновить"
+
+
+def metric_chip(
+    caption: str, value: str = "0", color: str = Theme.PRIMARY
+) -> tuple[QFrame, QLabel]:
+    """Компактная плашка «значение / подпись» для шапки раздела.
+
+    Ниже и уже общего ``summary_chip``: в «Записях» шапка не должна
+    отъедать высоту у таблиц.
+    """
+    frame = QFrame()
+    apply_card(frame, Theme.RADIUS_MD)
+    frame.setFixedHeight(40)
+    frame.setMinimumWidth(70)
+    box = QVBoxLayout(frame)
+    box.setContentsMargins(10, 1, 10, 2)
+    box.setSpacing(0)
+
+    value_label = QLabel(value)
+    value_label.setStyleSheet(
+        f"font-size: 15px; font-weight: bold; color: {color};"
+        "background: transparent;"
+    )
+    box.addWidget(value_label)
+    caption_label = QLabel(caption)
+    caption_label.setStyleSheet(
+        f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+        "background: transparent;"
+    )
+    box.addWidget(caption_label)
+    return frame, value_label
 
 
 class _RecordsModel(QAbstractTableModel):
@@ -261,47 +295,57 @@ class RecordsPage(QWidget):
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 12)
-        layout.setSpacing(10)
+        layout.setContentsMargins(12, 10, 12, 8)
+        layout.setSpacing(8)
 
-        # Шапка.
+        # Шапка: заголовок, сводные плашки и «Сохранить» в одну невысокую строку.
         header_card = build_header(
             "Записи тестирований",
             "Попытки учеников, задания, ответы и черновики",
             "fa5s.table",
         )
+        header_card.setToolTip(HOTKEYS_HINT)
         h = header_card.layout()
-        self.chip_total, self.chip_total_val = summary_chip("Всего", "0")
-        self.chip_visible, self.chip_visible_val = summary_chip("Показано", "0")
-        self.chip_avg, self.chip_avg_val = summary_chip("Средний балл", "0.0", "#F59E0B")
-        self.chip_problem, self.chip_problem_val = summary_chip("Проблемные", "0", "#EF4444")
+        h.setContentsMargins(14, 8, 14, 8)
+        h.setSpacing(10)
+        self.chip_total, self.chip_total_val = metric_chip("Всего", "0")
+        self.chip_visible, self.chip_visible_val = metric_chip("Показано", "0")
+        self.chip_avg, self.chip_avg_val = metric_chip("Ср. балл", "0.0", "#F59E0B")
+        self.chip_problem, self.chip_problem_val = metric_chip(
+            "Проблемные", "0", "#EF4444"
+        )
         for chip in (self.chip_total, self.chip_visible, self.chip_avg, self.chip_problem):
             h.addWidget(chip)
-        self.save_btn = make_button("Сохранить", "primary", icon="fa5s.save")
+        self.save_btn = make_button("Сохранить", "primary", icon="fa5s.save", height=30)
+        self.save_btn.setToolTip(f"Сохранить изменения ({HOTKEYS_HINT})")
         self.save_btn.clicked.connect(self.save_to_file)
         self.save_btn.setEnabled(False)
         h.addWidget(self.save_btn)
         layout.addWidget(header_card)
 
-        # Фильтры.
+        # Фильтры и действия над записями — одна сгруппированная строка.
         filter_frame, frow = build_filter_card()
         frow.addWidget(filter_label("Поиск:"))
         self.search_entry = QLineEdit()
         self.search_entry.setPlaceholderText("ФИО, класс, вариант…")
+        self.search_entry.setToolTip(HOTKEYS_HINT)
         self.search_entry.setClearButtonEnabled(True)
-        self.search_entry.setFixedWidth(210)
+        self.search_entry.setFixedWidth(190)
+        self.search_entry.setFixedHeight(28)
         self.search_entry.textChanged.connect(lambda _t: self._filter_timer.start())
         frow.addWidget(self.search_entry)
 
         frow.addWidget(filter_label("Класс:"))
         self.class_filter = QComboBox()
-        self.class_filter.setMinimumWidth(110)
+        self.class_filter.setMinimumWidth(100)
+        self.class_filter.setFixedHeight(28)
         self.class_filter.currentTextChanged.connect(lambda _t: self.apply_filter())
         frow.addWidget(self.class_filter)
 
         frow.addWidget(filter_label("Учебный год:"))
         self.year_filter = QComboBox()
-        self.year_filter.setMinimumWidth(130)
+        self.year_filter.setMinimumWidth(120)
+        self.year_filter.setFixedHeight(28)
         self.year_filter.currentTextChanged.connect(lambda _t: self.apply_filter())
         frow.addWidget(self.year_filter)
 
@@ -309,40 +353,15 @@ class RecordsPage(QWidget):
         self.problem_check.toggled.connect(lambda _v: self.apply_filter())
         frow.addWidget(self.problem_check)
         frow.addStretch()
-        clear_btn = make_button("Сбросить", "secondary", icon="fa5s.undo", height=30)
+        recalc_btn = make_button(
+            "Пересчитать ср. балл", "secondary", icon="fa5s.calculator", height=28
+        )
+        recalc_btn.clicked.connect(self._recalculate_averages)
+        frow.addWidget(recalc_btn)
+        clear_btn = make_button("Сбросить", "secondary", icon="fa5s.undo", height=28)
         clear_btn.clicked.connect(self.clear_filter)
         frow.addWidget(clear_btn)
         layout.addWidget(filter_frame)
-
-        # Действия.
-        actions = QHBoxLayout()
-        hint = QLabel("Ctrl+S — сохранить · Ctrl+F — поиск · F5 — обновить")
-        hint.setStyleSheet(
-            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
-        )
-        actions.addWidget(hint, 1)
-        recalc_btn = make_button(
-            "Пересчитать ср. балл", "secondary", icon="fa5s.calculator", height=30
-        )
-        recalc_btn.clicked.connect(self._recalculate_averages)
-        actions.addWidget(recalc_btn)
-        self.cancel_btn = make_button("Отмена", "secondary", height=30)
-        self.cancel_btn.clicked.connect(self.cancel_changes)
-        self.cancel_btn.setEnabled(False)
-        actions.addWidget(self.cancel_btn)
-        self.block_btn = make_button(
-            "Подозрительная", "warning", icon="fa5s.exclamation-triangle", height=30
-        )
-        self.block_btn.clicked.connect(self.toggle_block)
-        self.block_btn.setEnabled(False)
-        actions.addWidget(self.block_btn)
-        self.delete_btn = make_button(
-            "Удалить", "danger", icon="fa5s.trash-alt", height=30
-        )
-        self.delete_btn.clicked.connect(self.delete_record)
-        self.delete_btn.setEnabled(False)
-        actions.addWidget(self.delete_btn)
-        layout.addLayout(actions)
 
         # Рабочая область: сверху все попытки, снизу — данные выбранного варианта.
         # Вертикальная компоновка даёт обеим таблицам всю ширину окна, поэтому
@@ -353,10 +372,11 @@ class RecordsPage(QWidget):
         )
 
         # Верхняя карточка: таблица записей во всю ширину.
-        left = Card(margins=(12, 10, 12, 10), spacing=8)
-        left.setMinimumHeight(200)
+        left = Card(margins=(10, 6, 10, 6), spacing=4)
+        left.setMinimumHeight(150)
         left_layout = left.body
         left_head = QHBoxLayout()
+        left_head.setSpacing(6)
         left_title = QLabel("Ученики и попытки")
         left_title.setStyleSheet(f"font-weight: bold; font-size: {Theme.FONT_SIZE_BODY}px;")
         left_head.addWidget(left_title, 1)
@@ -371,6 +391,7 @@ class RecordsPage(QWidget):
         self._records_model = _RecordsModel(TABLE_HEADERS, self.table)
         self.table.setModel(self._records_model)
         apply_table_style(self.table)
+        self.table.verticalHeader().setDefaultSectionSize(26)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
@@ -394,46 +415,66 @@ class RecordsPage(QWidget):
         splitter.addWidget(left)
 
         # Нижняя карточка: детали записи на всю ширину.
-        right = Card(margins=(12, 10, 12, 10), spacing=8)
-        right.setMinimumHeight(280)
+        right = Card(margins=(10, 6, 10, 6), spacing=4)
+        right.setMinimumHeight(260)
         right_layout = right.body
 
         right_head = QHBoxLayout()
+        right_head.setSpacing(8)
         detail_box = QVBoxLayout()
-        section_label = QLabel("Данные варианта")
-        section_label.setStyleSheet(
-            f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
-            f"color: {Theme.TEXT_TERTIARY}; letter-spacing: 0.4px;"
-        )
-        detail_box.addWidget(section_label)
+        detail_box.setSpacing(0)
+        detail_line = QHBoxLayout()
+        detail_line.setSpacing(8)
         self.detail_name_label = QLabel("Выберите запись")
         self.detail_name_label.setStyleSheet(
-            f"font-size: 16px; font-weight: bold;"
+            f"font-size: 15px; font-weight: bold;"
             f"color: {Theme.TEXT_PRIMARY};"
         )
-        self.detail_meta_label = QLabel("Слева выберите попытку ученика")
-        self.detail_meta_label.setStyleSheet(
-            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
-        )
+        detail_line.addWidget(self.detail_name_label)
         self.detail_status_label = QLabel("")
         self.detail_status_label.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
         )
-        detail_box.addWidget(self.detail_name_label)
+        detail_line.addWidget(self.detail_status_label)
+        detail_line.addStretch()
+        detail_box.addLayout(detail_line)
+        self.detail_meta_label = QLabel("Слева выберите попытку ученика")
+        self.detail_meta_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+        )
         detail_box.addWidget(self.detail_meta_label)
-        detail_box.addWidget(self.detail_status_label)
         right_head.addLayout(detail_box, 1)
+
+        # Действия над записью — рядом с её данными, а не отдельной строкой.
+        self.cancel_btn = make_button("Отмена", "secondary", height=28)
+        self.cancel_btn.clicked.connect(self.cancel_changes)
+        self.cancel_btn.setEnabled(False)
+        right_head.addWidget(self.cancel_btn)
+        self.block_btn = make_button(
+            "Подозрительная", "warning", icon="fa5s.exclamation-triangle", height=28
+        )
+        self.block_btn.clicked.connect(self.toggle_block)
+        self.block_btn.setEnabled(False)
+        right_head.addWidget(self.block_btn)
+        self.delete_btn = make_button(
+            "Удалить", "danger", icon="fa5s.trash-alt", height=28
+        )
+        self.delete_btn.clicked.connect(self.delete_record)
+        self.delete_btn.setEnabled(False)
+        right_head.addWidget(self.delete_btn)
+
         score_box = QVBoxLayout()
+        score_box.setSpacing(0)
         self.detail_score_label = QLabel("—")
         self.detail_score_label.setAlignment(Qt.AlignRight)
         self.detail_score_label.setWordWrap(False)
-        self.detail_score_label.setMinimumWidth(64)
+        self.detail_score_label.setMinimumWidth(56)
         self.detail_score_label.setStyleSheet(
-            f"font-size: 22px; font-weight: bold; color: {Theme.PRIMARY};"
+            f"font-size: 20px; font-weight: bold; color: {Theme.PRIMARY};"
         )
         self.detail_grade_label = QLabel("")
         self.detail_grade_label.setAlignment(Qt.AlignRight)
-        self.detail_grade_label.setMinimumWidth(64)
+        self.detail_grade_label.setMinimumWidth(56)
         self.detail_grade_label.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
             f"color: {Theme.TEXT_TERTIARY};"
@@ -453,9 +494,10 @@ class RecordsPage(QWidget):
         right_layout.addWidget(self.tabs, 1)
         splitter.addWidget(right)
         splitter.setChildrenCollapsible(False)
-        splitter.setSizes([300, 480])
-        splitter.setStretchFactor(0, 0)
-        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([270, 500])
+        # Прибыль высоты делится 40/60: список попыток тоже должен расти.
+        splitter.setStretchFactor(0, 4)
+        splitter.setStretchFactor(1, 6)
         layout.addWidget(splitter, 1)
 
         self.notif_label = QLabel("")
@@ -477,24 +519,25 @@ class RecordsPage(QWidget):
     def _build_tasks_tab(self) -> QWidget:
         widget = QWidget()
         layout = QVBoxLayout(widget)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(6)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(4)
 
+        # Счётчик заданий и кнопки — в одной строке: деталям нужна высота.
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(6)
         self.task_count_label = QLabel("Выберите запись, чтобы увидеть задания")
         self.task_count_label.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
         )
-        layout.addWidget(self.task_count_label)
-
-        toolbar = QHBoxLayout()
-        toolbar.setSpacing(8)
+        toolbar.addWidget(self.task_count_label)
+        toolbar.addSpacing(8)
         self.open_draft_btn = make_button(
-            "Открыть черновик", "primary", icon="fa5s.edit", height=30
+            "Открыть черновик", "primary", icon="fa5s.edit", height=28
         )
         self.open_draft_btn.clicked.connect(self._open_selected_draft)
         self.open_draft_btn.setEnabled(False)
         toolbar.addWidget(self.open_draft_btn)
-        self.view_task_btn = make_button("Показать задание", "secondary", height=30)
+        self.view_task_btn = make_button("Показать задание", "secondary", height=28)
         self.view_task_btn.clicked.connect(self._preview_selected_task)
         self.view_task_btn.setEnabled(False)
         toolbar.addWidget(self.view_task_btn)
@@ -504,10 +547,11 @@ class RecordsPage(QWidget):
         self.tasks_table = make_table(
             ["№", "Файл", "Ответ", "Верно", "Балл", "Время", "Итог"]
         )
+        self.tasks_table.verticalHeader().setDefaultSectionSize(26)
         self.tasks_table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.tasks_table.horizontalHeader().setStretchLastSection(False)
         for col, width in (
-            (0, 42), (1, 320), (2, 84), (3, 96), (4, 62), (5, 74), (6, 62),
+            (0, 36), (1, 230), (2, 70), (3, 76), (4, 50), (5, 62), (6, 50),
         ):
             self.tasks_table.setColumnWidth(col, width)
         self.tasks_table.itemSelectionChanged.connect(self._on_task_select)
@@ -1358,6 +1402,8 @@ class RecordsPage(QWidget):
         self.task_count_label.setText(
             f"Заданий: {task_count} · решено: {solved_count}"
         )
+        # «Файл» добирает свободную ширину — иначе справа остаётся пустая полоса.
+        fit_table_columns(self.tasks_table, min_width=36, max_width=260, fill_column=1)
 
         if self._current_tasks:
             self.tasks_table.selectRow(0)
@@ -1444,6 +1490,7 @@ class RecordsPage(QWidget):
             self._show_image_placeholder(
                 f"Не удалось открыть изображение:\n"
                 f"{os.path.basename(image_path)}\n{exc}"
+
             )
 
     def _open_image_viewer(self) -> None:

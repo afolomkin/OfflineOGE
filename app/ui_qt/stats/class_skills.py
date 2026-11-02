@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app import _state
 from app.stats import scope
 from app.stats.data.skills import ClassSkillsRow, load_class_skills, load_skill_names
 from app.ui_qt.design.charts import ChartCard, polish_axes, truncate_label
@@ -46,6 +47,23 @@ TABLE_HEADERS = [
     "В процессе",
     "Средний процент прогресса",
 ]
+
+
+class _NumberItem(QTableWidgetItem):
+    """Ячейка с «человеческим» текстом, но сортировкой по числу.
+
+    ``setData(Qt.EditRole, …)`` заставлял Qt рисовать сырое число
+    (``27,8788`` вместо ``27.9%``), поэтому число хранится отдельно.
+    """
+
+    def __init__(self, text: str, value: float) -> None:
+        super().__init__(text)
+        self._value = value
+
+    def __lt__(self, other) -> bool:  # noqa: D105
+        if isinstance(other, _NumberItem):
+            return self._value < other._value
+        return super().__lt__(other)
 
 
 class ClassSkillsPage(QWidget):
@@ -83,6 +101,13 @@ class ClassSkillsPage(QWidget):
         self.class_combo.setStyleSheet(combo_style())
         self.class_combo.currentTextChanged.connect(self.refresh)
         filters.addWidget(self.class_combo)
+
+        self.year_label = QLabel("")
+        self.year_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_SECONDARY};"
+            "background: transparent;"
+        )
+        filters.addWidget(self.year_label)
 
         filters.addStretch()
         refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt")
@@ -167,11 +192,15 @@ class ClassSkillsPage(QWidget):
 
     def refresh(self) -> None:
         klass = self.class_combo.currentText().strip()
+        year = str(getattr(_state, "current_academic_year", "") or "").strip()
+        self.year_label.setText(
+            f"Учебный год: {year}" if year else "Учебный год: все (не задан)"
+        )
         if not klass or klass == "Нет данных":
             self._set_empty("Класс не выбран")
             return
         try:
-            self._rows = load_class_skills(db_path(), klass)
+            self._rows = load_class_skills(db_path(), klass, year or None)
             self._skill_names = load_skill_names(db_path())
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить навыки:\n{exc}")
@@ -219,9 +248,11 @@ class ClassSkillsPage(QWidget):
                 (f"{row.avg_percent:.1f}%", row.avg_percent),
             )
             for column, (text, numeric) in enumerate(values):
-                item = QTableWidgetItem(text)
-                if numeric is not None:
-                    item.setData(Qt.EditRole, numeric)
+                item = (
+                    _NumberItem(text, float(numeric))
+                    if numeric is not None
+                    else QTableWidgetItem(text)
+                )
                 if column == 0:
                     item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
                 table.setItem(row_index, column, item)

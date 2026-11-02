@@ -70,13 +70,14 @@ class _ChartData:
                 pass
         self.filter_start, self.filter_end = fs, fe
 
-        if fs and fe:
-            mid = fs + (fe - fs) / 2
-            self.period_60 = fs
-            self.period_30 = mid
-        else:
-            self.period_60 = self.today - timedelta(days=60)
-            self.period_30 = self.today - timedelta(days=30)
+        range_start = fs or (self.today - timedelta(days=60))
+        range_end = fe or self.today
+        if range_end < range_start:
+            range_start, range_end = range_end, range_start
+        mid = range_start + (range_end - range_start) / 2
+        self.period_60 = range_start
+        self.period_30 = mid
+        self.period_end = range_end
 
         # Записи читаются один раз в диапазоне, покрывающем фильтры графиков;
         # дальше графики фильтруют их в памяти.
@@ -163,7 +164,7 @@ class _ChartData:
 
     def _solutions(self):
         self.sol_left, self.pct_left = self._gather_solutions(self.period_60, self.period_30)
-        _, self.pct_right = self._gather_solutions(self.period_30, self.today)
+        _, self.pct_right = self._gather_solutions(self.period_30, self.period_end)
 
     def _students(self):
         if not self.stats_db:
@@ -408,7 +409,7 @@ class ChartPanel(QWidget):
         self.summary_strip.update_data(self.data)
         root.addWidget(self.summary_strip)
 
-        self.grid = ResponsiveGrid(min_column_width=320, spacing=16, max_columns=3)
+        self.grid = ResponsiveGrid(min_column_width=380, spacing=18, max_columns=3)
         root.addWidget(self.grid, 1)
         self._rebuild_cards()
 
@@ -425,7 +426,8 @@ class ChartPanel(QWidget):
 
     def _card(self, title, icon):
         card = ChartCard(title, icon)
-        card.setMinimumHeight(250)
+        card.setMinimumHeight(290)
+        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         fig, canvas = _create_canvas()
         card.addWidget(canvas, 1)
         return card, fig, canvas
@@ -442,7 +444,7 @@ class ChartPanel(QWidget):
         x = np.arange(len(d.sol_left))
         width = 0.38
         label_left = f"{d.period_60.strftime('%d.%m')}–{d.period_30.strftime('%d.%m')}"
-        label_right = f"{d.period_30.strftime('%d.%m')}–{d.today.strftime('%d.%m')}"
+        label_right = f"{d.period_30.strftime('%d.%m')}–{d.period_end.strftime('%d.%m')}"
         ax.bar(
             x - width / 2, d.pct_left, width,
             color=Theme.CHART_PERIOD_LEFT, edgecolor="none", label=label_left,
@@ -451,7 +453,7 @@ class ChartPanel(QWidget):
             x + width / 2, d.pct_right, width,
             color=Theme.CHART_PERIOD_RIGHT, edgecolor="none", label=label_right,
         )
-        step = max(1, (len(x) + 9) // 10)
+        step = max(1, (len(x) + 11) // 12)
         ax.set_xticks(x[::step])
         ax.set_xticklabels([str(v) for v in d.sol_left[::step]], fontsize=8)
         ax.set_ylim(0, 105)
@@ -476,7 +478,7 @@ class ChartPanel(QWidget):
             Theme.CHART_LEADERS[(len(ordered) - 1 - i) % len(Theme.CHART_LEADERS)]
             for i in range(len(ordered))
         ]
-        bars = ax.barh(range(len(ordered)), scores, color=colors, height=0.6)
+        bars = ax.barh(range(len(ordered)), scores, color=colors, height=0.66, alpha=0.9)
         ax.set_yticks(range(len(ordered)))
         ax.set_yticklabels(names, fontsize=8)
         top = max(scores) if scores else 0
@@ -495,7 +497,7 @@ class ChartPanel(QWidget):
 
     def _build_class_averages(self):
         d = self.data
-        card, fig, _ = self._card("Аналитика по классам", "fa5s.layer-group")
+        card, fig, _ = self._card("Классы: средний балл и тесты", "fa5s.layer-group")
         has_avg = bool(d.class_names)
         has_tests = bool(d.class_test_names)
 
@@ -526,7 +528,6 @@ class ChartPanel(QWidget):
             ax.set_xticklabels(d.class_names, fontsize=8)
             ax.set_ylabel("Ср. балл", fontsize=9)
             ax.set_ylim(0, max(d.class_avgs) * 1.28 or 1)
-            ax.set_title("Средний балл", fontsize=9, loc="left", color=Theme.TEXT_SECONDARY)
             polish_axes(ax)
 
         if has_tests:
@@ -549,7 +550,6 @@ class ChartPanel(QWidget):
             ax.set_xticklabels(d.class_test_names, fontsize=8)
             ax.set_ylabel("Тесты", fontsize=9)
             ax.set_ylim(0, top * 1.3)
-            ax.set_title("Количество тестов", fontsize=9, loc="left", color=Theme.TEXT_SECONDARY)
             polish_axes(ax)
         return card
 
@@ -563,7 +563,7 @@ class ChartPanel(QWidget):
 
         positions = list(range(len(d.skill_names)))
         colors = [Theme.CHART_SKILLS[i % len(Theme.CHART_SKILLS)] for i in positions]
-        bars = ax.bar(positions, d.skill_values, color=colors, edgecolor="none", width=0.58)
+        bars = ax.bar(positions, d.skill_values, color=colors, edgecolor="none", width=0.64, alpha=0.9)
         for bar, value in zip(bars, d.skill_values):
             ax.text(
                 bar.get_x() + bar.get_width() / 2, bar.get_height() + 2,
@@ -572,10 +572,10 @@ class ChartPanel(QWidget):
             )
         ax.set_xticks(positions)
         ax.set_xticklabels(
-            [truncate_label(name, 12) for name in d.skill_names],
+            [truncate_label(name, 14) for name in d.skill_names],
             fontsize=8,
-            rotation=25 if len(positions) > 4 else 0,
-            ha="right" if len(positions) > 4 else "center",
+            rotation=30 if len(positions) > 3 else 0,
+            ha="right" if len(positions) > 3 else "center",
         )
         ax.set_ylim(0, 110)
         ax.set_ylabel("Прогресс, %", fontsize=9)
@@ -617,7 +617,7 @@ class ChartPanel(QWidget):
 
     def _build_dynamics(self):
         d = self.data
-        card, fig, _ = self._card("Динамика активности", "fa5s.chart-line")
+        card, fig, _ = self._card("Динамика: тесты по дням, теория по классам", "fa5s.chart-line")
         has_dyn = any(c > 0 for c in d.dyn_counts)
         has_theory = bool(d.theory_names)
 
@@ -646,11 +646,11 @@ class ChartPanel(QWidget):
                         i, value + top * 0.06, str(value),
                         ha="center", va="bottom", fontsize=7, color=Theme.TEXT_SECONDARY,
                     )
-            ax.set_xticks(list(x))
-            ax.set_xticklabels(d.dyn_dates, fontsize=7)
+            tick_step = max(1, (len(d.dyn_dates) + 7) // 8)
+            ax.set_xticks(list(x)[::tick_step])
+            ax.set_xticklabels(d.dyn_dates[::tick_step], fontsize=8)
             ax.set_ylabel("Тесты", fontsize=9)
             ax.set_ylim(0, top * 1.3)
-            ax.set_title("Тесты по дням", fontsize=9, loc="left", color=Theme.TEXT_SECONDARY)
             polish_axes(ax)
 
         if has_theory:
@@ -671,9 +671,12 @@ class ChartPanel(QWidget):
                         ha="center", va="bottom", fontsize=7, color=Theme.TEXT_SECONDARY,
                     )
             ax.set_xticks(list(x))
-            ax.set_xticklabels(d.theory_names, fontsize=8)
+            ax.set_xticklabels(
+                [truncate_label(name, 14) for name in d.theory_names],
+                fontsize=8, rotation=25 if len(d.theory_names) > 5 else 0,
+                ha="right" if len(d.theory_names) > 5 else "center",
+            )
             ax.set_ylabel("Теория", fontsize=9)
             ax.set_ylim(0, top * 1.3)
-            ax.set_title("Использование теории", fontsize=9, loc="left", color=Theme.TEXT_SECONDARY)
             polish_axes(ax)
         return card

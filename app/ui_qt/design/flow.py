@@ -179,7 +179,7 @@ class ResponsiveGrid(QWidget):
     def _relayout(self) -> None:
         if not self._widgets:
             return
-        width = max(self.width(), self.sizeHint().width())
+        width = self.width()
         columns = max(1, width // self._min_column_width)
         if self._max_columns:
             columns = min(columns, self._max_columns)
@@ -190,6 +190,16 @@ class ResponsiveGrid(QWidget):
 
         while self._grid.count():
             self._grid.takeAt(0)
+        # QGridLayout хранит stretch и минимумы строк/колонок даже после
+        # удаления элементов. Без сброса строки прежней раскладки (например,
+        # шесть строк при одной колонке) продолжают делить высоту с новыми
+        # и карточки остаются прижатыми кверху.
+        for row in range(self._grid.rowCount()):
+            self._grid.setRowStretch(row, 0)
+            self._grid.setRowMinimumHeight(row, 0)
+        for column in range(self._grid.columnCount()):
+            self._grid.setColumnStretch(column, 0)
+            self._grid.setColumnMinimumWidth(column, 0)
         for index, widget in enumerate(self._widgets):
             self._grid.addWidget(widget, index // columns, index % columns)
         rows = (len(self._widgets) + columns - 1) // columns
@@ -197,8 +207,6 @@ class ResponsiveGrid(QWidget):
             self._grid.setRowStretch(row, 1)
         for column in range(columns):
             self._grid.setColumnStretch(column, 1)
-        for column in range(columns, self._grid.columnCount()):
-            self._grid.setColumnStretch(column, 0)
 
 
 __all__ = ["FlowLayout", "ResponsiveGrid"]

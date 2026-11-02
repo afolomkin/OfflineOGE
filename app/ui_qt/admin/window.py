@@ -239,6 +239,10 @@ class AdminWindow(ShellWindow):
         self.navigate(DEFAULT_SECTION)
 
     # ------------------------------------------------------------- sections
+    def on_sidebar_selected(self, section: str) -> None:
+        """Клик в меню проходит через navigate: редакторы — отдельные окна."""
+        self.navigate(section)
+
     def navigate(self, section: str) -> None:
         if section in WINDOW_SECTIONS:
             # Редакторы живут отдельными окнами: открываем сразу, раздел
