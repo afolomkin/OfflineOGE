@@ -18,6 +18,14 @@
    "value": false
   },
   {
+   "optionDest": "icon_file",
+   "value": "C:/Users/Admin/Desktop/VS/OfflineOGE/chart.ico"
+  },
+  {
+   "optionDest": "name",
+   "value": "start"
+  },
+  {
    "optionDest": "clean_build",
    "value": false
   },

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import traceback
 
 import qtawesome as qta
 
@@ -80,19 +81,49 @@ PAGE_MODULES = {
     "settings": ("app.ui_qt.admin.settings_page", "SettingsPage"),
 }
 
+# Явные импорты для PyInstaller: вызовы importlib.import_module() со
+# строковыми именами статический анализатор не видит, поэтому в exe эти
+# модули не попадали и каждый раздел открывался заглушкой. Список должен
+# совпадать с PAGE_MODULES и WINDOW_SECTIONS.
+import app.editors.tasks_editor_qt as _hi_tasks_editor  # noqa: F401
+import app.skills.skills_editor_qt as _hi_skills_editor  # noqa: F401
+import app.ui_qt.admin.analytics as _hi_analytics  # noqa: F401
+import app.ui_qt.admin.drafts as _hi_drafts  # noqa: F401
+import app.ui_qt.admin.dynamics as _hi_dynamics  # noqa: F401
+import app.ui_qt.admin.level_recalc as _hi_level_recalc  # noqa: F401
+import app.ui_qt.admin.level_reset as _hi_level_reset  # noqa: F401
+import app.ui_qt.admin.low_coverage as _hi_low_coverage  # noqa: F401
+import app.ui_qt.admin.messages as _hi_messages  # noqa: F401
+import app.ui_qt.admin.priority as _hi_priority  # noqa: F401
+import app.ui_qt.admin.records as _hi_records  # noqa: F401
+import app.ui_qt.admin.settings_page as _hi_settings_page  # noqa: F401
+import app.ui_qt.admin.skills_usage as _hi_skills_usage  # noqa: F401
+import app.ui_qt.admin.students as _hi_students  # noqa: F401
+import app.ui_qt.admin.theory_report as _hi_theory_report  # noqa: F401
+import app.ui_qt.stats.student_skills as _hi_student_skills  # noqa: F401
+
 
 def _try_import_page(section: str) -> QWidget | None:
     """Импортирует страницу раздела, если она уже перенесена."""
-    import importlib
-
     entry = PAGE_MODULES.get(section)
     if entry is None:
         return None
     module, class_name = entry
     try:
         cls = getattr(importlib.import_module(module), class_name)
-    except ImportError:
+    except ModuleNotFoundError as exc:
+        # Либо страница ещё не перенесена, либо сборка не положила модуль
+        # в exe — причину печатаем, иначе не отличить одно от другого.
+        print(f"[admin] раздел «{section}»: модуль {module} не найден ({exc})")
         return None
+    except Exception as exc:
+        traceback.print_exc()
+        return StubPage(
+            "Ошибка раздела",
+            f"Не удалось открыть «{section}»: {exc}",
+            "fa5s.triangle-exclamation",
+            Theme.DANGER,
+        )
     return cls()
 
 
