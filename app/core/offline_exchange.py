@@ -24,8 +24,9 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
 
-from app.core import drafts_repo, test_history_repo
-from app.core.task_storage import TaskStorage
+from app import _state
+from app.core import adaptive, drafts_repo, test_history_repo
+from app.core.task_storage import LAYOUT_TASKS, TaskStorage, safe_task_rel_path
 from app.core.utils import Utils
 
 
@@ -63,6 +64,7 @@ class OfflineResultPackage:
     student_och: str = ""
     variant: str = ""
     test_date: str = ""
+    academic_year: str = ""
     grade: int = 0
     total_score: int = 0
     total_tasks: int = 0
@@ -79,6 +81,40 @@ class OfflineResultPackage:
 
 
 # --------------------------------------------------------------------------- export test
+
+def _logical_image_path(storage: TaskStorage, path: str) -> str:
+    """Приводит путь задания к логическому виду ``"3/3_1.jpg"``.
+
+    В вариант попадают физические пути (``.../tasks/3/3_1.jpg``), а в пакет
+    нужно писать логический — он резолвится в базе ученика, где раскладка
+    может быть другой. Если файл лежит вне каталога данных, оставляем то, что
+    удаётся извлечь из хвоста пути.
+    """
+    text = str(path or "").strip()
+    if not text:
+        return ""
+
+    rel = ""
+    base = storage.base_path
+    if base:
+        try:
+            candidate = os.path.relpath(os.path.abspath(text), base)
+        except ValueError:  # другой диск — relpath невозможен
+            candidate = ""
+        if candidate and not candidate.startswith(".."):
+            rel = candidate.replace("\\", "/")
+            if rel.startswith(f"{LAYOUT_TASKS}/"):
+                rel = rel[len(LAYOUT_TASKS) + 1 :]
+
+    if not rel:
+        # Запасной вариант: ищем хвост «<номер задания>/<файл>».
+        parts = [part for part in text.replace("\\", "/").split("/") if part]
+        if len(parts) >= 2 and parts[-2].isdigit():
+            rel = f"{parts[-2]}/{parts[-1]}"
+        else:
+            rel = text
+    return safe_task_rel_path(rel)
+
 
 def export_test_to_file(
     filepath: str,
@@ -98,13 +134,9 @@ def export_test_to_file(
     storage = TaskStorage(filepath)
     images_rel: list[str] = []
     for img in images:
-        abs_path = str(img)
-        # Пробуем извлечь относительный путь из абсолютного
-        rel = storage.safe_task_rel_path(abs_path)
-        if not rel:
-            # Если не получилось — пробуем использовать как есть
-            rel = abs_path
-        images_rel.append(rel)
+        rel = _logical_image_path(storage, img)
+        if rel:
+            images_rel.append(rel)
 
     pkg = OfflineTestPackage(
         student_klass=student[0],
@@ -128,6 +160,8 @@ def export_result_to_file(
 ) -> str:
     """Создаёт .oge-пакет с результатом прохождения для передачи учителю."""
     pkg = OfflineResultPackage(**result_data)
+    if not pkg.academic_year:
+        pkg.academic_year = str(getattr(_state, "current_academic_year", "") or "")
     _write_zip(pkg, output_path)
     return output_path
 
@@ -139,6 +173,28 @@ def _write_zip(pkg: Any, output_path: str) -> None:
 
 
 # --------------------------------------------------------------------------- import test
+
+def _package_student(meta: dict) -> list[str]:
+    """Данные ученика из пакета: ``[класс, фамилия, имя, отчество, вариант, дата]``.
+
+    Пакеты пишутся плоскими полями (``student_klass`` и т.д.). Старый ключ
+    ``student`` поддерживаем для совместимости.
+    """
+    legacy = meta.get("student")
+    if isinstance(legacy, list) and legacy:
+        student = [str(x) for x in legacy]
+        while len(student) < 6:
+            student.append("")
+        return student[:6]
+    return [
+        str(meta.get("student_klass", "")),
+        str(meta.get("student_lname", "")),
+        str(meta.get("student_fname", "")),
+        str(meta.get("student_och", "")),
+        str(meta.get("variant", "")),
+        str(meta.get("test_date", "")),
+    ]
+
 
 def import_test_from_file(
     package_path: str,
@@ -154,7 +210,7 @@ def import_test_from_file(
         with zf.open("package.json") as f:
             meta = json.loads(f.read().decode("utf-8"))
 
-    student = meta.get("student", ["", "", "", "", "", ""])
+    student = _package_student(meta)
     images_rel = meta.get("images", [])
 
     images_abs: list[str] = []
@@ -184,6 +240,80 @@ def import_test_from_file(
 
 # --------------------------------------------------------------------------- import result
 
+def _apply_result_to_progress(
+    filepath: str,
+    student: list[str],
+    tasks_payload: dict,
+    academic_year: str,
+) -> None:
+    """Обновляет навыки, средний балл и уровни заданий после импорта.
+
+    Обычный тест делает это в ``TestSession.finish()``; офлайн-результат
+    пишется в базу только при импорте, поэтому без этого шага микронавыки
+    ученика не менялись бы никогда.
+    """
+    results: list[tuple[int, str, bool]] = []
+    theory_used_tasks: set[int] = set()
+    for key, slot in (tasks_payload or {}).items():
+        if not isinstance(slot, dict):
+            continue
+        try:
+            task_num = int(key)
+        except (TypeError, ValueError):
+            continue
+        image = os.path.basename(str(slot.get("image") or ""))
+        if not image:
+            continue
+        try:
+            is_solved = bool(int(slot.get("is_solved", 0) or 0))
+        except (TypeError, ValueError):
+            is_solved = False
+        results.append((task_num, image, is_solved))
+        try:
+            if int(slot.get("theory_used", 0) or 0) > 0:
+                theory_used_tasks.add(task_num)
+        except (TypeError, ValueError):
+            pass
+
+    if not results:
+        return
+
+    student_key = "_".join(str(x) for x in student[:4])
+    # Флаг сбрасывается: в этой же сессии ученик мог уже сдать тест,
+    # и тогда апдейт навыков молча пропустится.
+    _state.skills_updated_flag = False
+    try:
+        Utils.update_student_skills_after_test(
+            student_key, results, filepath, theory_used_tasks
+        )
+    except Exception as ex:  # noqa: BLE001
+        print(f"[offline_exchange] Не удалось обновить навыки: {ex}")
+
+    try:
+        Utils(filepath).refresh_student_progress()
+    except Exception as ex:  # noqa: BLE001
+        print(f"[offline_exchange] Не удалось пересчитать средний балл: {ex}")
+
+    try:
+        adaptive.recalculate_task_levels_after_test(
+            filepath, results, academic_year=academic_year
+        )
+    except Exception as ex:  # noqa: BLE001
+        print(f"[offline_exchange] Не удалось пересчитать уровни заданий: {ex}")
+
+
+def _academic_year_for_date(raw: str) -> str:
+    """Учебный год по дате теста (сентябрь — граница)."""
+    text = str(raw or "").strip()
+    if len(text) >= 10 and text[4] == "-" and text[7] == "-":
+        try:
+            year, month = int(text[:4]), int(text[5:7])
+        except ValueError:
+            return ""
+        return f"{year}-{year + 1}" if month >= 9 else f"{year - 1}-{year}"
+    return ""
+
+
 def import_result_from_file(
     package_path: str,
     filepath: str,
@@ -196,7 +326,7 @@ def import_result_from_file(
         with zf.open("package.json") as f:
             meta = json.loads(f.read().decode("utf-8"))
 
-    student = meta.get("student", ["", "", "", "", "", ""])
+    student = _package_student(meta)
     answers = meta.get("answers", [])
     scores = meta.get("scores", [])
     tasks_payload = meta.get("tasks_payload", {})
@@ -212,10 +342,20 @@ def import_result_from_file(
             continue
 
     db_path = os.path.join(filepath, "database.db")
+    test_date = student[5] or datetime.now().strftime("%Y-%m-%d")
+    academic_year = (
+        str(meta.get("academic_year") or "")
+        or getattr(_state, "current_academic_year", "")
+        or _academic_year_for_date(test_date)
+        or ""
+    )
+    student_id = test_history_repo.ensure_student(
+        db_path, student[0], student[1], student[2], student[3], academic_year
+    )
     saved_test_id = test_history_repo.insert_test_record(
         db_path,
-        student_id=0,
-        test_date=student[5] or datetime.now().strftime("%Y-%m-%d"),
+        student_id=student_id,
+        test_date=test_date,
         duration=meta.get("time_str", "00:00"),
         total_score=meta.get("total_score", 0),
         grade=meta.get("grade", 0),
@@ -223,7 +363,7 @@ def import_result_from_file(
         computer_name="Офлайн-импорт",
         tasks=tasks_payload,
         explicit_id=None,
-        academic_year="",
+        academic_year=academic_year,
     )
 
     if drafts_by_task and saved_test_id is not None:
@@ -231,7 +371,7 @@ def import_result_from_file(
             drafts_repo.save_test_drafts(
                 filepath=filepath,
                 test_id=saved_test_id,
-                student_id=0,
+                student_id=student_id,
                 student_name=f"{student[1]} {student[2]} {student[3]}".strip(),
                 klass=student[0],
                 variant_num=str(student[4]),
@@ -241,8 +381,11 @@ def import_result_from_file(
         except Exception as ex:  # noqa: BLE001
             print(f"[offline_exchange] Не удалось сохранить черновики: {ex}")
 
+    _apply_result_to_progress(filepath, student, tasks_payload, academic_year)
+
     return {
         "test_id": saved_test_id,
+        "student_id": student_id,
         "student_fio": f"{student[1]} {student[2]} {student[3]}".strip(),
         "klass": student[0],
         "variant": str(student[4]),

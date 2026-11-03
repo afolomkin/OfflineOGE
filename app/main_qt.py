@@ -89,6 +89,7 @@ def _create_app():
     font.setPointSize(Theme.FONT_SIZE_NORMAL)
     app.setFont(font)
 
+    app.setPalette(Theme.palette())
     app.setStyleSheet(Theme.qss())
     return app
 

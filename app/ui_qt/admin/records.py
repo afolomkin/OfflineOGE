@@ -1628,7 +1628,13 @@ class RecordsPage(QWidget):
         if self.current_record_index == -1:
             return
         info = self._build_session_info(self.records[self.current_record_index])
-        images = [t.get("image", "") for t in info.get("tasks", {}).values() if t.get("image")]
+        # Логические пути вида "3/3_1.jpg": в пакет нельзя писать абсолютные
+        # пути, у ученика каталог данных другой.
+        images = [
+            f"{task_num}/{os.path.basename(str(t.get('image_path') or t.get('image') or ''))}"
+            for task_num, t in (info.get("tasks") or {}).items()
+            if (t.get("image_path") or t.get("image"))
+        ]
         student = [
             info.get("klass", ""),
             info.get("student_name", "").split(" ")[0] if info.get("student_name") else "",
@@ -1682,9 +1688,40 @@ class RecordsPage(QWidget):
                 f"Оценка: {result['grade']}\n"
                 f"Балл: {result['total_score']} из {result['total_tasks']}",
             )
-            self.apply_filter()
+            self._select_imported_record(result.get("test_id"))
         except Exception as ex:  # noqa: BLE001
             QMessageBox.critical(self, "Ошибка импорта", str(ex))
+
+    def _select_imported_record(self, test_id) -> None:
+        """Перечитывает записи из БД и выделяет только что импортированную.
+
+        ``apply_filter()`` фильтрует уже загруженный в память список, поэтому
+        после импорта нужен именно ``refresh()`` — иначе новая строка не
+        появится до повторного входа в раздел.
+        """
+        self.refresh()
+        if test_id is None:
+            return
+        target = str(test_id)
+        index = next(
+            (
+                i
+                for i, record in enumerate(self.records)
+                if str(record[0]).lstrip("#") == target
+            ),
+            -1,
+        )
+        if index < 0:
+            return
+        visible = self.filtered_indices if self.filtered_indices is not None else []
+        if index not in visible:
+            # Свежая запись не должна теряться за активными фильтрами.
+            self.search_entry.clear()
+            self.class_filter.setCurrentText("Все")
+            self.year_filter.setCurrentText("Все")
+            self.problem_check.setChecked(False)
+        self.current_record_index = index
+        self.apply_filter()
 
     def cancel_changes(self) -> None:
         if self.current_record_index != -1:

@@ -109,6 +109,53 @@ def _resolve_student_id(conn: sqlite3.Connection, klass: str, lname: str,
     return int(row[0]) if row else 0
 
 
+def resolve_student_id(
+    db_path: str, klass: str, lname: str, fname: str, och: str
+) -> int:
+    """id ученика по ФИО и классу или 0 (публичная обёртка)."""
+    if not os.path.exists(db_path):
+        return 0
+    conn = _connect(db_path)
+    try:
+        return _resolve_student_id(conn, klass, lname, fname, och)
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        return 0
+
+
+def ensure_student(
+    db_path: str,
+    klass: str,
+    lname: str,
+    fname: str,
+    och: str,
+    academic_year: str = "",
+) -> int:
+    """id ученика; если такого в базе нет — добавляет его.
+
+    Нужно импорту офлайн-результатов: без записи в ``students`` у
+    ``test_history`` не будет ни ФИО, ни класса (они берутся по JOIN).
+    """
+    if not lname and not fname:
+        return 0
+    conn = _connect(db_path)
+    try:
+        student_id = _resolve_student_id(conn, klass, lname, fname, och)
+        if student_id:
+            return student_id
+        c = conn.cursor()
+        c.execute(
+            "INSERT INTO students (klass, lname, fname, och, avg, level, skills,"
+            " academic_year, school, is_exam) VALUES (?, ?, ?, ?, 0, 0, '{}', ?, '', 0)",
+            (klass or "", lname or "", fname or "", och or "", academic_year or ""),
+        )
+        conn.commit()
+        return int(c.lastrowid or 0)
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+
+
 def insert_test_record(
     db_path: str,
     *,

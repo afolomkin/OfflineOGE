@@ -23,6 +23,15 @@ def build_app_qss() -> str:
     }}
     QMainWindow, QDialog {{ background-color: {Theme.BG_BASE}; }}
 
+    /* QMessageBox: в тёмной теме Windows диалог иначе рисуется чёрным
+       с почти невидимым тёмным текстом. */
+    QMessageBox {{ background-color: {Theme.BG_PANEL}; }}
+    QMessageBox QLabel {{
+        color: {Theme.TEXT_PRIMARY};
+        background: transparent;
+    }}
+    QMessageBox QPushButton {{ min-width: 84px; }}
+
     QLineEdit, QComboBox, QDateEdit, QSpinBox, QDoubleSpinBox {{
         background-color: {Theme.BG_PANEL};
         border: 1px solid {Theme.BORDER};

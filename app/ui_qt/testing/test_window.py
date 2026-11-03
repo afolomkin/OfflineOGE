@@ -30,6 +30,7 @@ from app.ui_qt.design.widgets import (
     make_button,
     page_background,
     restyle_button,
+    show_message,
     summary_chip,
     tint,
 )
@@ -411,11 +412,14 @@ class ResultPage(QWidget):
             path += PACKAGE_EXTENSION
         try:
             export_result_to_file(result_data, path)
-            QMessageBox.information(
-                self, "Готово", f"Результат сохранён в файл:\n{path}"
+            show_message(
+                self,
+                QMessageBox.Information,
+                "Готово",
+                f"Результат сохранён в файл:\n{path}",
             )
         except Exception as ex:  # noqa: BLE001
-            QMessageBox.critical(self, "Ошибка экспорта", str(ex))
+            show_message(self, QMessageBox.Critical, "Ошибка экспорта", str(ex))
 
 
 # --------------------------------------------------------------------- test
@@ -554,14 +558,15 @@ class TestWindow(QMainWindow):
                 list(self.session.images),
                 path,
             )
-            QMessageBox.information(
+            show_message(
                 self,
+                QMessageBox.Information,
                 "Готово",
                 f"Вариант сохранён в файл:\n{path}\n\nОкно будет закрыто.",
             )
             self.close()
         except Exception as ex:  # noqa: BLE001
-            QMessageBox.critical(self, "Ошибка экспорта", str(ex))
+            show_message(self, QMessageBox.Critical, "Ошибка экспорта", str(ex))
 
     def _build_test_page(self) -> QWidget:
         page = QWidget()

@@ -462,22 +462,23 @@ class TestSession:
         total_score = sum(self.scores)
         grade = self.utils.calculate_grade(total_score)
 
-        # Обновляем навыки только в онлайн-режиме (школа).
-        # В офлайн-режиме (дома) навыки обновятся в локальной базе при синхронизации.
-        if not self.offline_mode:
+        # Навыки обновляем всегда: в офлайн-режиме (ученик дома) это его
+        # локальная копия базы, а при импорте результата учитель получит
+        # те же изменения у себя. Иначе у ученика навыки не менялись бы
+        # никогда — импорт идёт только в базу учителя.
+        try:
+            Utils.update_student_skills_after_test(
+                self.student_key,
+                task_results,
+                self.filepath,
+                self.theory_used,
+            )
+        except Exception as ex:
+            print(f"[TestSession] Ошибка обновления навыков: {ex}")
             try:
-                Utils.update_student_skills_after_test(
-                    self.student_key,
-                    task_results,
-                    self.filepath,
-                    self.theory_used,
-                )
-            except Exception as ex:
-                print(f"[TestSession] Ошибка обновления навыков: {ex}")
-                try:
-                    self.utils.filelog(f"Ошибка обновления навыков: {ex}")
-                except Exception:
-                    pass
+                self.utils.filelog(f"Ошибка обновления навыков: {ex}")
+            except Exception:
+                pass
 
         user_ans_log = [ans.strip() if ans.strip() else "0" for ans in self.answers]
         computer_name = os.environ.get("COMPUTERNAME", socket.gethostname())

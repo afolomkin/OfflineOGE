@@ -76,6 +76,28 @@ def page_background(widget: QWidget) -> None:
     )
 
 
+def show_message(parent: QWidget | None, icon, title: str, text: str) -> int:
+    """Показывает QMessageBox со светлой темой принудительно.
+
+    Глобального QSS иногда не хватает: диалог, открытый из дочернего
+    виджета, в тёмной теме Windows рисуется чёрным с тёмным текстом.
+    Палитра и стили задаются прямо на окне.
+    """
+    from PySide6.QtWidgets import QMessageBox
+
+    box = QMessageBox(parent)
+    box.setIcon(icon)
+    box.setWindowTitle(title)
+    box.setText(text)
+    box.setStandardButtons(QMessageBox.Ok)
+    box.setPalette(Theme.palette())
+    box.setStyleSheet(
+        f"QMessageBox {{ background-color: {Theme.BG_PANEL}; }}"
+        f"QMessageBox QLabel {{ color: {Theme.TEXT_PRIMARY}; background: transparent; }}"
+    )
+    return box.exec()
+
+
 # ---------------------------------------------------------------------- #
 # Кнопки
 # ---------------------------------------------------------------------- #

@@ -93,6 +93,33 @@ class Theme:
     SIDEBAR_LIGHT_BORDER = "#CBD5E3"
 
     @classmethod
+    def palette(cls) -> QPalette:
+        """Светлая палитра приложения.
+
+        Нужна явно: в тёмной теме Windows Qt отдаёт тёмную системную
+        палитру, и виджеты без правил QSS (например, QMessageBox) рисуются
+        чёрными с тёмным текстом.
+        """
+        p = QPalette()
+        p.setColor(QPalette.Window, QColor(cls.BG_BASE))
+        p.setColor(QPalette.WindowText, QColor(cls.TEXT_PRIMARY))
+        p.setColor(QPalette.Base, QColor(cls.BG_PANEL))
+        p.setColor(QPalette.AlternateBase, QColor(cls.BG_CARD))
+        p.setColor(QPalette.Text, QColor(cls.TEXT_PRIMARY))
+        p.setColor(QPalette.Button, QColor(cls.BG_PANEL))
+        p.setColor(QPalette.ButtonText, QColor(cls.TEXT_SECONDARY))
+        p.setColor(QPalette.BrightText, QColor(cls.DANGER))
+        p.setColor(QPalette.Highlight, QColor(cls.PRIMARY))
+        p.setColor(QPalette.HighlightedText, QColor("#FFFFFF"))
+        p.setColor(QPalette.ToolTipBase, QColor(cls.TEXT_PRIMARY))
+        p.setColor(QPalette.ToolTipText, QColor("#FFFFFF"))
+        p.setColor(QPalette.PlaceholderText, QColor(cls.TEXT_MUTED))
+        p.setColor(QPalette.Link, QColor(cls.PRIMARY))
+        for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+            p.setColor(QPalette.Disabled, role, QColor(cls.TEXT_MUTED))
+        return p
+
+    @classmethod
     def qss(cls):
         from app.ui_qt.design.qss import build_app_qss
 
