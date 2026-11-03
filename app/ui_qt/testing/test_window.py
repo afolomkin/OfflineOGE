@@ -508,18 +508,6 @@ class TestWindow(QMainWindow):
         self.timer_label.setAlignment(Qt.AlignCenter)
         self.timer_label.setStyleSheet(self._timer_qss(Theme.TEXT_PRIMARY))
         layout.addWidget(self.timer_label)
-
-        self.export_variant_btn = make_button(
-            "Экспортировать вариант",
-            "ghost",
-            "fa5s.file-export",
-            height=28,
-        )
-        self.export_variant_btn.setToolTip(
-            "Сформировать пакет .oge для ученика и закрыть окно (не сохранять в базу)"
-        )
-        self.export_variant_btn.clicked.connect(self._export_variant_for_student)
-        layout.addWidget(self.export_variant_btn)
         return bar
 
     def _timer_qss(self, color: str) -> str:
@@ -728,6 +716,18 @@ class TestWindow(QMainWindow):
         rows.addStretch()
         scroll.setWidget(inner)
         layout.addWidget(scroll, 1)
+
+        self.export_variant_btn = make_button(
+            "Экспортировать вариант",
+            "ghost",
+            "fa5s.file-export",
+            height=36,
+        )
+        self.export_variant_btn.setToolTip(
+            "Сформировать пакет .oge для ученика и закрыть окно (не сохранять в базу)"
+        )
+        self.export_variant_btn.clicked.connect(self._export_variant_for_student)
+        layout.addWidget(self.export_variant_btn)
 
         self.later_btn = make_button(
             "Отложить", "warning", "fa5s.clock", height=42

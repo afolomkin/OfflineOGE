@@ -91,8 +91,21 @@ def export_test_to_file(
     """Создаёт .oge-пакет с тестом для передачи ученику.
 
     Внутри только метаданные — изображения подтянутся из базы ученика.
+    ``images`` могут быть как логическими путями ("1/1_3.jpg"), так и
+    абсолютными — в последнем случае извлекается относительный путь.
     Возвращает путь к созданному файлу.
     """
+    storage = TaskStorage(filepath)
+    images_rel: list[str] = []
+    for img in images:
+        abs_path = str(img)
+        # Пробуем извлечь относительный путь из абсолютного
+        rel = storage.safe_task_rel_path(abs_path)
+        if not rel:
+            # Если не получилось — пробуем использовать как есть
+            rel = abs_path
+        images_rel.append(rel)
+
     pkg = OfflineTestPackage(
         student_klass=student[0],
         student_lname=student[1],
@@ -100,8 +113,8 @@ def export_test_to_file(
         student_och=student[3],
         variant=variant,
         test_date=test_date,
-        task_count=len(images),
-        images=list(images),
+        task_count=len(images_rel),
+        images=list(images_rel),
     )
     _write_zip(pkg, output_path)
     return output_path
@@ -152,7 +165,11 @@ def import_test_from_file(
             if abs_path and os.path.exists(abs_path):
                 images_abs.append(abs_path)
             else:
-                images_abs.append(img)  # оставим как есть, пусть будет ошибка позже
+                # Путь уже может быть абсолютным — попробуем как есть
+                if os.path.exists(img):
+                    images_abs.append(img)
+                else:
+                    images_abs.append(img)  # оставим как есть, пусть будет ошибка позже
     else:
         images_abs = list(images_rel)
 

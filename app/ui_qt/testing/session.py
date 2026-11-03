@@ -462,20 +462,22 @@ class TestSession:
         total_score = sum(self.scores)
         grade = self.utils.calculate_grade(total_score)
 
-        # Всегда обновляем навыки — и в школе, и дома (локальная копия базы).
-        try:
-            Utils.update_student_skills_after_test(
-                self.student_key,
-                task_results,
-                self.filepath,
-                self.theory_used,
-            )
-        except Exception as ex:
-            print(f"[TestSession] Ошибка обновления навыков: {ex}")
+        # Обновляем навыки только в онлайн-режиме (школа).
+        # В офлайн-режиме (дома) навыки обновятся в локальной базе при синхронизации.
+        if not self.offline_mode:
             try:
-                self.utils.filelog(f"Ошибка обновления навыков: {ex}")
-            except Exception:
-                pass
+                Utils.update_student_skills_after_test(
+                    self.student_key,
+                    task_results,
+                    self.filepath,
+                    self.theory_used,
+                )
+            except Exception as ex:
+                print(f"[TestSession] Ошибка обновления навыков: {ex}")
+                try:
+                    self.utils.filelog(f"Ошибка обновления навыков: {ex}")
+                except Exception:
+                    pass
 
         user_ans_log = [ans.strip() if ans.strip() else "0" for ans in self.answers]
         computer_name = os.environ.get("COMPUTERNAME", socket.gethostname())
