@@ -1,5 +1,3 @@
-#Пропала раскраска по номеру компьютера!
-#Доделать импорт варианта!
 
 import os
 import sys
@@ -24,7 +22,7 @@ _fix_ssl_for_pyinstaller()
 from app.main_qt import main
 
 
-ver = "4.0.0-031126ai"
+ver = "4.0.1-031126ai"
 
 if __name__ == "__main__":
     main(ver)
