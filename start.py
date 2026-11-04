@@ -22,8 +22,7 @@ _fix_ssl_for_pyinstaller()
 from app.main_qt import main
 
 
-ver = "4.0.3-041126ai"
-#Редакторировал черновик
+ver = "4.0.4-041126ai"
 
 if __name__ == "__main__":
     main(ver)
