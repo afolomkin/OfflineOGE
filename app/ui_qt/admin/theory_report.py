@@ -182,7 +182,10 @@ class TheoryReportPage(QWidget):
         date_from, date_to = scope.admin_period_iso()
         self._records = list(
             test_history_repo.iter_records(
-                self.db, date_from=date_from, date_to=date_to
+                self.db,
+                date_from=date_from,
+                date_to=date_to,
+                academic_year=scope.current_academic_year() or None,
             )
         )
         classes_set: dict[str, set[str]] = {}

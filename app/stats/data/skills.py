@@ -220,14 +220,128 @@ def load_skill_names(db_path: str) -> dict[str, str]:
     return {str(r[0]): str(r[1] or f"Навык {r[0]}") for r in rows}
 
 
+def _skill_id_order(skill_id: str):
+    """Ключ сортировки навыков: числовые id — по возрастанию."""
+    try:
+        return (0, int(skill_id), "")
+    except (TypeError, ValueError):
+        return (1, 0, str(skill_id))
+
+
+@dataclass(frozen=True)
+class ClassSkillRow:
+    """Строка матрицы навыков: навык и его значения по ученикам (0..1)."""
+
+    skill_id: str
+    skill_name: str
+    task_type: int
+    values: tuple[float, ...]
+
+    @property
+    def best(self) -> float:
+        """Максимальная сформированность навыка в классе."""
+        return max(self.values) if self.values else 0.0
+
+
+@dataclass(frozen=True)
+class ClassSkillsMatrix:
+    """Матрица «навык × ученик» с долей сформированности (0..1)."""
+
+    students: tuple[str, ...]
+    skills: tuple[ClassSkillRow, ...]
+
+
+def load_class_skills_matrix(
+    db_path: str, klass: str, academic_year: str | None = None
+) -> ClassSkillsMatrix:
+    """Сводная матрица навыков класса: строки — навыки, столбцы — ученики.
+
+    В отличие от ``load_class_skills`` в столбцы попадают все ученики
+    класса (даже без начатых навыков) — так видно картину по всему
+    классу, а не только по активным ученикам.
+    """
+    conn = sqlite3.connect(db_path)
+    try:
+        sql = "SELECT lname, fname, skills FROM students WHERE klass = ?"
+        params: list = [klass]
+        if academic_year:
+            sql += " AND academic_year = ?"
+            params.append(academic_year)
+        sql += " ORDER BY lname, fname"
+        rows = conn.execute(sql, params).fetchall()
+        catalog = conn.execute(
+            "SELECT skill_id, skill_name, task_type FROM skills"
+        ).fetchall()
+    finally:
+        conn.close()
+
+    students: list[str] = []
+    per_student: list[dict[str, float]] = []
+    active_ids: set[str] = set()
+    for lname, fname, skills_json in rows:
+        fio = f"{str(lname or '').strip()} {str(fname or '').strip()}".strip()
+        if not fio:
+            continue
+        try:
+            raw = json.loads(skills_json) if skills_json else {}
+        except (json.JSONDecodeError, TypeError):
+            raw = {}
+        values: dict[str, float] = {}
+        if isinstance(raw, dict):
+            for key, value in raw.items():
+                try:
+                    number = float(value)
+                except (TypeError, ValueError):
+                    continue
+                if number > 0:
+                    skill_id = str(key)
+                    values[skill_id] = number
+                    active_ids.add(skill_id)
+        students.append(fio)
+        per_student.append(values)
+
+    if not active_ids:
+        return ClassSkillsMatrix((), ())
+
+    meta: dict[str, tuple[str, int]] = {}
+    for skill_id, skill_name, task_type in catalog:
+        try:
+            task_type = int(task_type or 0)
+        except (TypeError, ValueError):
+            task_type = 0
+        meta[str(skill_id)] = (
+            str(skill_name or f"Навык {skill_id}"),
+            task_type,
+        )
+
+    known_ids = [sid for sid in meta if sid in active_ids]
+    known_ids.sort(key=lambda sid: (meta[sid][1], _skill_id_order(sid), meta[sid][0]))
+    extra_ids = sorted(active_ids.difference(known_ids), key=_skill_id_order)
+    ordered_ids = known_ids + extra_ids
+
+    skills = tuple(
+        ClassSkillRow(
+            skill_id=sid,
+            skill_name=meta.get(sid, (f"Навык {sid}", 0))[0],
+            task_type=meta.get(sid, (f"Навык {sid}", 0))[1],
+            values=tuple(values.get(sid, 0.0) for values in per_student),
+        )
+        for sid in ordered_ids
+    )
+    return ClassSkillsMatrix(tuple(students), skills)
+
+
 __all__ = [
     "STATUS_IN_PROGRESS",
     "STATUS_MASTERED",
     "STATUS_NOT_STARTED",
+    "ClassSkillRow",
+    "ClassSkillsMatrix",
     "ClassSkillsRow",
     "SkillInfo",
     "StudentSkillsReport",
     "load_class_skills",
+    "load_class_skills_matrix",
     "load_skill_names",
     "load_student_skills",
     "read_classes",

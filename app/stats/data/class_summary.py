@@ -54,11 +54,13 @@ class JournalData:
     rows: tuple[JournalRow, ...]
 
 
-def _exam_keys(db_path: str) -> set:
+def _exam_keys(db_path: str, academic_year: str | None = None) -> set:
     """Ключи учеников, сдающих ОГЭ (три варианта ключа, как в legacy)."""
     keys: set = set()
     try:
-        for student in read_students_from_db(db_path):
+        for student in read_students_from_db(
+            db_path, academic_year=academic_year or None
+        ):
             if int(student.get("is_exam", 0) or 0) != 1:
                 continue
             klass = str(student.get("klass", "") or "").strip().lower()
@@ -94,7 +96,7 @@ def load_class_summary(
     task_count: int | None = None,
 ) -> list[ClassSummaryRecord]:
     """Записи класса за период, отсортированные по (ФИО, дата)."""
-    exam_keys = _exam_keys(db_path)
+    exam_keys = _exam_keys(db_path, academic_year)
     raw_records = list(
         test_history_repo.iter_records(
             db_path,
@@ -173,7 +175,7 @@ def load_journal(
         dates.append(current)
         current += timedelta(days=1)
 
-    exam_keys = _exam_keys(db_path)
+    exam_keys = _exam_keys(db_path, academic_year)
     grades_by_fio: dict[str, dict[date, list[int]]] = {}
     for record in test_history_repo.iter_records(
         db_path,
@@ -200,7 +202,7 @@ def load_journal(
 
     # Ученики класса из таблицы students — чтобы журнал был полным.
     try:
-        students = read_students_from_db(db_path)
+        students = read_students_from_db(db_path, academic_year=academic_year or None)
     except Exception:
         students = []
     all_fio = set(grades_by_fio)

@@ -164,7 +164,13 @@ class ClassDynamicsPage(QWidget):
             return
 
         try:
-            data = load_class_dynamics(db_path(), klass, start, end)
+            data = load_class_dynamics(
+                db_path(),
+                klass,
+                start,
+                end,
+                academic_year=scope.current_academic_year() or None,
+            )
         except Exception as ex:
             QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить данные:\n{ex}")
             return

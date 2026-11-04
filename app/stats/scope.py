@@ -53,6 +53,15 @@ def admin_period_iso() -> tuple[str | None, str | None]:
     )
 
 
+def current_academic_year() -> str:
+    """Текущий учебный год из админ-настроек (``YYYY-YYYY``).
+
+    Пустая строка означает, что год не задан: в этом случае отчёты
+    фильтруются только по периоду вывода данных.
+    """
+    return str(getattr(_state, "current_academic_year", "") or "").strip()
+
+
 def split_admin_period() -> tuple[
     tuple[datetime.date, datetime.date],
     tuple[datetime.date, datetime.date],

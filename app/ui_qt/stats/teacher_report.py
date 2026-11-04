@@ -130,7 +130,13 @@ class ClassProgressPage(QWidget):
         date_from, date_to = scope.admin_period_iso()
 
         try:
-            data, error = load_weekly_progress(db_path(), klass, date_from, date_to)
+            data, error = load_weekly_progress(
+                db_path(),
+                klass,
+                date_from,
+                date_to,
+                academic_year=scope.current_academic_year() or None,
+            )
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить данные:\n{exc}")
             return

@@ -9,7 +9,7 @@ import webbrowser
 from datetime import datetime
 
 import qtawesome as qta
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -1367,8 +1367,9 @@ class StatsCalculationDialog(QDialog):
         self.class_combo = QComboBox()
         self.class_combo.addItem("Все классы")
         _classes_for_default = []
+        _year = str(getattr(_state, "current_academic_year", "") or "").strip() or None
         try:
-            for cls in test_history_repo.existing_classes(self.db_file):
+            for cls in test_history_repo.existing_classes(self.db_file, _year):
                 if cls and cls not in ["Все классы"]:
                     self.class_combo.addItem(cls)
                     _classes_for_default.append(cls)
@@ -1393,7 +1394,11 @@ class StatsCalculationDialog(QDialog):
         class_row.addWidget(self.class_combo, 1)
         cl.addLayout(class_row)
 
-        # Date range
+        # Date range — по умолчанию период вывода данных из админ-настроек.
+        from app.stats import scope as _scope
+
+        _period_start, _period_end = _scope.admin_period()
+
         date_row1 = QHBoxLayout()
         d1_lbl = QLabel("С даты:")
         d1_lbl.setStyleSheet(f"font-size: 13px; color: {Theme.TEXT_SECONDARY}; border: none;")
@@ -1401,7 +1406,9 @@ class StatsCalculationDialog(QDialog):
 
         self.start_date_edit = QDateEdit()
         self.start_date_edit.setCalendarPopup(True)
-        self.start_date_edit.setDate(datetime.now().replace(month=1, day=1))
+        self.start_date_edit.setDate(
+            QDate(_period_start.year, _period_start.month, _period_start.day)
+        )
         self.start_date_edit.setDisplayFormat("yyyy-MM-dd")
         self.start_date_edit.setStyleSheet(f"""
             QDateEdit {{
@@ -1423,7 +1430,9 @@ class StatsCalculationDialog(QDialog):
 
         self.end_date_edit = QDateEdit()
         self.end_date_edit.setCalendarPopup(True)
-        self.end_date_edit.setDate(datetime.now())
+        self.end_date_edit.setDate(
+            QDate(_period_end.year, _period_end.month, _period_end.day)
+        )
         self.end_date_edit.setDisplayFormat("yyyy-MM-dd")
         self.end_date_edit.setStyleSheet(f"""
             QDateEdit {{
@@ -1492,7 +1501,15 @@ class StatsCalculationDialog(QDialog):
         filtered = 0
 
         try:
-            records = list(test_history_repo.iter_records(self.db_file))
+            records = list(
+                test_history_repo.iter_records(
+                    self.db_file,
+                    academic_year=str(
+                        getattr(_state, "current_academic_year", "") or ""
+                    ).strip()
+                    or None,
+                )
+            )
             if not records:
                 QMessageBox.warning(self, "Внимание", "В базе нет записей истории тестирования")
                 return

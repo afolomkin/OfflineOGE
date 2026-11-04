@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core import drafts_repo
 from app.core.subject_profile import current_profile
+from app.stats import scope
 from app.ui_qt.common import ask_yes_no
 from app.ui_qt.design.widgets import fit_table_columns, make_button
 from app.ui_qt.stats.common import (
@@ -148,11 +149,17 @@ class DraftsPage(QWidget):
     def _visible_rows(self) -> list[dict]:
         filter_klass = self.class_combo.currentText()
         query = self.search_entry.text().strip().lower()
+        date_from, date_to = scope.admin_period_iso()
         rows = []
         for session in self.all_sessions:
             if filter_klass != "Все" and session.get("klass", "") != filter_klass:
                 continue
             if query and query not in session.get("student_name", "").lower():
+                continue
+            test_date = str(session.get("test_date") or "").strip()[:10]
+            if date_from and (not test_date or test_date < date_from):
+                continue
+            if date_to and (not test_date or test_date > date_to):
                 continue
             rows.append(session)
         return rows

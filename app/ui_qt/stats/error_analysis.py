@@ -139,7 +139,13 @@ class ErrorAnalysisPage(QWidget):
 
         date_from, date_to = scope_mod.admin_period_iso()
         try:
-            data, error = load_error_matrix(db_path(), klass, date_from, date_to)
+            data, error = load_error_matrix(
+                db_path(),
+                klass,
+                date_from,
+                date_to,
+                academic_year=scope_mod.current_academic_year() or None,
+            )
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить данные:\n{exc}")
             return

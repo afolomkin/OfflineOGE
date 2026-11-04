@@ -771,7 +771,11 @@ class SkillLabeler:
 
         classes = ["Все классы"]
         try:
-            for cls in test_history_repo.existing_classes(self.db_file):
+            for cls in test_history_repo.existing_classes(
+                self.db_file,
+                str(getattr(_state, "current_academic_year", "") or "").strip()
+                or None,
+            ):
                 if cls and cls not in classes:
                     classes.append(cls)
         except Exception:
@@ -785,7 +789,9 @@ class SkillLabeler:
         ).pack(anchor="w", pady=(0, 10))
 
         ttk.Label(main_frame, text="Дата начала (ГГГГ-ММ-ДД):").pack(anchor="w", pady=5)
-        start_date_var = tk.StringVar()
+        start_date_var = tk.StringVar(
+            value=str(getattr(_state, "GRAPH_START_DATE", "") or "")
+        )
         ttk.Entry(main_frame, textvariable=start_date_var, width=35).pack(
             anchor="w", pady=2
         )
@@ -799,7 +805,9 @@ class SkillLabeler:
         ttk.Label(main_frame, text="Дата конца (ГГГГ-ММ-ДД):").pack(
             anchor="w", pady=(15, 5)
         )
-        end_date_var = tk.StringVar()
+        end_date_var = tk.StringVar(
+            value=str(getattr(_state, "GRAPH_END_DATE", "") or "")
+        )
         ttk.Entry(main_frame, textvariable=end_date_var, width=35).pack(
             anchor="w", pady=2
         )
@@ -887,7 +895,15 @@ class SkillLabeler:
         filtered_count = 0
 
         try:
-            records = list(test_history_repo.iter_records(self.db_file))
+            records = list(
+                test_history_repo.iter_records(
+                    self.db_file,
+                    academic_year=str(
+                        getattr(_state, "current_academic_year", "") or ""
+                    ).strip()
+                    or None,
+                )
+            )
             if not records:
                 raise Exception("В test_history нет данных")
 

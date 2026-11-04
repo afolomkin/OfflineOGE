@@ -166,7 +166,11 @@ class PatternAnalysisPage(QWidget):
         end = _qdate_to_date(self.end_edit.date())
         try:
             data, error = load_pattern_data(
-                db_path(), klass, start.isoformat(), end.isoformat()
+                db_path(),
+                klass,
+                start.isoformat(),
+                end.isoformat(),
+                academic_year=scope.current_academic_year() or None,
             )
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить данные:\n{exc}")

@@ -170,7 +170,13 @@ class TimeCheckPage(QWidget):
         start = _qdate_to_date(self.start_edit.date())
         end = _qdate_to_date(self.end_edit.date())
         try:
-            rows = load_time_check(db_path(), klass, start, end)
+            rows = load_time_check(
+                db_path(),
+                klass,
+                start,
+                end,
+                academic_year=scope.current_academic_year() or None,
+            )
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить данные:\n{exc}")
             return

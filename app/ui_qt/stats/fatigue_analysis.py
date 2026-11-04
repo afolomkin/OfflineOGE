@@ -219,7 +219,14 @@ class FatigueAnalysisPage(QWidget):
         start = _qdate_to_date(self.start_edit.date())
         end = _qdate_to_date(self.end_edit.date())
         try:
-            data, error = load_fatigue_data(db_path(), klass, start, end, selected)
+            data, error = load_fatigue_data(
+                db_path(),
+                klass,
+                start,
+                end,
+                selected,
+                academic_year=scope.current_academic_year() or None,
+            )
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить данные:\n{exc}")
             return

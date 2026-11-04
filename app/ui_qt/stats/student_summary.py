@@ -398,6 +398,7 @@ class StudentSummaryPage(QWidget):
                     _qdate_to_date(self.start2.date()),
                     _qdate_to_date(self.end2.date()),
                 ),
+                academic_year=scope.current_academic_year() or None,
             )
         except Exception as exc:
             from PySide6.QtWidgets import QMessageBox

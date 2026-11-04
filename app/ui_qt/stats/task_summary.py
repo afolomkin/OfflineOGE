@@ -198,6 +198,7 @@ class TaskSummaryPage(QWidget):
             klass,
             _qdate_to_date(self.heatmap_start.date()),
             _qdate_to_date(self.heatmap_end.date()),
+            academic_year=scope.current_academic_year() or None,
         )
         if not data:
             self.heatmap_layout.addWidget(empty_state("Нет данных за период"))
@@ -362,6 +363,7 @@ class TaskSummaryPage(QWidget):
             self.student_class.currentText().strip(),
             _qdate_to_date(self.student_start.date()),
             _qdate_to_date(self.student_end.date()),
+            academic_year=scope.current_academic_year() or None,
         )
         student_data = [row for row in data if row.fio == student]
         if not student_data:
@@ -477,6 +479,7 @@ class TaskSummaryPage(QWidget):
             klass,
             _qdate_to_date(self.growth_start.date()),
             _qdate_to_date(self.growth_end.date()),
+            academic_year=scope.current_academic_year() or None,
         )
         if not data:
             self.growth_layout.addWidget(empty_state("Нет данных за период"))

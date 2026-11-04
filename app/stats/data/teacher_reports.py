@@ -66,6 +66,8 @@ def load_weekly_progress(
     klass: str,
     date_from: str | None = None,
     date_to: str | None = None,
+    *,
+    academic_year: str | None = None,
 ) -> tuple[WeeklyProgress | None, str | None]:
     """Возвращает (данные, None) или (None, сообщение об ошибке)."""
     maps = _load_skill_maps(db_path)
@@ -75,7 +77,11 @@ def load_weekly_progress(
 
     records = list(
         test_history_repo.iter_records(
-            db_path, klass=klass, date_from=date_from, date_to=date_to
+            db_path,
+            klass=klass,
+            date_from=date_from,
+            date_to=date_to,
+            academic_year=academic_year or None,
         )
     )
     if not records:
@@ -201,6 +207,8 @@ def load_error_matrix(
     klass: str,
     date_from: str | None = None,
     date_to: str | None = None,
+    *,
+    academic_year: str | None = None,
 ) -> tuple[ErrorAnalysisData | None, str | None]:
     """Матрица «ученик × навык» с долей ошибок (попыток >= 3)."""
     maps = _load_skill_maps(db_path)
@@ -210,7 +218,11 @@ def load_error_matrix(
 
     records = list(
         test_history_repo.iter_records(
-            db_path, klass=klass, date_from=date_from, date_to=date_to
+            db_path,
+            klass=klass,
+            date_from=date_from,
+            date_to=date_to,
+            academic_year=academic_year or None,
         )
     )
     if not records:
@@ -343,6 +355,8 @@ def load_fatigue_data(
     date_from: date,
     date_to: date,
     selected_students: set[str] | None = None,
+    *,
+    academic_year: str | None = None,
 ) -> tuple[dict[str, list[FatiguePoint]] | None, str | None]:
     """По ученику — хронология тестов (>= 2 записей)."""
     records = list(
@@ -351,6 +365,7 @@ def load_fatigue_data(
             klass=klass,
             date_from=date_from.isoformat(),
             date_to=date_to.isoformat(),
+            academic_year=academic_year or None,
         )
     )
     if not records:
@@ -423,11 +438,17 @@ def load_pattern_data(
     klass: str,
     date_from: str | None = None,
     date_to: str | None = None,
+    *,
+    academic_year: str | None = None,
 ) -> tuple[dict | None, str | None]:
     """Повторяющиеся ошибки, слишком быстрые/долгие решения."""
     records = list(
         test_history_repo.iter_records(
-            db_path, klass=klass, date_from=date_from, date_to=date_to
+            db_path,
+            klass=klass,
+            date_from=date_from,
+            date_to=date_to,
+            academic_year=academic_year or None,
         )
     )
     if not records:

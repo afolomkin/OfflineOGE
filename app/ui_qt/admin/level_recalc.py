@@ -166,7 +166,15 @@ class LevelRecalcPage(QWidget):
             return
         try:
             records = list(
-                test_history_repo.iter_records(self.db, date_from=start, date_to=end)
+                test_history_repo.iter_records(
+                    self.db,
+                    date_from=start,
+                    date_to=end,
+                    academic_year=str(
+                        getattr(_state, "current_academic_year", "") or ""
+                    ).strip()
+                    or None,
+                )
             )
             tasks = list_tasks(_state.filepath)
         except Exception as exc:

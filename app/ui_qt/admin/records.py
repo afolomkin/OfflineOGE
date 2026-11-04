@@ -805,6 +805,7 @@ class RecordsPage(QWidget):
             {r[3].strip() for r in self.records if len(r) > 3 and r[3].strip()}
         )
         years = sorted({year for year in self._record_years if year}, reverse=True)
+        default_year = self._default_year()
         for combo, values in ((self.class_filter, classes), (self.year_filter, years)):
             current = combo.currentText()
             combo.blockSignals(True)
@@ -813,7 +814,17 @@ class RecordsPage(QWidget):
             combo.addItems(values)
             if current and (current == "Все" or current in values):
                 combo.setCurrentText(current)
+            elif combo is self.year_filter and not current:
+                combo.setCurrentText(default_year)
             combo.blockSignals(False)
+
+    def _default_year(self) -> str:
+        """Учебный год из админ-настроек, если для него есть записи."""
+        current = str(getattr(_state, "current_academic_year", "") or "").strip()
+        years = {year for year in getattr(self, "_record_years", []) if year}
+        if current and current in years:
+            return current
+        return "Все"
 
     @staticmethod
     def _record_academic_year(record: list[str]) -> str:
@@ -1067,7 +1078,7 @@ class RecordsPage(QWidget):
     def clear_filter(self) -> None:
         self.search_entry.clear()
         self.class_filter.setCurrentText("Все")
-        self.year_filter.setCurrentText("Все")
+        self.year_filter.setCurrentText(self._default_year())
         self.problem_check.setChecked(False)
         self.filtered_indices = None
         self.update_display()

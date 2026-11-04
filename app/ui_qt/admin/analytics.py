@@ -123,7 +123,9 @@ class AnalyticsPage(QWidget):
             if any(date_from <= t["date"] <= date_to for t in tests)
         }
         try:
-            db_students = read_students_from_db(self.db)
+            db_students = read_students_from_db(
+                self.db, academic_year=_state.current_academic_year or None
+            )
         except Exception:
             db_students = []
         db_keys = {
@@ -151,7 +153,9 @@ class AnalyticsPage(QWidget):
         date_from, date_to = self._period()
         all_tests = skill_admin.load_student_tests(self.db)
         try:
-            db_students = read_students_from_db(self.db)
+            db_students = read_students_from_db(
+                self.db, academic_year=_state.current_academic_year or None
+            )
         except Exception:
             db_students = []
         db_keys = {

@@ -132,7 +132,9 @@ class DynamicsPage(QWidget):
         from app.core.data_manager import read_students_from_db
 
         try:
-            students = read_students_from_db(self.db)
+            students = read_students_from_db(
+                self.db, academic_year=_state.current_academic_year or None
+            )
         except Exception:
             students = []
         self.students = students

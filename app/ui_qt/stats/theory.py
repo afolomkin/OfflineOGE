@@ -176,6 +176,7 @@ class TheoryAnalysisPage(QWidget):
                     _qdate_to_date(self.start2.date()),
                     _qdate_to_date(self.end2.date()),
                 ),
+                academic_year=scope.current_academic_year() or None,
             )
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить данные:\n{exc}")
@@ -433,7 +434,13 @@ class TheoryGraphPage(QWidget):
         show_sum: bool,
     ) -> None:
         try:
-            points = load_theory_daily(db_path(), klass, start, end)
+            points = load_theory_daily(
+                db_path(),
+                klass,
+                start,
+                end,
+                academic_year=scope.current_academic_year() or None,
+            )
         except Exception:
             points = []
 
