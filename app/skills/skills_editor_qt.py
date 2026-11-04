@@ -571,9 +571,9 @@ class AddSkillDialog(QDialog):
             self.table.insertRow(row)
             self.table.setRowHeight(row, 36)
 
-            # Checkbox
+            # Checkbox. Локальный margin-left сужал виджет до ~21px и
+            # обрезал индикатор справа — оставляем глобальный стиль.
             chk = QCheckBox()
-            chk.setStyleSheet("QCheckBox { margin-left: 10px; }")
             if skill_id in self.existing_ids:
                 chk.setEnabled(False)
                 chk.setToolTip("Этот навык уже привязан к заданию")

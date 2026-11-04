@@ -305,8 +305,15 @@ class TestingView(QWidget):
 
         self._test_window = window
         window.closed.connect(lambda: self._on_test_closed(window))
+        self._show_test_window(window)
 
+    def _show_test_window(self, window):
+        """Открывает тест внутри главного окна, если это возможно."""
         main = self.window()
+        embed = getattr(main, "embed_test_window", None)
+        if main is not None and main is not self and callable(embed):
+            embed(window)
+            return
         if main is not None and main is not self:
             main.hide()
         window.showMaximized()
@@ -317,6 +324,10 @@ class TestingView(QWidget):
         if self._test_window is window:
             self._test_window = None
         main = self.window()
+        release = getattr(main, "release_test_window", None)
+        if main is not None and callable(release):
+            release(window)
+            return
         if main is not None:
             main.showMaximized()
             try:
@@ -344,12 +355,7 @@ class TestingView(QWidget):
             window = TestWindow(pending)
             self._test_window = window
             window.closed.connect(lambda: self._on_test_closed(window))
-            main = self.window()
-            if main is not None and main is not self:
-                main.hide()
-            window.showMaximized()
-            window.raise_()
-            window.activateWindow()
+            self._show_test_window(window)
         except Exception as ex:  # noqa: BLE001
             QMessageBox.critical(self, "Ошибка импорта", str(ex))
 

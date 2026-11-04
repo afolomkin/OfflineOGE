@@ -86,7 +86,9 @@ def combo_style() -> str:
             padding: 4px 12px;
             font-size: 13px;
             color: {Theme.TEXT_PRIMARY};
-            min-height: 26px;
+            /* 24 + 2*4 (padding) + 2*1 (border) = 34 = Theme.CONTROL_HEIGHT:
+               при фиксированной высоте 34px рамка не срезается снизу. */
+            min-height: 24px;
         }}
         QComboBox:hover, QDateEdit:hover {{ border-color: {Theme.PRIMARY}; }}
         QComboBox:focus, QDateEdit:focus {{ border-color: {Theme.PRIMARY}; }}

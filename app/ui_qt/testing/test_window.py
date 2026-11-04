@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -453,6 +454,21 @@ class TestWindow(QMainWindow):
         QTimer.singleShot(0, self._initial_task)
         QTimer.singleShot(0, self._position_plant)
 
+    def embed_into(self, container: QStackedWidget) -> None:
+        """Показывает тест внутри главного окна, не создавая новое окно."""
+        self.setMinimumSize(0, 0)
+        self.setWindowFlags(Qt.Widget)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        container.addWidget(self)
+        container.setCurrentWidget(self)
+        # Без оконной рамки нет кнопки закрытия — добавляем свою.
+        exit_btn = make_button("Выйти", "ghost", "fa5s.sign-out-alt", height=36)
+        exit_btn.setToolTip("Выйти из теста без сохранения")
+        exit_btn.clicked.connect(self.close)
+        self._topbar_layout.addWidget(exit_btn)
+        self._update_toolbar_compact()
+        QTimer.singleShot(0, self._position_plant)
+
     def _initial_task(self) -> None:
         if self._current_index is None:
             self._switch_task(0)
@@ -486,6 +502,7 @@ class TestWindow(QMainWindow):
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(20, 0, 20, 0)
         layout.setSpacing(12)
+        self._topbar_layout = layout
 
         info = QVBoxLayout()
         info.setContentsMargins(0, 0, 0, 0)

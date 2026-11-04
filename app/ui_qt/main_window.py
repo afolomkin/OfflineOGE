@@ -292,6 +292,7 @@ class MainWindow(QMainWindow):
 
         self._stats_window = None
         self._admin_window = None
+        self._active_test = None
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -442,6 +443,39 @@ class MainWindow(QMainWindow):
         layout.setSpacing(0)
         layout.addWidget(self.stacked, 1)
         return panel
+
+    # ------------------------------------------------------------- тестирование
+    def embed_test_window(self, window):
+        """Показывает окно теста внутри главного окна, без отдельного окна."""
+        self._active_test = window
+        self.sidebar.hide()
+        window.embed_into(self.stacked)
+
+    def release_test_window(self, window):
+        """Убирает встроенный тест и возвращает главную страницу."""
+        if self._active_test is not window:
+            return
+        self._active_test = None
+        self.stacked.removeWidget(window)
+        window.setParent(None)
+        window.deleteLater()
+        self.sidebar.show()
+        self.sidebar.set_current("home")
+        self.stacked.setCurrentWidget(self.chart_panel)
+        try:
+            self.chart_panel.refresh()
+        except Exception:
+            pass
+
+    def closeEvent(self, event):  # noqa: N802
+        # Пока идёт тест, главное окно закрываем только вместе с ним:
+        # тест сначала спрашивает подтверждение выхода.
+        if self._active_test is not None:
+            self._active_test.close()
+            if self._active_test is not None:
+                event.ignore()
+                return
+        super().closeEvent(event)
 
     def _exit_app(self):
         try:
