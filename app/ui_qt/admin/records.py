@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import colorsys
 import json
 import os
 import sqlite3
@@ -111,6 +112,33 @@ TABLE_HEADERS = [
 # Состояние строки в модели: обычная / заблокированная / проблемная.
 _ROW_NORMAL, _ROW_BLOCKED, _ROW_PROBLEM = 0, 1, 2
 
+# Бледные фоны для вариантов, выполненных на разных компьютерах.
+# Первые 15 цветов — из Flet-панели «Записи» (коммит df2e0c8).
+_COMPUTER_PALETTE = [
+    "#E8F0FE", "#E6F7ED", "#FFF3E0", "#F3E8FF", "#FCE4EC",
+    "#E0F7FA", "#FFF8E1", "#E8EAF6", "#F1F8E9", "#FBE9E7",
+    "#E8E8E8", "#E3F2FD", "#F9FBE7", "#EDE7F6", "#F1F0E8",
+    "#E0F2F1", "#FDE0DC", "#DDEAF6", "#F0F4C3", "#E1F5FE",
+    "#F8E1F4", "#DCEDC8", "#FFE0B2", "#D7CCC8", "#CFD8DC",
+    "#F0E6D2", "#E6D9F2", "#D9F2E6", "#F2E6D9", "#E4F2D9",
+]
+
+
+def _computer_background(index: int) -> str:
+    """Бледный фон для компьютера по его порядковому номеру.
+
+    Первые 30 цветов подобраны вручную; дальше генерируется пастельный
+    оттенок по золотому углу, чтобы цвета не повторялись.
+    """
+    if index < len(_COMPUTER_PALETTE):
+        return _COMPUTER_PALETTE[index]
+    hue = (index * 0.618033988749895) % 1.0
+    red, green, blue = colorsys.hls_to_rgb(hue, 0.92, 0.55)
+    return "#{:02X}{:02X}{:02X}".format(
+        round(red * 255), round(green * 255), round(blue * 255)
+    )
+
+
 HOTKEYS_HINT = "Ctrl+S — сохранить · Ctrl+F — поиск · F5 — обновить"
 
 
@@ -157,9 +185,11 @@ class _RecordsModel(QAbstractTableModel):
     def __init__(self, headers: list[str], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._headers = list(headers)
-        self._rows: list[tuple[int, tuple[str, ...], int]] = []
+        self._rows: list[tuple[int, tuple[str, ...], int, str | None]] = []
 
-    def set_rows(self, rows: list[tuple[int, tuple[str, ...], int]]) -> None:
+    def set_rows(
+        self, rows: list[tuple[int, tuple[str, ...], int, str | None]]
+    ) -> None:
         self.beginResetModel()
         self._rows = rows
         self.endResetModel()
@@ -170,8 +200,8 @@ class _RecordsModel(QAbstractTableModel):
         return -1
 
     def row_for_record(self, record_index: int) -> int:
-        for row, (original_idx, _values, _state) in enumerate(self._rows):
-            if original_idx == record_index:
+        for row, row_data in enumerate(self._rows):
+            if row_data[0] == record_index:
                 return row
         return -1
 
@@ -191,7 +221,7 @@ class _RecordsModel(QAbstractTableModel):
     def data(self, index: QModelIndex, role: int = Qt.DisplayRole):
         if not index.isValid():
             return None
-        original_idx, values, state = self._rows[index.row()]
+        original_idx, values, state, computer_color = self._rows[index.row()]
         column = index.column()
         if role in (Qt.DisplayRole, Qt.ToolTipRole):
             return values[column]
@@ -199,16 +229,20 @@ class _RecordsModel(QAbstractTableModel):
             return int(Qt.AlignCenter) if column != 3 else None
         if role == Qt.UserRole and column == 0:
             return original_idx
-        if state == _ROW_BLOCKED:
-            if role == Qt.BackgroundRole:
+
+        # Бледный фон по имени компьютера. Заблокированные и проблемные
+        # строки оставляем белыми: у них свой цвет текста и значок статуса.
+        if role == Qt.BackgroundRole:
+            if state in (_ROW_BLOCKED, _ROW_PROBLEM):
                 return QColor(Qt.GlobalColor.white)
-            if role == Qt.ForegroundRole:
-                return QColor(Qt.GlobalColor.darkRed)
-        elif state == _ROW_PROBLEM:
-            if role == Qt.BackgroundRole:
-                return QColor(Qt.GlobalColor.white)
-            if role == Qt.ForegroundRole:
-                return QColor("#9A3412")
+            if computer_color:
+                return QColor(computer_color)
+            return None
+
+        if state == _ROW_BLOCKED and role == Qt.ForegroundRole:
+            return QColor(Qt.GlobalColor.darkRed)
+        if state == _ROW_PROBLEM and role == Qt.ForegroundRole:
+            return QColor("#9A3412")
         return None
 
 
@@ -275,6 +309,7 @@ class RecordsPage(QWidget):
         self.db_path = db_path()
         self.records: list[list[str]] = []
         self._record_years: list[str] = []
+        self._computer_colors: dict[str, str] = {}
         self.current_record_index = -1
         self.edited = False
         self.filtered_indices: list[int] | None = None
@@ -795,10 +830,29 @@ class RecordsPage(QWidget):
         self._record_years = [
             self._record_academic_year(record) for record in self.records
         ]
+        self._computer_colors = self._build_computer_colors()
         self._session_cache = {}
         self._task_answer_map = None
         self._refresh_filter_options()
         self.apply_filter()
+
+    def _build_computer_colors(self) -> dict[str, str]:
+        """Стабильный цвет для каждого имени компьютера.
+
+        Имена сортируются, поэтому при фильтрации и повторной загрузке
+        один и тот же компьютер сохраняет свой цвет.
+        """
+        names = sorted(
+            {
+                record[49].strip()
+                for record in self.records
+                if len(record) > 49 and record[49].strip()
+            }
+        )
+        return {
+            name: _computer_background(index)
+            for index, name in enumerate(names)
+        }
 
     def _refresh_filter_options(self) -> None:
         classes = sorted(
@@ -1093,7 +1147,7 @@ class RecordsPage(QWidget):
 
         total_sum = 0
         problem_count = 0
-        rows: list[tuple[int, tuple[str, ...], int]] = []
+        rows: list[tuple[int, tuple[str, ...], int, str | None]] = []
         for original_idx, record in display:
             variant = record[0] if len(record) > 0 else ""
             is_blocked = variant.startswith("#")
@@ -1110,6 +1164,8 @@ class RecordsPage(QWidget):
 
             status = "⚠" if is_blocked else ("!" if is_problem else "✓")
             state = _ROW_BLOCKED if is_blocked else (_ROW_PROBLEM if is_problem else _ROW_NORMAL)
+            computer = record[49].strip() if len(record) > 49 else ""
+            computer_color = self._computer_colors.get(computer)
             values = (
                 record[2] if len(record) > 2 else "",
                 record[1] if len(record) > 1 else "",
@@ -1120,7 +1176,7 @@ class RecordsPage(QWidget):
                 grade,
                 status,
             )
-            rows.append((original_idx, values, state))
+            rows.append((original_idx, values, state, computer_color))
         self._loading = True
         self._records_model.set_rows(rows)
         self._loading = False
