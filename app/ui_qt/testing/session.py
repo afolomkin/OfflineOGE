@@ -123,6 +123,7 @@ class TestSession:
         self.theory_used: dict[int, int] = {}
         self.drawing_data: dict[int, list] = {}
         self.backup_drafts: dict[int, list] = {}
+        self._seen_index: dict[int, set] = {}
         self.canvas_size: tuple[int, int] = (1000, 700)
 
         self.theory_total = 0
@@ -206,8 +207,9 @@ class TestSession:
                 for k, v in backups.items()
                 if str(k).isdigit()
             }
-        elif self.drawing_data:
-            self.backup_drafts = {k: list(v) for k, v in self.drawing_data.items()}
+        # В старых сессиях архива могло не быть — не теряем текущий рисунок.
+        for idx, strokes in self.drawing_data.items():
+            self.note_strokes(idx, strokes)
 
         size = saved.get("canvas_size")
         if isinstance(size, (list, tuple)) and len(size) == 2:
@@ -228,6 +230,25 @@ class TestSession:
             except (TypeError, ValueError):
                 continue
         return strokes
+
+    def note_strokes(self, index: int, strokes) -> None:
+        """Пополняет архив «всё, что когда-либо было на холсте».
+
+        Из этого архива при сдаче вычисляется стёртое: было в архиве, но
+        пропало из текущего рисунка.
+        """
+        if not (0 <= index < self.total_tasks):
+            return
+        seen = self.backup_drafts.setdefault(index, [])
+        known = self._seen_index.get(index)
+        if known is None:
+            known = {tuple(stroke) for stroke in seen}
+            self._seen_index[index] = known
+        for stroke in strokes or []:
+            item = tuple(stroke)
+            if item not in known:
+                seen.append(item)
+                known.add(item)
 
     def _load_student_meta(self) -> None:
         self.student_id = self._lookup_student_id()
@@ -619,26 +640,31 @@ class TestSession:
         )
 
     def _collect_drafts(self, image_names: list[str], user_ans_log: list[str]) -> dict:
+        """Собирает текущий рисунок и архив стёртого для каждого задания.
+
+        ``backup_drafts`` — это «всё, что когда-либо появлялось на холсте».
+        Поэтому стёртое вычисляется как разница: было в архиве, но нет в
+        текущем рисунке.  Так сохраняются и ластик, и «Очистить», и рисунок,
+        сделанный после очистки.
+        """
         drafts: dict[int, dict] = {}
         width, height = self.canvas_size
         for i in range(self.total_tasks):
-            strokes = self.drawing_data.get(i) or []
-            restored_from_backup = False
-            if not strokes:
-                backup = self.backup_drafts.get(i) or []
-                if backup:
-                    strokes = backup
-                    restored_from_backup = True
-            if not strokes:
+            current = list(self.drawing_data.get(i) or [])
+            seen = list(self.backup_drafts.get(i) or [])
+            current_set = {tuple(s) for s in current}
+            erased = [s for s in seen if tuple(s) not in current_set]
+            if not current and not erased:
                 continue
             drafts[i + 1] = {
-                "strokes": list(strokes),
+                "strokes": current,
+                "erased_strokes": erased,
                 "image_path": image_names[i],
                 "student_answer": user_ans_log[i],
                 "is_solved": int(self.scores[i]),
                 "canvas_width": int(width),
                 "canvas_height": int(height),
-                "was_erased_by_student": 1 if restored_from_backup else 0,
+                "was_erased_by_student": 1 if erased else 0,
             }
         return drafts
 

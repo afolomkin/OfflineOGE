@@ -433,6 +433,7 @@ class TestWindow(QMainWindow):
         self.session = TestSession(pending)
         self._current_index: int | None = None
         self._drawing = False
+        self._tool = "pen"
         self._compact: set[int] = set()
         self._finished = False
         self._closing = False
@@ -612,6 +613,22 @@ class TestWindow(QMainWindow):
         self.draw_btn = make_button("Черновик", "danger", "fa5s.pen")
         self.draw_btn.clicked.connect(self._toggle_drawing)
         hl.addWidget(self.draw_btn)
+
+        # Инструменты черновика. Показываются только в режиме рисования.
+        self.pen_btn = make_button("", "primary", "fa5s.pen")
+        self.line_btn = make_button("", "secondary", "fa5s.slash")
+        self.eraser_btn = make_button("", "secondary", "fa5s.eraser")
+        self._tool_buttons = (
+            (self.pen_btn, "pen", "Перо — свободное рисование"),
+            (self.line_btn, "line", "Линия — ровная линия (Shift — угол 45°)"),
+            (self.eraser_btn, "eraser", "Ластик — стирать штрихи"),
+        )
+        for button, tool, tip in self._tool_buttons:
+            button.setFixedWidth(38)
+            button.setToolTip(tip)
+            button.setVisible(False)
+            button.clicked.connect(partial(self._set_tool, tool))
+            hl.addWidget(button)
 
         self.zoom_btn = make_button("", "secondary", "fa5s.search-minus")
         self.zoom_btn.setFixedWidth(46)
@@ -796,9 +813,11 @@ class TestWindow(QMainWindow):
         self.canvas.set_placeholder(f"Не удалось открыть изображение задания №{index + 1}")
         self.canvas.set_pixmap(pixmap if not pixmap.isNull() else None, compact=compact)
         self.canvas.set_pen_color(Theme.DANGER)
+        self.canvas.set_tool(self._tool)
         self.canvas.set_drawing_enabled(self._drawing)
 
         strokes = self.session.drawing_data.get(index, [])
+        self.session.note_strokes(index, strokes)
         self.canvas.set_strokes(strokes, self.session.canvas_size)
 
         self.task_title.setText(f"Задание № {index + 1}")
@@ -810,10 +829,7 @@ class TestWindow(QMainWindow):
             return
         index = self._current_index
         new = self.canvas.strokes()
-        old = self.session.drawing_data.get(index, [])
-        if len(new) > len(old):
-            backup = self.session.backup_drafts.setdefault(index, [])
-            backup.extend(new[len(old):])
+        self.session.note_strokes(index, new)
         self.session.drawing_data[index] = new
         self.session.set_canvas_size(*self.canvas.coord_size)
 
@@ -822,10 +838,7 @@ class TestWindow(QMainWindow):
             return
         index = self._current_index
         new = self.canvas.strokes()
-        old = self.session.drawing_data.get(index, [])
-        if len(new) > len(old):
-            backup = self.session.backup_drafts.setdefault(index, [])
-            backup.extend(new[len(old):])
+        self.session.note_strokes(index, new)
         self.session.drawing_data[index] = new
         self.session.set_canvas_size(*self.canvas.coord_size)
 
@@ -872,19 +885,33 @@ class TestWindow(QMainWindow):
     def _toggle_drawing(self) -> None:
         self._drawing = not self._drawing
         self.canvas.set_drawing_enabled(self._drawing)
+        for button, _tool, _tip in self._tool_buttons:
+            button.setVisible(self._drawing)
         if self._drawing:
             self.draw_btn.setText("Рисование")
             restyle_button(self.draw_btn, "success")
+            self._set_tool(self._tool)
         else:
             self.draw_btn.setText("Черновик")
             restyle_button(self.draw_btn, "danger")
+
+    def _set_tool(self, tool: str, *_args) -> None:
+        self._tool = tool if tool in {"pen", "line", "eraser"} else "pen"
+        self.canvas.set_tool(self._tool)
+        for button, name, _tip in self._tool_buttons:
+            restyle_button(
+                button, "primary" if name == self._tool else "secondary"
+            )
 
     def _clear_drawings(self) -> None:
         if self._current_index is None:
             return
         current = self.canvas.strokes()
         if current:
-            self.session.backup_drafts[self._current_index] = list(current)
+            # backup_drafts — архив «всё, что когда-либо было нарисовано».
+            # Никогда не перезаписываем его: иначе вторая очистка затрёт
+            # первый рисунок, и учитель не увидит, что именно стёрли.
+            self.session.note_strokes(self._current_index, current)
         self.canvas.clear_strokes()
         self.session.drawing_data[self._current_index] = []
 

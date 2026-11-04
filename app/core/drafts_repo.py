@@ -39,6 +39,7 @@ def init_drafts_db(filepath: str) -> str:
             canvas_width INTEGER DEFAULT 0,
             canvas_height INTEGER DEFAULT 0,
             strokes_json TEXT,
+            erased_strokes_json TEXT,
             was_erased INTEGER DEFAULT 0
         )
         """
@@ -47,6 +48,10 @@ def init_drafts_db(filepath: str) -> str:
     cur.execute("CREATE INDEX IF NOT EXISTS idx_drafts_student ON test_drafts(student_id, test_date)")
     try:
         cur.execute("ALTER TABLE test_drafts ADD COLUMN was_erased INTEGER DEFAULT 0")
+    except Exception:
+        pass
+    try:
+        cur.execute("ALTER TABLE test_drafts ADD COLUMN erased_strokes_json TEXT")
     except Exception:
         pass
     conn.commit()
@@ -75,7 +80,7 @@ def save_test_drafts(
     valid_tasks = {
         task_idx: data
         for task_idx, data in drafts_by_task.items()
-        if data.get("strokes") and len(data["strokes"]) > 0
+        if data.get("strokes") or data.get("erased_strokes")
     }
 
     if not valid_tasks:
@@ -87,15 +92,23 @@ def save_test_drafts(
     saved_count = 0
 
     for task_idx, tdata in valid_tasks.items():
-        strokes_json = json.dumps(tdata["strokes"], ensure_ascii=False)
-        was_erased = int(tdata.get("was_erased_by_student", 0) or tdata.get("was_erased", 0) or 0)
+        strokes_json = json.dumps(tdata.get("strokes") or [], ensure_ascii=False)
+        erased_json = json.dumps(
+            tdata.get("erased_strokes") or [], ensure_ascii=False
+        )
+        was_erased = int(
+            tdata.get("was_erased_by_student", 0)
+            or tdata.get("was_erased", 0)
+            or 0
+        )
         cur.execute(
             """
             INSERT INTO test_drafts (
                 test_id, student_id, student_name, klass, variant_num,
                 test_date, task_idx, image_path, student_answer, is_solved,
-                canvas_width, canvas_height, strokes_json, was_erased
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                canvas_width, canvas_height, strokes_json, erased_strokes_json,
+                was_erased
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 test_id,
@@ -111,6 +124,7 @@ def save_test_drafts(
                 int(tdata.get("canvas_width", 0)),
                 int(tdata.get("canvas_height", 0)),
                 strokes_json,
+                erased_json,
                 was_erased,
             ),
         )
@@ -378,6 +392,12 @@ def get_drafts_for_test(
                 d["strokes"] = json.loads(d["strokes_json"])
             except Exception:
                 d["strokes"] = []
+            try:
+                d["erased_strokes"] = json.loads(
+                    d.get("erased_strokes_json") or "[]"
+                )
+            except Exception:
+                d["erased_strokes"] = []
             d["was_erased_by_student"] = int(d.get("was_erased", 0) or 0)
             result[d["task_idx"]] = d
 

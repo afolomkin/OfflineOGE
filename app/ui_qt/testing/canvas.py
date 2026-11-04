@@ -6,7 +6,7 @@ import math
 
 from PIL import Image, ImageFilter
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from app.ui_qt.common import pil_to_pixmap
@@ -64,11 +64,21 @@ class TaskCanvas(QWidget):
         self._base_visible = True
         self._editable_visible = True
 
+        # Слой стёртых учеником штрихов (показывается только в просмотре).
+        self._ghost_strokes: list[tuple[float, float, float, float]] = []
+        self._ghost_coord_size: QSize | None = None
+        self._ghost_color = QColor("#94A3B8")
+        self._ghost_visible = True
+
         self._pen_color = QColor("#E11D48")
         self._drawing_enabled = False
         self._erasing = False
         self._last_point: QPointF | None = None
         self._changed = False
+
+        self._tool = "pen"  # "pen" | "line" | "eraser"
+        self._line_start: QPointF | None = None
+        self._line_end: QPointF | None = None
 
         self.setCursor(Qt.ArrowCursor)
 
@@ -113,10 +123,24 @@ class TaskCanvas(QWidget):
     def set_drawing_enabled(self, enabled: bool) -> None:
         self._drawing_enabled = bool(enabled)
         self.setCursor(Qt.CrossCursor if enabled else Qt.ArrowCursor)
+        if not enabled:
+            self._line_start = None
+            self._line_end = None
         self.update()
 
     def drawing_enabled(self) -> bool:
         return self._drawing_enabled
+
+    def set_tool(self, tool: str) -> None:
+        """Инструмент рисования: ``pen`` (перо), ``line`` (линия), ``eraser``."""
+        self._tool = tool if tool in {"pen", "line", "eraser"} else "pen"
+        self._line_start = None
+        self._line_end = None
+        self.setCursor(Qt.CrossCursor if self._drawing_enabled else Qt.ArrowCursor)
+        self.update()
+
+    def tool(self) -> str:
+        return self._tool
 
     def strokes(self) -> list[tuple[float, float, float, float]]:
         return list(self._strokes)
@@ -169,6 +193,29 @@ class TaskCanvas(QWidget):
     def set_editable_visible(self, visible: bool) -> None:
         self._editable_visible = bool(visible)
         self.update()
+
+    def set_erased_strokes(
+        self,
+        strokes: list | None,
+        coord_size: tuple[int, int] | QSize | None = None,
+        color: str | QColor = "#94A3B8",
+    ) -> None:
+        """Штрихи, которые ученик стёр (ластиком или кнопкой «Очистить»)."""
+        self._ghost_strokes = self._clean(strokes)
+        self._ghost_color = QColor(color)
+        if coord_size is not None:
+            if isinstance(coord_size, QSize):
+                self._ghost_coord_size = coord_size
+            else:
+                self._ghost_coord_size = QSize(int(coord_size[0]), int(coord_size[1]))
+        self.update()
+
+    def set_erased_visible(self, visible: bool) -> None:
+        self._ghost_visible = bool(visible)
+        self.update()
+
+    def has_erased_strokes(self) -> bool:
+        return bool(self._ghost_strokes)
 
     @staticmethod
     def _clean(raw) -> list[tuple[float, float, float, float]]:
@@ -261,6 +308,13 @@ class TaskCanvas(QWidget):
             p.setFont(font)
             p.drawText(self.rect(), Qt.AlignCenter | Qt.TextWordWrap, self._placeholder)
 
+        if self._ghost_visible and self._ghost_strokes:
+            self._draw_layer(
+                p,
+                self._ghost_strokes,
+                self._ghost_coord_size or self._coord_size or self._current_size(),
+                self._ghost_color,
+            )
         if self._base_visible and self._base_strokes:
             self._draw_layer(
                 p,
@@ -275,6 +329,10 @@ class TaskCanvas(QWidget):
                 self._coord_size or self._current_size(),
                 self._pen_color,
             )
+
+        if self._line_start is not None and self._line_end is not None:
+            p.setPen(QPen(self._pen_color, 2, Qt.DashLine))
+            p.drawLine(self._line_start, self._line_end)
 
         if image_rect.isEmpty() and (self._strokes or self._base_strokes):
             # Рисунок без картинки всё равно должен быть виден.
@@ -311,12 +369,40 @@ class TaskCanvas(QWidget):
 
     def _add_line(self, start: QPointF, end: QPointF) -> None:
         distance = math.hypot(end.x() - start.x(), end.y() - start.y())
-        step = 2.0
+        # Меньше шаг — плотнее штрих, линия выглядит ровнее и не «бусинами».
+        step = 1.5
         count = max(1, int(distance / step))
         for i in range(1, count + 1):
             t = i / count
             self._add_dot(QPointF(start.x() + (end.x() - start.x()) * t,
                                   start.y() + (end.y() - start.y()) * t))
+
+    def _smooth_point(self, pos: QPointF) -> QPointF:
+        """Лёгкое сглаживание свободного пера, чтобы убрать дрожание руки."""
+        if self._last_point is None:
+            return pos
+        alpha = 0.45
+        return QPointF(
+            self._last_point.x() + (pos.x() - self._last_point.x()) * alpha,
+            self._last_point.y() + (pos.y() - self._last_point.y()) * alpha,
+        )
+
+    @staticmethod
+    def _snap_angle(start: QPointF, end: QPointF, modifiers) -> QPointF:
+        """При зажатом Shift привязывает линию к углам 0/45/90/... градусов."""
+        if not (modifiers & Qt.ShiftModifier):
+            return end
+        dx = end.x() - start.x()
+        dy = end.y() - start.y()
+        if dx == 0 and dy == 0:
+            return end
+        length = math.hypot(dx, dy)
+        step = math.pi / 4.0
+        angle = round(math.atan2(dy, dx) / step) * step
+        return QPointF(
+            start.x() + math.cos(angle) * length,
+            start.y() + math.sin(angle) * length,
+        )
 
     def _erase_at(self, pos: QPointF) -> bool:
         if not self._strokes:
@@ -345,6 +431,15 @@ class TaskCanvas(QWidget):
             return super().mousePressEvent(event)
         pos = event.position()
         if event.button() == Qt.LeftButton:
+            if self._tool == "line":
+                self._line_start = pos
+                self._line_end = pos
+                self.update()
+                return
+            if self._tool == "eraser":
+                self._erasing = True
+                self._erase_at(pos)
+                return
             self._last_point = pos
             self._add_dot(pos)
             self._changed = True
@@ -357,19 +452,48 @@ class TaskCanvas(QWidget):
         if not self._drawing_enabled:
             return super().mouseMoveEvent(event)
         pos = event.position()
+
+        if self._tool == "line":
+            if self._line_start is not None:
+                self._line_end = self._snap_angle(
+                    self._line_start, pos, event.modifiers()
+                )
+                self.update()
+            return
+
+        if self._tool == "eraser":
+            if event.buttons() & Qt.LeftButton or event.buttons() & Qt.RightButton:
+                self._erase_at(pos)
+            return
+
         if event.buttons() & Qt.LeftButton:
+            smooth = self._smooth_point(pos)
             if self._last_point is None:
-                self._last_point = pos
-                self._add_dot(pos)
+                self._last_point = smooth
+                self._add_dot(smooth)
             else:
-                self._add_line(self._last_point, pos)
-                self._last_point = pos
+                self._add_line(self._last_point, smooth)
+                self._last_point = smooth
             self._changed = True
             self.update()
         elif event.buttons() & Qt.RightButton:
             self._erase_at(pos)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._drawing_enabled and self._tool == "line" and self._line_start is not None:
+            end = self._line_end if self._line_end is not None else event.position()
+            end = self._snap_angle(self._line_start, end, event.modifiers())
+            self._add_line(self._line_start, end)
+            self._line_start = None
+            self._line_end = None
+            self._changed = True
+            self.update()
+
+        if self._drawing_enabled and self._tool == "pen" and self._last_point is not None:
+            # Дотягиваем штрих до точки отпускания, чтобы не терять хвост.
+            self._add_line(self._last_point, event.position())
+            self.update()
+
         self._last_point = None
         self._erasing = False
         if self._changed:

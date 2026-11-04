@@ -86,6 +86,7 @@ class DraftReviewWindow(QMainWindow):
         self.initial_task_idx = max(0, int(initial_task_idx or 0))
         self._current: int | None = None
         self._show_draft = True
+        self._show_erased = True
         self._compact = False
         self._teacher_strokes: dict[int, list] = {}
         self._teacher_coord: tuple[int, int] | None = None
@@ -139,6 +140,12 @@ class DraftReviewWindow(QMainWindow):
 
     def _draft(self, task_num: int) -> dict | None:
         return self.drafts.get(task_num)
+
+    @staticmethod
+    def _has_draft(draft: dict | None) -> bool:
+        return bool(
+            draft and (draft.get("strokes") or draft.get("erased_strokes"))
+        )
 
     def _task_data(self, task_num: int) -> dict:
         tasks = self.test_info.get("tasks") or {}
@@ -195,6 +202,12 @@ class DraftReviewWindow(QMainWindow):
         self.show_btn.setToolTip("Показать или скрыть черновик ученика")
         self.show_btn.clicked.connect(self._toggle_draft)
         hl.addWidget(self.show_btn)
+
+        self.erased_btn = make_button("Стёртое", "primary", "fa5s.ghost")
+        self.erased_btn.setFixedWidth(100)
+        self.erased_btn.setToolTip("Показать или скрыть штрихи, стёртые учеником")
+        self.erased_btn.clicked.connect(self._toggle_erased)
+        hl.addWidget(self.erased_btn)
 
         self.reset_btn = make_button("", "secondary", "fa5s.undo")
         self.reset_btn.setFixedWidth(40)
@@ -371,7 +384,7 @@ class DraftReviewWindow(QMainWindow):
             task_num = i + 1
             t_data = self._task_data(task_num)
             draft = self._draft(task_num)
-            has_draft = bool(draft and draft.get("strokes"))
+            has_draft = self._has_draft(draft)
             user_ans = str(t_data.get("answer", "") or "")
             is_solved = bool(t_data.get("is_solved", 0))
 
@@ -442,16 +455,24 @@ class DraftReviewWindow(QMainWindow):
         self.canvas.set_pixmap(pixmap if not pixmap.isNull() else None, compact=self._compact)
 
         strokes = (draft or {}).get("strokes") or []
+        erased = (draft or {}).get("erased_strokes") or []
+        # Если ученик всё стёр, показываем архив как основной рисунок,
+        # а серый слой оставляем пустым.
+        if not strokes and erased:
+            strokes, erased = erased, []
         coord_w = int((draft or {}).get("canvas_width") or 1000)
         coord_h = int((draft or {}).get("canvas_height") or 700)
 
         self.canvas.set_pen_color(TEACHER_COLOR)
+        self.canvas.set_erased_strokes(erased, (coord_w, coord_h), "#94A3B8")
         self.canvas.set_base_strokes(strokes, (coord_w, coord_h), "#E11D48")
         teacher = self._teacher_strokes.get(index, [])
         self.canvas.set_strokes(teacher, self._teacher_coord or (coord_w, coord_h))
         self.canvas.set_base_visible(self._show_draft)
         self.canvas.set_editable_visible(self._show_draft)
+        self.canvas.set_erased_visible(self._show_draft and self._show_erased)
         self.canvas.set_drawing_enabled(self._show_draft)
+        self.erased_btn.setEnabled(bool(erased))
 
         self._update_task_buttons()
         self._update_details(task_num, image_name, image_path)
@@ -479,7 +500,7 @@ class DraftReviewWindow(QMainWindow):
             task_num = i + 1
             t_data = self._task_data(task_num)
             draft = self._draft(task_num)
-            has_draft = bool(draft and draft.get("strokes"))
+            has_draft = self._has_draft(draft)
             text = f"{task_num} •" if has_draft else str(task_num)
             btn.setText(text)
 
@@ -530,7 +551,9 @@ class DraftReviewWindow(QMainWindow):
         task_num = index + 1
         teacher = self._teacher_strokes.get(index) or []
         draft = self._draft(task_num)
-        has_draft = bool(draft and draft.get("strokes"))
+        has_strokes = bool(draft and draft.get("strokes"))
+        erased_strokes = bool(draft and draft.get("erased_strokes"))
+        has_draft = has_strokes or erased_strokes
 
         if teacher:
             text, bg, fg = (
@@ -539,8 +562,16 @@ class DraftReviewWindow(QMainWindow):
                 Theme.PRIMARY,
             )
         elif has_draft:
-            erased = bool(draft.get("was_erased_by_student") or draft.get("was_erased"))
-            if erased:
+            was_erased = bool(
+                draft.get("was_erased_by_student") or draft.get("was_erased")
+            )
+            if erased_strokes and has_strokes:
+                text, bg, fg = (
+                    "Черновик + стёртое",
+                    tint(Theme.WARNING, 0.16),
+                    Theme.WARNING,
+                )
+            elif erased_strokes or was_erased:
                 text, bg, fg = (
                     "Стёрт учеником",
                     tint(Theme.WARNING, 0.16),
@@ -569,6 +600,7 @@ class DraftReviewWindow(QMainWindow):
         self._show_draft = not self._show_draft
         self.canvas.set_base_visible(self._show_draft)
         self.canvas.set_editable_visible(self._show_draft)
+        self.canvas.set_erased_visible(self._show_draft and self._show_erased)
         self.canvas.set_drawing_enabled(self._show_draft)
         if self._show_draft:
             self.show_btn.setText("Скрыть")
@@ -576,6 +608,15 @@ class DraftReviewWindow(QMainWindow):
         else:
             self.show_btn.setText("Показать")
             restyle_button(self.show_btn, "primary", "fa5s.eye-slash")
+
+    def _toggle_erased(self) -> None:
+        self._show_erased = not self._show_erased
+        self.canvas.set_erased_visible(self._show_draft and self._show_erased)
+        restyle_button(
+            self.erased_btn,
+            "primary" if self._show_erased else "secondary",
+            "fa5s.ghost",
+        )
 
     def _toggle_zoom(self) -> None:
         self._compact = not self._compact
