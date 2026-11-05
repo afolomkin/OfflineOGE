@@ -435,9 +435,20 @@ class _ErrorManagementDialog(QDialog):
         self.setWindowTitle("Ошибки")
         self.resize(1400, 800)
         self._all_error_filenames = []
+        self._error_rows = []
         self._current_pixmap = None
 
         root = QVBoxLayout(self)
+
+        search_row = QHBoxLayout()
+        search_row.setContentsMargins(0, 0, 0, 0)
+        search_row.setSpacing(8)
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText("Поиск по имени файла…")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(lambda _text: self._render_rows())
+        search_row.addWidget(self.search_edit, 1)
+        root.addLayout(search_row)
 
         self.tree = _styled_table(
             ["№", "Имя файла", "Верный ответ", "Кол-во ошибок"],
@@ -493,7 +504,8 @@ class _ErrorManagementDialog(QDialog):
 
     # ------------------------------------------------------------------
     def _update_tree(self):
-        self.tree.setRowCount(0)
+        """Перечитывает ошибки из базы и перерисовывает таблицу."""
+        selected = self.filename_combo.currentText().strip()
         mistakes = log_repo.count_mistakes_per_task(_state.filepath)
         ans_map = {}
         for task in list_tasks(_state.filepath):
@@ -505,14 +517,68 @@ class _ErrorManagementDialog(QDialog):
             answer = ans_map.get(base, ("Данного файла нет в ответах", " "))[0]
             data_list.append((filename_val, answer, count_errors))
         data_list.sort(key=lambda x: x[2], reverse=True)
+        self._error_rows = [
+            (i + 1, filename_val, answer, count_errors)
+            for i, (filename_val, answer, count_errors) in enumerate(data_list)
+        ]
         self._all_error_filenames = sorted(f[0] for f in data_list)
+
+        self.filename_combo.blockSignals(True)
         self.filename_combo.clear()
         self.filename_combo.addItems(self._all_error_filenames)
-        for i, (filename_val, answer, count_errors) in enumerate(data_list):
+        index = self.filename_combo.findText(selected)
+        if index >= 0:
+            self.filename_combo.setCurrentIndex(index)
+        self.filename_combo.blockSignals(False)
+
+        self._render_rows(preferred=selected)
+
+    def _filtered_rows(self):
+        query = self.search_edit.text().strip().lower()
+        if not query:
+            return list(self._error_rows)
+        return [
+            row
+            for row in self._error_rows
+            if query in row[1].lower() or query in os.path.basename(row[1]).lower()
+        ]
+
+    def _render_rows(self, preferred=None):
+        """Заполняет таблицу с учётом строки поиска по имени файла."""
+        if preferred is None:
+            preferred = self.filename_combo.currentText().strip()
+        rows = self._filtered_rows()
+        select_row = -1
+        for i, (_num, filename_val, _answer, _count) in enumerate(rows):
+            if filename_val == preferred:
+                select_row = i
+                break
+
+        self.tree.selectionModel().blockSignals(True)
+        self.tree.setRowCount(0)
+        for num, filename_val, answer, count_errors in rows:
             row = self.tree.rowCount()
             self.tree.insertRow(row)
-            for col, value in enumerate((i + 1, filename_val, answer, str(count_errors))):
+            for col, value in enumerate(
+                (num, filename_val, answer, str(count_errors))
+            ):
                 self.tree.setItem(row, col, QTableWidgetItem(str(value)))
+        self.tree.selectionModel().blockSignals(False)
+
+        if select_row < 0 and rows:
+            select_row = 0
+            self.filename_combo.setCurrentText(rows[0][1])
+
+        if select_row >= 0:
+            self.tree.setCurrentCell(select_row, 0)
+            self.tree.selectRow(select_row)
+        else:
+            self.tree.clearSelection()
+            self.filename_combo.setCurrentText("")
+            self.image_label.setText("Ничего не найдено")
+            self.image_label.setPixmap(QPixmap())
+            self._current_pixmap = None
+        self.tree.viewport().update()
 
     def _load_file_data(self, filename_val):
         base = os.path.basename(filename_val)
@@ -719,6 +785,13 @@ class _ErrorManagementDialog(QDialog):
         task_path, reference_level = self._resolve_task_path(filename_val, difficulty)
         upsert_task(_state.filepath, task_path, answer, str(difficulty), reference_level)
         self._update_tree()
+        self.tree.scrollToTop()
+        try:
+            from app.ui_qt.bridge import app_bridge
+
+            app_bridge.tasks_editor_saved.emit()
+        except Exception:
+            pass
 
     def _remove_selected(self):
         row = self.tree.currentRow()

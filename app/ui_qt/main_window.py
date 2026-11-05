@@ -286,9 +286,16 @@ class MainWindow(QMainWindow):
         win_title = f"OfflineOGE — {_state.oge_title}" if _state.oge_title else "OfflineOGE"
         self.setWindowTitle(win_title)
 
-        screen = QApplication.primaryScreen().geometry()
-        w, h = int(screen.width() * 0.92), int(screen.height() * 0.88)
-        self.setGeometry((screen.width()-w)//2, (screen.height()-h)//2, w, h)
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            w, h = int(available.width() * 0.92), int(available.height() * 0.88)
+            self.setGeometry(
+                available.x() + (available.width() - w) // 2,
+                available.y() + (available.height() - h) // 2,
+                w,
+                h,
+            )
 
         self._stats_window = None
         self._admin_window = None
@@ -454,14 +461,21 @@ class MainWindow(QMainWindow):
     def release_test_window(self, window):
         """Убирает встроенный тест и возвращает главную страницу."""
         if self._active_test is not window:
+            if not self.isVisible():
+                self.showMaximized()
             return
         self._active_test = None
         self.stacked.removeWidget(window)
+        window.hide()
         window.setParent(None)
-        window.deleteLater()
+        # Удаляем окно после возврата в цикл событий: к этому моменту
+        # closeEvent теста уже завершён, поэтому приложение не закрывается.
+        QTimer.singleShot(0, window.deleteLater)
         self.sidebar.show()
         self.sidebar.set_current("home")
         self.stacked.setCurrentWidget(self.chart_panel)
+        if not self.isVisible():
+            self.showMaximized()
         try:
             self.chart_panel.refresh()
         except Exception:
@@ -476,6 +490,8 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
         super().closeEvent(event)
+        if event.isAccepted():
+            QApplication.quit()
 
     def _exit_app(self):
         try:
