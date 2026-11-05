@@ -23,7 +23,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.ui_qt.design.widgets import make_button, page_background
+from app.ui_qt.design.widgets import (
+    make_button,
+    page_background,
+    remove_window_close_button,
+)
 from app.ui_qt.theme import Theme
 
 _MIN_SCALE = 0.05
@@ -118,6 +122,7 @@ class ImageViewerDialog(QDialog):
         self.image_path = image_path
         self.setWindowTitle(title)
         self.setWindowFlag(Qt.Window, True)
+        remove_window_close_button(self)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.resize(1180, 820)
         page_background(self)

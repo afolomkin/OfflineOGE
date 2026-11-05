@@ -57,6 +57,7 @@ from app.core import test_history_repo
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.ui_qt.bridge import app_bridge
+from app.ui_qt.design.widgets import remove_window_close_button
 from app.ui_qt.theme import Theme
 
 
@@ -106,6 +107,7 @@ class SkillFormDialog(QDialog):
     def __init__(self, parent=None, title="Новый навык", initial_name="", initial_priority="средний"):
         super().__init__(parent)
         self.setWindowTitle(title)
+        remove_window_close_button(self)
         self.setFixedSize(500, 250)
         self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
 
@@ -227,6 +229,7 @@ class ChangePriorityDialog(QDialog):
     def __init__(self, skill_name: str, current_priority: str, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Изменить приоритет навыка")
+        remove_window_close_button(self)
         self.setFixedSize(460, 270)
         self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
 
@@ -341,6 +344,7 @@ class AddSkillDialog(QDialog):
         self.selected_skills: list[tuple[int, str, str]] = []
 
         self.setWindowTitle(f"Добавить навыки — Задание № {task_type}")
+        remove_window_close_button(self)
         self.resize(780, 580)
         self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
 
@@ -688,6 +692,7 @@ class ManageSkillsDialog(QDialog):
         self.db_file = db_file
 
         self.setWindowTitle(f"Справочник микронавыков {_state.oge_title}")
+        remove_window_close_button(self)
         self.resize(900, 620)
         self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
 
@@ -1076,6 +1081,7 @@ class CopyFromFileDialog(QDialog):
         self.copied_skills: list[tuple[int, str, float]] = []
 
         self.setWindowTitle(f"Копировать навыки из задания № {task_type}")
+        remove_window_close_button(self)
         self.resize(860, 580)
         self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
 
@@ -1333,6 +1339,7 @@ class StatsCalculationDialog(QDialog):
         self.output_file = output_file
 
         self.setWindowTitle("Параметры расчёта статистики навыков")
+        remove_window_close_button(self)
         self.setFixedSize(500, 360)
         self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
 
@@ -1601,6 +1608,7 @@ class VisualizationDialog(QDialog):
         self.db_file = db_file
 
         self.setWindowTitle("Интерактивная визуализация микронавыков")
+        remove_window_close_button(self)
         self.resize(680, 580)
         self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
 
@@ -1796,6 +1804,7 @@ class DiagnosticsDialog(QDialog):
     def __init__(self, image_base: str, db_file: str, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Диагностика путей и папок заданий")
+        remove_window_close_button(self)
         self.resize(740, 520)
         self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
 
@@ -1907,6 +1916,7 @@ class SkillsEditorQt(QMainWindow):
     def __init__(self, parent=None, base_path=None):
         super().__init__(parent)
         self.setWindowTitle("Редактор навыков заданий v.5.0")
+        remove_window_close_button(self)
         self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
 
         # Determine path
@@ -2108,6 +2118,15 @@ class SkillsEditorQt(QMainWindow):
         diag_btn.setStyleSheet(self._action_btn_style())
         diag_btn.clicked.connect(self._open_diagnostics)
         hl.addWidget(diag_btn)
+
+        close_btn = QPushButton("Закрыть")
+        close_btn.setIcon(qta.icon("fa5s.times", color=Theme.TEXT_PRIMARY))
+        close_btn.setIconSize(QSize(13, 13))
+        close_btn.setToolTip("Закрыть редактор навыков")
+        close_btn.setCursor(Qt.PointingHandCursor)
+        close_btn.setStyleSheet(self._action_btn_style())
+        close_btn.clicked.connect(self.close)
+        hl.addWidget(close_btn)
 
         main_layout.addWidget(header_card)
 

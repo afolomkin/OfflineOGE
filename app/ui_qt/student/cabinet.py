@@ -1,0 +1,1148 @@
+"""Страница «Мой прогресс»: уровень, цели, навыки, растение и почта.
+
+Кабинет не является защищённым аккаунтом: это открытый профиль, который
+ученик открывает по классу и ФИО. Всё содержимое считается из базы на чтении.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+import qtawesome as qta
+
+from PySide6.QtCore import (
+    QAbstractAnimation,
+    QEasingCurve,
+    QPropertyAnimation,
+    QRect,
+    Qt,
+    Signal,
+)
+from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QProgressBar,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app import _state
+from app.core import cabinet_rewards
+from app.core.student_profile_repo import (
+    MASTERED_THRESHOLD,
+    StudentProfile,
+    load_profile,
+)
+from app.ui_qt.design.widgets import (
+    Card,
+    build_header,
+    make_button,
+    page_background,
+    summary_chip,
+)
+from app.ui_qt.stats.common import combo_style
+from app.ui_qt.theme import Theme
+
+
+def _caption(text: str, color: str = Theme.TEXT_TERTIARY) -> QLabel:
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setStyleSheet(
+        f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {color};"
+        "background: transparent;"
+    )
+    return label
+
+
+def _body(text: str, color: str = Theme.TEXT_SECONDARY, bold: bool = False) -> QLabel:
+    label = QLabel(text)
+    label.setWordWrap(True)
+    weight = "600" if bold else "400"
+    label.setStyleSheet(
+        f"font-size: {Theme.FONT_SIZE_BODY}px; color: {color}; font-weight: {weight};"
+        "background: transparent;"
+    )
+    return label
+
+
+def _title(text: str, size: int = 15) -> QLabel:
+    label = QLabel(text)
+    label.setStyleSheet(
+        f"font-size: {size}px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+        "background: transparent;"
+    )
+    return label
+
+
+def _progress(value: int, maximum: int, color: str, height: int = 8) -> QProgressBar:
+    bar = QProgressBar()
+    bar.setRange(0, max(1, int(maximum)))
+    bar.setValue(max(0, min(int(maximum), int(value))))
+    bar.setTextVisible(False)
+    bar.setFixedHeight(height)
+    bar.setStyleSheet(
+        "QProgressBar {"
+        f" background-color: {Theme.BORDER}; border: none; border-radius: {height // 2}px;"
+        "}"
+        "QProgressBar::chunk {"
+        f" background-color: {color}; border-radius: {height // 2}px;"
+        "}"
+    )
+    return bar
+
+
+def _animate_value(bar: QProgressBar, value: int, duration: int = 650) -> None:
+    """Плавно заполняет прогресс-бар от нуля до значения."""
+    target = max(0, min(bar.maximum(), int(value)))
+    if target <= 0:
+        bar.setValue(target)
+        return
+    bar.setValue(0)
+    animation = QPropertyAnimation(bar, b"value", bar)
+    animation.setDuration(duration)
+    animation.setStartValue(0)
+    animation.setEndValue(target)
+    animation.setEasingCurve(QEasingCurve.OutCubic)
+    animation.start(QAbstractAnimation.DeleteWhenStopped)
+
+
+def _card_heading(text: str, icon: str, hint: str = "") -> QWidget:
+    block = QWidget()
+    block.setStyleSheet("background: transparent;")
+    layout = QVBoxLayout(block)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(2)
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(8)
+    badge = QLabel()
+    badge.setFixedSize(26, 26)
+    badge.setAlignment(Qt.AlignCenter)
+    badge.setStyleSheet(
+        f"background-color: {Theme.PRIMARY_LIGHT}; border-radius: 8px;"
+    )
+    try:
+        badge.setPixmap(qta.icon(icon, color=Theme.PRIMARY).pixmap(14, 14))
+    except Exception:
+        pass
+    row.addWidget(badge)
+    row.addWidget(_title(text))
+    row.addStretch()
+    layout.addLayout(row)
+    if hint:
+        layout.addWidget(_caption(hint))
+    return block
+
+
+def _fmt_date(raw: str) -> str:
+    try:
+        return date.fromisoformat(str(raw)[:10]).strftime("%d.%m.%Y")
+    except ValueError:
+        return str(raw or "—")
+
+
+def _grade_color(grade: int) -> str:
+    if grade >= 5:
+        return Theme.SUCCESS
+    if grade == 4:
+        return Theme.PRIMARY
+    if grade == 3:
+        return Theme.WARNING
+    return Theme.DANGER
+
+
+def build_growth_card(
+    profile: StudentProfile, *, for_teacher: bool = False
+) -> QWidget:
+    """Карточка прироста: место в классе и изменение точности."""
+    card = Card(margins=(18, 14, 18, 14), spacing=8)
+    card.body.addWidget(
+        _card_heading(
+            "Прирост ученика" if for_teacher else "Твой прирост",
+            "fa5s.chart-line",
+            "Сравниваем последние тесты с предыдущими — частота тестов не важна",
+        )
+    )
+
+    growth = profile.growth
+    if growth is None or not growth.has_place:
+        if for_teacher:
+            text = "Пока не с чем сравнивать: нужно минимум два теста."
+        elif growth is not None and growth.total_tests == 0:
+            text = "Пройди первый тест — и здесь появится твой прирост."
+        elif growth is not None and growth.total_tests == 1:
+            text = "Первый тест уже есть. Второй — и можно считать прирост."
+        else:
+            text = "Пройди ещё пару тестов, чтобы сравнить результаты."
+        card.body.addWidget(_body(text, Theme.TEXT_PRIMARY, bold=True))
+        card.body.addWidget(
+            _caption(
+                "Прирост — это не общий балл. Он показывает, насколько "
+                "лучше ученик решает задания по сравнению с прошлыми тестами."
+                if for_teacher
+                else "Прирост — это не общий балл. Он показывает, насколько "
+                "лучше ты решаешь задания по сравнению с прошлыми тестами."
+            )
+        )
+        return card
+
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(14)
+
+    if growth.score > 0:
+        color = Theme.SUCCESS
+    elif growth.score < 0:
+        color = Theme.WARNING
+    else:
+        color = Theme.TEXT_SECONDARY
+    score = QLabel(growth.score_text)
+    score.setStyleSheet(
+        f"font-size: 32px; font-weight: bold; color: {color};"
+        "background: transparent;"
+    )
+    row.addWidget(score)
+
+    text = QVBoxLayout()
+    text.setContentsMargins(0, 0, 0, 0)
+    text.setSpacing(2)
+    klass_name = f" {profile.klass}" if profile.klass else ""
+    if growth.rated >= 2:
+        place = (
+            f"{growth.place} место из {growth.rated} "
+            f"в рейтинге{klass_name}"
+        )
+    else:
+        place = "Первый результат в классе"
+    text.addWidget(_body(place, Theme.TEXT_PRIMARY, bold=True))
+    if growth.reliable:
+        period = ""
+        if growth.first_date and growth.last_date:
+            period = (
+                f" · {_fmt_date(growth.first_date)} — "
+                f"{_fmt_date(growth.last_date)}"
+            )
+        text.addWidget(_caption(f"По последним {growth.tests} тестам{period}"))
+    else:
+        text.addWidget(
+            _caption("Предварительно: для точной картины нужно ещё пару тестов")
+        )
+    row.addLayout(text, 1)
+
+    if growth.class_size and growth.rated < growth.class_size:
+        waiting = growth.class_size - growth.rated
+        row.addWidget(
+            _caption(
+                f"ещё {waiting} без двух тестов",
+                Theme.TEXT_TERTIARY,
+            ),
+            alignment=Qt.AlignRight,
+        )
+    card.body.addLayout(row)
+    card.body.addWidget(
+        _caption(
+            "Считаем прирост доли решённых заданий, а не общий балл. "
+            "Один-два теста в неделю — нормальный темп."
+        )
+    )
+    return card
+
+
+class StudentProfilePage(QWidget):
+    """Кабинет одного ученика. Пересобирается при смене профиля."""
+
+    logout_requested = Signal()
+    login_requested = Signal()
+    start_test_requested = Signal()
+    #: 0 — разминка из нескольких слабых заданий, >0 — тренировка номера задания.
+    practice_requested = Signal(int)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        page_background(self)
+        self._profile: StudentProfile | None = None
+        self._chat_window = None
+        self._content: QWidget | None = None
+
+        self._root = QVBoxLayout(self)
+        self._root.setContentsMargins(0, 0, 0, 0)
+        self._root.setSpacing(0)
+
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.NoFrame)
+        self._scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            "QScrollArea > QWidget > QWidget { background: transparent; }"
+        )
+        self._scroll.viewport().setStyleSheet("background: transparent;")
+        self._root.addWidget(self._scroll)
+
+        self._render_empty()
+
+    # ---------------------------------------------------------------- profile
+    @property
+    def profile(self) -> StudentProfile | None:
+        return self._profile
+
+    def set_profile(self, profile: StudentProfile) -> None:
+        self._profile = profile
+        self._render()
+
+    def clear_profile(self) -> None:
+        self._close_chat()
+        self._profile = None
+        self._render_empty()
+
+    def refresh(self) -> None:
+        if self._profile is None:
+            return
+        profile = load_profile(self._profile.student_id, _state.filepath)
+        if profile is not None:
+            self.set_profile(profile)
+
+    def has_open_dialog(self) -> bool:
+        return self._chat_window is not None and self._chat_window.isVisible()
+
+    # ----------------------------------------------------------------- render
+    def _render_empty(self) -> None:
+        content = QWidget()
+        content.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(14)
+
+        layout.addWidget(
+            build_header(
+                "Мой прогресс",
+                "Уровень, навыки и цели — по классу и ФИО, без пароля",
+                "fa5s.user-graduate",
+            )
+        )
+        card = Card(margins=(24, 22, 24, 22), spacing=12)
+        card.body.addWidget(_title("Кабинет не открыт", 18))
+        card.body.addWidget(
+            _body(
+                "Выбери себя в списке — и увидишь свой уровень, карту навыков "
+                "и письма учителя."
+            )
+        )
+        login = make_button(
+            "Выбрать ученика", "primary", "fa5s.user-graduate",
+            height=Theme.CONTROL_HEIGHT_LG,
+        )
+        login.clicked.connect(lambda _checked=False: self.login_requested.emit())
+        card.body.addWidget(login, alignment=Qt.AlignLeft)
+        layout.addWidget(card)
+        layout.addStretch(1)
+        self._set_content(content)
+
+    def _render(self) -> None:
+        profile = self._profile
+        if profile is None:
+            self._render_empty()
+            return
+
+        content = QWidget()
+        content.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(20, 18, 20, 20)
+        layout.setSpacing(14)
+
+        layout.addWidget(self._build_header(profile))
+        layout.addWidget(self._build_level(profile))
+        layout.addWidget(self._build_growth(profile))
+        layout.addWidget(self._build_today(profile))
+        layout.addWidget(self._build_cta(profile))
+
+        columns = QHBoxLayout()
+        columns.setContentsMargins(0, 0, 0, 0)
+        columns.setSpacing(14)
+
+        left = QVBoxLayout()
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(14)
+        left.addWidget(self._build_plant(profile))
+        left.addWidget(self._build_goals(profile))
+        left.addStretch(1)
+
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(14)
+        right.addWidget(self._build_skills(profile))
+        right.addWidget(self._build_badges(profile))
+        right.addWidget(self._build_recent(profile))
+        right.addStretch(1)
+
+        columns.addLayout(left, 5)
+        columns.addLayout(right, 6)
+        layout.addLayout(columns)
+        layout.addStretch(1)
+
+        self._set_content(content)
+
+    def _set_content(self, content: QWidget) -> None:
+        old = self._scroll.takeWidget()
+        if old is not None:
+            old.deleteLater()
+        self._content = content
+        self._scroll.setWidget(content)
+
+    # ----------------------------------------------------------------- blocks
+    def _build_header(self, profile: StudentProfile) -> QWidget:
+        subtitle = (
+            f"{profile.klass} класс · {profile.xp_title}, уровень {profile.xp_level}"
+            if profile.klass
+            else f"{profile.xp_title}, уровень {profile.xp_level}"
+        )
+        header = build_header(profile.fio or "Ученик", subtitle, "fa5s.user-graduate")
+
+        xp_frame, _ = summary_chip("XP всего", str(profile.xp), Theme.PRIMARY)
+        tests_frame, _ = summary_chip("Тестов", str(profile.tests_total), Theme.SUCCESS)
+        solved_frame, _ = summary_chip(
+            "Заданий", str(profile.solved_total), Theme.WARNING
+        )
+        header.layout().addWidget(xp_frame)
+        header.layout().addWidget(tests_frame)
+        header.layout().addWidget(solved_frame)
+
+        export = make_button("Картинка", "ghost", "fa5s.camera")
+        export.setToolTip("Сохранить профиль как PNG — можно отправить родителям")
+        export.clicked.connect(self._export_profile)
+        header.layout().addWidget(export)
+
+        refresh = make_button("Обновить", "ghost", "fa5s.sync-alt")
+        refresh.clicked.connect(self.refresh)
+        header.layout().addWidget(refresh)
+
+        logout = make_button("Выйти", "secondary", "fa5s.sign-out-alt")
+        logout.clicked.connect(lambda _checked=False: self.logout_requested.emit())
+        header.layout().addWidget(logout)
+        return header
+
+    def _build_level(self, profile: StudentProfile) -> QWidget:
+        card = Card(margins=(18, 14, 18, 14), spacing=10)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(14)
+
+        badge = QLabel(str(profile.xp_level))
+        badge.setFixedSize(52, 52)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setStyleSheet(
+            f"background-color: {Theme.PRIMARY_LIGHT}; color: {Theme.PRIMARY};"
+            "border-radius: 16px; font-size: 24px; font-weight: bold;"
+        )
+        row.addWidget(badge)
+
+        text = QVBoxLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setSpacing(4)
+        text.addWidget(
+            _body(
+                f"Уровень {profile.xp_level} · {profile.xp_title}",
+                Theme.TEXT_PRIMARY,
+                bold=True,
+            )
+        )
+        xp_bar = _progress(profile.xp_into, profile.xp_need, Theme.PRIMARY, 10)
+        _animate_value(xp_bar, profile.xp_into)
+        text.addWidget(xp_bar)
+        text.addWidget(
+            _caption(
+                f"{profile.xp_into} / {profile.xp_need} XP до уровня "
+                f"{profile.xp_level + 1} · всего {profile.xp} XP"
+            )
+        )
+        row.addLayout(text, 1)
+
+        mastered = summary_chip(
+            "Навыков освоено",
+            f"{profile.mastered_count}/{profile.skills_total}",
+            Theme.INFO,
+        )[0]
+        row.addWidget(mastered)
+        card.body.addLayout(row)
+        return card
+
+    def _build_growth(self, profile: StudentProfile) -> QWidget:
+        return build_growth_card(profile)
+
+    def _build_today(self, profile: StudentProfile) -> QWidget:
+        card = Card(margins=(18, 14, 18, 14), spacing=8)
+        card.body.addWidget(
+            _card_heading(
+                "План на сегодня",
+                "fa5s.bolt",
+                "Короткие шаги, которые дадут больше всего",
+            )
+        )
+        actions = self._today_actions(profile)
+        if not actions:
+            card.body.addWidget(
+                _body(
+                    "Все цели недели выполнены — отличная работа!",
+                    Theme.SUCCESS,
+                    bold=True,
+                )
+            )
+            rest = make_button("Пройти тест", "secondary", "fa5s.play", height=30)
+            rest.clicked.connect(lambda: self.start_test_requested.emit())
+            card.body.addWidget(rest, alignment=Qt.AlignLeft)
+            return card
+
+        for index, (icon, text, button_text, callback) in enumerate(
+            actions, start=1
+        ):
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(10)
+            mark = QLabel(str(index))
+            mark.setFixedSize(24, 24)
+            mark.setAlignment(Qt.AlignCenter)
+            mark.setStyleSheet(
+                f"background-color: {Theme.PRIMARY_LIGHT}; color: {Theme.PRIMARY};"
+                "border-radius: 12px; font-size: 12px; font-weight: bold;"
+            )
+            row.addWidget(mark)
+            icon_label = QLabel()
+            icon_label.setFixedSize(16, 16)
+            try:
+                icon_label.setPixmap(
+                    qta.icon(icon, color=Theme.PRIMARY).pixmap(13, 13)
+                )
+            except Exception:
+                pass
+            row.addWidget(icon_label)
+            row.addWidget(_body(text, Theme.TEXT_PRIMARY), 1)
+            button = make_button(button_text, "ghost", height=30)
+            button.clicked.connect(
+                lambda _checked=False, cb=callback: cb()
+            )
+            row.addWidget(button)
+            card.body.addLayout(row)
+        return card
+
+    def _today_actions(self, profile: StudentProfile) -> list[tuple]:
+        """До трёх действий: почта, слабое задание, ближайшая цель."""
+        actions: list[tuple] = []
+        if profile.unread_messages:
+            actions.append(
+                (
+                    "fa5s.envelope",
+                    f"Ответить на письмо учителя ({profile.unread_messages})",
+                    "Открыть почту",
+                    self._open_mail,
+                )
+            )
+
+        weak = (
+            min(profile.skills, key=lambda item: item.value)
+            if profile.skills
+            else None
+        )
+        if weak is not None and not weak.mastered:
+            actions.append(
+                (
+                    "fa5s.dumbbell",
+                    f"Подтянуть задание №{weak.task_type}: сейчас {weak.percent}%",
+                    "Потренировать",
+                    lambda task_type=weak.task_type: (
+                        self.practice_requested.emit(task_type)
+                    ),
+                )
+            )
+
+        incomplete = next(
+            (goal for goal in profile.goals if not goal.complete), None
+        )
+        if incomplete is not None:
+            left = max(0, incomplete.target - incomplete.done)
+            if incomplete.kind == "tests" or incomplete.key == "week_tests":
+                callback = lambda: self.start_test_requested.emit()
+                button_text = "Пройти тест"
+            elif incomplete.kind == "solved" or incomplete.key in (
+                "week_tasks",
+                "weak",
+            ):
+                callback = lambda: self.practice_requested.emit(0)
+                button_text = "Разминка"
+            else:
+                callback = lambda: self.start_test_requested.emit()
+                button_text = "К цели"
+            actions.append(
+                (
+                    "fa5s.bullseye",
+                    f"{incomplete.title} — осталось {left}",
+                    button_text,
+                    callback,
+                )
+            )
+
+        if profile.tests_total == 0:
+            actions.insert(
+                0,
+                (
+                    "fa5s.play",
+                    "Первый тест подберёт задания под твой уровень",
+                    "Пройти тест",
+                    lambda: self.start_test_requested.emit(),
+                ),
+            )
+
+        if profile.xp_left <= 100 and len(actions) < 3:
+            actions.append(
+                (
+                    "fa5s.arrow-up",
+                    f"До уровня {profile.xp_level + 1} — {profile.xp_left} XP",
+                    "Пройти тест",
+                    lambda: self.start_test_requested.emit(),
+                )
+            )
+
+        unique: list[tuple] = []
+        seen: set[str] = set()
+        for action in actions:
+            if action[1] in seen:
+                continue
+            seen.add(action[1])
+            unique.append(action)
+        return unique[:3]
+
+    def _export_profile(self) -> None:
+        """Сохраняет весь профиль в PNG — удобно показать родителям."""
+        profile = self._profile
+        content = self._content
+        if profile is None or content is None:
+            return
+        default_name = (
+            f"Мой_прогресс_{profile.lname}_{profile.fname}.png"
+            .replace(" ", "_")
+            .replace("/", "_")
+            .replace("\\", "_")
+        )
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Сохранить профиль", default_name, "Картинка PNG (*.png)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".png"):
+            path += ".png"
+        try:
+            layout = content.layout()
+            if layout is not None:
+                layout.activate()
+            # Обрезаем пустое место снизу: stretch в конце раскладки
+            # растягивает содержимое на всю высоту прокрутки.
+            height = content.height()
+            bottom = 0
+            for child in content.findChildren(QWidget):
+                if not child.isVisible():
+                    continue
+                try:
+                    bottom = max(
+                        bottom,
+                        child.mapTo(content, child.rect().bottomLeft()).y(),
+                    )
+                except Exception:
+                    continue
+            if bottom > 0:
+                height = min(height, bottom + 20)
+            # Анимации прозрачности могут оставить элемент невидимым на
+            # снимке, если его сделали сразу после открытия кабинета.
+            effects = []
+            for child in content.findChildren(QWidget):
+                effect = child.graphicsEffect()
+                if effect is not None:
+                    effects.append(effect)
+                    effect.setEnabled(False)
+            try:
+                raw = content.grab(
+                    QRect(0, 0, content.width(), max(1, height))
+                )
+            finally:
+                for effect in effects:
+                    effect.setEnabled(True)
+            # Содержимое кабинета полупрозрачное: без подложки PNG в некоторых
+            # просмотрщиках показывается с чёрными полями.
+            pixmap = QPixmap(raw.size())
+            pixmap.fill(QColor(Theme.BG_BASE))
+            painter = QPainter(pixmap)
+            painter.drawPixmap(0, 0, raw)
+            painter.end()
+            saved = pixmap.save(path, "PNG")
+        except Exception as ex:  # noqa: BLE001
+            QMessageBox.warning(
+                self, "Не удалось сохранить", f"Картинка не создана:\n{ex}"
+            )
+            return
+        if saved:
+            QMessageBox.information(
+                self, "Готово", f"Профиль сохранён как картинка:\n{path}"
+            )
+        else:
+            QMessageBox.warning(
+                self, "Не удалось сохранить", "Не удалось записать PNG-файл."
+            )
+
+    def _build_cta(self, profile: StudentProfile) -> QWidget:
+        card = Card(margins=(20, 16, 20, 16), spacing=10)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(14)
+
+        text = QVBoxLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setSpacing(4)
+        text.addWidget(_title("Быстрые действия"))
+        text.addWidget(_body(self._next_step_text(profile)))
+        text.addStretch(1)
+        row.addLayout(text, 1)
+
+        actions = QVBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(8)
+        test_btn = make_button(
+            "Пройти тест", "primary", "fa5s.play",
+            height=Theme.CONTROL_HEIGHT_LG,
+        )
+        test_btn.setMinimumWidth(180)
+        test_btn.clicked.connect(lambda _checked=False: self.start_test_requested.emit())
+        actions.addWidget(test_btn)
+
+        warmup_btn = make_button(
+            "Разминка · 3 задания", "secondary", "fa5s.dumbbell",
+            height=Theme.CONTROL_HEIGHT_LG,
+        )
+        warmup_btn.setMinimumWidth(180)
+        warmup_btn.setToolTip(
+            "Короткая тренировка по слабым заданиям. В журнал не записывается, "
+            "но навыки и растение растут."
+        )
+        warmup_btn.clicked.connect(
+            lambda _checked=False: self.practice_requested.emit(0)
+        )
+        actions.addWidget(warmup_btn)
+
+        mail_text = "Почта"
+        if profile.unread_messages:
+            mail_text = f"Почта · {profile.unread_messages} новых"
+        mail_btn = make_button(
+            mail_text, "secondary", "fa5s.envelope",
+            height=Theme.CONTROL_HEIGHT_LG,
+        )
+        mail_btn.setMinimumWidth(180)
+        mail_btn.setToolTip(
+            "Переписка с учителем видна тому, кто открыл кабинет на этом компьютере."
+        )
+        mail_btn.clicked.connect(self._open_mail)
+        actions.addWidget(mail_btn)
+        row.addLayout(actions)
+
+        card.body.addLayout(row)
+        card.body.addWidget(
+            _caption(
+                "Кабинет открыт без пароля. Переписку с учителем видит тот, "
+                "кто открыл профиль."
+            )
+        )
+        return card
+
+    def _next_step_text(self, profile: StudentProfile) -> str:
+        parts: list[str] = []
+        if profile.tests_total == 0:
+            parts.append("Начни с первого теста — задания подберутся под твой уровень.")
+        else:
+            parts.append(
+                f"До уровня {profile.xp_level + 1} — {profile.xp_left} XP."
+            )
+        weak = min(profile.skills, key=lambda item: item.value) if profile.skills else None
+        if weak is not None:
+            if weak.mastered:
+                parts.append(
+                    f"Сильнее всего — задание №{weak.task_type} ({weak.percent}%)."
+                )
+            else:
+                parts.append(
+                    f"Слабое место — задание №{weak.task_type} ({weak.percent}%)."
+                )
+        return " ".join(parts)
+
+    def _build_plant(self, profile: StudentProfile) -> QWidget:
+        card = Card(margins=(16, 14, 16, 14), spacing=8)
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(8)
+        top.addWidget(
+            _card_heading("Растение", "fa5s.seedling", "Растёт за решённые задания"),
+            1,
+        )
+        pot = cabinet_rewards.POT_BY_KEY.get(
+            profile.plant_pot,
+            cabinet_rewards.POT_BY_KEY[cabinet_rewards.DEFAULT_POT],
+        )
+        pot_combo = QComboBox()
+        for style in cabinet_rewards.POTS:
+            pot_combo.addItem(style.title, style.key)
+        pot_combo.setCurrentIndex(max(0, pot_combo.findData(pot.key)))
+        pot_combo.setFixedWidth(118)
+        pot_combo.setStyleSheet(combo_style())
+        pot_combo.setToolTip("Выбери оформление горшка")
+        top.addWidget(pot_combo)
+        card.body.addLayout(top)
+
+        stage = max(0, min(7, int(profile.plant_stage or 0)))
+        image_label = QLabel()
+        image_label.setAlignment(Qt.AlignCenter)
+        image_label.setMinimumHeight(150)
+        image_label.setStyleSheet("background: transparent;")
+        stage_name = "Семечко"
+        try:
+            from app.ui.plant_images import generate, get_stage_name
+
+            stage_name = get_stage_name(stage)
+            from app.ui_qt.testing.common import pil_to_pixmap
+
+            pixmap = pil_to_pixmap(generate(stage))
+            if not pixmap.isNull():
+                image_label.setPixmap(
+                    pixmap.scaled(
+                        170, 220, Qt.KeepAspectRatio, Qt.SmoothTransformation
+                    )
+                )
+        except Exception:
+            image_label.setText("🌱")
+            image_label.setStyleSheet(
+                "font-size: 64px; background: transparent;"
+            )
+        # QGraphicsOpacityEffect для плавного появления здесь не используется:
+        # внутри QScrollArea он терял изображение растения при прокрутке.
+
+        holder = QFrame()
+        holder.setObjectName("plantPot")
+        # Без WA_StyledBackground Qt при прокрутке иногда перерисовывает
+        # QFrame без фона: горшок «исчезает» до смены стиля. Атрибут
+        # заставляет фон из QSS рисоваться всегда.
+        holder.setAttribute(Qt.WA_StyledBackground, True)
+        holder_layout = QVBoxLayout(holder)
+        holder_layout.setContentsMargins(10, 8, 10, 8)
+        holder_layout.addWidget(image_label)
+        card.body.addWidget(holder, 1)
+
+        def apply_pot(key: str) -> None:
+            style = cabinet_rewards.POT_BY_KEY.get(
+                str(key or ""),
+                cabinet_rewards.POT_BY_KEY[cabinet_rewards.DEFAULT_POT],
+            )
+            holder.setStyleSheet(
+                "QFrame#plantPot {"
+                f" background-color: {style.background};"
+                f" border: 1px solid {style.accent}; border-radius: 14px;"
+                "}"
+            )
+            profile.plant_pot = style.key
+
+        apply_pot(pot.key)
+
+        name_row = QHBoxLayout()
+        name_row.setContentsMargins(0, 0, 0, 0)
+        name_row.setSpacing(6)
+        name_edit = QLineEdit(profile.plant_name)
+        name_edit.setPlaceholderText("Дай имя растению")
+        name_edit.setMaxLength(cabinet_rewards.PLANT_NAME_MAX)
+        name_edit.setFixedHeight(30)
+        name_row.addWidget(name_edit, 1)
+        save_btn = make_button("", "ghost", "fa5s.check", height=30)
+        save_btn.setFixedWidth(34)
+        save_btn.setToolTip("Сохранить имя")
+        name_row.addWidget(save_btn)
+        card.body.addLayout(name_row)
+
+        caption = _body(
+            f"{profile.plant_name or 'Безымянное растение'} · {stage_name} · "
+            f"стадия {stage} из 7",
+            Theme.TEXT_PRIMARY,
+            bold=True,
+        )
+        card.body.addWidget(caption)
+        card.body.addWidget(
+            _caption("Новая стадия — когда решена хотя бы половина заданий теста.")
+        )
+
+        def save_name() -> None:
+            text = " ".join(name_edit.text().split())[
+                : cabinet_rewards.PLANT_NAME_MAX
+            ]
+            try:
+                cabinet_rewards.set_plant(
+                    _state.filepath, profile.student_id, name=text
+                )
+            except Exception as ex:  # noqa: BLE001
+                QMessageBox.warning(
+                    self, "Не удалось сохранить", f"Имя растения не сохранено:\n{ex}"
+                )
+                return
+            profile.plant_name = text
+            name_edit.setText(text)
+            caption.setText(
+                f"{text or 'Безымянное растение'} · {stage_name} · "
+                f"стадия {stage} из 7"
+            )
+
+        def change_pot(_index: int) -> None:
+            key = pot_combo.currentData()
+            apply_pot(key)
+            try:
+                cabinet_rewards.set_plant(
+                    _state.filepath, profile.student_id, pot=profile.plant_pot
+                )
+            except Exception:
+                pass
+
+        save_btn.clicked.connect(save_name)
+        name_edit.returnPressed.connect(save_name)
+        pot_combo.currentIndexChanged.connect(change_pot)
+        return card
+
+    def _build_goals(self, profile: StudentProfile) -> QWidget:
+        card = Card(margins=(16, 14, 16, 14), spacing=12)
+        card.body.addWidget(
+            _card_heading("Цели недели", "fa5s.bullseye", "С понедельника по сегодня")
+        )
+        if not profile.goals:
+            card.body.addWidget(_caption("Целей пока нет."))
+            return card
+
+        for goal in profile.goals:
+            block = QWidget()
+            block.setStyleSheet("background: transparent;")
+            layout = QVBoxLayout(block)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(4)
+
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.addWidget(_body(goal.title, Theme.TEXT_PRIMARY), 1)
+            row.addWidget(
+                _caption(
+                    f"{goal.done} / {goal.target}",
+                    Theme.SUCCESS if goal.complete else Theme.TEXT_TERTIARY,
+                ),
+                alignment=Qt.AlignRight,
+            )
+            layout.addLayout(row)
+            color = Theme.SUCCESS if goal.complete else Theme.PRIMARY
+            layout.addWidget(_progress(goal.done, goal.target, color))
+            if goal.hint:
+                layout.addWidget(_caption(goal.hint))
+            card.body.addWidget(block)
+        return card
+
+    def _build_skills(self, profile: StudentProfile) -> QWidget:
+        card = Card(margins=(16, 14, 16, 14), spacing=9)
+        card.body.addWidget(
+            _card_heading(
+                "Карта навыков",
+                "fa5s.brain",
+                "Средняя освоенность микронавыков по номеру задания",
+            )
+        )
+        if not profile.skills:
+            card.body.addWidget(
+                _caption("Навыки появятся после первых решённых заданий.")
+            )
+            return card
+
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(7)
+        grid.setColumnStretch(1, 1)
+        for row, skill in enumerate(profile.skills):
+            name = QLabel(f"Задание {skill.task_type}")
+            name.setFixedWidth(86)
+            name.setStyleSheet(
+                f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: "
+                f"{Theme.TEXT_SECONDARY}; background: transparent;"
+            )
+            color = Theme.SUCCESS if skill.mastered else Theme.PRIMARY
+            value = QLabel(f"{skill.percent}%")
+            value.setFixedWidth(40)
+            value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            value.setStyleSheet(
+                f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: 600;"
+                f"color: {color}; background: transparent;"
+            )
+            train_btn = make_button("", "ghost", "fa5s.dumbbell", height=24)
+            train_btn.setFixedWidth(30)
+            train_btn.setToolTip(
+                f"Потренировать задание №{skill.task_type}: три задания, "
+                "без записи в журнал"
+            )
+            train_btn.clicked.connect(
+                lambda _checked=False, task_type=skill.task_type: (
+                    self.practice_requested.emit(task_type)
+                )
+            )
+            grid.addWidget(name, row, 0)
+            grid.addWidget(_progress(skill.percent, 100, color), row, 1)
+            grid.addWidget(value, row, 2)
+            grid.addWidget(train_btn, row, 3)
+            if skill.names:
+                grid.itemAtPosition(row, 0).widget().setToolTip(
+                    "\n".join(skill.names[:6])
+                )
+        card.body.addLayout(grid)
+        card.body.addWidget(
+            _caption(
+                f"Освоено при {int(MASTERED_THRESHOLD * 100)}% и выше. "
+                "Наведи на задание, чтобы увидеть микронавыки."
+            )
+        )
+        return card
+
+    def _build_badges(self, profile: StudentProfile) -> QWidget:
+        card = Card(margins=(16, 14, 16, 14), spacing=8)
+        earned = sum(1 for badge in profile.badges if badge.earned)
+        card.body.addWidget(
+            _card_heading(
+                "Бейджи",
+                "fa5s.medal",
+                f"Получено {earned} из {len(profile.badges)}",
+            )
+        )
+        holder = QWidget()
+        holder.setStyleSheet("background: transparent;")
+        grid = QGridLayout(holder)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(8)
+        columns = 4
+        for index, badge in enumerate(profile.badges):
+            grid.addWidget(self._badge_chip(badge), index // columns, index % columns)
+        for column in range(columns):
+            grid.setColumnStretch(column, 1)
+        card.body.addWidget(holder)
+        return card
+
+    @staticmethod
+    def _badge_chip(badge) -> QWidget:
+        chip = QFrame()
+        chip.setObjectName("badgeChip")
+        if badge.earned:
+            background = Theme.PRIMARY_LIGHT
+            border = Theme.PRIMARY
+            text_color = Theme.PRIMARY
+            icon_color = Theme.PRIMARY
+        else:
+            background = Theme.BG_CARD
+            border = Theme.BORDER
+            text_color = Theme.TEXT_MUTED
+            icon_color = Theme.TEXT_MUTED
+        chip.setStyleSheet(
+            "QFrame#badgeChip {"
+            f" background-color: {background}; border: 1px solid {border};"
+            " border-radius: 9px;"
+            "}"
+        )
+        chip.setToolTip(badge.description)
+        layout = QHBoxLayout(chip)
+        layout.setContentsMargins(8, 5, 10, 5)
+        layout.setSpacing(6)
+        icon = QLabel()
+        icon.setFixedSize(18, 18)
+        icon.setAlignment(Qt.AlignCenter)
+        try:
+            icon.setPixmap(qta.icon(badge.icon, color=icon_color).pixmap(14, 14))
+        except Exception:
+            pass
+        layout.addWidget(icon)
+        label = QLabel(badge.title)
+        label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: 600;"
+            f"color: {text_color}; background: transparent;"
+        )
+        layout.addWidget(label)
+        return chip
+
+    def _build_recent(self, profile: StudentProfile) -> QWidget:
+        card = Card(margins=(16, 14, 16, 14), spacing=8)
+        card.body.addWidget(
+            _card_heading("Последние тесты", "fa5s.history", "Дата, результат и оценка")
+        )
+        if not profile.recent_tests:
+            card.body.addWidget(_caption("Пока нет пройденных тестов."))
+            return card
+
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(6)
+        for column, title in enumerate(("Дата", "Результат", "Оценка", "Время")):
+            label = _caption(title)
+            label.setAlignment(
+                Qt.AlignLeft if column == 0 else Qt.AlignRight | Qt.AlignVCenter
+            )
+            grid.addWidget(label, 0, column)
+        for row, test in enumerate(profile.recent_tests, start=1):
+            cells = (
+                _body(_fmt_date(test.date), Theme.TEXT_PRIMARY),
+                _body(f"{test.score} / {test.total}", Theme.TEXT_PRIMARY, bold=True),
+                _body(str(test.grade or "—"), _grade_color(test.grade), bold=True),
+                _body(test.duration or "—", Theme.TEXT_TERTIARY),
+            )
+            for column, cell in enumerate(cells):
+                cell.setAlignment(
+                    Qt.AlignLeft if column == 0 else Qt.AlignRight | Qt.AlignVCenter
+                )
+                grid.addWidget(cell, row, column)
+        card.body.addLayout(grid)
+        return card
+
+    # ------------------------------------------------------------------- mail
+    def _open_mail(self) -> None:
+        profile = self._profile
+        if profile is None:
+            return
+        if self._chat_window is not None and self._chat_window.isVisible():
+            self._chat_window.raise_()
+            self._chat_window.activateWindow()
+            return
+        from app.ui_qt.testing.chat_window import StudentChatWindow
+
+        window = StudentChatWindow(
+            profile.student_id,
+            [profile.klass, profile.lname, profile.fname, profile.och],
+            _state.filepath,
+            self.window(),
+        )
+        window.closed.connect(self._on_chat_closed)
+        self._chat_window = window
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
+    def _on_chat_closed(self) -> None:
+        self._chat_window = None
+        self.refresh()
+
+    def _close_chat(self) -> None:
+        window = self._chat_window
+        self._chat_window = None
+        if window is not None:
+            try:
+                window.close()
+            except Exception:
+                pass
+
+
+__all__ = ["StudentProfilePage"]

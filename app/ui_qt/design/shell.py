@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.ui_qt.design.icons import set_icon
+from app.ui_qt.design.widgets import remove_window_close_button
 from app.ui_qt.theme import Theme
 
 
@@ -312,6 +313,7 @@ class ShellWindow(QMainWindow):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
+        remove_window_close_button(self)
         self.setMinimumSize(*min_size)
         self.resize(1400, 900)
         self.setStyleSheet(f"QMainWindow {{ background-color: {Theme.BG_BASE}; }}")

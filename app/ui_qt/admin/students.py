@@ -39,6 +39,7 @@ from app.ui_qt.design.widgets import (
     fit_table_columns,
     make_button,
     make_table,
+    remove_window_close_button,
 )
 from app.ui_qt.stats.common import (
     build_filter_card,
@@ -47,6 +48,7 @@ from app.ui_qt.stats.common import (
     page_background,
     summary_chip,
 )
+from app.ui_qt.student.teacher_card import StudentCardDialog
 from app.ui_qt.theme import Theme
 
 
@@ -154,6 +156,15 @@ class StudentsPage(QWidget):
         add_btn.clicked.connect(self._add_students)
         actions.addWidget(add_btn)
 
+        card_btn = make_button(
+            "Карточка ученика", "secondary", icon="fa5s.id-card"
+        )
+        card_btn.setToolTip(
+            "Прогресс, навыки, бейджи, письмо и цель класса для выбранного ученика"
+        )
+        card_btn.clicked.connect(self._open_student_card)
+        actions.addWidget(card_btn)
+
         del_btn = make_button(
             "Удалить выбранных", "danger", icon="fa5s.trash-alt"
         )
@@ -211,6 +222,7 @@ class StudentsPage(QWidget):
 
         hint = QLabel(
             "Двойной клик или Пробел — переключить статус «Сдаёт ОГЭ». "
+            "«Карточка ученика» — прогресс, навыки, бейджи и письмо. "
             "Ctrl+A — выделить всех, Ctrl+S — сохранить. "
             "Изменения применяются кнопкой «Сохранить изменения»."
         )
@@ -424,6 +436,25 @@ class StudentsPage(QWidget):
         if index.column() == 9:
             self._toggle_exam_selected()
 
+    def _open_student_card(self) -> None:
+        """Открывает карточку прогресса выбранного ученика."""
+        students = self._selected_students()
+        if len(students) != 1:
+            QMessageBox.information(
+                self,
+                "Выберите ученика",
+                "Для карточки выберите ровно одного ученика в таблице.",
+            )
+            return
+        try:
+            student_id = int(students[0].get("id") or 0)
+        except (TypeError, ValueError):
+            student_id = 0
+        if student_id <= 0:
+            return
+        dialog = StudentCardDialog(student_id, self)
+        dialog.exec()
+
     def _toggle_exam_selected(self) -> None:
         rows = self.table.selectionModel().selectedRows()
         if not rows:
@@ -594,6 +625,7 @@ class AddStudentsDialog(QDialog):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.setWindowTitle("Добавление учеников")
+        remove_window_close_button(self)
         self.resize(1100, 680)
         self.inserted = 0
         self.pending: list[dict] = []

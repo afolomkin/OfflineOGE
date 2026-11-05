@@ -32,6 +32,7 @@ from app.ui_qt.design.widgets import (
     Card,
     make_button,
     page_background,
+    remove_window_close_button,
     tint,
 )
 from app.ui_qt.theme import Theme
@@ -120,6 +121,7 @@ class FirstRunWizard(QDialog):
     def __init__(self, initial_folder: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Первичная настройка OfflineOGE")
+        remove_window_close_button(self)
         self.setFixedWidth(700)
         page_background(self)
         self.setStyleSheet(

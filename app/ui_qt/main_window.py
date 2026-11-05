@@ -1,22 +1,33 @@
 import os
 import sys
+import time
+from datetime import datetime
 
 import qtawesome as qta
 
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFrame,
     QPushButton, QLabel, QStackedWidget, QApplication, QDialog,
-    QGraphicsDropShadowEffect, QGraphicsOpacityEffect
+    QGraphicsDropShadowEffect, QGraphicsOpacityEffect, QMessageBox
 )
-from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve, QRect, QRectF, QPointF
+from PySide6.QtCore import (
+    Qt, QTimer, QPropertyAnimation, QEasingCurve, QRect, QRectF, QPointF, QEvent
+)
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QLinearGradient
 
 from app import _state
 from app.core import settings_repo
+from app.core.student_profile_repo import load_profile
+from app.testing.practice_variant import (
+    PRACTICE_TASK_COUNT,
+    build_practice_images,
+)
 from app.ui_qt.design.shell import Sidebar
-from app.ui_qt.design.widgets import page_background
+from app.ui_qt.design.widgets import page_background, remove_window_close_button
 from app.ui_qt.theme import Theme
 from app.ui_qt.main_charts import ChartPanel
+from app.ui_qt.student.cabinet import StudentProfilePage
+from app.ui_qt.student.picker import StudentPickerDialog
 from app.ui_qt.testing_view import TestingView
 
 
@@ -281,10 +292,13 @@ class _AboutDialog(QDialog):
 
 
 class MainWindow(QMainWindow):
+    CABINET_IDLE_SECONDS = 5 * 60
+
     def __init__(self):
         super().__init__()
         win_title = f"OfflineOGE — {_state.oge_title}" if _state.oge_title else "OfflineOGE"
         self.setWindowTitle(win_title)
+        remove_window_close_button(self)
 
         screen = QApplication.primaryScreen().geometry()
         w, h = int(screen.width() * 0.92), int(screen.height() * 0.88)
@@ -293,6 +307,10 @@ class MainWindow(QMainWindow):
         self._stats_window = None
         self._admin_window = None
         self._active_test = None
+        self._cabinet_open = False
+        self._cabinet_student_id: int | None = None
+        self._last_activity = time.monotonic()
+        self._toast_label: QLabel | None = None
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -310,6 +328,13 @@ class MainWindow(QMainWindow):
 
         self.sidebar.set_current("home")
         self.stacked.setCurrentWidget(self.chart_panel)
+
+        self.chart_panel.profile_requested.connect(self.open_cabinet)
+        self.cabinet_panel.logout_requested.connect(self._on_cabinet_logout)
+        self.cabinet_panel.login_requested.connect(self._on_cabinet_login)
+        self.cabinet_panel.start_test_requested.connect(self._start_test_from_cabinet)
+        self.cabinet_panel.practice_requested.connect(self._start_practice)
+        self._setup_cabinet_idle()
 
         from app.ui_qt.bridge import app_bridge
         app_bridge.charts_refresh.connect(self._on_charts_refresh)
@@ -335,6 +360,11 @@ class MainWindow(QMainWindow):
 
     def _on_charts_refresh(self):
         self.chart_panel.refresh()
+        if self._cabinet_open:
+            try:
+                self.cabinet_panel.refresh()
+            except Exception:
+                pass
 
     def _build_sidebar(self):
         logo_path = os.path.join(_state.filepath, "logo.png") if _state.filepath else ""
@@ -345,6 +375,7 @@ class MainWindow(QMainWindow):
         )
         sections = [
             ("home", "Главная", "fa5s.home"),
+            ("profile", "Мой прогресс", "fa5s.user-graduate"),
             ("testing", "Тестирование", "fa5s.play-circle"),
             ("stats", "Статистика", "fa5s.chart-bar"),
             ("admin", "Администратор", "fa5s.cog"),
@@ -366,8 +397,13 @@ class MainWindow(QMainWindow):
 
     def _nav_click(self, key: str):
         if key == "home":
+            if self._cabinet_open:
+                self.close_cabinet("manual")
             self.stacked.setCurrentWidget(self.chart_panel)
             self.chart_panel.refresh()
+            return
+        if key == "profile":
+            self.open_cabinet()
             return
         if key == "testing":
             self.stacked.setCurrentWidget(self.testing_panel)
@@ -435,6 +471,8 @@ class MainWindow(QMainWindow):
         self.stacked.addWidget(self.chart_panel)
         self.testing_panel = TestingView()
         self.stacked.addWidget(self.testing_panel)
+        self.cabinet_panel = StudentProfilePage()
+        self.stacked.addWidget(self.cabinet_panel)
 
         panel = QWidget()
         page_background(panel)
@@ -467,14 +505,252 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+    # ---------------------------------------------------------------- кабинет
+    def open_cabinet(self, student: dict | None = None) -> None:
+        """Открывает «Мой прогресс». Без пароля: класс + ФИО."""
+        if self._active_test is not None:
+            return
+        if student is None and self._cabinet_open:
+            # Уже открыт — просто возвращаемся на страницу.
+            self.stacked.setCurrentWidget(self.cabinet_panel)
+            self._last_activity = time.monotonic()
+            return
+        if student is None:
+            student = self._ask_cabinet_student()
+            if student is None:
+                self._restore_sidebar_selection()
+                return
+
+        profile = load_profile(int(student.get("id") or 0), _state.filepath)
+        if profile is None:
+            QMessageBox.warning(
+                self,
+                "Не удалось открыть кабинет",
+                "Ученик не найден в базе. Попробуйте выбрать его ещё раз.",
+            )
+            self._restore_sidebar_selection()
+            return
+
+        self._cabinet_student_id = profile.student_id
+        self.cabinet_panel.set_profile(profile)
+        self.sidebar.hide()
+        self.stacked.setCurrentWidget(self.cabinet_panel)
+        self._cabinet_open = True
+        self._last_activity = time.monotonic()
+        self._idle_timer.start()
+
+    def close_cabinet(self, reason: str = "manual") -> None:
+        """Закрывает кабинет и сбрасывает выбранного ученика."""
+        if self._active_test is not None:
+            return
+        self._idle_timer.stop()
+        self._cabinet_open = False
+        self._cabinet_student_id = None
+        self.cabinet_panel.clear_profile()
+        self.sidebar.show()
+        self.sidebar.set_current("home")
+        self.stacked.setCurrentWidget(self.chart_panel)
+        try:
+            self.chart_panel.refresh()
+        except Exception:
+            pass
+        if reason == "idle":
+            self._show_toast("Вы вышли из кабинета: 5 минут бездействия.")
+
+    def _ask_cabinet_student(self) -> dict | None:
+        dialog = StudentPickerDialog(self)
+        if dialog.exec() != QDialog.Accepted:
+            return None
+        return dialog.selected_student()
+
+    def _on_cabinet_login(self) -> None:
+        student = self._ask_cabinet_student()
+        if student is not None:
+            self.open_cabinet(student)
+
+    def _on_cabinet_logout(self) -> None:
+        self.close_cabinet("manual")
+        self._show_toast("Вы вышли из кабинета.")
+
+    def _start_test_from_cabinet(self) -> None:
+        """Переходит на «Тестирование» с уже выбранным учеником."""
+        profile = self.cabinet_panel.profile
+        if profile is None:
+            return
+        student = {
+            "id": profile.student_id,
+            "klass": profile.klass,
+            "lname": profile.lname,
+            "fname": profile.fname,
+            "och": profile.och,
+            "is_exam": 0,
+        }
+        self.close_cabinet("test")
+        self.sidebar.set_current("testing")
+        self.stacked.setCurrentWidget(self.testing_panel)
+        self.testing_panel._load_students()
+        self.testing_panel.select_student(student)
+
+    def _start_practice(self, task_type: int = 0) -> None:
+        """Запускает короткую тренировку из кабинета.
+
+        ``task_type == 0`` — разминка по самым слабым номерам заданий,
+        иначе — три задания выбранного номера. Результат пишется с
+        ``blocked=1``: он не попадает в журнал и статистику, но навыки и
+        растение обновляются.
+        """
+        profile = self.cabinet_panel.profile
+        if profile is None or self._active_test is not None:
+            return
+
+        if int(task_type) > 0:
+            task_types = [int(task_type)]
+        else:
+            task_types = [
+                group.task_type
+                for group in sorted(profile.skills, key=lambda item: item.value)[
+                    :PRACTICE_TASK_COUNT
+                ]
+            ]
+            if len(task_types) < PRACTICE_TASK_COUNT:
+                subject = getattr(_state, "subject_profile", None)
+                available: list[int] = []
+                if subject is not None:
+                    try:
+                        available = list(subject.task_numbers())
+                    except Exception:
+                        available = []
+                for number in available:
+                    if number not in task_types:
+                        task_types.append(number)
+                    if len(task_types) >= PRACTICE_TASK_COUNT:
+                        break
+
+        images = build_practice_images(
+            _state.filepath,
+            int(profile.task_level or 0),
+            {str(key): value for key, value in profile.raw_skills.items()},
+            task_types,
+            count=PRACTICE_TASK_COUNT,
+        )
+        if not images:
+            QMessageBox.information(
+                self,
+                "Тренировка недоступна",
+                "Не нашёл заданий для тренировки. Проверьте папки с заданиями "
+                "в каталоге данных.",
+            )
+            return
+
+        variant = str(self.testing_panel._generate_variant_number())
+        _state.pending_test_data = {
+            "student": [
+                profile.klass,
+                profile.lname,
+                profile.fname,
+                profile.och,
+                variant,
+                datetime.now().strftime("%Y-%m-%d"),
+            ],
+            "images": list(images),
+            "practice": True,
+        }
+
+        from app.ui_qt.testing.test_window import TestWindow
+
+        try:
+            window = TestWindow()
+        except Exception as ex:  # noqa: BLE001
+            _state.pending_test_data = None
+            QMessageBox.critical(
+                self, "Не удалось начать тренировку", f"Ошибка запуска:\n{ex}"
+            )
+            return
+
+        window.closed.connect(lambda: self.release_test_window(window))
+        self.close_cabinet("practice")
+        self.embed_test_window(window)
+
+    def _restore_sidebar_selection(self) -> None:
+        current = self.stacked.currentWidget()
+        if current is self.testing_panel:
+            self.sidebar.set_current("testing")
+        else:
+            self.sidebar.set_current("home")
+
+    # ------------------------------------------------------------ автовыход
+    def _setup_cabinet_idle(self) -> None:
+        self._idle_timer = QTimer(self)
+        self._idle_timer.setInterval(10_000)
+        self._idle_timer.timeout.connect(self._check_cabinet_idle)
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        if self._cabinet_open and event.type() in (
+            QEvent.MouseButtonPress,
+            QEvent.MouseButtonDblClick,
+            QEvent.MouseMove,
+            QEvent.Wheel,
+            QEvent.KeyPress,
+            QEvent.TouchBegin,
+        ):
+            self._last_activity = time.monotonic()
+        return super().eventFilter(obj, event)
+
+    def _check_cabinet_idle(self) -> None:
+        if not self._cabinet_open:
+            return
+        # Диалог, чат или тест — не повод выкидывать ученика из кабинета.
+        if (
+            QApplication.activeModalWidget() is not None
+            or self.cabinet_panel.has_open_dialog()
+            or self._active_test is not None
+        ):
+            self._last_activity = time.monotonic()
+            return
+        if time.monotonic() - self._last_activity >= self.CABINET_IDLE_SECONDS:
+            self.close_cabinet("idle")
+
+    def _show_toast(self, text: str, timeout_ms: int = 4000) -> None:
+        if self._toast_label is None:
+            label = QLabel(self.centralWidget())
+            label.setStyleSheet(
+                "background-color: rgba(15,23,42,0.92); color: white;"
+                "border-radius: 10px; padding: 9px 16px; font-size: 13px;"
+            )
+            label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            label.hide()
+            self._toast_label = label
+            self._toast_timer = QTimer(self)
+            self._toast_timer.setSingleShot(True)
+            self._toast_timer.timeout.connect(label.hide)
+        label = self._toast_label
+        label.setText(text)
+        label.adjustSize()
+        parent = self.centralWidget()
+        if parent is not None:
+            x = max(8, (parent.width() - label.width()) // 2)
+            y = max(8, parent.height() - label.height() - 26)
+            label.move(x, y)
+        label.show()
+        label.raise_()
+        self._toast_timer.start(timeout_ms)
+
     def closeEvent(self, event):  # noqa: N802
-        # Пока идёт тест, главное окно закрываем только вместе с ним:
-        # тест сначала спрашивает подтверждение выхода.
+        # Пока идёт тест, главное окно не закрываем. Тест сначала спрашивает
+        # подтверждение выхода, а после выхода нужно вернуться в главное меню,
+        # а не завершить программу. Поэтому событие закрытия главного окна
+        # всегда отменяем: выйти из приложения можно повторным закрытием уже
+        # из главного меню.
         if self._active_test is not None:
             self._active_test.close()
-            if self._active_test is not None:
-                event.ignore()
-                return
+            event.ignore()
+            return
+        if self._cabinet_open:
+            self._idle_timer.stop()
+            self.cabinet_panel.clear_profile()
         super().closeEvent(event)
 
     def _exit_app(self):

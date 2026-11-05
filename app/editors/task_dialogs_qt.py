@@ -36,6 +36,7 @@ from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import list_tasks, upsert_task
 from app.core import test_history_repo, log_repo
+from app.ui_qt.design.widgets import remove_window_close_button
 from app.ui_qt.theme import Theme
 
 
@@ -100,6 +101,7 @@ class _AddTaskDialog(QDialog):
     def __init__(self, task_type=None, skill_id=None, on_save_callback=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Добавить задачу")
+        remove_window_close_button(self)
         self.resize(1400, 900)
         self._on_save_callback = on_save_callback
         self._image = None  # QPixmap текущего изображения
@@ -149,6 +151,9 @@ class _AddTaskDialog(QDialog):
         save_btn = _btn("💾 Сохранить", primary=True)
         save_btn.clicked.connect(self._save_data)
         left.addWidget(save_btn)
+        close_btn = _btn("✕ Закрыть", danger=True)
+        close_btn.clicked.connect(self.close)
+        left.addWidget(close_btn)
 
         # -------- правая половина: навыки --------------------------------
         right = QVBoxLayout()
@@ -372,6 +377,7 @@ class _CascadePreviewDialog(QDialog):
     def __init__(self, affected_update, affected_no_update, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Каскадный пересчёт")
+        remove_window_close_button(self)
         self.resize(1400, 700)
         layout = QVBoxLayout(self)
 
@@ -433,6 +439,7 @@ class _ErrorManagementDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Ошибки")
+        remove_window_close_button(self)
         self.resize(1400, 800)
         self._all_error_filenames = []
         self._current_pixmap = None
@@ -488,6 +495,10 @@ class _ErrorManagementDialog(QDialog):
             btn = _btn(text, primary=primary, danger=(text.startswith("❌")))
             btn.clicked.connect(handler)
             edit_form.addWidget(btn, row, 0, 1, 2)
+
+        close_btn = _btn("✕ Закрыть")
+        close_btn.clicked.connect(self.close)
+        edit_form.addWidget(close_btn, 7, 0, 1, 2)
 
         self._update_tree()
 

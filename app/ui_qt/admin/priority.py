@@ -30,7 +30,12 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.ui_qt.common import apply_card, ask_yes_no
-from app.ui_qt.design.widgets import PageHeader, fit_table_columns, make_button
+from app.ui_qt.design.widgets import (
+    PageHeader,
+    fit_table_columns,
+    make_button,
+    remove_window_close_button,
+)
 from app.ui_qt.stats.common import (
     checkbox_style,
     combo_style,
@@ -99,6 +104,7 @@ class PriorityEditDialog(QDialog):
     def __init__(self, skill: dict, conn: sqlite3.Connection, parent: QWidget) -> None:
         super().__init__(parent)
         self.setWindowTitle("Настройка приоритетов микронавыка")
+        remove_window_close_button(self)
         self.setFixedWidth(520)
         self._skill = skill
         self._conn = conn

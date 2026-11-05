@@ -25,6 +25,7 @@ from app.core.tasks_repository import (
     scan_task_files,
     upsert_task,
 )
+from app.ui_qt.design.widgets import remove_window_close_button
 from app.ui_qt.theme import Theme
 from app.ui_qt.bridge import app_bridge
 from app.editors.task_dialogs_qt import show_add_task_dialog, show_error_management_dialog
@@ -127,6 +128,7 @@ class TasksEditorQt(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Редактор заданий")
+        remove_window_close_button(self)
         self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
 
         screen = QApplication.primaryScreen().geometry()

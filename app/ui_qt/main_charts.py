@@ -10,7 +10,7 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QSizePolicy
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 
 from app import _state
 from app.core.data_manager import read_students_from_db
@@ -337,6 +337,8 @@ class _ChartData:
 
 
 class ChartPanel(QWidget):
+    profile_requested = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         page_background(self)
@@ -407,6 +409,12 @@ class ChartPanel(QWidget):
 
         self.summary_strip = SummaryStrip(_state.vers or "")
         self.summary_strip.update_data(self.data)
+        self.profile_btn = self.summary_strip.add_action(
+            "Мой прогресс", "fa5s.user-graduate"
+        )
+        self.profile_btn.clicked.connect(
+            lambda _checked=False: self.profile_requested.emit()
+        )
         root.addWidget(self.summary_strip)
 
         self.grid = ResponsiveGrid(min_column_width=380, spacing=18, max_columns=3)
@@ -425,7 +433,7 @@ class ChartPanel(QWidget):
             self.grid.addWidget(card)
 
     def _card(self, title, icon):
-        card = ChartCard(title, icon)
+        card = ChartCard(title, icon, elevated=True)
         card.setMinimumHeight(290)
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         fig, canvas = _create_canvas()
@@ -456,7 +464,7 @@ class ChartPanel(QWidget):
         step = max(1, (len(x) + 11) // 12)
         ax.set_xticks(x[::step])
         ax.set_xticklabels([str(v) for v in d.sol_left[::step]], fontsize=8)
-        ax.set_ylim(0, 105)
+        ax.set_ylim(0, 120)
         ax.set_ylabel("Решаемость, %", fontsize=9)
         ax.legend(fontsize=8, loc="upper right", frameon=False, ncol=2)
         polish_axes(ax)

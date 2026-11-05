@@ -45,7 +45,12 @@ from app.stats.data.skills import (
     read_classes,
 )
 from app.ui_qt.design.charts import ChartCard
-from app.ui_qt.design.widgets import fit_table_columns, page_background, make_button
+from app.ui_qt.design.widgets import (
+    fit_table_columns,
+    make_button,
+    page_background,
+    remove_window_close_button,
+)
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -702,6 +707,7 @@ class TaskPickerDialog(QDialog):
         self.skill = skill
         self.selected_task: str | None = None
         self.setWindowTitle(f"Задания навыка: {skill.skill_name}")
+        remove_window_close_button(self)
         self.resize(1000, 640)
         page_background(self)
 

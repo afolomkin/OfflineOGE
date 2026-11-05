@@ -418,11 +418,16 @@ class SettingsPage(QWidget):
         layout.addLayout(date_row)
 
         dates_note = QLabel(
-            "Формат даты: ГГГГ-ММ-ДД. На дашборде вне периода показывается "
-            "только общее число пройденных тестов."
+            "При выборе учебного года даты автоматически выставляются "
+            "с 01.09 по 31.08. Формат даты: ГГГГ-ММ-ДД. На дашборде вне "
+            "периода показывается только общее число пройденных тестов."
         )
+        dates_note.setWordWrap(True)
         dates_note.setStyleSheet(NOTE_QSS)
         layout.addWidget(dates_note)
+
+        self.year_combo.currentTextChanged.connect(self._sync_dates_to_year)
+        self._sync_dates_to_year(self.year_combo.currentText())
 
         import_btn = make_button(
             "Импорт учеников из файла", "primary", icon="fa5s.download"
@@ -435,6 +440,47 @@ class SettingsPage(QWidget):
         layout.addWidget(import_note)
         layout.addStretch()
         return self._page_scroll(page)
+
+    @staticmethod
+    def _academic_year_bounds(value: str) -> tuple[str, str] | None:
+        """Границы учебного года: 01.09 стартового года — 31.08 следующего.
+
+        Понимает ``2026-2027``, ``26-27``, ``2026/2027`` и просто ``2026``.
+        """
+        text = (
+            str(value or "")
+            .strip()
+            .replace("–", "-")
+            .replace("—", "-")
+            .replace("/", "-")
+        )
+        parts = [part.strip() for part in text.split("-") if part.strip()]
+        if not parts:
+            return None
+        try:
+            start_year = int(parts[0])
+        except ValueError:
+            return None
+        if start_year < 100:
+            start_year += 2000
+        if not 1900 <= start_year <= 2200:
+            return None
+        return f"{start_year:04d}-09-01", f"{start_year + 1:04d}-08-31"
+
+    def _sync_dates_to_year(self, value: str) -> None:
+        """Подставляет даты периода при выборе учебного года."""
+        if not hasattr(self, "start_date") or not hasattr(self, "end_date"):
+            return
+        bounds = self._academic_year_bounds(value)
+        if bounds is None:
+            return
+        start_text, end_text = bounds
+        start_date = QDate.fromString(start_text, "yyyy-MM-dd")
+        end_date = QDate.fromString(end_text, "yyyy-MM-dd")
+        if not start_date.isValid() or not end_date.isValid():
+            return
+        self.start_date.setDate(start_date)
+        self.end_date.setDate(end_date)
 
     def _build_subject_page(self) -> QWidget:
         page, layout = _section("Предмет")

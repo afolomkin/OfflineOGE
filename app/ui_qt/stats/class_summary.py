@@ -43,7 +43,11 @@ from app.stats.data.class_summary import (
 )
 from app.ui_qt.common import apply_card
 from app.ui_qt.design.charts import ChartCard, polish_axes
-from app.ui_qt.design.widgets import page_background, make_button
+from app.ui_qt.design.widgets import (
+    make_button,
+    page_background,
+    remove_window_close_button,
+)
 from app.ui_qt.stats.common import (
     build_filter_card,
     open_file,
@@ -510,6 +514,7 @@ class JournalDialog(QDialog):
         self.setWindowTitle(
             f"Журнал: {klass} ({start.strftime('%d.%m')} - {end.strftime('%d.%m')})"
         )
+        remove_window_close_button(self)
         self.resize(1100, 600)
         page_background(self)
 
@@ -633,6 +638,7 @@ class BatchVariantDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Подбор варианта")
+        remove_window_close_button(self)
         self.setFixedWidth(420)
         page_background(self)
 

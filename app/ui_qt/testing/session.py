@@ -62,6 +62,8 @@ class TestResult:
     drawing_data: dict = field(default_factory=dict)
     per_task_seconds: list[float] = field(default_factory=list)
     theory_used: dict[int, int] = field(default_factory=dict)
+    #: Короткая тренировка: результат пишется с blocked=1 и не идёт в журнал.
+    practice: bool = False
 
     def draft_review_payload(self) -> dict:
         return {
@@ -113,6 +115,7 @@ class TestSession:
         self.images = self.images[: self.total_tasks]
 
         self.offline_mode = bool(pending.get("offline_mode", False))
+        self.practice = bool(pending.get("practice", False))
         self.offline_answer_map: dict[str, str] = {
             str(k): str(v) for k, v in pending.get("answer_map", {}).items()
         }
@@ -447,6 +450,19 @@ class TestSession:
             print(f"[TestSession] Ошибка поиска student_id: {ex}")
             return 0
 
+    @staticmethod
+    def _task_number_for_image(position: int, image_path: str) -> int:
+        """Номер задания для обновления навыков.
+
+        В полном тесте позиция совпадает с номером задания, а в тренировке
+        задания идут вперемешку из разных номеров. Номер берём из папки
+        файла (``9/9_12.jpg`` → 9); если папка не числовая — позиция.
+        """
+        parent = os.path.basename(os.path.dirname(str(image_path)))
+        if parent.isdigit() and int(parent) > 0:
+            return int(parent)
+        return position + 1
+
     def finish(self) -> TestResult:
         if self.finished:
             raise RuntimeError("Тест уже завершён")
@@ -478,7 +494,9 @@ class TestSession:
             right_ans = correct_answers.get(img_name)
             is_solved = bool(right_ans) and user_ans == str(right_ans).lower()
             self.scores.append(1 if is_solved else 0)
-            task_results.append((i + 1, img_name, is_solved))
+            task_results.append(
+                (self._task_number_for_image(i, self.images[i]), img_name, is_solved)
+            )
 
         total_score = sum(self.scores)
         grade = self.utils.calculate_grade(total_score)
@@ -538,6 +556,7 @@ class TestSession:
                     tasks=tasks_payload,
                     explicit_id=int(self.variant) if str(self.variant).isdigit() else None,
                     academic_year=current_ay,
+                    blocked=self.practice,
                 )
             except Exception as ex:
                 try:
@@ -582,7 +601,10 @@ class TestSession:
                         pass
 
             self._refresh_progress(task_results, current_ay, saved_test_id)
-            self._update_plant_stage(grade)
+            solved_count = sum(1 for _, _, is_solved in task_results if is_solved)
+            self._update_plant_stage(
+                grade, solved=solved_count, total=self.total_tasks
+            )
         else:
             # Офлайн-режим (ученик дома): не пишем в общую БД.
             # Результат будет собран в TestResult и экспортирован в файл.
@@ -637,6 +659,7 @@ class TestSession:
             images=list(self.images),
             drawing_data=self.drawing_data,
             per_task_seconds=self.per_task_seconds,
+            practice=self.practice,
         )
 
     def _collect_drafts(self, image_names: list[str], user_ans_log: list[str]) -> dict:
@@ -700,7 +723,15 @@ class TestSession:
         except Exception as ex:
             print(f"[TestSession] Ошибка автокорректировки уровней: {ex}")
 
-    def _update_plant_stage(self, grade: int) -> None:
+    def _update_plant_stage(
+        self, grade: int, solved: int | None = None, total: int | None = None
+    ) -> None:
+        """Растёт за усилие: решена хотя бы половина заданий (минимум 3).
+
+        Раньше стадия зависела только от оценки > 2, и слабый ученик с
+        четырьмя решёнными заданиями не видел роста. Теперь ростят именно
+        решённые задания, а стадия никогда не уменьшается.
+        """
         if not self.student_id:
             return
         try:
@@ -709,7 +740,12 @@ class TestSession:
             c.execute("SELECT plant_stage FROM students WHERE id = ?", (self.student_id,))
             row = c.fetchone()
             stage = int(row[0]) if row and row[0] is not None else 0
-            if grade > 2 and stage < 7:
+            if solved is None or total is None:
+                effort_ok = grade > 2
+            else:
+                need = max(3, (int(total) + 1) // 2)
+                effort_ok = int(solved) >= need
+            if effort_ok and stage < 7:
                 stage += 1
                 c.execute(
                     "UPDATE students SET plant_stage = ? WHERE id = ?",

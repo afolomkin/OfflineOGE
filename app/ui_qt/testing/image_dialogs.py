@@ -23,7 +23,13 @@ from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import get_answer_map
 from app.core import test_history_repo
 from app.stats.data.task_slots import task_count_for_records
-from app.ui_qt.design.widgets import apply_card, make_button, page_background, tint
+from app.ui_qt.design.widgets import (
+    apply_card,
+    make_button,
+    page_background,
+    remove_window_close_button,
+    tint,
+)
 from app.ui_qt.theme import Theme
 from app.ui_qt.testing.canvas import TaskCanvas
 
@@ -56,6 +62,7 @@ class ImageZoomDialog(QDialog):
         self.image_path = image_path
         self.setWindowTitle(f"{title} (ЛКМ — рисовать, ПКМ — стирать)")
         self.setWindowFlag(Qt.Window, True)
+        remove_window_close_button(self)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.resize(1200, 800)
         page_background(self)
@@ -113,6 +120,10 @@ class ImageZoomDialog(QDialog):
         save_btn = make_button("Сохранить", "success", "fa5s.download")
         save_btn.clicked.connect(self._save_image)
         layout.addWidget(save_btn)
+
+        close_btn = make_button("Закрыть", "ghost", "fa5s.times")
+        close_btn.clicked.connect(self.close)
+        layout.addWidget(close_btn)
         return bar
 
     def _save_image(self) -> None:
@@ -151,6 +162,7 @@ class TaskImagePickerDialog(QDialog):
         self.active_variant_data = active_variant_data
         self.setWindowTitle("Выбор изображения задания")
         self.setWindowFlag(Qt.Window, True)
+        remove_window_close_button(self)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.resize(1200, 700)
         page_background(self)
@@ -265,6 +277,10 @@ class TaskImagePickerDialog(QDialog):
         text.addWidget(hint)
         layout.addLayout(text)
         layout.addStretch()
+
+        close_btn = make_button("Закрыть", "ghost", "fa5s.times")
+        close_btn.clicked.connect(self.close)
+        layout.addWidget(close_btn)
         return bar
 
     # ------------------------------------------------------------------ data

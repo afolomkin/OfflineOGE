@@ -65,6 +65,7 @@ from app.ui_qt.design.widgets import (
     fit_table_columns,
     make_button,
     make_table,
+    remove_window_close_button,
 )
 from app.ui_qt.stats.common import (
     build_filter_card,
@@ -252,6 +253,7 @@ class CascadeDialog(QDialog):
     def __init__(self, affected: list[dict], parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Подтверждение каскадного обновления")
+        remove_window_close_button(self)
         self.resize(820, 440)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 16)
@@ -392,6 +394,16 @@ class RecordsPage(QWidget):
         self.problem_check = QCheckBox("Только проблемные")
         self.problem_check.toggled.connect(lambda _v: self.apply_filter())
         frow.addWidget(self.problem_check)
+
+        # Тренировки пишутся с blocked=1, но это не проблемные записи:
+        # по умолчанию не показываем их и не смешиваем с обычными попытками.
+        self.practice_check = QCheckBox("Показывать тренировки")
+        self.practice_check.setToolTip(
+            "Короткие тренировки из кабинета: 3 задания, в журнал и статистику "
+            "не попадают"
+        )
+        self.practice_check.toggled.connect(lambda _v: self.apply_filter())
+        frow.addWidget(self.practice_check)
         frow.addStretch()
         recalc_btn = make_button(
             "Пересчитать ср. балл", "secondary", icon="fa5s.calculator", height=28
@@ -947,9 +959,30 @@ class RecordsPage(QWidget):
 
     def _is_problem_record(self, record: list[str]) -> bool:
         variant = str(record[0]).strip() if record else ""
+        if self._is_practice_record(record):
+            return False
         if variant.startswith("#"):
             return True
         return self._record_grade(record) == "2"
+
+    @staticmethod
+    def _is_practice_record(record: list[str]) -> bool:
+        """Короткая тренировка из кабинета.
+
+        Тренировки сохраняются с ``blocked=1``, но в отличие от полного
+        теста содержат только 3 задания. Остальные слоты (4–10) остаются
+        пустыми, поэтому такую запись можно отличить от «подозрительной»
+        без отдельного поля в базе.
+        """
+        variant = str(record[0]).strip() if record else ""
+        if not variant.startswith("#"):
+            return False
+        filled = sum(
+            1
+            for index in range(7, 17)
+            if len(record) > index and str(record[index]).strip()
+        )
+        return 0 < filled < 10
 
     # ------------------------------------------------- дополнительные задания
     @staticmethod
@@ -1107,9 +1140,12 @@ class RecordsPage(QWidget):
         selected_class = self.class_filter.currentText().strip()
         selected_year = self.year_filter.currentText().strip()
         only_problem = self.problem_check.isChecked()
+        show_practice = self.practice_check.isChecked()
 
         filtered: list[int] = []
         for index, record in enumerate(self.records):
+            if not show_practice and self._is_practice_record(record):
+                continue
             if selected_year and selected_year != "Все":
                 if self._record_years[index] != selected_year:
                     continue
@@ -1134,6 +1170,7 @@ class RecordsPage(QWidget):
         self.class_filter.setCurrentText("Все")
         self.year_filter.setCurrentText(self._default_year())
         self.problem_check.setChecked(False)
+        self.practice_check.setChecked(False)
         self.filtered_indices = None
         self.update_display()
 
@@ -1157,13 +1194,19 @@ class RecordsPage(QWidget):
             ).strip() or "—"
             total = self._record_total(record)
             grade = self._record_grade(record)
+            is_practice = self._is_practice_record(record)
             is_problem = self._is_problem_record(record)
             total_sum += total
             if is_problem:
                 problem_count += 1
 
-            status = "⚠" if is_blocked else ("!" if is_problem else "✓")
+            if is_practice:
+                status = "🌱"
+            else:
+                status = "⚠" if is_blocked else ("!" if is_problem else "✓")
             state = _ROW_BLOCKED if is_blocked else (_ROW_PROBLEM if is_problem else _ROW_NORMAL)
+            if is_practice:
+                state = _ROW_NORMAL
             computer = record[49].strip() if len(record) > 49 else ""
             computer_color = self._computer_colors.get(computer)
             values = (

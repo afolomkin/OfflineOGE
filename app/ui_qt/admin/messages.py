@@ -36,7 +36,11 @@ from app.core.data_manager import read_students_from_db
 from app.core.messaging import MessageManager
 from app.core.task_storage import TaskStorage
 from app.ui_qt.design.icons import set_icon
-from app.ui_qt.design.widgets import empty_state, make_button
+from app.ui_qt.design.widgets import (
+    empty_state,
+    make_button,
+    remove_window_close_button,
+)
 from app.ui_qt.testing.image_dialogs import ImageZoomDialog, TaskImagePickerDialog
 from app.ui_qt.theme import Theme
 
@@ -65,6 +69,7 @@ class StudentPickerDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Выбор ученика")
+        remove_window_close_button(self)
         self.resize(520, 620)
         self.selected_student_id: int | None = None
 

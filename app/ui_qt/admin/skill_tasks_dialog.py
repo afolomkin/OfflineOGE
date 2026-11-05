@@ -28,6 +28,7 @@ from app.ui_qt.design.widgets import (
     fit_table_columns,
     make_button,
     page_background,
+    remove_window_close_button,
     tint,
 )
 from app.ui_qt.stats.common import db_path, stats_table
@@ -83,6 +84,7 @@ class SkillTasksDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(f"Задания навыка: {skill_name}")
+        remove_window_close_button(self)
         self.resize(1100, 680)
         self.filepath = filepath or _filepath()
         self.tasks: list[dict] = []

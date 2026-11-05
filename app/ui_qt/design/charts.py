@@ -8,8 +8,10 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QFrame,
+    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QSizePolicy,
@@ -17,7 +19,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.ui_qt.design.widgets import apply_card
 from app.ui_qt.theme import Theme
 
 CHART_COLORS = (
@@ -76,7 +77,7 @@ def make_figure(
 
 
 class ChartCard(QFrame):
-    """Белая карточка графика с шапкой и слотом для canvas."""
+    """Карточка графика: мягкая тень, полупрозрачный canvas и шапка."""
 
     def __init__(
         self,
@@ -84,35 +85,59 @@ class ChartCard(QFrame):
         icon: str | None = None,
         subtitle: str = "",
         parent: QWidget | None = None,
+        *,
+        elevated: bool = False,
     ) -> None:
         super().__init__(parent)
-        apply_card(self, Theme.RADIUS_LG)
+        self.setObjectName("chartCard")
+        self.setStyleSheet(
+            f"""
+            QFrame#chartCard {{
+                background: qlineargradient(
+                    x1: 0, y1: 0, x2: 1, y2: 1,
+                    stop: 0 {Theme.BG_PANEL},
+                    stop: 0.58 {Theme.BG_PANEL},
+                    stop: 1 #F5F8FF
+                );
+                border: 1px solid {Theme.BORDER};
+                border-radius: {Theme.RADIUS_LG + 2}px;
+            }}
+            """
+        )
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        if elevated:
+            self.enable_shadow()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 6)
         layout.setSpacing(0)
 
         header = QFrame()
-        header.setFixedHeight(40)
+        header.setFixedHeight(44)
         header.setStyleSheet(
-            f"background: transparent; border: none;"
+            "background: transparent; border: none;"
             f"border-bottom: 1px solid {Theme.BORDER};"
         )
         head = QHBoxLayout(header)
         head.setContentsMargins(14, 0, 14, 0)
-        head.setSpacing(7)
+        head.setSpacing(8)
         if icon:
-            icon_label = QLabel()
+            icon_box = QLabel()
+            icon_box.setFixedSize(26, 26)
+            icon_box.setAlignment(Qt.AlignCenter)
+            icon_box.setStyleSheet(
+                f"background-color: {Theme.PRIMARY_LIGHT};"
+                "border: none; border-radius: 8px;"
+            )
             try:
                 import qtawesome as qta
 
-                icon_label.setPixmap(
-                    qta.icon(icon, color=Theme.PRIMARY).pixmap(14, 14)
+                icon_box.setPixmap(
+                    qta.icon(icon, color=Theme.PRIMARY).pixmap(13, 13)
                 )
             except Exception:
                 pass
-            head.addWidget(icon_label)
+            head.addWidget(icon_box)
         title_label = QLabel(title)
         title_label.setStyleSheet(
             f"color: {Theme.TEXT_PRIMARY}; font-size: 13px; font-weight: 600;"
@@ -128,6 +153,16 @@ class ChartCard(QFrame):
         head.addStretch()
         layout.addWidget(header)
         self._layout = layout
+
+    def enable_shadow(
+        self, blur: int = 24, offset_y: int = 5, alpha: int = 28
+    ) -> None:
+        """Мягкая статичная тень: один эффект на карточку, без анимации."""
+        effect = QGraphicsDropShadowEffect(self)
+        effect.setBlurRadius(blur)
+        effect.setOffset(0, offset_y)
+        effect.setColor(QColor(15, 23, 42, alpha))
+        self.setGraphicsEffect(effect)
 
     def addWidget(self, widget: QWidget, stretch: int = 1) -> None:  # noqa: N802
         self._layout.addWidget(widget, stretch)
@@ -175,6 +210,7 @@ def truncate_label(text: str, limit: int = 22) -> str:
 
 def show_empty(ax, text: str = "Нет данных") -> None:
     ax.clear()
+    ax.set_facecolor("none")
     ax.set_axis_off()
     ax.text(
         0.5,

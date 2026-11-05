@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core import settings_repo
 from app.ui_qt.design.shell import ShellWindow, Sidebar
-from app.ui_qt.design.widgets import make_button
+from app.ui_qt.design.widgets import make_button, remove_window_close_button
 from app.ui_qt.theme import Theme
 
 
@@ -38,6 +38,7 @@ NAV_ITEMS = (
     ("group", "Основные"),
     ("records", "Записи", "fa5s.table"),
     ("students", "Пользователи", "fa5s.users"),
+    ("badges", "Бейджи", "fa5s.medal"),
     ("drafts", "Черновики решений", "fa5s.edit"),
     ("group", "Навыки"),
     ("skills", "Навыки ученика", "fa5s.star"),
@@ -67,6 +68,7 @@ WINDOW_SECTIONS = {
 PAGE_MODULES = {
     "records": ("app.ui_qt.admin.records", "RecordsPage"),
     "students": ("app.ui_qt.admin.students", "StudentsPage"),
+    "badges": ("app.ui_qt.admin.badges", "BadgesPage"),
     "drafts": ("app.ui_qt.admin.drafts", "DraftsPage"),
     "skills_report": ("app.ui_qt.admin.skills_usage", "SkillsUsagePage"),
     "problem_skills": ("app.ui_qt.admin.low_coverage", "LowCoveragePage"),
@@ -88,6 +90,7 @@ PAGE_MODULES = {
 import app.editors.tasks_editor_qt as _hi_tasks_editor  # noqa: F401
 import app.skills.skills_editor_qt as _hi_skills_editor  # noqa: F401
 import app.ui_qt.admin.analytics as _hi_analytics  # noqa: F401
+import app.ui_qt.admin.badges as _hi_badges  # noqa: F401
 import app.ui_qt.admin.drafts as _hi_drafts  # noqa: F401
 import app.ui_qt.admin.dynamics as _hi_dynamics  # noqa: F401
 import app.ui_qt.admin.level_recalc as _hi_level_recalc  # noqa: F401
@@ -136,6 +139,7 @@ class PasswordDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Панель администратора")
+        remove_window_close_button(self)
         self.setModal(True)
         self.setFixedSize(400, 214)
         self.setStyleSheet(f"QDialog {{ background-color: {Theme.BG_PANEL}; }}")

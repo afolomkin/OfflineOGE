@@ -30,6 +30,7 @@ from app.ui_qt.design.widgets import (
     apply_card,
     make_button,
     page_background,
+    remove_window_close_button,
     restyle_button,
     show_message,
     summary_chip,
@@ -79,6 +80,7 @@ class TheoryDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(f"Теория к заданию №{task_num}")
         self.setWindowFlag(Qt.Window, True)
+        remove_window_close_button(self)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.resize(1000, 800)
         page_background(self)
@@ -97,6 +99,14 @@ class TheoryDialog(QDialog):
         card = Card(margins=(8, 8, 8, 8), spacing=0)
         card.body.addWidget(ScaledImageLabel(QPixmap(image_path)))
         layout.addWidget(card, 1)
+
+        footer = QHBoxLayout()
+        footer.setContentsMargins(0, 0, 0, 0)
+        footer.addStretch()
+        close_btn = make_button("Закрыть", "secondary", "fa5s.times")
+        close_btn.clicked.connect(self.close)
+        footer.addWidget(close_btn)
+        layout.addLayout(footer)
 
 
 # --------------------------------------------------------------------- result
@@ -219,26 +229,32 @@ class ResultPage(QWidget):
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
 
-        color = Theme.SUCCESS if self.result.grade >= 4 else Theme.DANGER
+        practice = bool(getattr(self.result, "practice", False))
+        if practice:
+            color = Theme.PRIMARY
+            grade_text = f"{self.result.total_score}/{self.result.total_tasks}"
+        else:
+            color = Theme.SUCCESS if self.result.grade >= 4 else Theme.DANGER
+            grade_text = str(self.result.grade)
         header = Card(margins=(20, 16, 20, 16), spacing=14)
         hl = QHBoxLayout()
         hl.setContentsMargins(0, 0, 0, 0)
         hl.setSpacing(16)
 
-        grade = QLabel(str(self.result.grade))
+        grade = QLabel(grade_text)
         grade.setFixedSize(72, 72)
         grade.setAlignment(Qt.AlignCenter)
         grade.setStyleSheet(
             f"background-color: {tint(color, 0.12)}; color: {color};"
             f"border: 1px solid {tint(color, 0.35)}; border-radius: {Theme.RADIUS_LG}px;"
-            "font-size: 34px; font-weight: bold;"
+            f"font-size: {22 if practice else 34}px; font-weight: bold;"
         )
         hl.addWidget(grade)
 
         text = QVBoxLayout()
         text.setContentsMargins(0, 0, 0, 0)
         text.setSpacing(2)
-        title = QLabel("Тест завершён")
+        title = QLabel("Тренировка завершена" if practice else "Тест завершён")
         title.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_TITLE}px; font-weight: bold;"
             f"color: {Theme.TEXT_PRIMARY}; background: transparent;"
@@ -247,6 +263,8 @@ class ResultPage(QWidget):
         who = " · ".join(
             part for part in (self.result.student_fio, self.result.klass) if part
         )
+        if practice:
+            who = " · ".join(part for part in (who, "в журнал не записывается") if part)
         subtitle = QLabel(who or f"Вариант №{self.result.variant}")
         subtitle.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_TERTIARY};"
@@ -270,11 +288,12 @@ class ResultPage(QWidget):
         back.clicked.connect(self.back_requested.emit)
         hl.addWidget(back)
 
-        export_btn = make_button(
-            "Экспорт результата", "secondary", icon="fa5s.file-export", height=28
-        )
-        export_btn.clicked.connect(self._export_result)
-        hl.addWidget(export_btn)
+        if not practice:
+            export_btn = make_button(
+                "Экспорт результата", "secondary", icon="fa5s.file-export", height=28
+            )
+            export_btn.clicked.connect(self._export_result)
+            hl.addWidget(export_btn)
 
         header.body.addLayout(hl)
         outer.addWidget(header)
@@ -444,11 +463,20 @@ class TestWindow(QMainWindow):
         self._chat_win = None
 
         title = _state.oge_title or "Тестирование"
+        if self.session.practice:
+            title = f"Тренировка · {title}"
         self.setWindowTitle(f"{title} | Вариант №{self.session.variant}")
+        remove_window_close_button(self)
         self.setMinimumSize(1000, 650)
         self.resize(1400, 900)
 
         self._build_ui()
+        if self.session.practice:
+            # «Отложить» пишет черновик по ключу ученика и могло бы затереть
+            # недоделанный полный тест — в тренировке эта кнопка не нужна.
+            later_btn = getattr(self, "later_btn", None)
+            if later_btn is not None:
+                later_btn.hide()
         self._start_timer()
 
         QTimer.singleShot(0, self._initial_task)
@@ -461,11 +489,6 @@ class TestWindow(QMainWindow):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         container.addWidget(self)
         container.setCurrentWidget(self)
-        # Без оконной рамки нет кнопки закрытия — добавляем свою.
-        exit_btn = make_button("Выйти", "ghost", "fa5s.sign-out-alt", height=36)
-        exit_btn.setToolTip("Выйти из теста без сохранения")
-        exit_btn.clicked.connect(self.close)
-        self._topbar_layout.addWidget(exit_btn)
         self._update_toolbar_compact()
         QTimer.singleShot(0, self._position_plant)
 
@@ -530,6 +553,11 @@ class TestWindow(QMainWindow):
         self.timer_label.setAlignment(Qt.AlignCenter)
         self.timer_label.setStyleSheet(self._timer_qss(Theme.TEXT_PRIMARY))
         layout.addWidget(self.timer_label)
+
+        exit_btn = make_button("Выйти", "ghost", "fa5s.sign-out-alt", height=36)
+        exit_btn.setToolTip("Выйти из теста без сохранения")
+        exit_btn.clicked.connect(self.close)
+        layout.addWidget(exit_btn)
         return bar
 
     def _timer_qss(self, color: str) -> str:

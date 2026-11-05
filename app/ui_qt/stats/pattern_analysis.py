@@ -26,7 +26,12 @@ from PySide6.QtWidgets import (
 from app.stats import scope
 from app.stats.data.teacher_reports import load_pattern_data
 from app.ui_qt.design.charts import ChartCard, polish_axes, show_empty
-from app.ui_qt.design.widgets import page_background, apply_card, make_button
+from app.ui_qt.design.widgets import (
+    apply_card,
+    make_button,
+    page_background,
+    remove_window_close_button,
+)
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
@@ -299,6 +304,7 @@ class PatternAnalysisPage(QWidget):
 
         dialog = QDialog(self)
         dialog.setWindowTitle(f"{titles[chart_key]} — {klass} класс")
+        remove_window_close_button(dialog)
         dialog.resize(900, 600)
         page_background(dialog)
         layout = QVBoxLayout(dialog)
@@ -330,6 +336,12 @@ class PatternAnalysisPage(QWidget):
         card = ChartCard(titles[chart_key], "fa5s.project-diagram", f"{klass} класс")
         card.addWidget(canvas)
         layout.addWidget(card)
+        footer = QHBoxLayout()
+        footer.addStretch()
+        close_btn = make_button("Закрыть", "secondary", "fa5s.times")
+        close_btn.clicked.connect(dialog.close)
+        footer.addWidget(close_btn)
+        layout.addLayout(footer)
         dialog.exec()
 
     def _add_student_card(self, result) -> None:

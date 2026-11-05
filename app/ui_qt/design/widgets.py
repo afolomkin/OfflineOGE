@@ -76,6 +76,21 @@ def page_background(widget: QWidget) -> None:
     )
 
 
+def remove_window_close_button(widget: QWidget) -> None:
+    """Убирает системный «крестик», оставляя заголовок и рамку окна.
+
+    Закрывать окно можно только явной кнопкой внутри него. Свёртывание и
+    разворот сохраняются. Системное меню Windows платформа может вернуть
+    автоматически, но кнопки закрытия в заголовке не будет.
+    """
+    flags = widget.windowFlags()
+    if flags & Qt.FramelessWindowHint:
+        return
+    flags |= Qt.CustomizeWindowHint | Qt.WindowTitleHint
+    flags &= ~(Qt.WindowCloseButtonHint | Qt.WindowSystemMenuHint)
+    widget.setWindowFlags(flags)
+
+
 def show_message(parent: QWidget | None, icon, title: str, text: str) -> int:
     """Показывает QMessageBox со светлой темой принудительно.
 
@@ -367,6 +382,7 @@ class SummaryStrip(QFrame):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(16, 8, 16, 8)
         layout.setSpacing(14)
+        self._layout = layout
 
         self.tasks_value = QLabel()
         self.top_value = QLabel()
@@ -393,6 +409,12 @@ class SummaryStrip(QFrame):
                 "background: transparent;"
             )
             layout.addWidget(version_label)
+
+    def add_action(self, text: str, icon: str | None = None, kind: str = "primary"):
+        """Добавляет кнопку в правую часть сводки."""
+        button = make_button(text, kind, icon, height=Theme.CONTROL_HEIGHT_SM)
+        self._layout.addWidget(button)
+        return button
 
     @staticmethod
     def _divider() -> QFrame:
@@ -627,6 +649,7 @@ __all__ = [
     "make_table",
     "page_background",
     "restyle_button",
+    "remove_window_close_button",
     "set_icon",
     "summary_chip",
 ]

@@ -7,12 +7,11 @@ import sqlite3
 from datetime import datetime
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QComboBox,
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QDateEdit, QMessageBox
 )
 
 from app import _state
-from app.core.data_manager import read_students_from_db
 from app.core import test_history_repo
 from app.core.offline_exchange import import_test_from_file, PACKAGE_EXTENSION
 from app.core.utils import Utils
@@ -25,6 +24,7 @@ from app.ui_qt.design.widgets import (
     page_background,
 )
 from app.ui_qt.stats.common import combo_style
+from app.ui_qt.student.selector import StudentSelector
 from app.ui_qt.theme import Theme
 from app.ui_qt.testing.common import ask_yes_no as _ask_yes_no
 
@@ -32,7 +32,6 @@ from app.ui_qt.testing.common import ask_yes_no as _ask_yes_no
 class TestingView(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.classes: dict = {}
         self._test_window = None
         self._build_ui()
 
@@ -67,18 +66,13 @@ class TestingView(QWidget):
         )
         card.body.addWidget(title)
 
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(16)
-        grid.setVerticalSpacing(12)
-        self.class_combo = self._make_combo("Класс")
-        self.surname_combo = self._make_combo("Фамилия")
-        self.name_combo = self._make_combo("Имя")
-        self.patronymic_combo = self._make_combo("Отчество")
-        grid.addWidget(self.class_combo, 0, 0)
-        grid.addWidget(self.surname_combo, 0, 1)
-        grid.addWidget(self.name_combo, 1, 0)
-        grid.addWidget(self.patronymic_combo, 1, 1)
-        card.body.addLayout(grid)
+        self.selector = StudentSelector()
+        self.class_combo = self.selector.class_combo
+        self.surname_combo = self.selector.surname_combo
+        self.name_combo = self.selector.name_combo
+        self.patronymic_combo = self.selector.patronymic_combo
+        self.selector.changed.connect(self._check_ready)
+        card.body.addWidget(self.selector)
 
         date_row = QHBoxLayout()
         date_row.setContentsMargins(0, 0, 0, 0)
@@ -138,145 +132,31 @@ class TestingView(QWidget):
 
         self._load_classes()
 
-        self.class_combo.combo.currentTextChanged.connect(self._on_class_changed)
-        self.surname_combo.combo.currentTextChanged.connect(self._on_surname_changed)
-        self.name_combo.combo.currentTextChanged.connect(self._on_name_changed)
-        self.patronymic_combo.combo.currentTextChanged.connect(self._check_ready)
-
-    def _make_combo(self, label: str):
-        w = QWidget()
-        w.setStyleSheet("background: transparent;")
-        lo = QVBoxLayout(w)
-        lo.setContentsMargins(0, 0, 0, 0)
-        lo.setSpacing(5)
-        lo.addWidget(filter_label(label))
-        combo = QComboBox()
-        combo.setFixedHeight(Theme.CONTROL_HEIGHT)
-        combo.setStyleSheet(combo_style())
-        lo.addWidget(combo)
-        w.combo = combo
-        return w
-
     def _load_classes(self):
-        self.class_combo.combo.blockSignals(True)
-        self.surname_combo.combo.blockSignals(True)
-        self.name_combo.combo.blockSignals(True)
-        self.patronymic_combo.combo.blockSignals(True)
-
-        db_path = os.path.join(_state.filepath, "database.db")
-        self.classes = {}
-        try:
-            ay = _state.current_academic_year or None
-            students = read_students_from_db(db_path, academic_year=ay)
-            if not students and ay:
-                students = read_students_from_db(db_path)
-            for s in students:
-                kl = s["klass"]
-                if not kl:
-                    continue
-                is_ex = int(s.get("is_exam", 0) or 0)
-                self.classes.setdefault(kl, {}).setdefault(s["lname"], []).append(
-                    (s["fname"], s["och"], is_ex)
-                )
-        except Exception as ex:
-            print(f"Ошибка загрузки учеников: {ex}")
-
-        self.class_combo.combo.clear()
-        self.class_combo.combo.addItem("")
-        for cn in sorted(self.classes.keys()):
-            self.class_combo.combo.addItem(cn)
-        self.surname_combo.combo.clear()
-        self.surname_combo.combo.addItem("")
-        self.name_combo.combo.clear()
-        self.name_combo.combo.addItem("")
-        self.patronymic_combo.combo.clear()
-        self.patronymic_combo.combo.addItem("")
-
-        self.class_combo.combo.blockSignals(False)
-        self.surname_combo.combo.blockSignals(False)
-        self.name_combo.combo.blockSignals(False)
-        self.patronymic_combo.combo.blockSignals(False)
-
-        # По умолчанию подставляем 9а (или первый 9-й класс), если он есть:
-        # дальше список фамилий наполнится сам по сигналу смены класса.
-        from app.stats.scope import pick_default_class
-
-        default_class = pick_default_class(self.classes.keys())
-        if default_class:
-            self.class_combo.combo.setCurrentText(default_class)
-
-    def _on_class_changed(self, text):
-        if not text:
-            self.surname_combo.combo.clear()
-            self.name_combo.combo.clear()
-            self.patronymic_combo.combo.clear()
-            self._check_ready()
-            return
-        self.surname_combo.combo.clear()
-        self.name_combo.combo.clear()
-        self.patronymic_combo.combo.clear()
-        self.surname_combo.combo.addItem("")
-        self.name_combo.combo.addItem("")
-        self.patronymic_combo.combo.addItem("")
-        if text in self.classes:
-            for sn in sorted(self.classes[text].keys()):
-                is_ex = any(item[2] == 1 for item in self.classes[text][sn])
-                display_sn = f"{sn} *" if is_ex else sn
-                self.surname_combo.combo.addItem(display_sn)
-        self._check_ready()
-
-    def _on_surname_changed(self, text):
-        if not text:
-            self.name_combo.combo.clear()
-            self.patronymic_combo.combo.clear()
-            self._check_ready()
-            return
-        self.name_combo.combo.clear()
-        self.patronymic_combo.combo.clear()
-        self.name_combo.combo.addItem("")
-        self.patronymic_combo.combo.addItem("")
-        cn = self.class_combo.combo.currentText()
-        clean_sn = text.rstrip(" *").strip()
-        if cn in self.classes and clean_sn in self.classes[cn]:
-            names = sorted(set(n for n, _, _ in self.classes[cn][clean_sn]))
-            for n in names:
-                self.name_combo.combo.addItem(n)
-            students = self.classes[cn][clean_sn]
-            if len(names) == 1 and len(students) == 1:
-                self.name_combo.combo.setCurrentText(names[0])
-        self._check_ready()
-
-    def _on_name_changed(self, text):
-        if not text:
-            self.patronymic_combo.combo.clear()
-            self._check_ready()
-            return
-        self.patronymic_combo.combo.clear()
-        self.patronymic_combo.combo.addItem("")
-        cn = self.class_combo.combo.currentText()
-        sn = self.surname_combo.combo.currentText().rstrip(" *").strip()
-        if cn in self.classes and sn in self.classes[cn] and text:
-            pats = sorted(p for n, p, _ in self.classes[cn][sn] if n == text)
-            for p in pats:
-                self.patronymic_combo.combo.addItem(p)
-            if len(pats) == 1:
-                self.patronymic_combo.combo.setCurrentText(pats[0])
+        self.selector.reload()
         self._check_ready()
 
     def _check_ready(self):
-        ok = bool(
-            self.class_combo.combo.currentText().strip()
-            and self.surname_combo.combo.currentText().strip()
-            and self.name_combo.combo.currentText().strip()
-            and self.patronymic_combo.combo.currentText().strip()
-        )
-        self.start_btn.setEnabled(ok)
+        self.start_btn.setEnabled(self.selector.is_complete())
+
+    def select_student(self, student: dict | None) -> bool:
+        """Подставляет ученика (например, из кабинета). Тест сам не запускает."""
+        selected = self.selector.select_student(student)
+        self._check_ready()
+        return selected
+
+    def current_student(self) -> dict | None:
+        return self.selector.current_student()
 
     def _on_start(self):
-        cn = self.class_combo.combo.currentText().strip()
-        sn = self.surname_combo.combo.currentText().rstrip(" *").strip()
-        fn = self.name_combo.combo.currentText().strip()
-        pt = self.patronymic_combo.combo.currentText().strip()
+        cn, sn, fn, pt = self.selector.current_fio()
+        if self.selector.current_student() is None:
+            QMessageBox.warning(
+                self,
+                "Выберите ученика",
+                "Проверьте класс и ФИО: такого ученика нет в базе.",
+            )
+            return
         date_str = self.date_edit.date().toString("yyyy-MM-dd")
 
         _state.pending_test_data = None
@@ -458,13 +338,13 @@ class TestingView(QWidget):
 
     def _load_students(self):
         current_class = self.class_combo.combo.currentText().strip()
-        self._load_classes()
+        self.selector.reload()
         if current_class:
             self.class_combo.combo.setCurrentText(current_class)
         self.surname_combo.combo.setCurrentIndex(0)
         self.name_combo.combo.setCurrentIndex(0)
         self.patronymic_combo.combo.setCurrentIndex(0)
-        self.start_btn.setEnabled(False)
+        self._check_ready()
 
     def _go_home(self):
         parent_w = self.window()

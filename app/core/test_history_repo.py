@@ -169,6 +169,7 @@ def insert_test_record(
     tasks: dict,
     explicit_id: int | None = None,
     academic_year: str = "",
+    blocked: bool = False,
     connection: sqlite3.Connection | None = None,
 ) -> int:
     """Вставляет запись о тесте.
@@ -212,7 +213,8 @@ def insert_test_record(
                 c.execute(
                     "INSERT INTO test_history (id, student_id, test_date, "
                     "duration, total_score, grade, theory_total, "
-                    "computer_name, tasks, academic_year) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    "computer_name, tasks, academic_year, blocked) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         candidate,
                         int(student_id or 0),
@@ -224,6 +226,7 @@ def insert_test_record(
                         computer_name or "",
                         payload,
                         str(academic_year or ""),
+                        1 if blocked else 0,
                     ),
                 )
                 if should_commit:

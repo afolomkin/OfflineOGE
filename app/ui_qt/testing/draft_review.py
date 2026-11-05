@@ -26,6 +26,7 @@ from app.ui_qt.design.widgets import (
     apply_card,
     make_button,
     page_background,
+    remove_window_close_button,
     restyle_button,
     tint,
 )
@@ -101,6 +102,7 @@ class DraftReviewWindow(QMainWindow):
         variant = self.test_info.get("variant_num", "")
         fio = self.test_info.get("student_name", "")
         self.setWindowTitle(f"Решения и черновики | Вариант №{variant} — {fio}")
+        remove_window_close_button(self)
         self.setMinimumSize(1000, 600)
         self.resize(1400, 900)
 

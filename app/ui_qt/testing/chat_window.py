@@ -22,7 +22,12 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core.messaging import MessageManager
 from app.core.task_storage import TaskStorage
-from app.ui_qt.design.widgets import make_button, page_background, tint
+from app.ui_qt.design.widgets import (
+    make_button,
+    page_background,
+    remove_window_close_button,
+    tint,
+)
 from app.ui_qt.theme import Theme
 from app.ui_qt.testing.image_dialogs import ImageZoomDialog, TaskImagePickerDialog
 
@@ -79,6 +84,7 @@ class StudentChatWindow(QMainWindow):
         self.current_variant = (self.saved_data or {}).get("variant")
 
         self.setWindowTitle("Чат с учителем")
+        remove_window_close_button(self)
         self.setMinimumSize(600, 500)
         self.resize(1000, 800)
 
@@ -155,6 +161,10 @@ class StudentChatWindow(QMainWindow):
         refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt")
         refresh_btn.clicked.connect(self._load_messages)
         layout.addWidget(refresh_btn)
+
+        close_btn = make_button("Закрыть", "ghost", "fa5s.times")
+        close_btn.clicked.connect(self.close)
+        layout.addWidget(close_btn)
         return bar
 
     def _build_messages_area(self) -> QWidget:
