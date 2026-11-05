@@ -122,7 +122,9 @@ class TaskCanvas(QWidget):
 
     def set_drawing_enabled(self, enabled: bool) -> None:
         self._drawing_enabled = bool(enabled)
-        self.setCursor(Qt.CrossCursor if enabled else Qt.ArrowCursor)
+        # Обычная стрелка вместо перекрестия: видно, где именно кончик
+        # указателя, и проще попасть в нужную точку черновика.
+        self.setCursor(Qt.ArrowCursor)
         if not enabled:
             self._line_start = None
             self._line_end = None
@@ -136,7 +138,7 @@ class TaskCanvas(QWidget):
         self._tool = tool if tool in {"pen", "line", "eraser"} else "pen"
         self._line_start = None
         self._line_end = None
-        self.setCursor(Qt.CrossCursor if self._drawing_enabled else Qt.ArrowCursor)
+        self.setCursor(Qt.ArrowCursor)
         self.update()
 
     def tool(self) -> str:
