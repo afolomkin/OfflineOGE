@@ -91,6 +91,9 @@ def _create_app():
     app.setFont(font)
 
     app.setPalette(Theme.palette())
+    # Окна (тест, статистика, админка) — отдельные top-level окна. Закрытие
+    # любого из них не должно завершать приложение; выход выполняется явно.
+    app.setQuitOnLastWindowClosed(False)
     # Рамку фокуса отключаем до QSS: базовым должен остаться нативный стиль.
     remove_focus_rectangles(app)
     app.setStyleSheet(Theme.qss())
@@ -108,6 +111,11 @@ def _run_qt(app):
     _setup_skills_bridge()
 
     win = MainWindow()
+    screen = QApplication.primaryScreen()
+    if screen is not None:
+        # availableGeometry учитывает панель задач: окно разворачивается
+        # на рабочую область и не перекрывает кнопку «Пуск».
+        win.setGeometry(screen.availableGeometry())
     win.showMaximized()
 
     return app

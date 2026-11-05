@@ -835,6 +835,7 @@ class TasksEditorQt(QMainWindow):
     def _open_errors_window(self):
         show_error_management_dialog()
         self._refresh_text()
+        self._load_tasks()
 
 
 _open_windows = []
