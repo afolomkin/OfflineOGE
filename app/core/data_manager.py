@@ -1,6 +1,8 @@
 """Auto-split from start.py (classes: DataManager)."""
 
-from app._deps import *  # noqa: F401,F403
+import os
+import sqlite3
+
 from app import _state
 from app.core import test_history_repo
 
@@ -102,7 +104,9 @@ class DataManager:
         self._stats_df = None
 
     def get_students(self, force_reload=False):
-        """Загружает учеников из таблицы students в DataFrame и кэширует результат."""
+        """Возвращает учеников из таблицы students в DataFrame с кэшированием."""
+        import pandas as pd
+
         if self._students_df is None or force_reload:
             db_path = os.path.join(self.base_path, "database.db")
             try:
@@ -130,7 +134,9 @@ class DataManager:
         return self._students_df
 
     def get_statistics(self, force_reload=False):
-        """Загружает test_history в DataFrame и кэширует результат."""
+        """Возвращает test_history в DataFrame с кэшированием."""
+        import pandas as pd
+
         if self._stats_df is None or force_reload:
             try:
                 db_path = os.path.join(self.base_path, "database.db")

@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import matplotlib.pyplot as plt
-
+import matplotlib
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
@@ -36,7 +35,7 @@ CHART_COLORS = (
 
 
 def configure_matplotlib() -> None:
-    plt.rcParams.update(
+    matplotlib.rcParams.update(
         {
             "font.family": "sans-serif",
             "font.sans-serif": ["Segoe UI", "Arial", "DejaVu Sans"],
@@ -139,6 +138,10 @@ class ChartCard(QFrame):
                 pass
             head.addWidget(icon_box)
         title_label = QLabel(title)
+        # Заголовок не должен задавать минимальную ширину карточки: на
+        # узких экранах длинные названия переносятся, а не режут сетку.
+        title_label.setWordWrap(True)
+        title_label.setMinimumWidth(0)
         title_label.setStyleSheet(
             f"color: {Theme.TEXT_PRIMARY}; font-size: 13px; font-weight: 600;"
             "background: transparent;"
@@ -146,6 +149,8 @@ class ChartCard(QFrame):
         head.addWidget(title_label)
         if subtitle:
             subtitle_label = QLabel(subtitle)
+            subtitle_label.setWordWrap(True)
+            subtitle_label.setMinimumWidth(0)
             subtitle_label.setStyleSheet(
                 f"color: {Theme.TEXT_MUTED}; font-size: 11px; background: transparent;"
             )

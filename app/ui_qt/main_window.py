@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (
     QGraphicsDropShadowEffect, QGraphicsOpacityEffect, QMessageBox
 )
 from PySide6.QtCore import (
-    Qt, QTimer, QPropertyAnimation, QEasingCurve, QRect, QRectF, QPointF, QEvent
+    Qt, QTimer, QPropertyAnimation, QEasingCurve, QRect, QRectF, QPointF, QEvent,
+    Signal
 )
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QLinearGradient
 
@@ -25,10 +26,26 @@ from app.testing.practice_variant import (
 from app.ui_qt.design.shell import Sidebar
 from app.ui_qt.design.widgets import page_background, remove_window_close_button
 from app.ui_qt.theme import Theme
-from app.ui_qt.main_charts import ChartPanel
 from app.ui_qt.student.cabinet import StudentProfilePage
 from app.ui_qt.student.picker import StudentPickerDialog
 from app.ui_qt.testing_view import TestingView
+
+
+class _ChartPlaceholder(QWidget):
+    """Лёгкая заглушка главной страницы до фоновой загрузки графиков.
+
+    Позволяет показать окно, не дожидаясь импорта matplotlib и построения
+    диаграмм — именно они дают заметную задержку после запуска exe.
+    """
+
+    profile_requested = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        page_background(self)
+
+    def refresh(self):
+        return
 
 
 class _GradientHeader(QFrame):
@@ -349,6 +366,31 @@ class MainWindow(QMainWindow):
             self._on_open_draft_review, Qt.QueuedConnection
         )
 
+        # Графики грузим после показа окна: импорт matplotlib и запросы к базе
+        # не должны задерживать первый кадр.
+        QTimer.singleShot(0, self._load_chart_panel)
+
+    def _load_chart_panel(self) -> None:
+        if getattr(self, "_chart_loaded", False):
+            return
+        self._chart_loaded = True
+        try:
+            from app.ui_qt.main_charts import ChartPanel
+
+            panel = ChartPanel()
+        except Exception as e:
+            print(f"[MainWindow] Не удалось загрузить графики: {e}")
+            return
+        panel.profile_requested.connect(self.open_cabinet)
+        placeholder = self.chart_panel
+        was_current = self.stacked.currentWidget() is placeholder
+        self.stacked.insertWidget(0, panel)
+        self.stacked.removeWidget(placeholder)
+        placeholder.deleteLater()
+        self.chart_panel = panel
+        if was_current:
+            self.stacked.setCurrentWidget(panel)
+
     def _on_open_draft_review(self, test_info, initial_task_idx):
         """Открывает Qt-окно черновиков по сигналу из Tk-админки (мост)."""
         try:
@@ -474,7 +516,7 @@ class MainWindow(QMainWindow):
 
     def _build_content(self):
         self.stacked = QStackedWidget()
-        self.chart_panel = ChartPanel()
+        self.chart_panel = _ChartPlaceholder()
         self.stacked.addWidget(self.chart_panel)
         self.testing_panel = TestingView()
         self.stacked.addWidget(self.testing_panel)
@@ -492,6 +534,8 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------- тестирование
     def embed_test_window(self, window):
         """Показывает окно теста внутри главного окна, без отдельного окна."""
+        if not self.isMaximized():
+            self.showMaximized()
         self._active_test = window
         self.sidebar.hide()
         window.embed_into(self.stacked)

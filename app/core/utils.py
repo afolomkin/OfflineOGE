@@ -1,17 +1,53 @@
 """Auto-split from start.py (classes: Utils)."""
 
-from app._deps import *  # noqa: F401,F403
-import tkinter as tk
-import tkinter.ttk as ttk
-from tkinter import messagebox
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import random
+import socket
+import sqlite3
+import sys
+import webbrowser
+from collections import defaultdict
+from datetime import datetime
+import getpass
 
 from app import _state
 
-from app.ui.theme import Theme
 from app.core.data_manager import read_students_from_db
 from app.core import test_history_repo
 from app.core import log_repo
 from app.core.task_storage import TaskStorage
+
+
+_HOST_INFO: tuple[str, str, str, str] | None = None
+
+
+def _host_info() -> tuple[str, str, str, str]:
+    """Компьютер/хост/IP/пользователь — один раз за запуск.
+
+    Обратное разрешение имени через DNS на школьной сети может занимать
+    секунды, а ``filelog`` вызывается часто — кэшируем результат.
+    """
+    global _HOST_INFO
+    if _HOST_INFO is not None:
+        return _HOST_INFO
+    computer_name = os.environ.get(
+        "COMPUTERNAME", os.uname().nodename if hasattr(os, "uname") else "unknown"
+    )
+    hostname = socket.gethostname()
+    try:
+        ip_address = socket.gethostbyname(hostname)
+    except socket.gaierror:
+        ip_address = "Не удалось определить IP-адрес"
+    try:
+        username = getpass.getuser()
+    except Exception:
+        username = "unknown"
+    _HOST_INFO = (computer_name, hostname, ip_address, username)
+    return _HOST_INFO
 
 
 class Utils:
@@ -23,18 +59,7 @@ class Utils:
 
     def filelog(self, messagelog):
         """Запись события в журнал (таблица ``app_log`` в database.db)."""
-        computer_name = os.environ.get(
-            "COMPUTERNAME", os.uname().nodename if hasattr(os, "uname") else "unknown"
-        )
-        hostname = socket.gethostname()
-        try:
-            ip_address = socket.gethostbyname(hostname)
-        except socket.gaierror:
-            ip_address = "Не удалось определить IP-адрес"
-        try:
-            username = getpass.getuser()
-        except Exception:
-            username = "unknown"
+        computer_name, hostname, ip_address, username = _host_info()
         log_repo.append_log(
             self.filepath,
             messagelog,
@@ -56,6 +81,16 @@ class Utils:
             return
         for token in str(kartinka).split():
             log_repo.append_mistake(self.filepath, token)
+
+    def oshibki_many(self, tokens):
+        """Регистрирует несколько ошибок одной транзакцией.
+
+        Удобно при сдаче работы: на сетевой базе один commit вместо N.
+        """
+        paths = []
+        for token in tokens or []:
+            paths.extend(str(token).split())
+        log_repo.append_mistakes(self.filepath, paths)
 
     def open_image(self, image_path):
         """Открывает изображение с помощью стандартного приложения."""
@@ -238,14 +273,65 @@ class Utils:
         except Exception as e:
             print(f"Ошибка при обновлении уровня учеников: {e}")
 
-    def refresh_student_progress(self):
-        """Пересчитывает средний балл и динамический уровень всех учеников.
+    def refresh_student_progress(self, student_id=None):
+        """Пересчитывает средний балл и динамический уровень учеников.
 
-        Используется после завершения теста и при ручном пересчёте, чтобы
-        ``students.avg`` и ``students.level`` всегда обновлялись вместе.
+        Если передан ``student_id``, обновляется только этот ученик — после
+        сдачи теста остальные средние не меняются, а на сетевой базе полный
+        пересчёт всех учеников заметно медленнее. Без аргумента поведение
+        прежнее: пересчитываются все ученики.
         """
-        self.pere_stat()
-        self.update_uchenik_progress()
+        db_path = self.filepath + "/database.db"
+        if not os.path.exists(db_path):
+            return
+        try:
+            conn = sqlite3.connect(db_path)
+            try:
+                if student_id:
+                    row = conn.execute(
+                        "SELECT AVG(COALESCE(grade, 0)), COUNT(*) "
+                        "FROM test_history WHERE student_id = ? "
+                        "AND COALESCE(blocked, 0) = 0",
+                        (int(student_id),),
+                    ).fetchone()
+                    avg = round(float(row[0]), 2) if row and row[1] else 3.0
+                    level = 0 if avg <= 4 else (1 if avg <= 4.5 else 2)
+                    conn.execute(
+                        "UPDATE students SET avg = ?, level = ? WHERE id = ?",
+                        (avg, level, int(student_id)),
+                    )
+                else:
+                    rows = conn.execute(
+                        "SELECT student_id, AVG(COALESCE(grade, 0)), COUNT(*) "
+                        "FROM test_history WHERE COALESCE(blocked, 0) = 0 "
+                        "GROUP BY student_id"
+                    ).fetchall()
+                    averages = {
+                        int(sid): round(float(avg), 2)
+                        for sid, avg, count in rows
+                        if count
+                    }
+                    student_ids = [
+                        int(row[0])
+                        for row in conn.execute(
+                            "SELECT id FROM students WHERE COALESCE(klass, '') <> ''"
+                        )
+                    ]
+                    conn.executemany(
+                        "UPDATE students SET avg = ? WHERE id = ?",
+                        [(averages.get(sid, 3.0), sid) for sid in student_ids],
+                    )
+                    conn.execute(
+                        "UPDATE students SET level = CASE "
+                        "WHEN COALESCE(avg, 0) <= 4 THEN 0 "
+                        "WHEN COALESCE(avg, 0) <= 4.5 THEN 1 "
+                        "ELSE 2 END"
+                    )
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception as e:
+            print(f"Ошибка при обновлении среднего балла в database.db: {e}")
 
     def get_classes_from_statistic(self):
         """Получение списка классов из истории тестов."""
@@ -258,6 +344,9 @@ class Utils:
     @staticmethod
     def create_scrollable_canvas(parent, vertical_only=True):
         """Создаёт Canvas с прокруткой для использования в разных местах."""
+        import tkinter as tk
+        import tkinter.ttk as ttk
+
         canvas = tk.Canvas(parent, highlightthickness=0)
         if vertical_only:
             scrollbar = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
@@ -284,6 +373,9 @@ class Utils:
     @staticmethod
     def setup_treeview_style(style=None):
         """Настраивает стиль Stats.Treeview в палитре раздела «Администратор»."""
+        import tkinter.ttk as ttk
+        from app.ui.theme import Theme
+
         if style is None:
             style = ttk.Style()
         style.theme_use("clam")
@@ -321,6 +413,8 @@ class Utils:
         """Проверка, что программа запущена в одном экземпляре."""
         if sys.platform == "win32":
             try:
+                from tkinter import messagebox
+
                 _state._mutex = ctypes.windll.kernel32.CreateMutexW(
                     None, False, "Global\\OGE_MATH_MUTEX"
                 )
@@ -342,6 +436,8 @@ class Utils:
         недостаточно, откладываем установку grab через ``after`` до момента,
         когда окно действительно станет viewable.
         """
+        import tkinter as tk
+
         try:
             win.update_idletasks()
             win.grab_set()
@@ -374,6 +470,8 @@ class Utils:
         Тихо возвращает управление при любых ошибках Tk, чтобы не падать
         при недоступном WM (например, в headless-окружении).
         """
+        import tkinter as tk
+
         try:
             win.state("zoomed")
             return
@@ -446,6 +544,12 @@ class Utils:
         counts, num_variants, progress_bar, progress_label, done_btn, dlg
     ):
         """Формирует пакет вариантов с прогрессом"""
+        from PIL import Image
+        from reportlab.lib.pagesizes import A4
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        from reportlab.pdfgen import canvas as pdf_canvas
+
         num_tasks = len(counts)
         all_images = []
         current_date = datetime.now().strftime("%d.%m.%Y")
@@ -630,7 +734,7 @@ class Utils:
 
     @staticmethod
     def update_student_skills_after_test(
-        student_key, task_results, filepath, theory_used_tasks=None
+        student_key, task_results, filepath, theory_used_tasks=None, student_id=None
     ):
         """
         Обновление микронавыков ученика после сдачи теста.
@@ -665,8 +769,7 @@ class Utils:
         patronymic = parts[3] if len(parts) > 3 else ""
 
 
-        student_id = None
-        if os.path.exists(db_path):
+        if not student_id and os.path.exists(db_path):
             try:
                 lookup_conn = sqlite3.connect(db_path)
                 lookup_cur = lookup_conn.cursor()

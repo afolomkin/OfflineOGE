@@ -9,7 +9,13 @@ import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QSizePolicy
+from PySide6.QtWidgets import (
+    QFrame,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 from PySide6.QtCore import Qt, QTimer, Signal
 
 from app import _state
@@ -418,7 +424,21 @@ class ChartPanel(QWidget):
         root.addWidget(self.summary_strip)
 
         self.grid = ResponsiveGrid(min_column_width=380, spacing=18, max_columns=3)
-        root.addWidget(self.grid, 1)
+
+        # На низких экранах (нетбуки) ряды карточек не помещаются целиком.
+        # Прокрутка сохраняет доступ ко всем графикам и позволяет окну
+        # оставаться в пределах экрана.
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            "QScrollArea > QWidget > QWidget { background: transparent; }"
+        )
+        self.scroll.viewport().setStyleSheet("background: transparent;")
+        self.scroll.setWidget(self.grid)
+        root.addWidget(self.scroll, 1)
         self._rebuild_cards()
 
     def _rebuild_cards(self):

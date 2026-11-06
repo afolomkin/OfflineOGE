@@ -289,6 +289,7 @@ def iter_records(
     date_from: str | None = None,
     date_to: str | None = None,
     academic_year: str | None = None,
+    student_id: int | None = None,
     include_blocked: bool = False,
 ) -> Iterator[dict]:
     """Итерирует записи как словари (с подстановкой ФИО/класса из ``students``).
@@ -334,6 +335,9 @@ def iter_records(
         if academic_year is not None:
             where.append("COALESCE(NULLIF(th.academic_year, ''), s.academic_year, '') = ?")
             params.append(academic_year)
+        if student_id is not None:
+            where.append("th.student_id = ?")
+            params.append(int(student_id))
         if not include_blocked:
             where.append("COALESCE(th.blocked, 0) = 0")
         if where:

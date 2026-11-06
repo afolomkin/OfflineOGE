@@ -56,11 +56,6 @@ def _current_academic_year() -> str:
     return f"{start}-{start + 1}"
 
 
-def _set_default_if_missing(base_path: str, key: str, value) -> None:
-    if settings_repo.get_setting(base_path, key, None) is None:
-        settings_repo.set_setting(base_path, key, value)
-
-
 def seed_workspace_defaults(
     base_path: str,
     profile: SubjectProfile,
@@ -77,19 +72,27 @@ def seed_workspace_defaults(
 
     year = _current_academic_year()
     start, end = settings_repo.academic_year_to_date_range(year)
-    _set_default_if_missing(base_path, "current_academic_year", year)
-    _set_default_if_missing(base_path, "graph_start_date", start)
-    _set_default_if_missing(base_path, "graph_end_date", end)
-    _set_default_if_missing(base_path, "current_school", "")
-    _set_default_if_missing(base_path, "organization_name", "")
-    _set_default_if_missing(base_path, "subject_name", profile.name)
-    _set_default_if_missing(base_path, "oge_name", profile.name)
-    _set_default_if_missing(base_path, "task_count", profile.task_count)
-    for key, value in profile.grade_thresholds.items():
-        _set_default_if_missing(base_path, key, value)
-    _set_default_if_missing(base_path, "internet_control", 0)
-    _set_default_if_missing(base_path, "theory_perm_level", 0)
-    _set_default_if_missing(base_path, "voice_input", 0)
+    defaults = {
+        "current_academic_year": year,
+        "graph_start_date": start,
+        "graph_end_date": end,
+        "current_school": "",
+        "organization_name": "",
+        "subject_name": profile.name,
+        "oge_name": profile.name,
+        "task_count": profile.task_count,
+        "internet_control": 0,
+        "theory_perm_level": 0,
+        "voice_input": 0,
+    }
+    defaults.update(profile.grade_thresholds)
+
+    # Одним SELECT проверяем все ключи: на сетевой папке это в разы быстрее
+    # десятка отдельных соединений, а запись выполняется только для новых.
+    existing = settings_repo.get_settings(base_path, defaults.keys())
+    for key, value in defaults.items():
+        if key not in existing:
+            settings_repo.set_setting(base_path, key, value)
 
     if admin_password:
         settings_repo.set_admin_password(base_path, admin_password)

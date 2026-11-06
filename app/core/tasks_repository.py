@@ -25,21 +25,45 @@ def get_database_path(base_path):
     return os.path.join(base_path, "database.db")
 
 
+_TASK_COLUMNS = {
+    "image_path": "TEXT NOT NULL DEFAULT ''",
+    "answer": "TEXT NOT NULL DEFAULT ''",
+    "level": "INTEGER NOT NULL DEFAULT 0",
+    "reference_level": "INTEGER NOT NULL DEFAULT 0",
+}
+
+
+def _tasks_schema_ready(conn: sqlite3.Connection) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tasks'"
+    ).fetchone()
+    if row is None:
+        return False
+    columns = {item[1] for item in conn.execute("PRAGMA table_info(tasks)").fetchall()}
+    if not all(name in columns for name in _TASK_COLUMNS):
+        return False
+    index = conn.execute(
+        "SELECT 1 FROM sqlite_master "
+        "WHERE type = 'index' AND name = 'idx_tasks_image_path'"
+    ).fetchone()
+    return index is not None
+
+
 def ensure_tasks_table(db_path):
-    """Создаёт таблицу tasks, если её ещё нет."""
+    """Создаёт таблицу tasks, если её ещё нет.
+
+    На сетевой папке важен каждый commit, поэтому при готовой схеме функция
+    ничего не пишет в базу — только читает метаданные.
+    """
     try:
         conn = get_connection(db_path)
+        if _tasks_schema_ready(conn):
+            return
         conn.execute(TASKS_TABLE_SQL)
         existing_columns = {
             row[1] for row in conn.execute("PRAGMA table_info(tasks)").fetchall()
         }
-        required_columns = {
-            "image_path": "TEXT NOT NULL DEFAULT ''",
-            "answer": "TEXT NOT NULL DEFAULT ''",
-            "level": "INTEGER NOT NULL DEFAULT 0",
-            "reference_level": "INTEGER NOT NULL DEFAULT 0",
-        }
-        for column_name, column_type in required_columns.items():
+        for column_name, column_type in _TASK_COLUMNS.items():
             if column_name not in existing_columns:
                 conn.execute(f"ALTER TABLE tasks ADD COLUMN {column_name} {column_type}")
         try:

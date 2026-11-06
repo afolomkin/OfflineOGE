@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from urllib.parse import quote
 
-from app.core import cabinet_rewards
+from app import _state
+from app.core import cabinet_rewards, settings_repo
 
 # Порог освоенности совпадает с app/testing/adaptive_variant.MASTERED_THRESHOLD.
 MASTERED_THRESHOLD = 0.85
@@ -366,12 +367,22 @@ def load_profile(
     *,
     today: date | None = None,
     with_growth: bool = True,
+    academic_year: str | None = None,
 ) -> StudentProfile | None:
     """Собирает профиль ученика. Возвращает ``None``, если ученика нет.
 
     ``with_growth=False`` пропускает расчёт места в классе: он нужен кабинету
     и карточке, но не отчётам, которым важны только бейджи или навыки.
+
+    ``academic_year`` ограничивает рейтинг прироста текущим учебным годом.
+    По умолчанию берётся значение из «Настройка → Год и школа».
     """
+    if academic_year is None:
+        academic_year = settings_repo.get_current_academic_year(filepath)
+        if not academic_year:
+            academic_year = str(getattr(_state, "current_academic_year", "") or "")
+    academic_year = academic_year.strip()
+
     db_path = os.path.join(filepath, "database.db")
     conn = _connect_readonly(db_path)
     if conn is None:
@@ -427,7 +438,9 @@ def load_profile(
 
         profile.streak_weeks = _streak_weeks(tests["dates"], today or date.today())
         if with_growth:
-            profile.growth = _class_growth(conn, profile.student_id, profile.klass)
+            profile.growth = _class_growth(
+                conn, profile.student_id, profile.klass, academic_year
+            )
 
         profile.xp = (
             profile.solved_total * XP_PER_SOLVED
@@ -617,9 +630,11 @@ def _test_accuracy(tasks: dict) -> float | None:
 
 
 def _growth_histories(
-    conn: sqlite3.Connection, student_ids: list[int]
+    conn: sqlite3.Connection,
+    student_ids: list[int],
+    academic_year: str = "",
 ) -> dict[int, list[tuple[date | None, float]]]:
-    """История точности тестов по ученикам, от старых к новым."""
+    """История точности тестов по ученикам за учебный год, от старых к новым."""
     result: dict[int, list[tuple[date | None, float]]] = {
         int(sid): [] for sid in student_ids
     }
@@ -629,13 +644,23 @@ def _growth_histories(
     for start in range(0, len(student_ids), chunk):
         part = [int(sid) for sid in student_ids[start : start + chunk]]
         placeholders = ",".join("?" for _ in part)
+        params: list = list(part)
+        year_filter = ""
+        if academic_year:
+            year_filter = (
+                "AND COALESCE(NULLIF(th.academic_year, ''), s.academic_year, '') = ? "
+            )
+            params.append(academic_year)
         try:
             rows = conn.execute(
-                "SELECT student_id AS student_id, test_date AS test_date, "
-                "COALESCE(tasks, '{}') AS tasks FROM test_history "
-                f"WHERE COALESCE(blocked, 0) = 0 AND student_id IN ({placeholders}) "
-                "ORDER BY test_date, id",
-                part,
+                "SELECT th.student_id AS student_id, th.test_date AS test_date, "
+                "COALESCE(th.tasks, '{}') AS tasks "
+                "FROM test_history th "
+                "LEFT JOIN students s ON s.id = th.student_id "
+                f"WHERE COALESCE(th.blocked, 0) = 0 AND th.student_id IN ({placeholders}) "
+                f"{year_filter}"
+                "ORDER BY th.test_date, th.id",
+                params,
             ).fetchall()
         except sqlite3.Error:
             continue
@@ -671,24 +696,34 @@ def _growth_sample(
 
 
 def _class_growth(
-    conn: sqlite3.Connection, student_id: int, klass: str
+    conn: sqlite3.Connection,
+    student_id: int,
+    klass: str,
+    academic_year: str = "",
 ) -> GrowthInfo | None:
     """Место ученика в классе по приросту точности между тестами.
 
     Рейтинг не зависит от количества тестов: сравниваются последние тесты
     ученика с его же предыдущими. Поэтому 1–2 теста в неделю — нормальный
     темп, а не штраф. Практика (``blocked=1``) в расчёт не попадает.
+
+    Если задан ``academic_year``, в рейтинг входят только ученики этого
+    учебного года и только их тесты за этот год, а не вся история.
     """
     name = str(klass or "").strip()
     if not name:
         return None
 
+    roster_sql = (
+        "SELECT id AS id FROM students "
+        "WHERE TRIM(COALESCE(klass, '')) = ?"
+    )
+    roster_params: list = [name]
+    if academic_year:
+        roster_sql += " AND academic_year = ?"
+        roster_params.append(academic_year)
     try:
-        rows = conn.execute(
-            "SELECT id AS id FROM students "
-            "WHERE TRIM(COALESCE(klass, '')) = ?",
-            (name,),
-        ).fetchall()
+        rows = conn.execute(roster_sql, roster_params).fetchall()
     except sqlite3.Error:
         return None
 
@@ -698,7 +733,7 @@ def _class_growth(
     elif int(student_id) not in ids:
         ids.append(int(student_id))
 
-    histories = _growth_histories(conn, ids)
+    histories = _growth_histories(conn, ids, academic_year)
     samples: dict[int, tuple[int, int, str, str]] = {}
     for sid in ids:
         sample = _growth_sample(histories.get(sid, []))

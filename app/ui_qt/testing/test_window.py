@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from functools import partial
 
 from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal
@@ -82,7 +83,20 @@ class TheoryDialog(QDialog):
         self.setWindowFlag(Qt.Window, True)
         remove_window_close_button(self)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
-        self.resize(1000, 800)
+        self.setMinimumSize(360, 280)
+
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            width = max(360, min(1000, available.width() - 40))
+            height = max(280, min(800, available.height() - 40))
+            self.resize(width, height)
+            self.move(
+                available.center().x() - width // 2,
+                available.center().y() - height // 2,
+            )
+        else:
+            self.resize(1000, 800)
         page_background(self)
 
         layout = QVBoxLayout(self)
@@ -489,8 +503,24 @@ class TestWindow(QMainWindow):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         container.addWidget(self)
         container.setCurrentWidget(self)
+        self.show()
+        # После добавления в QStackedWidget раскладка иногда остаётся от
+        # исходного размера окна. Принудительно растягиваем тест на контейнер,
+        # чтобы не приходилось «сворачивать/разворачивать» окно.
+        self._fit_embedded(container)
+        QTimer.singleShot(0, lambda: self._fit_embedded(container))
         self._update_toolbar_compact()
         QTimer.singleShot(0, self._position_plant)
+
+    def _fit_embedded(self, container: QStackedWidget) -> None:
+        if self.parentWidget() is not container:
+            return
+        try:
+            self.resize(container.size())
+            container.updateGeometry()
+            self.updateGeometry()
+        except Exception:
+            pass
 
     def _initial_task(self) -> None:
         if self._current_index is None:
@@ -1125,6 +1155,18 @@ class TestWindow(QMainWindow):
         page.review_requested.connect(self._open_review)
         self.stack.addWidget(page)
         self.stack.setCurrentWidget(page)
+        self._start_deferred_analytics()
+
+    def _start_deferred_analytics(self) -> None:
+        """Пересчёт уровней заданий — в фоне, не задерживая сдачу работы."""
+        if not getattr(self.session, "_pending_analytics", None):
+            return
+        self._analytics_thread = threading.Thread(
+            target=self.session.run_deferred_analytics,
+            name="test-analytics",
+            daemon=True,
+        )
+        self._analytics_thread.start()
 
     def _set_busy(self, busy: bool) -> None:
         self.finish_btn.setEnabled(not busy)

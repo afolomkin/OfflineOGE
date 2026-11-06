@@ -53,6 +53,34 @@ def ensure_settings_table(db_path: str) -> None:
         conn.close()
 
 
+def get_settings(base_path: str, keys) -> dict[str, str]:
+    """Читает несколько ключей ``settings`` одним запросом.
+
+    На сетевой папке каждый отдельный ``sqlite3.connect`` заметно дороже
+    самого SELECT, поэтому пакетное чтение ускоряет старт приложения.
+    Возвращает только найденные непустые значения.
+    """
+    db_path = get_database_path(base_path)
+    if not os.path.exists(db_path):
+        return {}
+    key_list = [str(key) for key in keys]
+    if not key_list:
+        return {}
+    try:
+        conn = sqlite3.connect(db_path)
+        try:
+            placeholders = ",".join("?" for _ in key_list)
+            rows = conn.execute(
+                f"SELECT key, value FROM settings WHERE key IN ({placeholders})",
+                key_list,
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
+    return {str(key): str(value) for key, value in rows if value is not None}
+
+
 def get_setting(base_path: str, key: str, default: str | None = None) -> str | None:
     """Читает значение ключа ``key`` из таблицы ``settings``.
 

@@ -134,6 +134,7 @@ class TestSession:
         self.start_time = time.perf_counter()
         self.restored = False
         self.finished = False
+        self._pending_analytics = None
 
         self.student_id = 0
         self.level = 0
@@ -511,6 +512,7 @@ class TestSession:
                 task_results,
                 self.filepath,
                 self.theory_used,
+                student_id=self.student_id or None,
             )
         except Exception as ex:
             print(f"[TestSession] Ошибка обновления навыков: {ex}")
@@ -565,14 +567,17 @@ class TestSession:
                     pass
                 raise RuntimeError(f"Не удалось сохранить результат теста: {ex}") from ex
 
-            # Ошибки пишем после успешной записи результата.
-            for task_num, img_name, is_solved in task_results:
-                if is_solved:
-                    continue
+            # Ошибки пишем после успешной записи результата — одной транзакцией.
+            mistakes = [
+                f"/{task_num}/{img_name}"
+                for task_num, img_name, is_solved in task_results
+                if not is_solved
+            ]
+            if mistakes:
                 try:
-                    self.utils.oshibki(f"/{task_num}/{img_name}\n")
+                    self.utils.oshibki_many(mistakes)
                 except Exception as ex:
-                    print(f"[TestSession] Ошибка записи ошибки: {ex}")
+                    print(f"[TestSession] Ошибка записи ошибок: {ex}")
 
             # Результат уже в БД — удаляем отложенную сессию.
             try:
@@ -600,11 +605,12 @@ class TestSession:
                     except Exception:
                         pass
 
-            self._refresh_progress(task_results, current_ay, saved_test_id)
+            self._refresh_progress(self.student_id or 0)
             solved_count = sum(1 for _, _, is_solved in task_results if is_solved)
             self._update_plant_stage(
                 grade, solved=solved_count, total=self.total_tasks
             )
+            self._pending_analytics = (task_results, current_ay, saved_test_id)
         else:
             # Офлайн-режим (ученик дома): не пишем в общую БД.
             # Результат будет собран в TestResult и экспортирован в файл.
@@ -691,11 +697,9 @@ class TestSession:
             }
         return drafts
 
-    def _refresh_progress(
-        self, task_results: list[tuple[int, str, bool]], academic_year: str, test_id: int | None
-    ) -> None:
+    def _refresh_progress(self, student_id: int) -> None:
         try:
-            self.utils.refresh_student_progress()
+            self.utils.refresh_student_progress(student_id)
         except Exception as ex:
             print(f"[TestSession] Ошибка пересчёта среднего балла: {ex}")
             try:
@@ -703,6 +707,18 @@ class TestSession:
             except Exception:
                 pass
 
+    def run_deferred_analytics(self) -> None:
+        """Тяжёлый пересчёт уровней заданий — уже после показа результата.
+
+        Полный проход по истории на сетевой базе занимает секунды; результат
+        теста к этому моменту уже сохранён, поэтому ждать его в кнопке
+        «Сдать работу» не нужно.
+        """
+        data = self._pending_analytics
+        if not data:
+            return
+        self._pending_analytics = None
+        task_results, academic_year, test_id = data
         if not test_id:
             return
         try:

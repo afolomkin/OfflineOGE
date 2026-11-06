@@ -63,11 +63,33 @@ def get_database_path(base_path: str) -> str:
     return os.path.join(base_path, "database.db")
 
 
+def _app_log_ready(conn: sqlite3.Connection) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_log'"
+    ).fetchone() is not None
+
+
+def _task_mistakes_ready(conn: sqlite3.Connection) -> bool:
+    table = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'task_mistakes'"
+    ).fetchone()
+    if table is None:
+        return False
+    index = conn.execute(
+        "SELECT 1 FROM sqlite_master "
+        "WHERE type = 'index' AND name = 'idx_task_mistakes_task_path'"
+    ).fetchone()
+    return index is not None
+
+
 def _ensure_app_log_table(conn: sqlite3.Connection) -> None:
-    conn.execute(APP_LOG_TABLE_SQL)
+    if not _app_log_ready(conn):
+        conn.execute(APP_LOG_TABLE_SQL)
 
 
 def _ensure_task_mistakes_table(conn: sqlite3.Connection) -> None:
+    if _task_mistakes_ready(conn):
+        return
     conn.execute(TASK_MISTAKES_TABLE_SQL)
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_task_mistakes_task_path "
@@ -137,6 +159,29 @@ def append_mistake(base_path: str, task_path: str) -> None:
         conn.execute(
             "INSERT INTO task_mistakes (created_at, task_path) VALUES (?, ?)",
             (datetime.now().isoformat(timespec="seconds"), task_path),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def append_mistakes(base_path: str, task_paths) -> None:
+    """Записывает несколько ошибок одной транзакцией.
+
+    На сетевой папке это заметно быстрее, чем отдельный commit на каждую
+    ошибку: при сдаче работы их может быть до десяти.
+    """
+    paths = [str(path) for path in task_paths if path]
+    if not paths:
+        return
+    db_path = get_database_path(base_path)
+    conn = sqlite3.connect(db_path)
+    try:
+        _ensure_task_mistakes_table(conn)
+        now = datetime.now().isoformat(timespec="seconds")
+        conn.executemany(
+            "INSERT INTO task_mistakes (created_at, task_path) VALUES (?, ?)",
+            [(now, path) for path in paths],
         )
         conn.commit()
     finally:

@@ -237,11 +237,9 @@ def _improvement_feedback(
     if not os.path.exists(db_path):
         return recs
     try:
-        records = list(test_history_repo.iter_records(db_path))
-        my_records = [
-            r for r in records
-            if r.get("student_id") == student_id
-        ]
+        my_records = list(
+            test_history_repo.iter_records(db_path, student_id=student_id)
+        )
         my_records.sort(key=lambda r: r.get("test_date", ""), reverse=True)
 
         if len(my_records) >= 2:
@@ -320,9 +318,8 @@ def _cumulative_feedback(db_path: str, student_id: int) -> list[str]:
         return recs
     try:
         total_correct = 0
-        for record in test_history_repo.iter_records(db_path):
-            if record.get("student_id") == student_id:
-                total_correct += record.get("total_score", 0)
+        for record in test_history_repo.iter_records(db_path, student_id=student_id):
+            total_correct += record.get("total_score", 0)
         if total_correct >= 10:
             milestone = (total_correct // 10) * 10
             recs.append(f"🎯 Уже {milestone} правильно решённых заданий за всё время!")

@@ -172,6 +172,19 @@ def ensure_full_schema(base_path: str) -> str:
     """Создаёт/дополняет ``database.db`` и возвращает путь к ней."""
     os.makedirs(base_path, exist_ok=True)
     db_path = database_path(base_path)
+    # Быстрый путь для сетевой папки: если схема уже актуальна, не выполняем
+    # ни CREATE, ни ALTER, ни PRAGMA-запись — только читаем user_version.
+    if os.path.exists(db_path):
+        try:
+            probe = sqlite3.connect(db_path)
+            try:
+                version = probe.execute("PRAGMA user_version").fetchone()[0]
+            finally:
+                probe.close()
+            if int(version) >= SCHEMA_VERSION:
+                return db_path
+        except (sqlite3.Error, TypeError, ValueError):
+            pass
     conn = sqlite3.connect(db_path)
     try:
         for statement in _MAIN_SCHEMA:

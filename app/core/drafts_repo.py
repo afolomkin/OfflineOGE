@@ -17,10 +17,37 @@ def get_drafts_db_path(filepath: str) -> str:
     return os.path.join(filepath, "drafts.db")
 
 
-def init_drafts_db(filepath: str) -> str:
-    """Инициализирует базу данных drafts.db и создаёт необходимые таблицы и индексы."""
-    db_path = get_drafts_db_path(filepath)
-    conn = sqlite3.connect(db_path)
+def _drafts_schema_ready(conn: sqlite3.Connection) -> bool:
+    table = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'test_drafts'"
+    ).fetchone()
+    if table is None:
+        return False
+    columns = {
+        row[1] for row in conn.execute("PRAGMA table_info(test_drafts)").fetchall()
+    }
+    required = {
+        "id", "test_id", "student_id", "student_name", "klass", "variant_num",
+        "test_date", "task_idx", "image_path", "student_answer", "is_solved",
+        "canvas_width", "canvas_height", "strokes_json", "erased_strokes_json",
+        "was_erased",
+    }
+    if not required.issubset(columns):
+        return False
+    indexes = {
+        row[0]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index' "
+            "AND tbl_name = 'test_drafts'"
+        )
+    }
+    return {"idx_drafts_test_id", "idx_drafts_student"}.issubset(indexes)
+
+
+def _ensure_drafts_schema(conn: sqlite3.Connection) -> bool:
+    """Создаёт/дополняет схему. Возвращает True, если что-то изменилось."""
+    if _drafts_schema_ready(conn):
+        return False
     cur = conn.cursor()
     cur.execute(
         """
@@ -46,16 +73,25 @@ def init_drafts_db(filepath: str) -> str:
     )
     cur.execute("CREATE INDEX IF NOT EXISTS idx_drafts_test_id ON test_drafts(test_id)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_drafts_student ON test_drafts(student_id, test_date)")
-    try:
+    columns = {
+        row[1] for row in cur.execute("PRAGMA table_info(test_drafts)").fetchall()
+    }
+    if "was_erased" not in columns:
         cur.execute("ALTER TABLE test_drafts ADD COLUMN was_erased INTEGER DEFAULT 0")
-    except Exception:
-        pass
-    try:
+    if "erased_strokes_json" not in columns:
         cur.execute("ALTER TABLE test_drafts ADD COLUMN erased_strokes_json TEXT")
-    except Exception:
-        pass
-    conn.commit()
-    conn.close()
+    return True
+
+
+def init_drafts_db(filepath: str) -> str:
+    """Инициализирует базу данных drafts.db и создаёт необходимые таблицы и индексы."""
+    db_path = get_drafts_db_path(filepath)
+    conn = sqlite3.connect(db_path)
+    try:
+        if _ensure_drafts_schema(conn):
+            conn.commit()
+    finally:
+        conn.close()
     return db_path
 
 
@@ -86,52 +122,55 @@ def save_test_drafts(
     if not valid_tasks:
         return 0
 
-    db_path = init_drafts_db(filepath)
+    db_path = get_drafts_db_path(filepath)
     conn = sqlite3.connect(db_path)
-    cur = conn.cursor()
-    saved_count = 0
+    try:
+        _ensure_drafts_schema(conn)
+        cur = conn.cursor()
+        saved_count = 0
 
-    for task_idx, tdata in valid_tasks.items():
-        strokes_json = json.dumps(tdata.get("strokes") or [], ensure_ascii=False)
-        erased_json = json.dumps(
-            tdata.get("erased_strokes") or [], ensure_ascii=False
-        )
-        was_erased = int(
-            tdata.get("was_erased_by_student", 0)
-            or tdata.get("was_erased", 0)
-            or 0
-        )
-        cur.execute(
-            """
-            INSERT INTO test_drafts (
-                test_id, student_id, student_name, klass, variant_num,
-                test_date, task_idx, image_path, student_answer, is_solved,
-                canvas_width, canvas_height, strokes_json, erased_strokes_json,
-                was_erased
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                test_id,
-                int(student_id or 0),
-                student_name or "",
-                klass or "",
-                str(variant_num or ""),
-                test_date or "",
-                int(task_idx),
-                tdata.get("image_path", ""),
-                str(tdata.get("student_answer", "")),
-                int(tdata.get("is_solved", 0)),
-                int(tdata.get("canvas_width", 0)),
-                int(tdata.get("canvas_height", 0)),
-                strokes_json,
-                erased_json,
-                was_erased,
-            ),
-        )
-        saved_count += 1
+        for task_idx, tdata in valid_tasks.items():
+            strokes_json = json.dumps(tdata.get("strokes") or [], ensure_ascii=False)
+            erased_json = json.dumps(
+                tdata.get("erased_strokes") or [], ensure_ascii=False
+            )
+            was_erased = int(
+                tdata.get("was_erased_by_student", 0)
+                or tdata.get("was_erased", 0)
+                or 0
+            )
+            cur.execute(
+                """
+                INSERT INTO test_drafts (
+                    test_id, student_id, student_name, klass, variant_num,
+                    test_date, task_idx, image_path, student_answer, is_solved,
+                    canvas_width, canvas_height, strokes_json, erased_strokes_json,
+                    was_erased
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    test_id,
+                    int(student_id or 0),
+                    student_name or "",
+                    klass or "",
+                    str(variant_num or ""),
+                    test_date or "",
+                    int(task_idx),
+                    tdata.get("image_path", ""),
+                    str(tdata.get("student_answer", "")),
+                    int(tdata.get("is_solved", 0)),
+                    int(tdata.get("canvas_width", 0)),
+                    int(tdata.get("canvas_height", 0)),
+                    strokes_json,
+                    erased_json,
+                    was_erased,
+                ),
+            )
+            saved_count += 1
 
-    conn.commit()
-    conn.close()
+        conn.commit()
+    finally:
+        conn.close()
     return saved_count
 
 

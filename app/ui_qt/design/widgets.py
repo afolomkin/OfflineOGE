@@ -366,10 +366,17 @@ class KpiCard(QFrame):
 class SummaryStrip(QFrame):
     """Горизонтальная сводка над графиками: задания, лидер, тесты, версия."""
 
+    #: Пороги ширины сводки: полный / сокращённые подписи / только иконки
+    #: и значения. Нужны, чтобы не задавать окну минимальную ширину больше
+    #: экрана на нетбуках.
+    FULL_MIN_WIDTH = 1120
+    SHORT_MIN_WIDTH = 650
+
     def __init__(self, version: str = "", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("summary-strip")
         self.setMinimumHeight(58)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
         self.setStyleSheet(
             "QFrame#summary-strip {"
             "background: qlineargradient(x1:0, y1:0, x2:1, y2:0,"
@@ -384,21 +391,37 @@ class SummaryStrip(QFrame):
         layout.setSpacing(14)
         self._layout = layout
 
+        self._caption_labels: list[tuple[QLabel, str, str]] = []
+        self._action_buttons: list[tuple[QPushButton, str]] = []
+        self._version_label: QLabel | None = None
+        self._mode: str | None = None
+
         self.tasks_value = QLabel()
         self.top_value = QLabel()
         self.tests_value = QLabel()
 
         layout.addWidget(
-            self._segment("fa5s.tasks", Theme.PRIMARY, "Заданий в тренажёре", self.tasks_value),
+            self._segment(
+                "fa5s.tasks", Theme.PRIMARY,
+                "Заданий в тренажёре", "Зад.", self.tasks_value,
+            ),
             0,
         )
         layout.addWidget(self._divider())
         layout.addWidget(
-            self._segment("fa5s.trophy", Theme.WARNING, "Самый трудолюбивый", self.top_value), 1
+            self._segment(
+                "fa5s.trophy", Theme.WARNING,
+                "Самый трудолюбивый", "Лидер", self.top_value,
+            ),
+            1,
         )
         layout.addWidget(self._divider())
         layout.addWidget(
-            self._segment("fa5s.check-circle", Theme.SUCCESS, "Тестов пройдено", self.tests_value), 0
+            self._segment(
+                "fa5s.check-circle", Theme.SUCCESS,
+                "Тестов пройдено", "Тесты", self.tests_value,
+            ),
+            0,
         )
         layout.addStretch()
 
@@ -408,12 +431,57 @@ class SummaryStrip(QFrame):
                 f"color: {Theme.TEXT_MUTED}; font-size: {Theme.FONT_SIZE_CAPTION}px;"
                 "background: transparent;"
             )
+            self._version_label = version_label
             layout.addWidget(version_label)
+
+        self._apply_mode("hidden")
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._apply_mode(self._mode_for_width(self.width()))
+
+    def _mode_for_width(self, width: int) -> str:
+        if width >= self.FULL_MIN_WIDTH:
+            return "full"
+        if width >= self.SHORT_MIN_WIDTH:
+            return "short"
+        return "hidden"
+
+    def _apply_mode(self, mode: str) -> None:
+        if self._mode == mode:
+            return
+        self._mode = mode
+        compact = mode != "full"
+        self._layout.setSpacing(8 if compact else 14)
+        # «short» — короткие подписи, «hidden» — только иконки и значения
+        # (у сегментов есть подсказки). Совсем узкий экран всё равно
+        # остаётся читаемым, а графики не уезжают за правый край.
+        for label, full, short in self._caption_labels:
+            label.setVisible(mode != "hidden")
+            label.setText(self._caption_html(short if mode == "short" else full))
+        if self._version_label is not None:
+            self._version_label.setVisible(not compact)
+        for button, full_text in self._action_buttons:
+            # В компактном режиме кнопка остаётся иконкой с подсказкой —
+            # текст «Мой прогресс» съедает ширину на узких экранах.
+            button.setText("" if compact else full_text)
+            button.setToolTip(full_text)
+
+    @staticmethod
+    def _caption_html(text: str) -> str:
+        return (
+            f'<span style="color:{Theme.TEXT_TERTIARY}; font-size:11px;">'
+            f"{html.escape(text)}:</span>"
+        )
 
     def add_action(self, text: str, icon: str | None = None, kind: str = "primary"):
         """Добавляет кнопку в правую часть сводки."""
         button = make_button(text, kind, icon, height=Theme.CONTROL_HEIGHT_SM)
         self._layout.addWidget(button)
+        self._action_buttons.append((button, text))
+        if self._mode != "full":
+            button.setText("")
+        button.setToolTip(text)
         return button
 
     @staticmethod
@@ -424,10 +492,16 @@ class SummaryStrip(QFrame):
         return line
 
     def _segment(
-        self, icon: str, color: str, caption: str, value_label: QLabel
+        self,
+        icon: str,
+        color: str,
+        caption: str,
+        short_caption: str,
+        value_label: QLabel,
     ) -> QWidget:
         segment = QWidget()
         segment.setStyleSheet("background: transparent;")
+        segment.setToolTip(caption)
         layout = QHBoxLayout(segment)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(7)
@@ -444,18 +518,20 @@ class SummaryStrip(QFrame):
             pass
         layout.addWidget(badge)
 
-        text = QLabel(
-            f'<span style="color:{Theme.TEXT_TERTIARY}; font-size:11px;">'
-            f"{html.escape(caption)}:</span>"
-        )
+        text = QLabel(self._caption_html(caption))
         text.setTextFormat(Qt.RichText)
+        # Подпись переносится, чтобы не задавать сводке минимальную ширину
+        # вроде 1500 px и не выталкивать графики за край экрана.
+        text.setWordWrap(True)
+        text.setMinimumWidth(0)
+        self._caption_labels.append((text, caption, short_caption))
         layout.addWidget(text)
 
         value_label.setTextFormat(Qt.RichText)
         value_label.setStyleSheet("background: transparent;")
         value_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         value_label.setMinimumWidth(0)
-        value_label.setWordWrap(False)
+        value_label.setWordWrap(True)
         layout.addWidget(value_label)
         return segment
 

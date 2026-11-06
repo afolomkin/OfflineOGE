@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 import subprocess
 
@@ -9,12 +10,6 @@ from PySide6.QtWidgets import QFrame, QLabel, QTableWidget
 
 from app import _state
 from app.core import test_history_repo
-from app.ui_qt.design.charts import (
-    CHART_COLORS,
-    ChartCanvas,
-    chart_color,
-    make_figure,
-)
 from app.ui_qt.design.icons import icon_asset as _icon_asset
 from app.ui_qt.design.icons import set_icon
 from app.ui_qt.design.widgets import (
@@ -194,6 +189,17 @@ SCROLLBAR_STYLE = f"""
 
 def stats_table(headers: list[str]) -> QTableWidget:
     return make_table(headers)
+
+
+_CHART_EXPORTS = {"CHART_COLORS", "ChartCanvas", "chart_color", "make_figure"}
+
+
+def __getattr__(name: str):
+    if name in _CHART_EXPORTS:
+        value = getattr(importlib.import_module("app.ui_qt.design.charts"), name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 __all__ = [

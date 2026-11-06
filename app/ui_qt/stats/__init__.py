@@ -1,9 +1,23 @@
 """Qt-статистика OfflineOGE.
 
-Пакет развивается параллельно с legacy-хабом `app/stats/hub.py`:
-непортированные разделы доступны через заглушку и Tk-fallback.
+Окно статистики импортируется лениво: пакет часто нужен ради
+``app.ui_qt.stats.common``, и он не должен подтягивать matplotlib.
 """
 
-from app.ui_qt.stats.window import StatisticsWindow
+from __future__ import annotations
+
+import importlib
 
 __all__ = ["StatisticsWindow"]
+
+
+def __getattr__(name: str):
+    if name == "StatisticsWindow":
+        value = importlib.import_module("app.ui_qt.stats.window").StatisticsWindow
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))
