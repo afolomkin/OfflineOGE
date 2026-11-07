@@ -89,6 +89,11 @@ def _table_exists(conn: sqlite3.Connection) -> bool:
                     "ALTER TABLE test_history ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0"
                 )
                 changed = True
+            if "anti_cheat" not in cols:
+                c.execute(
+                    "ALTER TABLE test_history ADD COLUMN anti_cheat TEXT NOT NULL DEFAULT ''"
+                )
+                changed = True
             if changed:
                 conn.commit()
         except sqlite3.Error:
@@ -170,6 +175,7 @@ def insert_test_record(
     explicit_id: int | None = None,
     academic_year: str = "",
     blocked: bool = False,
+    anti_cheat: str = "",
     connection: sqlite3.Connection | None = None,
 ) -> int:
     """Вставляет запись о тесте.
@@ -213,8 +219,8 @@ def insert_test_record(
                 c.execute(
                     "INSERT INTO test_history (id, student_id, test_date, "
                     "duration, total_score, grade, theory_total, "
-                    "computer_name, tasks, academic_year, blocked) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    "computer_name, tasks, academic_year, blocked, anti_cheat) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         candidate,
                         int(student_id or 0),
@@ -227,6 +233,7 @@ def insert_test_record(
                         payload,
                         str(academic_year or ""),
                         1 if blocked else 0,
+                        anti_cheat or "",
                     ),
                 )
                 if should_commit:
@@ -258,6 +265,7 @@ def _row_to_record(row: tuple) -> dict:
         och,
         academic_year,
         blocked,
+        flags_json,
     ) = row
     try:
         tasks = json.loads(tasks_json) if tasks_json else {}
@@ -279,6 +287,7 @@ def _row_to_record(row: tuple) -> dict:
         "tasks": tasks if isinstance(tasks, dict) else {},
         "academic_year": academic_year or "",
         "blocked": bool(blocked),
+        "anti_cheat": flags_json or "",
     }
 
 
@@ -317,7 +326,7 @@ def iter_records(
             "th.tasks, COALESCE(s.klass,''), COALESCE(s.lname,''), "
             "COALESCE(s.fname,''), COALESCE(s.och,''), "
             "COALESCE(NULLIF(th.academic_year, ''), s.academic_year, ''), "
-            "COALESCE(th.blocked, 0) "
+            "COALESCE(th.blocked, 0), COALESCE(th.anti_cheat, '') "
             "FROM test_history th "
             "LEFT JOIN students s ON s.id = th.student_id"
         )
@@ -351,6 +360,34 @@ def iter_records(
         raise
 
     return (_row_to_record(row) for row in rows)
+
+
+def get_anti_cheat(db_path: str, test_id: int) -> dict:
+    """Флаги самостоятельности конкретного теста.
+
+    Возвращает пустой словарь, если колонки ещё нет, запись не найдена
+    или JSON повреждён — админка не должна падать из-за старых строк.
+    """
+    if not os.path.exists(db_path) or not test_id:
+        return {}
+    conn = _connect(db_path)
+    try:
+        if not _table_exists(conn):
+            return {}
+        row = conn.execute(
+            "SELECT COALESCE(anti_cheat, '') FROM test_history WHERE id = ?",
+            (int(test_id),),
+        ).fetchone()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        return {}
+    if not row or not row[0]:
+        return {}
+    try:
+        value = json.loads(row[0])
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def count_records(db_path: str, *, include_blocked: bool = False) -> int:

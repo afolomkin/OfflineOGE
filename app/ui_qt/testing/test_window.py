@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from functools import partial
 
 from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QKeySequence, QLinearGradient, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
+from app.core import anti_cheat
 from app.ui_qt.design.widgets import (
     Card,
     apply_card,
@@ -38,7 +40,7 @@ from app.ui_qt.design.widgets import (
     tint,
 )
 from app.ui_qt.theme import Theme
-from app.ui_qt.testing.canvas import TaskCanvas
+from app.ui_qt.testing.canvas import PEN_COLORS, TaskCanvas
 from app.ui_qt.testing.common import (
     ScaledImageLabel,
     ask_yes_no as _ask_yes_no,
@@ -312,6 +314,9 @@ class ResultPage(QWidget):
         header.body.addLayout(hl)
         outer.addWidget(header)
 
+        if not practice:
+            outer.addWidget(self._build_anti_cheat_card())
+
         chart_card = Card(margins=(16, 12, 16, 10), spacing=8)
         chart_head = QHBoxLayout()
         chart_head.setContentsMargins(0, 0, 0, 0)
@@ -407,6 +412,72 @@ class ResultPage(QWidget):
         rec_card.body.addWidget(scroll, 1)
         outer.addWidget(rec_card, 2)
 
+    def _build_anti_cheat_card(self) -> QWidget:
+        """Короткая карточка: что в работе стоит проверить учителю."""
+        report = getattr(self.result, "anti_cheat", {}) or {}
+        lines = anti_cheat.describe(report)
+        color = Theme.WARNING if lines else Theme.SUCCESS
+
+        card = Card(margins=(16, 10, 16, 10), spacing=6)
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(8)
+
+        icon = QLabel()
+        icon.setFixedSize(20, 20)
+        icon.setAlignment(Qt.AlignCenter)
+        icon.setStyleSheet(
+            f"background-color: {tint(color, 0.16)}; border-radius: 10px;"
+        )
+        try:
+            import qtawesome as qta
+
+            icon.setPixmap(
+                qta.icon(
+                    "fa5s.exclamation-triangle" if lines else "fa5s.shield-alt",
+                    color=color,
+                ).pixmap(11, 11)
+            )
+        except Exception:
+            pass
+        head.addWidget(icon)
+
+        title = QLabel("Самостоятельность")
+        title.setStyleSheet(
+            f"font-size: 13px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+            "background: transparent;"
+        )
+        head.addWidget(title)
+        head.addStretch()
+
+        badge = QLabel(
+            f"Проверить: {len(lines)}" if lines else "Без замечаний"
+        )
+        badge.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
+            f"color: {color}; background: transparent;"
+        )
+        head.addWidget(badge)
+        card.body.addLayout(head)
+
+        if lines:
+            for line in lines:
+                item = QLabel(f"•  {line}")
+                item.setWordWrap(True)
+                item.setStyleSheet(
+                    f"font-size: 12px; color: {Theme.TEXT_PRIMARY};"
+                    "background: transparent;"
+                )
+                card.body.addWidget(item)
+        else:
+            hint = QLabel("Признаков, требующих проверки, не найдено.")
+            hint.setStyleSheet(
+                f"font-size: 12px; color: {Theme.TEXT_TERTIARY};"
+                "background: transparent;"
+            )
+            card.body.addWidget(hint)
+        return card
+
     def _export_result(self) -> None:
         """Экспортирует результат теста в .oge-файл для передачи учителю."""
         from PySide6.QtWidgets import QFileDialog
@@ -432,6 +503,7 @@ class ResultPage(QWidget):
             "per_task_seconds": getattr(r, "per_task_seconds", []),
             "theory_used": {int(k): int(v) for k, v in r.theory_used.items()},
             "theory_total": getattr(r, "theory_total", 0),
+            "anti_cheat": getattr(r, "anti_cheat", {}) or {},
         }
 
         path, _ = QFileDialog.getSaveFileName(
@@ -468,6 +540,8 @@ class TestWindow(QMainWindow):
         self._current_index: int | None = None
         self._drawing = False
         self._tool = "pen"
+        self._pen_index = 0
+        self._pen_width = 4.0
         self._compact: set[int] = set()
         self._finished = False
         self._closing = False
@@ -475,6 +549,11 @@ class TestWindow(QMainWindow):
         self._result: TestResult | None = None
         self._review_win: DraftReviewWindow | None = None
         self._chat_win = None
+        self._focus_lost_count = 0
+        self._focus_away_seconds = 0.0
+        self._focus_away_since: float | None = None
+        self._suppress_focus = False
+        self._app = QApplication.instance()
 
         title = _state.oge_title or "Тестирование"
         if self.session.practice:
@@ -485,6 +564,9 @@ class TestWindow(QMainWindow):
         self.resize(1400, 900)
 
         self._build_ui()
+        QShortcut(QKeySequence("Ctrl+Z"), self, self._undo_drawing)
+        QShortcut(QKeySequence("Ctrl+Y"), self, self._redo_drawing)
+        QShortcut(QKeySequence("Ctrl+Shift+Z"), self, self._redo_drawing)
         if self.session.practice:
             # «Отложить» пишет черновик по ключу ученика и могло бы затереть
             # недоделанный полный тест — в тренировке эта кнопка не нужна.
@@ -492,6 +574,13 @@ class TestWindow(QMainWindow):
             if later_btn is not None:
                 later_btn.hide()
         self._start_timer()
+
+        self._focus_banner_timer = QTimer(self)
+        self._focus_banner_timer.setSingleShot(True)
+        self._focus_banner_timer.setInterval(7000)
+        self._focus_banner_timer.timeout.connect(self.focus_banner.hide)
+        if self._app is not None:
+            self._app.applicationStateChanged.connect(self._on_app_state_changed)
 
         QTimer.singleShot(0, self._initial_task)
         QTimer.singleShot(0, self._position_plant)
@@ -605,12 +694,16 @@ class TestWindow(QMainWindow):
         """
         from PySide6.QtWidgets import QFileDialog, QMessageBox
 
-        path, _ = QFileDialog.getSaveFileName(
-            self,
-            "Сохранить вариант для ученика",
-            f"вариант_{self.session.variant}.oge",
-            f"Пакет ОГЭ (*{PACKAGE_EXTENSION})",
-        )
+        self._suppress_focus = True
+        try:
+            path, _ = QFileDialog.getSaveFileName(
+                self,
+                "Сохранить вариант для ученика",
+                f"вариант_{self.session.variant}.oge",
+                f"Пакет ОГЭ (*{PACKAGE_EXTENSION})",
+            )
+        finally:
+            self._suppress_focus = False
         if not path:
             return
         if not path.endswith(PACKAGE_EXTENSION):
@@ -689,22 +782,6 @@ class TestWindow(QMainWindow):
         self.draw_btn.clicked.connect(self._toggle_drawing)
         hl.addWidget(self.draw_btn)
 
-        # Инструменты черновика. Показываются только в режиме рисования.
-        self.pen_btn = make_button("", "primary", "fa5s.pen")
-        self.line_btn = make_button("", "secondary", "fa5s.slash")
-        self.eraser_btn = make_button("", "secondary", "fa5s.eraser")
-        self._tool_buttons = (
-            (self.pen_btn, "pen", "Перо — свободное рисование"),
-            (self.line_btn, "line", "Линия — ровная линия (Shift — угол 45°)"),
-            (self.eraser_btn, "eraser", "Ластик — стирать штрихи"),
-        )
-        for button, tool, tip in self._tool_buttons:
-            button.setFixedWidth(38)
-            button.setToolTip(tip)
-            button.setVisible(False)
-            button.clicked.connect(partial(self._set_tool, tool))
-            hl.addWidget(button)
-
         self.zoom_btn = make_button("", "secondary", "fa5s.search-minus")
         self.zoom_btn.setFixedWidth(46)
         self.zoom_btn.setToolTip("Уменьшить изображение")
@@ -712,6 +789,19 @@ class TestWindow(QMainWindow):
         hl.addWidget(self.zoom_btn)
 
         ll.addWidget(header)
+        ll.addWidget(self._build_draft_bar())
+
+        self.focus_banner = QLabel("")
+        self.focus_banner.setWordWrap(True)
+        self.focus_banner.setVisible(False)
+        self.focus_banner.setStyleSheet(
+            f"background-color: {tint(Theme.WARNING, 0.16)};"
+            f"color: {Theme.TEXT_PRIMARY};"
+            f"border: 1px solid {tint(Theme.WARNING, 0.45)};"
+            f"border-radius: {Theme.RADIUS_MD}px; padding: 8px 12px;"
+            "font-size: 13px; font-weight: bold;"
+        )
+        ll.addWidget(self.focus_banner)
 
         self.canvas_card = QFrame()
         apply_card(self.canvas_card, Theme.RADIUS_LG)
@@ -719,6 +809,7 @@ class TestWindow(QMainWindow):
         canvas_layout.setContentsMargins(5, 5, 5, 5)
         self.canvas = TaskCanvas(self.canvas_card)
         self.canvas.strokes_changed.connect(self._on_strokes_changed)
+        self.canvas.history_changed.connect(self._update_history_buttons)
         self.canvas_card.installEventFilter(self)
         canvas_layout.addWidget(self.canvas)
         ll.addWidget(self.canvas_card, 1)
@@ -733,6 +824,107 @@ class TestWindow(QMainWindow):
         layout.addWidget(left, 1)
         layout.addWidget(self._build_sidebar())
         return page
+
+    def _build_draft_bar(self) -> QWidget:
+        """Вторая строка инструментов: перо, фигуры, отмена, толщина, цвет."""
+        bar = QFrame()
+        apply_card(bar, Theme.RADIUS_MD)
+        bar.setFixedHeight(46)
+        hl = QHBoxLayout(bar)
+        hl.setContentsMargins(10, 4, 10, 4)
+        hl.setSpacing(4)
+
+        self.pen_btn = make_button("", "primary", "fa5s.pen", height=32)
+        self.line_btn = make_button("", "secondary", "fa5s.slash", height=32)
+        self.rect_btn = make_button("", "secondary", "fa5s.square", height=32)
+        self.ellipse_btn = make_button("", "secondary", "fa5s.circle", height=32)
+        self.arrow_btn = make_button("", "secondary", "fa5s.arrow-right", height=32)
+        self.eraser_btn = make_button("", "secondary", "fa5s.eraser", height=32)
+        self._tool_buttons = (
+            (self.pen_btn, "pen", "Перо — свободное рисование"),
+            (self.line_btn, "line", "Линия (Shift — угол 45°)"),
+            (self.rect_btn, "rect", "Прямоугольник (Shift — квадрат)"),
+            (self.ellipse_btn, "ellipse", "Окружность (Shift — круг)"),
+            (self.arrow_btn, "arrow", "Стрелка (Shift — угол 45°)"),
+            (self.eraser_btn, "eraser", "Ластик — стирать штрихи"),
+        )
+        for button, tool, tip in self._tool_buttons:
+            button.setFixedWidth(34)
+            button.setToolTip(tip)
+            button.clicked.connect(partial(self._set_tool, tool))
+            hl.addWidget(button)
+
+        hl.addWidget(self._draft_separator())
+
+        self.undo_btn = make_button("", "secondary", "fa5s.undo", height=32)
+        self.undo_btn.setFixedWidth(34)
+        self.undo_btn.setToolTip("Отменить (Ctrl+Z)")
+        self.undo_btn.clicked.connect(self._undo_drawing)
+        hl.addWidget(self.undo_btn)
+
+        self.redo_btn = make_button("", "secondary", "fa5s.redo", height=32)
+        self.redo_btn.setFixedWidth(34)
+        self.redo_btn.setToolTip("Повторить (Ctrl+Y)")
+        self.redo_btn.clicked.connect(self._redo_drawing)
+        hl.addWidget(self.redo_btn)
+
+        self.reset_view_btn = make_button(
+            "", "secondary", "fa5s.expand-arrows-alt", height=32
+        )
+        self.reset_view_btn.setFixedWidth(34)
+        self.reset_view_btn.setToolTip("Сбросить масштаб")
+        self.reset_view_btn.clicked.connect(self._reset_view)
+        hl.addWidget(self.reset_view_btn)
+
+        hl.addWidget(self._draft_separator())
+
+        self.width_buttons: list[tuple[QPushButton, float]] = []
+        for width, label, tip in (
+            (2.0, "·", "Тонкое перо"),
+            (4.0, "•", "Среднее перо"),
+            (7.0, "●", "Толстое перо"),
+        ):
+            button = make_button(label, "secondary", None, height=32)
+            button.setFixedWidth(30)
+            button.setToolTip(tip)
+            button.clicked.connect(partial(self._set_pen_width, width))
+            self.width_buttons.append((button, width))
+            hl.addWidget(button)
+
+        hl.addWidget(self._draft_separator())
+
+        self.color_buttons: list[tuple[QPushButton, int]] = []
+        for index, color in enumerate(PEN_COLORS):
+            button = QPushButton()
+            button.setFixedSize(22, 22)
+            button.setCursor(Qt.PointingHandCursor)
+            button.setToolTip("Цвет пера")
+            button.clicked.connect(partial(self._set_pen_color, index))
+            self.color_buttons.append((button, index))
+            hl.addWidget(button)
+
+        hl.addStretch()
+        self.draft_hint = QLabel("Ctrl+колесо — масштаб · СКМ — двигать")
+        self.draft_hint.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
+        )
+        hl.addWidget(self.draft_hint)
+
+        bar.setVisible(False)
+        self.draft_bar = bar
+        self._restyle_pen_width()
+        self._restyle_pen_color()
+        self._update_history_buttons()
+        return bar
+
+    @staticmethod
+    def _draft_separator() -> QWidget:
+        line = QFrame()
+        line.setFrameShape(QFrame.VLine)
+        line.setFixedHeight(22)
+        line.setStyleSheet(f"color: {Theme.BORDER};")
+        return line
 
     def _build_sidebar(self) -> QWidget:
         sidebar = QFrame()
@@ -887,7 +1079,8 @@ class TestWindow(QMainWindow):
         pixmap = QPixmap(image_path) if os.path.exists(image_path) else QPixmap()
         self.canvas.set_placeholder(f"Не удалось открыть изображение задания №{index + 1}")
         self.canvas.set_pixmap(pixmap if not pixmap.isNull() else None, compact=compact)
-        self.canvas.set_pen_color(Theme.DANGER)
+        self.canvas.set_pen_index(self._pen_index)
+        self.canvas.set_pen_width(self._pen_width)
         self.canvas.set_tool(self._tool)
         self.canvas.set_drawing_enabled(self._drawing)
 
@@ -938,6 +1131,9 @@ class TestWindow(QMainWindow):
                 continue
             button.setText("" if compact else text)
             button.setToolTip(text)
+        hint = getattr(self, "draft_hint", None)
+        if hint is not None:
+            hint.setVisible(not compact)
 
     def _update_zoom_button(self, compact: bool) -> None:
         restyle_button(
@@ -960,23 +1156,77 @@ class TestWindow(QMainWindow):
     def _toggle_drawing(self) -> None:
         self._drawing = not self._drawing
         self.canvas.set_drawing_enabled(self._drawing)
-        for button, _tool, _tip in self._tool_buttons:
-            button.setVisible(self._drawing)
+        self.draft_bar.setVisible(self._drawing)
         if self._drawing:
             self.draw_btn.setText("Рисование")
             restyle_button(self.draw_btn, "success")
+            self.canvas.set_pen_index(self._pen_index)
+            self.canvas.set_pen_width(self._pen_width)
             self._set_tool(self._tool)
+            self._restyle_pen_width()
+            self._restyle_pen_color()
         else:
             self.draw_btn.setText("Черновик")
             restyle_button(self.draw_btn, "danger")
 
     def _set_tool(self, tool: str, *_args) -> None:
-        self._tool = tool if tool in {"pen", "line", "eraser"} else "pen"
+        allowed = {"pen", "line", "eraser", "rect", "ellipse", "arrow"}
+        self._tool = tool if tool in allowed else "pen"
         self.canvas.set_tool(self._tool)
         for button, name, _tip in self._tool_buttons:
             restyle_button(
                 button, "primary" if name == self._tool else "secondary"
             )
+
+    def _set_pen_width(self, width: float) -> None:
+        self._pen_width = float(width)
+        if hasattr(self, "canvas"):
+            self.canvas.set_pen_width(self._pen_width)
+        self._restyle_pen_width()
+
+    def _restyle_pen_width(self) -> None:
+        for button, value in getattr(self, "width_buttons", ()):
+            restyle_button(
+                button,
+                "primary" if abs(value - self._pen_width) < 0.1 else "secondary",
+            )
+            # У узкой кнопки штатные боковые отступы съедают весь текст.
+            button.setStyleSheet(
+                button.styleSheet() + "QPushButton { padding: 0; font-size: 15px; }"
+            )
+
+    def _set_pen_color(self, index: int) -> None:
+        self._pen_index = max(0, min(int(index), len(PEN_COLORS) - 1))
+        if hasattr(self, "canvas"):
+            self.canvas.set_pen_index(self._pen_index)
+        self._restyle_pen_color()
+
+    def _restyle_pen_color(self) -> None:
+        for button, value in getattr(self, "color_buttons", ()):
+            selected = value == self._pen_index
+            border = Theme.TEXT_PRIMARY if selected else Theme.BORDER
+            border_width = 3 if selected else 1
+            button.setStyleSheet(
+                f"QPushButton {{ background-color: {PEN_COLORS[value]};"
+                f"border: {border_width}px solid {border};"
+                "border-radius: 11px; padding: 0; }"
+            )
+
+    def _undo_drawing(self) -> None:
+        self.canvas.undo()
+
+    def _redo_drawing(self) -> None:
+        self.canvas.redo()
+
+    def _reset_view(self) -> None:
+        self.canvas.reset_view()
+
+    def _update_history_buttons(self) -> None:
+        canvas = getattr(self, "canvas", None)
+        if canvas is None:
+            return
+        self.undo_btn.setEnabled(canvas.can_undo())
+        self.redo_btn.setEnabled(canvas.can_redo())
 
     def _clear_drawings(self) -> None:
         if self._current_index is None:
@@ -1098,11 +1348,53 @@ class TestWindow(QMainWindow):
         except Exception:
             pass
 
+    # ------------------------------------------------------------------ focus
+    def _on_app_state_changed(self, state) -> None:
+        """Считает уходы из окна теста (Alt+Tab, сворачивание)."""
+        if self._finished or self._closing or self._suppress_focus:
+            return
+        if state == Qt.ApplicationActive:
+            if self._focus_away_since is not None:
+                self._focus_away_seconds += time.monotonic() - self._focus_away_since
+                self._focus_away_since = None
+                self._show_focus_banner()
+            return
+        if self._focus_away_since is None:
+            self._focus_away_since = time.monotonic()
+            self._focus_lost_count += 1
+            try:
+                self.session.utils.filelog(
+                    f"Уход из окна теста: {self.session.student_key}, "
+                    f"вариант {self.session.variant} ({self._focus_lost_count})"
+                )
+            except Exception:
+                pass
+
+    def _focus_stats(self) -> tuple[int, float]:
+        away = self._focus_away_seconds
+        if self._focus_away_since is not None:
+            away += time.monotonic() - self._focus_away_since
+        return self._focus_lost_count, max(0.0, away)
+
+    def _show_focus_banner(self) -> None:
+        count, away = self._focus_stats()
+        minutes, seconds = divmod(int(round(away)), 60)
+        away_text = f"{minutes} мин {seconds} с" if minutes else f"{seconds} с"
+        self.focus_banner.setText(
+            f"Вы отлучались из окна теста: {count}. Вне окна — {away_text}. "
+            "Это будет отмечено в результате."
+        )
+        self.focus_banner.show()
+        self._focus_banner_timer.start()
+
     # ------------------------------------------------------------------ finish
     def _save_for_later(self) -> None:
         self._persist_canvas()
+        lost, away = self._focus_stats()
         try:
-            self.session.save_for_later()
+            self.session.save_for_later(
+                focus_lost_count=lost, focus_away_seconds=away
+            )
         except Exception as ex:
             QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить тест:\n{ex}")
             return
@@ -1129,8 +1421,11 @@ class TestWindow(QMainWindow):
         self._persist_canvas()
         self._set_busy(True)
         QApplication.setOverrideCursor(Qt.WaitCursor)
+        lost, away = self._focus_stats()
         try:
-            result = self.session.finish()
+            result = self.session.finish(
+                focus_lost_count=lost, focus_away_seconds=away
+            )
         except Exception as ex:
             QApplication.restoreOverrideCursor()
             self._set_busy(False)
@@ -1179,6 +1474,9 @@ class TestWindow(QMainWindow):
             widget = getattr(self, name, None)
             if widget is not None:
                 widget.setEnabled(not busy)
+        bar = getattr(self, "draft_bar", None)
+        if bar is not None:
+            bar.setEnabled(not busy)
         if busy:
             self.finish_btn.setText("Сохранение…")
         else:
@@ -1220,6 +1518,15 @@ class TestWindow(QMainWindow):
 
         self._timer.stop()
         self._persist_canvas()
+        if getattr(self, "_focus_banner_timer", None) is not None:
+            self._focus_banner_timer.stop()
+        if self._app is not None:
+            try:
+                self._app.applicationStateChanged.disconnect(
+                    self._on_app_state_changed
+                )
+            except Exception:
+                pass
         if self._review_win is not None:
             try:
                 self._review_win.close()

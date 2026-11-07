@@ -34,7 +34,8 @@ from __future__ import annotations
 
 import os
 import sqlite3
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 
 
 APP_LOG_TABLE_SQL = """
@@ -237,3 +238,158 @@ def delete_all_mistakes(base_path: str) -> int:
         return cur.rowcount or 0
     finally:
         conn.close()
+
+# ---------------------------------------------------------------------- #
+# Чтение журнала для страницы «Журнал действий»
+# ---------------------------------------------------------------------- #
+
+
+@dataclass(frozen=True)
+class LogEntry:
+    """Одна запись ``app_log``."""
+
+    created_at: str
+    action: str
+    computer_name: str = ""
+    hostname: str = ""
+    ip_address: str = ""
+    username: str = ""
+
+
+def _log_where(
+    *,
+    days: int | None,
+    search: str,
+    computer: str,
+) -> tuple[str, list[str]]:
+    where: list[str] = []
+    params: list[str] = []
+    if days:
+        threshold = (
+            datetime.now() - timedelta(days=int(days))
+        ).isoformat(timespec="seconds")
+        where.append("created_at >= ?")
+        params.append(threshold)
+    if computer:
+        where.append("COALESCE(computer_name, '') = ?")
+        params.append(computer)
+    if search:
+        needle = f"%{search.strip()}%"
+        where.append(
+            "(action LIKE ? OR COALESCE(username, '') LIKE ? "
+            "OR COALESCE(computer_name, '') LIKE ?)"
+        )
+        params.extend([needle, needle, needle])
+    return (" WHERE " + " AND ".join(where)) if where else "", params
+
+
+def fetch_log(
+    base_path: str,
+    *,
+    days: int | None = None,
+    search: str = "",
+    computer: str = "",
+    limit: int = 2000,
+) -> list[LogEntry]:
+    """Записи журнала, новые сверху. Больше ``limit`` строк не читается."""
+    db_path = get_database_path(base_path)
+    if not base_path or not os.path.exists(db_path):
+        return []
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+    except sqlite3.Error:
+        return []
+    try:
+        if not _app_log_ready(conn):
+            return []
+        where, params = _log_where(days=days, search=search, computer=computer)
+        rows = conn.execute(
+            "SELECT created_at, action, COALESCE(computer_name, ''), "
+            "COALESCE(hostname, ''), COALESCE(ip_address, ''), "
+            "COALESCE(username, '') "
+            f"FROM app_log{where} ORDER BY id DESC LIMIT ?",
+            [*params, int(limit)],
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+    return [
+        LogEntry(
+            created_at=str(row[0]),
+            action=str(row[1]),
+            computer_name=str(row[2]),
+            hostname=str(row[3]),
+            ip_address=str(row[4]),
+            username=str(row[5]),
+        )
+        for row in rows
+    ]
+
+
+def log_count(base_path: str, *, days: int | None = None) -> int:
+    """Количество записей в журнале (по фильтру, если задан)."""
+    db_path = get_database_path(base_path)
+    if not base_path or not os.path.exists(db_path):
+        return 0
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+    except sqlite3.Error:
+        return 0
+    try:
+        if not _app_log_ready(conn):
+            return 0
+        where, params = _log_where(days=days, search="", computer="")
+        row = conn.execute(f"SELECT COUNT(*) FROM app_log{where}", params).fetchone()
+    except sqlite3.Error:
+        return 0
+    finally:
+        conn.close()
+    return int(row[0]) if row else 0
+
+
+def log_computers(base_path: str) -> list[str]:
+    """Список компьютеров, встречающихся в журнале."""
+    db_path = get_database_path(base_path)
+    if not base_path or not os.path.exists(db_path):
+        return []
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+    except sqlite3.Error:
+        return []
+    try:
+        if not _app_log_ready(conn):
+            return []
+        rows = conn.execute(
+            "SELECT DISTINCT computer_name FROM app_log "
+            "WHERE COALESCE(computer_name, '') <> '' ORDER BY computer_name"
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    finally:
+        conn.close()
+    return [str(row[0]) for row in rows]
+
+
+def log_span(base_path: str) -> tuple[str, str] | None:
+    """Начало и конец периода в журнале."""
+    db_path = get_database_path(base_path)
+    if not base_path or not os.path.exists(db_path):
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+    except sqlite3.Error:
+        return None
+    try:
+        if not _app_log_ready(conn):
+            return None
+        row = conn.execute(
+            "SELECT MIN(created_at), MAX(created_at) FROM app_log"
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    if not row or not row[0]:
+        return None
+    return str(row[0]), str(row[1])

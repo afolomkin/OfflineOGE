@@ -1,0 +1,439 @@
+"""Раздел «Здоровье базы» Qt-админки.
+
+Показывает размер базы, основные счётчики, результат ``quick_check``,
+список резервных копий и проблемные записи (тесты без ученика, возможные
+дубликаты). Копию можно создать вручную, осиротевшие тесты — удалить
+после подтверждения; перед удалением автоматически делается копия.
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QMessageBox,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app import _state
+from app.core import backup
+from app.core.db_health import build_report, delete_orphan_tests
+from app.ui_qt.common import ask_yes_no
+from app.ui_qt.design.widgets import Card, fit_table_columns, make_button
+from app.ui_qt.stats.common import (
+    build_header,
+    open_file,
+    page_background,
+    stats_table,
+    summary_chip,
+)
+from app.ui_qt.theme import Theme
+
+
+def human_size(size: int) -> str:
+    """Размер в удобных единицах: 3.1 МБ, 812 КБ, 0 Б."""
+    value = float(max(0, int(size)))
+    for unit in ("Б", "КБ", "МБ", "ГБ"):
+        if value < 1024 or unit == "ГБ":
+            return f"{value:.0f} {unit}" if unit == "Б" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} ГБ"
+
+
+def _format_time(timestamp: float) -> str:
+    try:
+        return datetime.fromtimestamp(timestamp).strftime("%d.%m.%Y %H:%M")
+    except (OSError, ValueError):
+        return "—"
+
+
+def _format_iso(value: str) -> str:
+    """ISO-дата из базы → «дд.мм.гггг чч:мм», если получится."""
+    text = (value or "").strip()
+    if not text:
+        return "—"
+    try:
+        return datetime.fromisoformat(text).strftime("%d.%m.%Y %H:%M")
+    except ValueError:
+        return text
+
+
+def _section_title(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setStyleSheet(
+        f"font-size: 13px; font-weight: 600; color: {Theme.TEXT_PRIMARY};"
+        "background: transparent;"
+    )
+    return label
+
+
+def _hint(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setStyleSheet(
+        f"font-size: 11px; color: {Theme.TEXT_TERTIARY}; background: transparent;"
+    )
+    return label
+
+
+def _fit_table(table, *, min_width: int, max_width: int, fill_column: int) -> None:
+    """Подгоняет колонки и растягивает ``fill_column`` на остаток ширины."""
+    fit_table_columns(
+        table, min_width=min_width, max_width=max_width, fill_column=fill_column
+    )
+    table.horizontalHeader().setSectionResizeMode(fill_column, QHeaderView.Stretch)
+    header_item = table.horizontalHeaderItem(fill_column)
+    if header_item is not None:
+        header_item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+
+
+class HealthPage(QWidget):
+    """Сводка состояния базы и управление резервными копиями."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        page_background(self)
+        self._report = None
+        self._build_ui()
+        self.refresh()
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 12)
+        layout.setSpacing(10)
+
+        header = build_header(
+            "Здоровье базы",
+            "Резервные копии, целостность и проблемные записи. "
+            "Все проверки — только чтение; изменения — по кнопке.",
+            "fa5s.database",
+        )
+        refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt")
+        refresh_btn.clicked.connect(self.refresh)
+        header.layout().addWidget(refresh_btn)
+        layout.addWidget(header)
+
+        chips = QHBoxLayout()
+        chips.setSpacing(8)
+        self.chip_size, self.chip_size_val = summary_chip("Размер базы", "—")
+        self.chip_students, self.chip_students_val = summary_chip("Ученики", "0")
+        self.chip_tests, self.chip_tests_val = summary_chip("Тесты", "0")
+        self.chip_backups, self.chip_backups_val = summary_chip(
+            "Копии", "0", Theme.SUCCESS
+        )
+        self.chip_problems, self.chip_problems_val = summary_chip(
+            "Проблемы", "0", Theme.DANGER
+        )
+        for chip in (
+            self.chip_size,
+            self.chip_students,
+            self.chip_tests,
+            self.chip_backups,
+            self.chip_problems,
+        ):
+            chips.addWidget(chip)
+        chips.addStretch()
+        layout.addLayout(chips)
+
+        layout.addWidget(self._build_integrity_card())
+        layout.addWidget(self._build_backups_card(), 3)
+        layout.addWidget(self._build_problems_card(), 2)
+
+    def _build_integrity_card(self) -> Card:
+        card = Card(margins=(18, 14, 18, 14), spacing=8)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        top.addWidget(_section_title("Целостность базы"))
+        self.integrity_status = QLabel("—")
+        self.integrity_status.setStyleSheet(
+            f"font-size: 13px; font-weight: 600; color: {Theme.TEXT_SECONDARY};"
+            "background: transparent;"
+        )
+        top.addWidget(self.integrity_status)
+        top.addStretch()
+        check_btn = make_button("Проверить снова", "secondary", "fa5s.stethoscope", 32)
+        check_btn.clicked.connect(self._check_integrity)
+        top.addWidget(check_btn)
+        open_btn = make_button("Папка данных", "ghost", "fa5s.folder-open", 32)
+        open_btn.clicked.connect(self._open_data_dir)
+        top.addWidget(open_btn)
+        card.body.addLayout(top)
+        self.integrity_detail = _hint("")
+        card.body.addWidget(self.integrity_detail)
+        return card
+
+    def _build_backups_card(self) -> Card:
+        card = Card(margins=(18, 14, 18, 14), spacing=8)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(_section_title("Резервные копии"))
+        top.addStretch()
+        create_btn = make_button("Создать копию", "primary", "fa5s.plus", 32)
+        create_btn.clicked.connect(self._create_backup)
+        top.addWidget(create_btn)
+        folder_btn = make_button("Открыть папку", "secondary", "fa5s.folder-open", 32)
+        folder_btn.clicked.connect(self._open_backup_dir)
+        top.addWidget(folder_btn)
+        card.body.addLayout(top)
+        card.body.addWidget(
+            _hint(
+                f"Автоматически — раз в сутки при запуске программы "
+                f"(и обязательно перед обновлением схемы), хранится "
+                f"{backup.KEEP_BACKUPS} последних копий каждого файла. "
+                f"Запуски учеников в тот же день копий не создают."
+            )
+        )
+
+        self.backup_table = stats_table(["Файл", "Размер", "Создана"])
+        self.backup_table.setMinimumHeight(150)
+        _fit_table(self.backup_table, min_width=90, max_width=420, fill_column=0)
+        card.body.addWidget(self.backup_table, 1)
+
+        self.backup_empty = _hint(
+            "Копий пока нет. Первая создастся при следующем запуске программы."
+        )
+        card.body.addWidget(self.backup_empty)
+        return card
+
+    def _build_problems_card(self) -> Card:
+        card = Card(margins=(18, 14, 18, 14), spacing=8)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(_section_title("Проблемные записи"))
+        top.addStretch()
+        self.delete_btn = make_button(
+            "Удалить осиротевшие", "danger", "fa5s.trash-alt", 32
+        )
+        self.delete_btn.clicked.connect(self._delete_orphans)
+        top.addWidget(self.delete_btn)
+        card.body.addLayout(top)
+
+        self.problems_summary = _hint("")
+        card.body.addWidget(self.problems_summary)
+        self.duplicates_label = _hint("")
+        card.body.addWidget(self.duplicates_label)
+
+        self.orphan_table = stats_table(["ID записи", "ID ученика", "Дата теста"])
+        self.orphan_table.setMinimumHeight(110)
+        _fit_table(self.orphan_table, min_width=90, max_width=320, fill_column=2)
+        card.body.addWidget(self.orphan_table, 1)
+        return card
+
+    # ------------------------------------------------------------- данные
+    def refresh(self) -> None:
+        base = _state.filepath
+        report = build_report(base)
+        self._report = report
+
+        self.chip_size_val.setText(human_size(report.database_size))
+        students = next(
+            (item.count for item in report.counts if item.table == "students"), 0
+        )
+        tests = next(
+            (item.count for item in report.counts if item.title == "Тесты"), 0
+        )
+        self.chip_students_val.setText(str(students))
+        self.chip_tests_val.setText(str(tests))
+
+        copies = [
+            info
+            for info in backup.list_backups(base)
+            if os.path.isfile(os.path.join(base, "database.db"))
+        ]
+        self.chip_backups_val.setText(str(len(copies)))
+        problems = report.orphan_count + len(report.duplicates)
+        self.chip_problems_val.setText(str(problems))
+
+        self._render_integrity(report)
+        self._render_backups(base, report)
+        self._render_problems(report)
+
+    def _render_integrity(self, report) -> None:
+        if report.error:
+            text, color = f"Недоступна: {report.error}", Theme.DANGER
+            detail = "Проверьте, что папка данных существует и доступна."
+        elif report.integrity_ok:
+            text, color = "В порядке", Theme.SUCCESS
+            detail = (
+                f"quick_check: ok · схема v{report.schema_version} · "
+                f"база {human_size(report.database_size)}, "
+                f"черновики {human_size(report.drafts_size)}"
+            )
+        else:
+            first_line = report.integrity_message.splitlines()[0] if report.integrity_message else ""
+            text, color = "Есть замечания", "#D97706"
+            detail = (
+                f"{first_line}\n"
+                "Данные читаются, но лучше сделать копию и показать отчёт разработчику. "
+                "Полная проверка: SQLite integrity_check."
+            )
+        self.integrity_status.setText(text)
+        self.integrity_status.setStyleSheet(
+            f"font-size: 13px; font-weight: 600; color: {color}; background: transparent;"
+        )
+        self.integrity_detail.setText(detail)
+
+    def _render_backups(self, base: str, report) -> None:
+        infos = backup.list_backups(base)
+        self.backup_table.setRowCount(len(infos))
+        for row, info in enumerate(infos):
+            values = (
+                info.name,
+                human_size(info.size),
+                _format_time(info.modified),
+            )
+            for col, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setTextAlignment(
+                    Qt.AlignLeft | Qt.AlignVCenter
+                    if col == 0
+                    else Qt.AlignCenter
+                )
+                self.backup_table.setItem(row, col, item)
+        _fit_table(self.backup_table, min_width=90, max_width=460, fill_column=0)
+        self.backup_empty.setVisible(not infos)
+
+    def _render_problems(self, report) -> None:
+        parts = [f"Тестов без ученика: {report.orphan_count}"]
+        parts.append(f"Возможных дубликатов: {len(report.duplicates)}")
+        self.problems_summary.setText(" · ".join(parts))
+
+        if report.duplicates:
+            lines = []
+            for group in report.duplicates[:5]:
+                years = f" · {group.academic_year}" if group.academic_year else ""
+                lines.append(f"{group.fio} ({group.klass}{years}) — {group.count} записи")
+            if len(report.duplicates) > 5:
+                lines.append(f"…и ещё {len(report.duplicates) - 5}")
+            self.duplicates_label.setText("Дубликаты: " + "; ".join(lines))
+            self.duplicates_label.setVisible(True)
+        else:
+            self.duplicates_label.setVisible(False)
+
+        examples = report.orphan_examples
+        self.orphan_table.setVisible(bool(examples))
+        self.orphan_table.setRowCount(len(examples))
+        for row, orphan in enumerate(examples):
+            values = (str(orphan.id), str(orphan.student_id), _format_iso(orphan.test_date))
+            for col, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setTextAlignment(
+                    Qt.AlignLeft | Qt.AlignVCenter if col == 2 else Qt.AlignCenter
+                )
+                item.setForeground(QColor(Theme.TEXT_SECONDARY))
+                self.orphan_table.setItem(row, col, item)
+        _fit_table(self.orphan_table, min_width=90, max_width=320, fill_column=2)
+
+        self.delete_btn.setEnabled(report.orphan_count > 0)
+
+    # ------------------------------------------------------------ действия
+    def _check_integrity(self) -> None:
+        self.refresh()
+        if self._report is None:
+            return
+        if self._report.integrity_ok:
+            QMessageBox.information(
+                self, "Проверка завершена", "База в порядке: quick_check вернул ok."
+            )
+        else:
+            QMessageBox.warning(
+                self,
+                "Есть замечания",
+                "Проверка нашла замечания:\n\n"
+                f"{self._report.integrity_message}\n\n"
+                "Данные при этом читаются. Сделайте копию базы и сохраните отчёт.",
+            )
+
+    def _create_backup(self) -> None:
+        result = backup.create_backup(_state.filepath, force=True)
+        if result.error:
+            QMessageBox.critical(self, "Ошибка", f"Не удалось создать копию:\n{result.error}")
+            self.refresh()
+            return
+        if not result.created:
+            QMessageBox.information(
+                self, "Копия не создана", result.skipped or "Нет файлов для копирования."
+            )
+            self.refresh()
+            return
+        names = "\n".join(os.path.basename(path) for path in result.created)
+        try:
+            _state.utils.filelog(f"Создана резервная копия базы: {names}")
+        except Exception:
+            pass
+        QMessageBox.information(
+            self,
+            "Готово",
+            f"Созданы копии:\n{names}\n\nПапка: {backup.backup_dir(_state.filepath)}",
+        )
+        self.refresh()
+
+    def _open_backup_dir(self) -> None:
+        directory = backup.backup_dir(_state.filepath)
+        try:
+            os.makedirs(directory, exist_ok=True)
+        except OSError as exc:
+            QMessageBox.critical(self, "Ошибка", f"Не удалось открыть папку:\n{exc}")
+            return
+        if os.path.isdir(directory):
+            open_file(directory)
+
+    def _open_data_dir(self) -> None:
+        if os.path.isdir(_state.filepath):
+            open_file(_state.filepath)
+
+    def _delete_orphans(self) -> None:
+        report = self._report
+        count = report.orphan_count if report is not None else 0
+        if count <= 0:
+            return
+        if not ask_yes_no(
+            self,
+            "Удаление осиротевших записей",
+            f"Удалить {count} записей тестов, у которых нет ученика?\n\n"
+            "Они не видны в отчётах, но занимают место и искажают счётчики.\n"
+            "Перед удалением будет создана резервная копия базы.",
+            yes_text="Удалить",
+            default_no=True,
+        ):
+            return
+
+        made = backup.create_backup(_state.filepath, force=True)
+        if made.error or not made.created:
+            QMessageBox.critical(
+                self,
+                "Копия не создана",
+                "Удаление отменено: не удалось сделать резервную копию.\n"
+                f"{made.error or made.skipped}",
+            )
+            return
+
+        try:
+            removed = delete_orphan_tests(_state.filepath)
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Не удалось удалить записи:\n{exc}")
+            self.refresh()
+            return
+
+        try:
+            _state.utils.filelog(
+                f"Удалены осиротевшие записи test_history: {removed}"
+            )
+        except Exception:
+            pass
+        QMessageBox.information(
+            self, "Готово", f"Удалено записей: {removed}.\nКопия сохранена в папке backup."
+        )
+        self.refresh()
+
+
+__all__ = ["HealthPage", "human_size"]

@@ -1,4 +1,14 @@
-"""Холст задания: изображение, масштабирование и рисование черновика."""
+"""Холст задания: изображение, масштабирование, панорама и черновик.
+
+Штрихи хранятся в собственной системе координат ``coord_size``. Это
+позволяет окну менять размер, не теряя привязку рисунка к картинке, а в
+базу по-прежнему писать абсолютные координаты + canvas_width/height —
+ровно в том формате, который читает ``DraftReviewWindow``.
+
+Штрих — это прямоугольник ``(x1, y1, x2, y2)``. Пятый элемент — индекс
+цвета в :data:`PEN_COLORS`; старые четырёхэлементные штрихи рисуются
+цветом слоя, поэтому архив черновиков остаётся совместимым.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +16,7 @@ import math
 
 from PIL import Image, ImageFilter
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
 from app.ui_qt.common import pil_to_pixmap
@@ -18,6 +28,24 @@ SHARPEN_MIN_SCALE = 1.15
 SHARPEN_RADIUS = 1.0
 SHARPEN_PERCENT = 50
 SHARPEN_THRESHOLD = 3
+
+#: Палитра пера. Индекс цвета пишется пятым элементом штриха.
+PEN_COLORS = (
+    "#E11D48",  # красный — основной
+    "#1D4ED8",  # синий
+    "#111827",  # чёрный
+    "#16A34A",  # зелёный
+    "#F59E0B",  # оранжевый
+)
+
+MIN_ZOOM = 0.5
+MAX_ZOOM = 6.0
+ZOOM_STEP = 1.15
+UNDO_LIMIT = 60
+DRAW_TOOLS = {"pen", "line", "eraser", "rect", "ellipse", "arrow"}
+SHAPE_TOOLS = {"rect", "ellipse", "arrow"}
+FREEHAND_STEP = 1.5
+SHAPE_STEP = 2.5
 
 
 def _pixmap_to_pil(pixmap: QPixmap) -> Image.Image:
@@ -33,15 +61,10 @@ def _pixmap_to_pil(pixmap: QPixmap) -> Image.Image:
 
 
 class TaskCanvas(QWidget):
-    """Показывает картинку задания и (опционально) слой рисования.
-
-    Штрихи хранятся в собственной системе координат ``coord_size``.  Это
-    позволяет окну менять размер, не теряя привязку рисунка к картинке, а в
-    базу по-прежнему писать абсолютные координаты + canvas_width/height —
-    ровно в том формате, который читает ``DraftReviewWindow``.
-    """
+    """Показывает картинку задания и (опционально) слой рисования."""
 
     strokes_changed = Signal()
+    history_changed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -55,30 +78,43 @@ class TaskCanvas(QWidget):
         self._placeholder = "Изображение задания не найдено"
         self._compact = False
 
-        self._strokes: list[tuple[float, float, float, float]] = []
+        self._strokes: list[tuple] = []
         self._coord_size: QSize | None = None
 
-        self._base_strokes: list[tuple[float, float, float, float]] = []
+        self._base_strokes: list[tuple] = []
         self._base_coord_size: QSize | None = None
         self._base_color = QColor("#E11D48")
         self._base_visible = True
         self._editable_visible = True
 
         # Слой стёртых учеником штрихов (показывается только в просмотре).
-        self._ghost_strokes: list[tuple[float, float, float, float]] = []
+        self._ghost_strokes: list[tuple] = []
         self._ghost_coord_size: QSize | None = None
         self._ghost_color = QColor("#94A3B8")
         self._ghost_visible = True
 
-        self._pen_color = QColor("#E11D48")
+        self._pen_color = QColor(PEN_COLORS[0])
+        self._pen_index: int | None = None
+        self._pen_width = 3.0
         self._drawing_enabled = False
         self._erasing = False
         self._last_point: QPointF | None = None
         self._changed = False
 
-        self._tool = "pen"  # "pen" | "line" | "eraser"
+        self._tool = "pen"  # pen | line | eraser | rect | ellipse | arrow
         self._line_start: QPointF | None = None
         self._line_end: QPointF | None = None
+
+        # Вид: масштаб и сдвиг поверх вписанной картинки.
+        self._zoom = 1.0
+        self._pan = QPointF(0.0, 0.0)
+        self._panning = False
+        self._pan_origin = QPointF(0.0, 0.0)
+
+        # История: снимок штрихов до начала жеста.
+        self._undo: list[list[tuple]] = []
+        self._redo: list[list[tuple]] = []
+        self._pending_snapshot: list[tuple] | None = None
 
         self.setCursor(Qt.ArrowCursor)
 
@@ -117,8 +153,25 @@ class TaskCanvas(QWidget):
     def is_compact(self) -> bool:
         return self._compact
 
+    # ------------------------------------------------------------- pen tools
     def set_pen_color(self, color: str | QColor) -> None:
+        """Цвет слоя. Явный цвет отключает палитру (штрих остаётся 4-элементным)."""
         self._pen_color = QColor(color)
+        self._pen_index = None
+
+    def set_pen_index(self, index: int) -> None:
+        """Выбирает цвет из палитры; новые штрихи пишут индекс пятым полем."""
+        self._pen_index = max(0, min(int(index), len(PEN_COLORS) - 1))
+        self._pen_color = QColor(PEN_COLORS[self._pen_index])
+
+    def pen_index(self) -> int | None:
+        return self._pen_index
+
+    def set_pen_width(self, width: float) -> None:
+        self._pen_width = max(1.0, min(float(width), 24.0))
+
+    def pen_width(self) -> float:
+        return self._pen_width
 
     def set_drawing_enabled(self, enabled: bool) -> None:
         self._drawing_enabled = bool(enabled)
@@ -134,8 +187,8 @@ class TaskCanvas(QWidget):
         return self._drawing_enabled
 
     def set_tool(self, tool: str) -> None:
-        """Инструмент рисования: ``pen`` (перо), ``line`` (линия), ``eraser``."""
-        self._tool = tool if tool in {"pen", "line", "eraser"} else "pen"
+        """Инструмент: перо, линия, ластик, прямоугольник, окружность, стрелка."""
+        self._tool = tool if tool in DRAW_TOOLS else "pen"
         self._line_start = None
         self._line_end = None
         self.setCursor(Qt.ArrowCursor)
@@ -144,7 +197,7 @@ class TaskCanvas(QWidget):
     def tool(self) -> str:
         return self._tool
 
-    def strokes(self) -> list[tuple[float, float, float, float]]:
+    def strokes(self) -> list[tuple]:
         return list(self._strokes)
 
     def set_strokes(
@@ -163,14 +216,22 @@ class TaskCanvas(QWidget):
         else:
             self._ensure_coord_size()
         self._last_point = None
+        self._line_start = None
+        self._line_end = None
+        self._undo.clear()
+        self._redo.clear()
+        self._pending_snapshot = None
+        self.history_changed.emit()
         self.update()
 
     def clear_strokes(self) -> None:
         if not self._strokes:
             return
+        self._push_undo()
         self._strokes = []
         self._last_point = None
         self.update()
+        self.history_changed.emit()
         self.strokes_changed.emit()
 
     def set_base_strokes(
@@ -220,15 +281,121 @@ class TaskCanvas(QWidget):
         return bool(self._ghost_strokes)
 
     @staticmethod
-    def _clean(raw) -> list[tuple[float, float, float, float]]:
-        result = []
+    def _clean(raw) -> list[tuple]:
+        """Приводит штрихи к формату 4/5 элементов, отбрасывая мусор."""
+        result: list[tuple] = []
         for item in raw or []:
             try:
-                x1, y1, x2, y2 = item
-                result.append((float(x1), float(y1), float(x2), float(y2)))
+                values = list(item)
+                if len(values) >= 5:
+                    x1, y1, x2, y2 = (float(v) for v in values[:4])
+                    index = int(values[4])
+                    if 0 <= index < len(PEN_COLORS):
+                        result.append((x1, y1, x2, y2, index))
+                    else:
+                        result.append((x1, y1, x2, y2))
+                elif len(values) >= 4:
+                    x1, y1, x2, y2 = (float(v) for v in values[:4])
+                    result.append((x1, y1, x2, y2))
             except (TypeError, ValueError):
                 continue
         return result
+
+    # ---------------------------------------------------------------- history
+    def _push_undo(self) -> None:
+        self._undo.append(list(self._strokes))
+        if len(self._undo) > UNDO_LIMIT:
+            self._undo.pop(0)
+        self._redo.clear()
+        self.history_changed.emit()
+
+    def _begin_gesture(self) -> None:
+        if self._pending_snapshot is None:
+            self._pending_snapshot = list(self._strokes)
+
+    def _commit_gesture(self) -> None:
+        if self._changed and self._pending_snapshot is not None:
+            self._undo.append(self._pending_snapshot)
+            if len(self._undo) > UNDO_LIMIT:
+                self._undo.pop(0)
+            self._redo.clear()
+            self.history_changed.emit()
+        self._pending_snapshot = None
+        if self._changed:
+            self._changed = False
+            self.strokes_changed.emit()
+
+    def can_undo(self) -> bool:
+        return bool(self._undo)
+
+    def can_redo(self) -> bool:
+        return bool(self._redo)
+
+    def undo(self) -> bool:
+        if not self._undo:
+            return False
+        self._redo.append(list(self._strokes))
+        self._strokes = self._undo.pop()
+        self._last_point = None
+        self._line_start = None
+        self._line_end = None
+        self.update()
+        self.history_changed.emit()
+        self.strokes_changed.emit()
+        return True
+
+    def redo(self) -> bool:
+        if not self._redo:
+            return False
+        self._undo.append(list(self._strokes))
+        self._strokes = self._redo.pop()
+        self._last_point = None
+        self._line_start = None
+        self._line_end = None
+        self.update()
+        self.history_changed.emit()
+        self.strokes_changed.emit()
+        return True
+
+    # ------------------------------------------------------------------- view
+    def zoom(self) -> float:
+        return self._zoom
+
+    def reset_view(self) -> None:
+        self._zoom = 1.0
+        self._pan = QPointF(0.0, 0.0)
+        self.update()
+
+    def _apply_view(self, painter: QPainter) -> None:
+        center = QPointF(self.width() / 2.0, self.height() / 2.0)
+        painter.translate(center + self._pan)
+        painter.scale(self._zoom, self._zoom)
+        painter.translate(-center)
+
+    def _view_to_base(self, pos: QPointF) -> QPointF:
+        """Экранная точка → координаты холста без учёта масштаба."""
+        if self._zoom == 1.0 and self._pan.isNull():
+            return pos
+        center = QPointF(self.width() / 2.0, self.height() / 2.0)
+        return QPointF(
+            center.x() + (pos.x() - center.x() - self._pan.x()) / self._zoom,
+            center.y() + (pos.y() - center.y() - self._pan.y()) / self._zoom,
+        )
+
+    def _zoom_at(self, pos: QPointF, factor: float) -> None:
+        old = self._zoom
+        new = min(MAX_ZOOM, max(MIN_ZOOM, old * factor))
+        if abs(new - old) < 1e-6:
+            return
+        center = QPointF(self.width() / 2.0, self.height() / 2.0)
+        base_x = center.x() + (pos.x() - center.x() - self._pan.x()) / old
+        base_y = center.y() + (pos.y() - center.y() - self._pan.y()) / old
+        self._pan = QPointF(
+            pos.x() - center.x() - new * (base_x - center.x()),
+            pos.y() - center.y() - new * (base_y - center.y()),
+        )
+        self._zoom = new
+        self.update()
 
     # ------------------------------------------------------------------ paint
     def _image_rect(self) -> QRectF:
@@ -274,8 +441,8 @@ class TaskCanvas(QWidget):
             )
         return pil_to_pixmap(resized)
 
-    def _display_pixmap(self, image_rect: QRectF) -> QPixmap | None:
-        dpr = self.devicePixelRatioF()
+    def _display_pixmap(self, image_rect: QRectF, zoom: float = 1.0) -> QPixmap | None:
+        dpr = self.devicePixelRatioF() * max(1.0, zoom)
         key = (
             max(1, round(image_rect.width() * dpr)),
             max(1, round(image_rect.height() * dpr)),
@@ -298,17 +465,26 @@ class TaskCanvas(QWidget):
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         p.fillRect(self.rect(), QColor("#FFFFFF"))
 
-        image_rect = self._image_rect()
-        if self._pixmap is not None and not self._pixmap.isNull() and not image_rect.isEmpty():
-            displayed = self._display_pixmap(image_rect)
-            if displayed is not None and not displayed.isNull():
-                p.drawPixmap(image_rect.topLeft(), displayed)
-        else:
+        has_image = (
+            self._pixmap is not None
+            and not self._pixmap.isNull()
+            and not self._image_rect().isEmpty()
+        )
+        if not has_image:
             p.setPen(QColor(Theme.TEXT_MUTED))
             font = p.font()
             font.setPointSize(13)
             p.setFont(font)
             p.drawText(self.rect(), Qt.AlignCenter | Qt.TextWordWrap, self._placeholder)
+
+        p.save()
+        self._apply_view(p)
+
+        if has_image:
+            image_rect = self._image_rect()
+            displayed = self._display_pixmap(image_rect, self._zoom)
+            if displayed is not None and not displayed.isNull():
+                p.drawPixmap(image_rect.topLeft(), displayed)
 
         if self._ghost_visible and self._ghost_strokes:
             self._draw_layer(
@@ -316,6 +492,7 @@ class TaskCanvas(QWidget):
                 self._ghost_strokes,
                 self._ghost_coord_size or self._coord_size or self._current_size(),
                 self._ghost_color,
+                use_stroke_colors=False,
             )
         if self._base_visible and self._base_strokes:
             self._draw_layer(
@@ -332,28 +509,78 @@ class TaskCanvas(QWidget):
                 self._pen_color,
             )
 
-        if self._line_start is not None and self._line_end is not None:
-            p.setPen(QPen(self._pen_color, 2, Qt.DashLine))
-            p.drawLine(self._line_start, self._line_end)
-
-        if image_rect.isEmpty() and (self._strokes or self._base_strokes):
-            # Рисунок без картинки всё равно должен быть виден.
-            pass
+        self._draw_preview(p)
+        p.restore()
         p.end()
 
-    def _draw_layer(self, p: QPainter, strokes, coord_size: QSize, color: QColor) -> None:
+    def _stroke_color(self, stroke: tuple, fallback: QColor) -> QColor:
+        if len(stroke) >= 5:
+            try:
+                index = int(stroke[4])
+                if 0 <= index < len(PEN_COLORS):
+                    return QColor(PEN_COLORS[index])
+            except (TypeError, ValueError):
+                pass
+        return fallback
+
+    def _draw_layer(
+        self,
+        p: QPainter,
+        strokes,
+        coord_size: QSize,
+        color: QColor,
+        use_stroke_colors: bool = True,
+    ) -> None:
         if coord_size.width() <= 0 or coord_size.height() <= 0:
             return
         sx = self.width() / coord_size.width()
         sy = self.height() / coord_size.height()
         p.setPen(Qt.NoPen)
-        p.setBrush(color)
-        for x1, y1, x2, y2 in strokes:
+        for stroke in strokes:
+            x1, y1, x2, y2 = stroke[:4]
+            p.setBrush(self._stroke_color(stroke, color) if use_stroke_colors else color)
             rx1, ry1 = x1 * sx, y1 * sy
             rx2, ry2 = x2 * sx, y2 * sy
-            w = max(2.0, abs(rx2 - rx1))
-            h = max(2.0, abs(ry2 - ry1))
+            w = max(1.0, abs(rx2 - rx1))
+            h = max(1.0, abs(ry2 - ry1))
             p.drawEllipse(QRectF(min(rx1, rx2), min(ry1, ry2), w, h))
+
+    def _draw_preview(self, p: QPainter) -> None:
+        if self._line_start is None or self._line_end is None:
+            return
+        pen = QPen(QColor(self._pen_color), max(1.0, self._pen_width), Qt.DashLine)
+        pen.setCapStyle(Qt.RoundCap)
+        pen.setJoinStyle(Qt.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        start, end = self._line_start, self._line_end
+        if self._tool == "line":
+            p.drawLine(start, end)
+        elif self._tool == "rect":
+            p.drawRect(QRectF(start, end).normalized())
+        elif self._tool == "ellipse":
+            p.drawEllipse(QRectF(start, end).normalized())
+        elif self._tool == "arrow":
+            p.drawLine(start, end)
+            for tip in self._arrow_head_points(start, end):
+                p.drawLine(end, tip)
+
+    @staticmethod
+    def _arrow_head_points(start: QPointF, end: QPointF) -> list[QPointF]:
+        dx = end.x() - start.x()
+        dy = end.y() - start.y()
+        length = math.hypot(dx, dy)
+        if length < 1e-6:
+            return []
+        head = min(length * 0.25, max(8.0, length * 0.15))
+        angle = math.atan2(dy, dx)
+        return [
+            QPointF(
+                end.x() + math.cos(angle + delta) * head,
+                end.y() + math.sin(angle + delta) * head,
+            )
+            for delta in (math.pi * 5 / 6, -math.pi * 5 / 6)
+        ]
 
     # ------------------------------------------------------------------ input
     def _to_ref(self, pos: QPointF) -> QPointF:
@@ -362,22 +589,39 @@ class TaskCanvas(QWidget):
         sy = size.height() / max(1, self.height())
         return QPointF(pos.x() * sx, pos.y() * sy)
 
-    def _add_dot(self, pos: QPointF) -> None:
+    def _ref_half_size(self) -> tuple[float, float]:
         size = self._ensure_coord_size()
-        ref = self._to_ref(pos)
-        rx = max(1.5, 2.0 * size.width() / max(1, self.width()))
-        ry = max(1.5, 2.0 * size.height() / max(1, self.height()))
-        self._strokes.append((ref.x() - rx, ref.y() - ry, ref.x() + rx, ref.y() + ry))
+        zoom = max(1e-6, self._zoom)
+        half = max(0.75, self._pen_width / 2.0)
+        sx = size.width() / max(1, self.width()) / zoom
+        sy = size.height() / max(1, self.height()) / zoom
+        return (max(0.75, half * sx), max(0.75, half * sy))
 
-    def _add_line(self, start: QPointF, end: QPointF) -> None:
+    def _append_ref_dot(self, ref: QPointF) -> None:
+        rx, ry = self._ref_half_size()
+        rect = (ref.x() - rx, ref.y() - ry, ref.x() + rx, ref.y() + ry)
+        if self._pen_index is None:
+            self._strokes.append(rect)
+        else:
+            self._strokes.append((*rect, self._pen_index))
+
+    def _add_dot(self, pos: QPointF) -> None:
+        self._append_ref_dot(self._to_ref(pos))
+
+    def _add_line_ref(self, start: QPointF, end: QPointF, step: float = FREEHAND_STEP) -> None:
         distance = math.hypot(end.x() - start.x(), end.y() - start.y())
-        # Меньше шаг — плотнее штрих, линия выглядит ровнее и не «бусинами».
-        step = 1.5
-        count = max(1, int(distance / step))
+        count = max(1, int(distance / max(0.5, step)))
         for i in range(1, count + 1):
             t = i / count
-            self._add_dot(QPointF(start.x() + (end.x() - start.x()) * t,
-                                  start.y() + (end.y() - start.y()) * t))
+            self._append_ref_dot(
+                QPointF(
+                    start.x() + (end.x() - start.x()) * t,
+                    start.y() + (end.y() - start.y()) * t,
+                )
+            )
+
+    def _add_line(self, start: QPointF, end: QPointF) -> None:
+        self._add_line_ref(self._to_ref(start), self._to_ref(end))
 
     def _smooth_point(self, pos: QPointF) -> QPointF:
         """Лёгкое сглаживание свободного пера, чтобы убрать дрожание руки."""
@@ -406,58 +650,131 @@ class TaskCanvas(QWidget):
             start.y() + math.sin(angle) * length,
         )
 
+    @staticmethod
+    def _snap_shape(start: QPointF, end: QPointF, modifiers) -> QPointF:
+        """Shift делает прямоугольник квадратом, а окружность — кругом."""
+        if not (modifiers & Qt.ShiftModifier):
+            return end
+        dx = end.x() - start.x()
+        dy = end.y() - start.y()
+        size = max(abs(dx), abs(dy))
+        return QPointF(
+            start.x() + math.copysign(size, dx or 1.0),
+            start.y() + math.copysign(size, dy or 1.0),
+        )
+
+    def _rasterize_shape(self, tool: str, start: QPointF, end: QPointF) -> None:
+        s = self._to_ref(start)
+        e = self._to_ref(end)
+        if tool == "rect":
+            corners = [
+                (s.x(), s.y()),
+                (e.x(), s.y()),
+                (e.x(), e.y()),
+                (s.x(), e.y()),
+                (s.x(), s.y()),
+            ]
+            for first, second in zip(corners, corners[1:]):
+                self._add_line_ref(
+                    QPointF(first[0], first[1]), QPointF(second[0], second[1]), SHAPE_STEP
+                )
+        elif tool == "ellipse":
+            cx = (s.x() + e.x()) / 2.0
+            cy = (s.y() + e.y()) / 2.0
+            rx = abs(e.x() - s.x()) / 2.0
+            ry = abs(e.y() - s.y()) / 2.0
+            if rx < 0.5 or ry < 0.5:
+                return
+            perimeter = math.pi * (
+                3 * (rx + ry) - math.sqrt((3 * rx + ry) * (rx + 3 * ry))
+            )
+            steps = max(24, min(1600, int(perimeter / SHAPE_STEP)))
+            for i in range(steps + 1):
+                angle = 2 * math.pi * i / steps
+                self._append_ref_dot(
+                    QPointF(cx + rx * math.cos(angle), cy + ry * math.sin(angle))
+                )
+        elif tool == "arrow":
+            self._add_line_ref(s, e, SHAPE_STEP)
+            for tip in self._arrow_head_points(s, e):
+                self._add_line_ref(e, tip, SHAPE_STEP)
+
     def _erase_at(self, pos: QPointF) -> bool:
         if not self._strokes:
             return False
         size = self._ensure_coord_size()
-        sx = self.width() / max(1, size.width())
-        sy = self.height() / max(1, size.height())
+        zoom = max(1e-6, self._zoom)
+        rx = 15.0 * size.width() / max(1, self.width()) / zoom
+        ry = 15.0 * size.height() / max(1, self.height()) / zoom
+        ref = self._to_ref(pos)
         kept = []
         erased = False
         for stroke in self._strokes:
-            x1, y1, x2, y2 = stroke
-            cx = (x1 + x2) / 2.0 * sx
-            cy = (y1 + y2) / 2.0 * sy
-            if math.hypot(cx - pos.x(), cy - pos.y()) <= 15.0:
+            x1, y1, x2, y2 = stroke[:4]
+            dx = ((x1 + x2) / 2.0 - ref.x()) / max(1e-6, rx)
+            dy = ((y1 + y2) / 2.0 - ref.y()) / max(1e-6, ry)
+            if dx * dx + dy * dy <= 1.0:
                 erased = True
                 continue
             kept.append(stroke)
         if erased:
             self._strokes = kept
+            self._changed = True
             self.update()
-            self.strokes_changed.emit()
         return erased
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MiddleButton:
+            self._panning = True
+            self._pan_origin = event.position() - self._pan
+            self.setCursor(Qt.ClosedHandCursor)
+            return
         if not self._drawing_enabled:
             return super().mousePressEvent(event)
-        pos = event.position()
+
+        pos = self._view_to_base(event.position())
         if event.button() == Qt.LeftButton:
-            if self._tool == "line":
+            if self._tool in {"line"} | SHAPE_TOOLS:
+                self._begin_gesture()
                 self._line_start = pos
                 self._line_end = pos
                 self.update()
                 return
             if self._tool == "eraser":
+                self._begin_gesture()
                 self._erasing = True
                 self._erase_at(pos)
                 return
+            self._begin_gesture()
             self._last_point = pos
             self._add_dot(pos)
             self._changed = True
             self.update()
         elif event.button() == Qt.RightButton:
+            self._begin_gesture()
             self._erasing = True
             self._erase_at(pos)
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._panning:
+            self._pan = event.position() - self._pan_origin
+            self.update()
+            return
         if not self._drawing_enabled:
             return super().mouseMoveEvent(event)
-        pos = event.position()
+        pos = self._view_to_base(event.position())
 
         if self._tool == "line":
             if self._line_start is not None:
                 self._line_end = self._snap_angle(
+                    self._line_start, pos, event.modifiers()
+                )
+                self.update()
+            return
+
+        if self._tool in SHAPE_TOOLS:
+            if self._line_start is not None:
+                self._line_end = self._snap_shape(
                     self._line_start, pos, event.modifiers()
                 )
                 self.update()
@@ -482,10 +799,23 @@ class TaskCanvas(QWidget):
             self._erase_at(pos)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-        if self._drawing_enabled and self._tool == "line" and self._line_start is not None:
-            end = self._line_end if self._line_end is not None else event.position()
-            end = self._snap_angle(self._line_start, end, event.modifiers())
-            self._add_line(self._line_start, end)
+        if event.button() == Qt.MiddleButton and self._panning:
+            self._panning = False
+            self.setCursor(Qt.ArrowCursor)
+            return
+
+        if self._drawing_enabled and self._line_start is not None:
+            end = (
+                self._line_end
+                if self._line_end is not None
+                else self._view_to_base(event.position())
+            )
+            if self._tool == "line":
+                end = self._snap_angle(self._line_start, end, event.modifiers())
+                self._add_line(self._line_start, end)
+            elif self._tool in SHAPE_TOOLS:
+                end = self._snap_shape(self._line_start, end, event.modifiers())
+                self._rasterize_shape(self._tool, self._line_start, end)
             self._line_start = None
             self._line_end = None
             self._changed = True
@@ -493,17 +823,34 @@ class TaskCanvas(QWidget):
 
         if self._drawing_enabled and self._tool == "pen" and self._last_point is not None:
             # Дотягиваем штрих до точки отпускания, чтобы не терять хвост.
-            self._add_line(self._last_point, event.position())
+            self._add_line(self._last_point, self._view_to_base(event.position()))
             self.update()
 
         self._last_point = None
         self._erasing = False
-        if self._changed:
-            self._changed = False
-            self.strokes_changed.emit()
+        self._commit_gesture()
         if self._drawing_enabled:
             return
         super().mouseReleaseEvent(event)
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        delta = event.angleDelta().y()
+        if delta == 0:
+            return super().wheelEvent(event)
+        factor = ZOOM_STEP if delta > 0 else 1.0 / ZOOM_STEP
+        self._zoom_at(event.position(), factor)
+        event.accept()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.matches(QKeySequence.Undo):
+            self.undo()
+            event.accept()
+            return
+        if event.matches(QKeySequence.Redo):
+            self.redo()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def leaveEvent(self, event) -> None:  # noqa: N802
         self._last_point = None

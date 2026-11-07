@@ -25,7 +25,7 @@ from datetime import datetime
 from typing import Any
 
 from app import _state
-from app.core import adaptive, drafts_repo, test_history_repo
+from app.core import adaptive, anti_cheat, drafts_repo, test_history_repo
 from app.core.task_storage import LAYOUT_TASKS, TaskStorage, safe_task_rel_path
 from app.core.utils import Utils
 
@@ -78,6 +78,7 @@ class OfflineResultPackage:
     per_task_seconds: list[float] = field(default_factory=list)
     theory_used: dict[int, int] = field(default_factory=dict)
     theory_total: int = 0
+    anti_cheat: dict = field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------- export test
@@ -332,6 +333,9 @@ def import_result_from_file(
     tasks_payload = meta.get("tasks_payload", {})
     drafts = meta.get("drafts", {})
     theory_used = meta.get("theory_used", {})
+    flags = meta.get("anti_cheat") or {}
+    if not isinstance(flags, dict):
+        flags = {}
 
     # Преобразуем ключи drafts из строк в int (JSON хранит их как строки)
     drafts_by_task: dict[int, dict] = {}
@@ -364,6 +368,7 @@ def import_result_from_file(
         tasks=tasks_payload,
         explicit_id=None,
         academic_year=academic_year,
+        anti_cheat=anti_cheat.to_json(flags),
     )
 
     if drafts_by_task and saved_test_id is not None:
@@ -399,4 +404,5 @@ def import_result_from_file(
         "drafts": drafts_by_task,
         "theory_used": theory_used,
         "theory_total": meta.get("theory_total", 0),
+        "anti_cheat": flags,
     }

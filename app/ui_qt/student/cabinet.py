@@ -14,20 +14,16 @@ from PySide6.QtCore import (
     QAbstractAnimation,
     QEasingCurve,
     QPropertyAnimation,
-    QRect,
     Qt,
     Signal,
 )
-from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
-    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QProgressBar,
     QScrollArea,
     QVBoxLayout,
@@ -414,11 +410,6 @@ class StudentProfilePage(QWidget):
         header.layout().addWidget(tests_frame)
         header.layout().addWidget(solved_frame)
 
-        export = make_button("Картинка", "ghost", "fa5s.camera")
-        export.setToolTip("Сохранить профиль как PNG — можно отправить родителям")
-        export.clicked.connect(self._export_profile)
-        header.layout().addWidget(export)
-
         refresh = make_button("Обновить", "ghost", "fa5s.sync-alt")
         refresh.clicked.connect(self.refresh)
         header.layout().addWidget(refresh)
@@ -616,82 +607,6 @@ class StudentProfilePage(QWidget):
             seen.add(action[1])
             unique.append(action)
         return unique[:3]
-
-    def _export_profile(self) -> None:
-        """Сохраняет весь профиль в PNG — удобно показать родителям."""
-        profile = self._profile
-        content = self._content
-        if profile is None or content is None:
-            return
-        default_name = (
-            f"Мой_прогресс_{profile.lname}_{profile.fname}.png"
-            .replace(" ", "_")
-            .replace("/", "_")
-            .replace("\\", "_")
-        )
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Сохранить профиль", default_name, "Картинка PNG (*.png)"
-        )
-        if not path:
-            return
-        if not path.lower().endswith(".png"):
-            path += ".png"
-        try:
-            layout = content.layout()
-            if layout is not None:
-                layout.activate()
-            # Обрезаем пустое место снизу: stretch в конце раскладки
-            # растягивает содержимое на всю высоту прокрутки.
-            height = content.height()
-            bottom = 0
-            for child in content.findChildren(QWidget):
-                if not child.isVisible():
-                    continue
-                try:
-                    bottom = max(
-                        bottom,
-                        child.mapTo(content, child.rect().bottomLeft()).y(),
-                    )
-                except Exception:
-                    continue
-            if bottom > 0:
-                height = min(height, bottom + 20)
-            # Анимации прозрачности могут оставить элемент невидимым на
-            # снимке, если его сделали сразу после открытия кабинета.
-            effects = []
-            for child in content.findChildren(QWidget):
-                effect = child.graphicsEffect()
-                if effect is not None:
-                    effects.append(effect)
-                    effect.setEnabled(False)
-            try:
-                raw = content.grab(
-                    QRect(0, 0, content.width(), max(1, height))
-                )
-            finally:
-                for effect in effects:
-                    effect.setEnabled(True)
-            # Содержимое кабинета полупрозрачное: без подложки PNG в некоторых
-            # просмотрщиках показывается с чёрными полями.
-            pixmap = QPixmap(raw.size())
-            pixmap.fill(QColor(Theme.BG_BASE))
-            painter = QPainter(pixmap)
-            painter.drawPixmap(0, 0, raw)
-            painter.end()
-            saved = pixmap.save(path, "PNG")
-        except Exception as ex:  # noqa: BLE001
-            QMessageBox.warning(
-                self, "Не удалось сохранить", f"Картинка не создана:\n{ex}"
-            )
-            return
-        if saved:
-            QMessageBox.information(
-                self, "Готово", f"Профиль сохранён как картинка:\n{path}"
-            )
-        else:
-            QMessageBox.warning(
-                self, "Не удалось сохранить", "Не удалось записать PNG-файл."
-            )
 
     def _build_cta(self, profile: StudentProfile) -> QWidget:
         card = Card(margins=(20, 16, 20, 16), spacing=10)
@@ -1093,6 +1008,7 @@ class StudentProfilePage(QWidget):
                 Qt.AlignLeft if column == 0 else Qt.AlignRight | Qt.AlignVCenter
             )
             grid.addWidget(label, 0, column)
+        grid.addWidget(_caption(""), 0, 4)
         for row, test in enumerate(profile.recent_tests, start=1):
             cells = (
                 _body(_fmt_date(test.date), Theme.TEXT_PRIMARY),
@@ -1105,10 +1021,34 @@ class StudentProfilePage(QWidget):
                     Qt.AlignLeft if column == 0 else Qt.AlignRight | Qt.AlignVCenter
                 )
                 grid.addWidget(cell, row, column)
+            review = make_button("Разбор", "ghost", "fa5s.search", 26)
+            review.setToolTip("Показать задания этого теста, ошибки и теорию")
+            review.clicked.connect(
+                lambda _checked=False, test_id=test.test_id: self._open_test_review(
+                    test_id
+                )
+            )
+            grid.addWidget(review, row, 4)
         card.body.addLayout(grid)
         return card
 
     # ------------------------------------------------------------------- mail
+    def _open_test_review(self, test_id: int) -> None:
+        """Открывает разбор конкретного теста из списка «Последние тесты»."""
+        profile = self._profile
+        if profile is None:
+            return
+        from app.ui_qt.student.test_review import TestReviewDialog
+
+        dialog = TestReviewDialog(
+            profile.student_id,
+            int(test_id),
+            _state.filepath,
+            self.window(),
+        )
+        dialog.practice_requested.connect(self.practice_requested.emit)
+        dialog.exec()
+
     def _open_mail(self) -> None:
         profile = self._profile
         if profile is None:

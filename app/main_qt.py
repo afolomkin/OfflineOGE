@@ -8,8 +8,9 @@ if PACKAGE_DIR not in sys.path:
 from app import _state
 from app.core import settings_repo, tasks_repository, test_history_repo  # noqa: F401 — triggers _deps before Qt
 from app.core.app_paths import read_set_txt
+from app.core.backup import run_startup_maintenance
 from app.core.data_manager import read_students_from_db  # noqa: F401 — triggers _deps before Qt
-from app.core.schema import ensure_full_schema
+from app.core.schema import SCHEMA_VERSION, ensure_full_schema, schema_version
 from app.core.subject_profile import load_subject_profile
 from app.core.utils import Utils
 
@@ -48,6 +49,22 @@ def _bootstrap_state():
     # Схема БД: создаёт недостающие таблицы и колонки, данные не пересоздаются.
     try:
         if _state.filepath:
+            # Копия до миграции: если схема что-то испортит, останется
+            # состояние «как было». В обычном запуске — не чаще раза в
+            # сутки, поэтому параллельные запуски учеников её не создают.
+            # Если миграция действительно предстоит, копия обязательна.
+            try:
+                pending = schema_version(_state.filepath) < SCHEMA_VERSION
+            except Exception:
+                pending = False
+            _backup = run_startup_maintenance(_state.filepath, force=pending)
+            if _backup.created:
+                names = ", ".join(os.path.basename(p) for p in _backup.created)
+                print(f"[backup] созданы копии: {names}")
+            elif _backup.error:
+                print(f"[backup] {_backup.error}")
+            if _backup.integrity and _backup.integrity != "ok":
+                print(f"[backup] проверка целостности: {_backup.integrity}")
             ensure_full_schema(_state.filepath)
     except Exception as e:
         print(f"[schema] {e}")

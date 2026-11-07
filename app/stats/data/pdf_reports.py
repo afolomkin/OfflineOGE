@@ -12,10 +12,20 @@ import os
 from datetime import datetime
 
 from PIL import Image
+from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas as pdf_canvas
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
 
 from app.core.task_storage import TaskStorage
 
@@ -259,8 +269,296 @@ def generate_homework_pdf(
     return pdf_path
 
 
+def generate_parent_meeting_pdf(
+    pdf_path: str,
+    report,
+    *,
+    school: str = "",
+    teacher: str = "",
+) -> str:
+    """PDF «Сводка к родительскому собранию» (A4, готов к печати).
+
+    ``report`` — :class:`app.stats.data.parent_meeting.ParentMeetingReport`.
+    Возвращает путь к созданному файлу.
+    """
+    regular, bold = _register_meeting_fonts()
+
+    styles = {
+        "title": ParagraphStyle(
+            "mtitle", fontName=bold, fontSize=17, leading=21,
+            textColor=colors.HexColor("#111827"), spaceAfter=2,
+        ),
+        "subtitle": ParagraphStyle(
+            "msub", fontName=regular, fontSize=9.5, leading=13,
+            textColor=colors.HexColor("#6B7280"), spaceAfter=10,
+        ),
+        "section": ParagraphStyle(
+            "msec", fontName=bold, fontSize=12, leading=15,
+            textColor=colors.HexColor("#111827"), spaceBefore=8, spaceAfter=5,
+        ),
+        "body": ParagraphStyle(
+            "mbody", fontName=regular, fontSize=9.5, leading=13,
+            textColor=colors.HexColor("#1F2937"),
+        ),
+        "cell": ParagraphStyle(
+            "mcell", fontName=regular, fontSize=8.5, leading=10.5,
+            textColor=colors.HexColor("#1F2937"),
+        ),
+        "cell_bold": ParagraphStyle(
+            "mcellb", fontName=bold, fontSize=8.5, leading=10.5,
+            textColor=colors.HexColor("#1F2937"),
+        ),
+        "small": ParagraphStyle(
+            "msmall", fontName=regular, fontSize=8, leading=10,
+            textColor=colors.HexColor("#6B7280"),
+        ),
+    }
+
+    story: list = []
+    story.append(Paragraph(f"Итоги класса {report.klass}", styles["title"]))
+    subtitle = (
+        f"{school + ' · ' if school else ''}"
+        f"период {report.date_from.strftime('%d.%m.%Y')}–"
+        f"{report.date_to.strftime('%d.%m.%Y')} · "
+        f"отчёт для родительского собрания"
+    )
+    story.append(Paragraph(subtitle, styles["subtitle"]))
+
+    kpi = Table(
+        [
+            [
+                _kpi_cell("Учеников", str(report.students_total), regular, bold),
+                _kpi_cell("Прошли тесты", f"{report.students_tested}", regular, bold),
+                _kpi_cell("Средний балл", _num(report.average_score), regular, bold),
+                _kpi_cell("Средняя оценка", _num(report.average_grade), regular, bold),
+            ]
+        ],
+        colWidths=[45.5 * mm] * 4,
+    )
+    kpi.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#EEF4FB")),
+                ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#D7E3F4")),
+                ("INNERGRID", (0, 0), (-1, -1), 0.6, colors.HexColor("#D7E3F4")),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 7),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+            ]
+        )
+    )
+    story.append(kpi)
+    story.append(Spacer(1, 4))
+
+    story.append(Paragraph("Распределение оценок", styles["section"]))
+    total_tests = report.tests_total or 1
+    grade_rows = [["Оценка", "Работ", "Доля"]]
+    for grade, count in report.grade_counts:
+        grade_rows.append([str(grade), str(count), f"{round(count * 100 / total_tests)}%"])
+    story.append(_meeting_table(grade_rows, [30 * mm, 30 * mm, 30 * mm]))
+
+    if report.weak_tasks or report.strong_tasks:
+        story.append(Paragraph("Задания", styles["section"]))
+        task_rows = [["Итог", "Задание", "Верно", "Всего", "%"]]
+        for task in report.weak_tasks:
+            task_rows.append(
+                ["Западает", f"№{task.number}", str(task.solved), str(task.attempts), f"{task.percent}%"]
+            )
+        for task in report.strong_tasks:
+            task_rows.append(
+                ["Получается", f"№{task.number}", str(task.solved), str(task.attempts), f"{task.percent}%"]
+            )
+        story.append(_meeting_table(task_rows, [28 * mm, 30 * mm, 24 * mm, 24 * mm, 20 * mm]))
+    elif report.tasks:
+        story.append(Paragraph("Задания", styles["section"]))
+        story.append(
+            Paragraph(
+                "Все задания решают верно примерно одинаково — от 70 до 85% попыток.",
+                styles["body"],
+            )
+        )
+
+    if report.conclusions:
+        story.append(Paragraph("Выводы", styles["section"]))
+        for line in report.conclusions:
+            story.append(Paragraph(line, styles["body"], bulletText="•"))
+
+    story.append(Paragraph("Ученики", styles["section"]))
+    student_rows = [
+        [
+            Paragraph("№", styles["cell_bold"]),
+            Paragraph("ФИО", styles["cell_bold"]),
+            Paragraph("Тестов", styles["cell_bold"]),
+            Paragraph("Балл", styles["cell_bold"]),
+            Paragraph("Оценка", styles["cell_bold"]),
+            Paragraph("Последний тест", styles["cell_bold"]),
+            Paragraph("Статус", styles["cell_bold"]),
+        ]
+    ]
+    for index, row in enumerate(report.rows, start=1):
+        student_rows.append(
+            [
+                Paragraph(str(index), styles["cell"]),
+                Paragraph(_escape(row.fio), styles["cell"]),
+                Paragraph(str(row.tests), styles["cell"]),
+                Paragraph(_num(row.average_score) if row.tests else "—", styles["cell"]),
+                Paragraph(_num(row.average_grade) if row.tests else "—", styles["cell"]),
+                Paragraph(
+                    _format_day(row.last_date) if row.last_date else "—",
+                    styles["cell"],
+                ),
+                Paragraph(_escape(row.status), styles["cell"]),
+            ]
+        )
+    table = Table(
+        student_rows,
+        colWidths=[9 * mm, 70 * mm, 18 * mm, 16 * mm, 18 * mm, 28 * mm, 23 * mm],
+        repeatRows=1,
+    )
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EEF2F7")),
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#D8DEE7")),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("ALIGN", (0, 0), (0, -1), "CENTER"),
+                ("ALIGN", (2, 0), (-1, -1), "CENTER"),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ]
+        )
+    )
+    story.append(table)
+
+    if teacher:
+        story.append(Spacer(1, 8))
+        story.append(Paragraph(f"Учитель: {_escape(teacher)}", styles["small"]))
+
+    os.makedirs(os.path.dirname(os.path.abspath(pdf_path)), exist_ok=True)
+    doc = SimpleDocTemplate(
+        pdf_path,
+        pagesize=A4,
+        leftMargin=14 * mm,
+        rightMargin=14 * mm,
+        topMargin=13 * mm,
+        bottomMargin=14 * mm,
+        title=f"Итоги класса {report.klass}",
+    )
+
+    def _footer(canvas, _doc):
+        canvas.saveState()
+        canvas.setFont(regular, 7.5)
+        canvas.setFillColor(colors.HexColor("#9CA3AF"))
+        canvas.drawRightString(A4[0] - 14 * mm, 8 * mm, f"стр. {doc.page}")
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
+    return pdf_path
+
+
+_MEETING_FONTS: tuple[str, str] | None = None
+
+
+def _register_meeting_fonts() -> tuple[str, str]:
+    global _MEETING_FONTS
+    if _MEETING_FONTS is not None:
+        return _MEETING_FONTS
+    regular, bold = "Helvetica", "Helvetica-Bold"
+    candidates = (
+        ("Arial", "C:\\Windows\\Fonts\\arial.ttf", "Arial-Bold", "C:\\Windows\\Fonts\\arialbd.ttf"),
+    )
+    for name, path, bold_name, bold_path in candidates:
+        if os.path.exists(path) and os.path.exists(bold_path):
+            try:
+                pdfmetrics.registerFont(TTFont(name, path))
+                pdfmetrics.registerFont(TTFont(bold_name, bold_path))
+                regular, bold = name, bold_name
+                break
+            except Exception:
+                regular, bold = "Helvetica", "Helvetica-Bold"
+    _MEETING_FONTS = (regular, bold)
+    return _MEETING_FONTS
+
+
+def _kpi_cell(caption: str, value: str, regular: str, bold: str):
+    return [
+        Paragraph(
+            _escape(value),
+            ParagraphStyle(
+                "kpi", fontName=bold, fontSize=15, leading=18,
+                textColor=colors.HexColor("#111827"), alignment=1,
+            ),
+        ),
+        Paragraph(
+            _escape(caption),
+            ParagraphStyle(
+                "kpic", fontName=regular, fontSize=8,
+                leading=10, textColor=colors.HexColor("#6B7280"), alignment=1,
+            ),
+        ),
+    ]
+
+
+def _meeting_table(rows: list[list[str]], widths: list[float]) -> Table:
+    regular, bold = _register_meeting_fonts()
+    data = [
+        [
+            Paragraph(_escape(str(cell)), ParagraphStyle(
+                "th", fontName=bold, fontSize=8.5, leading=10.5,
+                textColor=colors.HexColor("#111827"),
+            ))
+            for cell in rows[0]
+        ]
+    ]
+    for row in rows[1:]:
+        data.append(
+            [
+                Paragraph(_escape(str(cell)), ParagraphStyle(
+                    "td", fontName=regular, fontSize=8.5, leading=10.5,
+                    textColor=colors.HexColor("#1F2937"),
+                ))
+                for cell in row
+            ]
+        )
+    table = Table(data, colWidths=widths)
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EEF2F7")),
+                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#D8DEE7")),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+            ]
+        )
+    )
+    return table
+
+
+def _num(value: float) -> str:
+    return f"{value:.1f}".replace(".", ",") if value else "—"
+
+
+def _format_day(value: str) -> str:
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").strftime("%d.%m.%Y")
+    except (TypeError, ValueError):
+        return value or "—"
+
+
+def _escape(value: str) -> str:
+    return (
+        str(value)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+
+
 __all__ = [
     "generate_batch_variants",
     "generate_homework_pdf",
+    "generate_parent_meeting_pdf",
     "generate_problem_variant_pdf",
 ]

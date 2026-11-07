@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from app import _state
-from app.core import adaptive, drafts_repo, settings_repo, test_history_repo
+from app.core import adaptive, anti_cheat, drafts_repo, settings_repo, test_history_repo
 from app.core.subject_profile import current_profile
 from app.core.tasks_repository import get_answer_map
 from app.core.utils import Utils
@@ -64,6 +64,8 @@ class TestResult:
     theory_used: dict[int, int] = field(default_factory=dict)
     #: Короткая тренировка: результат пишется с blocked=1 и не идёт в журнал.
     practice: bool = False
+    #: Флаги самостоятельности: быстрые ответы, теория, уходы из окна.
+    anti_cheat: dict = field(default_factory=dict)
 
     def draft_review_payload(self) -> dict:
         return {
@@ -130,6 +132,8 @@ class TestSession:
         self.canvas_size: tuple[int, int] = (1000, 700)
 
         self.theory_total = 0
+        self.focus_lost_count = 0
+        self.focus_away_seconds = 0.0
         self.total_spent_before = 0.0
         self.start_time = time.perf_counter()
         self.restored = False
@@ -185,6 +189,10 @@ class TestSession:
                 except (TypeError, ValueError):
                     continue
         self.total_spent_before = float(saved.get("total_spent_before", 0) or 0)
+        self.focus_lost_count = int(saved.get("focus_lost_count", 0) or 0)
+        self.focus_away_seconds = float(
+            saved.get("focus_away_seconds", 0) or 0
+        )
 
         elapsed = saved.get("elapsed_times") or {}
         self.per_task_seconds = [0.0] * self.total_tasks
@@ -229,8 +237,13 @@ class TestSession:
         strokes = []
         for item in raw or []:
             try:
-                x1, y1, x2, y2 = item
-                strokes.append((float(x1), float(y1), float(x2), float(y2)))
+                values = list(item)
+                if len(values) >= 5:
+                    x1, y1, x2, y2 = (float(v) for v in values[:4])
+                    strokes.append((x1, y1, x2, y2, int(values[4])))
+                elif len(values) >= 4:
+                    x1, y1, x2, y2 = (float(v) for v in values[:4])
+                    strokes.append((x1, y1, x2, y2))
             except (TypeError, ValueError):
                 continue
         return strokes
@@ -399,10 +412,18 @@ class TestSession:
         return True
 
     # ------------------------------------------------------------------ saving
-    def save_for_later(self) -> None:
+    def save_for_later(
+        self,
+        focus_lost_count: int | None = None,
+        focus_away_seconds: float | None = None,
+    ) -> None:
         self._accumulate()
         self.stop_timer()
         total = self.elapsed_total()
+        if focus_lost_count is not None:
+            self.focus_lost_count = max(0, int(focus_lost_count))
+        if focus_away_seconds is not None:
+            self.focus_away_seconds = max(0.0, float(focus_away_seconds))
 
         session_data = {
             "variant": self.variant,
@@ -415,6 +436,8 @@ class TestSession:
             "theory_total": self.theory_total,
             "theory_used": {str(k): int(v) for k, v in self.theory_used.items()},
             "total_spent_before": total,
+            "focus_lost_count": int(self.focus_lost_count),
+            "focus_away_seconds": round(float(self.focus_away_seconds), 1),
             "drawings": {str(k): list(v) for k, v in self.drawing_data.items() if v},
             "backup_drafts": {
                 str(k): list(v) for k, v in self.backup_drafts.items() if v
@@ -464,9 +487,18 @@ class TestSession:
             return int(parent)
         return position + 1
 
-    def finish(self) -> TestResult:
+    def finish(
+        self,
+        focus_lost_count: int | None = None,
+        focus_away_seconds: float | None = None,
+    ) -> TestResult:
         if self.finished:
             raise RuntimeError("Тест уже завершён")
+
+        if focus_lost_count is not None:
+            self.focus_lost_count = max(0, int(focus_lost_count))
+        if focus_away_seconds is not None:
+            self.focus_away_seconds = max(0.0, float(focus_away_seconds))
 
         self._accumulate()
         self.stop_timer()
@@ -539,6 +571,16 @@ class TestSession:
                 "theory_used": int(self.theory_used.get(i + 1, 0)),
             }
 
+        flags = anti_cheat.build_report(
+            tasks_payload=tasks_payload,
+            per_task_seconds=self.per_task_seconds,
+            duration_seconds=total_seconds,
+            duration_minutes=self.duration_minutes,
+            theory_used=self.theory_used,
+            focus_lost_count=self.focus_lost_count,
+            focus_away_seconds=self.focus_away_seconds,
+        )
+
         current_ay = getattr(_state, "current_academic_year", "") or ""
         saved_test_id: int | None = None
         drafts_to_save: dict | None = None
@@ -559,6 +601,7 @@ class TestSession:
                     explicit_id=int(self.variant) if str(self.variant).isdigit() else None,
                     academic_year=current_ay,
                     blocked=self.practice,
+                    anti_cheat=anti_cheat.to_json(flags),
                 )
             except Exception as ex:
                 try:
@@ -666,6 +709,7 @@ class TestSession:
             drawing_data=self.drawing_data,
             per_task_seconds=self.per_task_seconds,
             practice=self.practice,
+            anti_cheat=flags,
         )
 
     def _collect_drafts(self, image_names: list[str], user_ans_log: list[str]) -> dict:

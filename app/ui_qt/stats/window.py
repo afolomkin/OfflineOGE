@@ -31,6 +31,13 @@ NAV_ITEMS = (
     ("group", "Прочее"),
     ("time_check", "Проверка времени", "fa5s.clock"),
     ("group", "Учителю"),
+    ("parent_meeting", "Сводка к родительскому собранию", "fa5s.chalkboard-teacher"),
+    ("weekly_summary", "Сводка класса за неделю", "fa5s.calendar-week"),
+    ("missing_students", "Кто выпал", "fa5s.user-slash"),
+    ("exam_protocol", "Протокол контрольной", "fa5s.clipboard-check"),
+    ("class_compare", "Сравнение классов", "fa5s.balance-scale"),
+    ("training_effect", "Эффект тренировок", "fa5s.dumbbell"),
+    ("before_after", "До / после по заданиям", "fa5s.exchange-alt"),
     ("teacher_report", "Прогресс класса", "fa5s.clipboard-list"),
     ("error_analysis", "Анализ ошибок", "fa5s.exclamation-triangle"),
     ("fatigue_analysis", "Анализ утомляемости", "fa5s.battery-quarter"),
@@ -120,6 +127,34 @@ class StatisticsWindow(ShellWindow):
             from app.ui_qt.stats.teacher_report import ClassProgressPage
 
             return ClassProgressPage()
+        if section == "exam_protocol":
+            from app.ui_qt.stats.exam_protocol import ExamProtocolPage
+
+            return ExamProtocolPage()
+        if section == "missing_students":
+            from app.ui_qt.stats.missing_students import MissingStudentsPage
+
+            return MissingStudentsPage()
+        if section == "parent_meeting":
+            from app.ui_qt.stats.parent_meeting import ParentMeetingPage
+
+            return ParentMeetingPage()
+        if section == "weekly_summary":
+            from app.ui_qt.stats.weekly_summary import WeeklySummaryPage
+
+            return WeeklySummaryPage()
+        if section == "class_compare":
+            from app.ui_qt.stats.class_compare import ClassComparePage
+
+            return ClassComparePage()
+        if section == "training_effect":
+            from app.ui_qt.stats.training_effect import TrainingEffectPage
+
+            return TrainingEffectPage()
+        if section == "before_after":
+            from app.ui_qt.stats.before_after import BeforeAfterPage
+
+            return BeforeAfterPage()
         if section == "error_analysis":
             from app.ui_qt.stats.error_analysis import ErrorAnalysisPage
 

@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
 from PIL import Image
 
 from app import _state
-from app.core import drafts_repo
+from app.core import anti_cheat, drafts_repo
 from app.core import test_history_repo
 from app.core.messaging import MessageManager
 from app.core.offline_exchange import (
@@ -495,6 +495,10 @@ class RecordsPage(QWidget):
             f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
         )
         detail_box.addWidget(self.detail_meta_label)
+        self.detail_flags_label = QLabel("")
+        self.detail_flags_label.setWordWrap(True)
+        self.detail_flags_label.setVisible(False)
+        detail_box.addWidget(self.detail_flags_label)
         right_head.addLayout(detail_box, 1)
 
         # Действия над записью — рядом с её данными, а не отдельной строкой.
@@ -1339,6 +1343,7 @@ class RecordsPage(QWidget):
         grade = self._record_grade(record)
         self.detail_score_label.setText(f"{total} б.")
         self.detail_grade_label.setText(f"Оценка {grade}" if grade else "")
+        self._show_anti_cheat(variant)
         if record[0].startswith("#"):
             self.detail_status_label.setText("⚠ Запись заблокирована")
             self.detail_status_label.setStyleSheet("font-size: 11px; font-weight: bold; color: #DC2626;")
@@ -1351,10 +1356,35 @@ class RecordsPage(QWidget):
 
         self._populate_tasks(record)
 
+    def _show_anti_cheat(self, variant: str) -> None:
+        """Показывает флаги самостоятельности, сохранённые вместе с тестом."""
+        try:
+            test_id = int(str(variant).lstrip("#"))
+        except (TypeError, ValueError):
+            test_id = 0
+        report = (
+            test_history_repo.get_anti_cheat(self.db_path, test_id)
+            if test_id
+            else {}
+        )
+        lines = anti_cheat.describe(report)
+        if not lines:
+            self.detail_flags_label.setText("")
+            self.detail_flags_label.setVisible(False)
+            return
+        self.detail_flags_label.setText(" · ".join(lines))
+        self.detail_flags_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
+            f"color: {Theme.DANGER_DARK};"
+        )
+        self.detail_flags_label.setVisible(True)
+
     def _clear_details(self) -> None:
         self.detail_name_label.setText("Выберите запись")
         self.detail_meta_label.setText("Сверху выберите попытку ученика")
         self.detail_status_label.setText("")
+        self.detail_flags_label.setText("")
+        self.detail_flags_label.setVisible(False)
         self.detail_score_label.setText("—")
         self.detail_grade_label.setText("")
         self.tasks_table.setRowCount(0)

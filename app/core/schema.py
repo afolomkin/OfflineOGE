@@ -106,6 +106,7 @@ _MAIN_SCHEMA = (
         tasks TEXT NOT NULL DEFAULT '{}',
         academic_year TEXT NOT NULL DEFAULT '',
         blocked INTEGER NOT NULL DEFAULT 0,
+        anti_cheat TEXT NOT NULL DEFAULT '',
         FOREIGN KEY (student_id) REFERENCES students(id)
     )
     """,
@@ -138,6 +139,7 @@ _TEST_HISTORY_COLUMNS = {
     "tasks": "TEXT NOT NULL DEFAULT '{}'",
     "academic_year": "TEXT NOT NULL DEFAULT ''",
     "blocked": "INTEGER NOT NULL DEFAULT 0",
+    "anti_cheat": "TEXT NOT NULL DEFAULT ''",
 }
 
 _TASKS_COLUMNS = {

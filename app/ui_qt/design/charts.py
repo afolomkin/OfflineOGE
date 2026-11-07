@@ -75,6 +75,19 @@ def make_figure(
     return fig, ChartCanvas(fig, expanding=expanding)
 
 
+def _fit_header_label(label: QLabel, text: str, cap: int = 240) -> None:
+    """Не даёт короткому заголовку переноситься из-за узкого sizeHint.
+
+    ``QLabel`` с ``wordWrap`` сообщает заниженную ширину, поэтому текст в
+    шапке графика ломался на две строки даже при свободном месте.
+    Минимальная ширина по фактической строке (с потолком) убирает это,
+    но не мешает переносу длинных названий на узких карточках.
+    """
+    label.ensurePolished()
+    width = label.fontMetrics().horizontalAdvance(text)
+    label.setMinimumWidth(min(width + 4, cap))
+
+
 class ChartCard(QFrame):
     """Карточка графика: мягкая тень, полупрозрачный canvas и шапка."""
 
@@ -146,6 +159,7 @@ class ChartCard(QFrame):
             f"color: {Theme.TEXT_PRIMARY}; font-size: 13px; font-weight: 600;"
             "background: transparent;"
         )
+        _fit_header_label(title_label, title)
         head.addWidget(title_label)
         if subtitle:
             subtitle_label = QLabel(subtitle)
@@ -154,6 +168,7 @@ class ChartCard(QFrame):
             subtitle_label.setStyleSheet(
                 f"color: {Theme.TEXT_MUTED}; font-size: 11px; background: transparent;"
             )
+            _fit_header_label(subtitle_label, subtitle)
             head.addWidget(subtitle_label)
         head.addStretch()
         layout.addWidget(header)
