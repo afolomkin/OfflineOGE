@@ -45,7 +45,7 @@ def get_database_path(base_path: str) -> str:
 
 def ensure_settings_table(db_path: str) -> None:
     """Создаёт таблицу ``settings``, если её ещё нет."""
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15)
     try:
         conn.execute(SETTINGS_TABLE_SQL)
         conn.commit()
@@ -67,7 +67,7 @@ def get_settings(base_path: str, keys) -> dict[str, str]:
     if not key_list:
         return {}
     try:
-        conn = sqlite3.connect(db_path)
+        conn = sqlite3.connect(db_path, timeout=15)
         try:
             placeholders = ",".join("?" for _ in key_list)
             rows = conn.execute(
@@ -81,6 +81,64 @@ def get_settings(base_path: str, keys) -> dict[str, str]:
     return {str(key): str(value) for key, value in rows if value is not None}
 
 
+#: Снимок таблицы ``settings`` на время старта. Приложение читает десятки
+#: ключей до показа окна; на сетевой папке каждый отдельный ``SELECT``
+#: открывает новое соединение с базой и заметно замедляет запуск.
+#: Кэш живёт только между :func:`preload_settings` и
+#: :func:`clear_preloaded_settings`.
+_preloaded_base: str | None = None
+_preloaded_values: dict[str, str] = {}
+
+
+def _cache_key(base_path: str) -> str:
+    return os.path.normcase(os.path.abspath(base_path)) if base_path else ""
+
+
+def preload_settings(base_path: str = "") -> int:
+    """Читает всю таблицу ``settings`` одним запросом и включает кэш.
+
+    Возвращает число загруженных ключей. При ошибке база просто читается
+    обычным способом — кэш не включается.
+    """
+    global _preloaded_base, _preloaded_values
+    clear_preloaded_settings()
+    path = _resolve_base_path(base_path)
+    if not path:
+        return 0
+    db_path = get_database_path(path)
+    if not os.path.exists(db_path):
+        return 0
+    try:
+        conn = sqlite3.connect(db_path, timeout=15)
+        try:
+            rows = conn.execute("SELECT key, value FROM settings").fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return 0
+    _preloaded_values = {
+        str(key): str(value) for key, value in rows if value is not None
+    }
+    _preloaded_base = _cache_key(path)
+    return len(_preloaded_values)
+
+
+def clear_preloaded_settings() -> None:
+    """Выключает кэш: дальнейшие чтения идут в базу."""
+    global _preloaded_base, _preloaded_values
+    _preloaded_base = None
+    _preloaded_values = {}
+
+
+def _cached_value(base_path: str, key: str) -> tuple[bool, str | None]:
+    """Значение из активного кэша: ``(найден_кэш, значение)``."""
+    if _preloaded_base is None:
+        return False, None
+    if _cache_key(base_path) != _preloaded_base:
+        return False, None
+    return True, _preloaded_values.get(key)
+
+
 def get_setting(base_path: str, key: str, default: str | None = None) -> str | None:
     """Читает значение ключа ``key`` из таблицы ``settings``.
 
@@ -88,11 +146,14 @@ def get_setting(base_path: str, key: str, default: str | None = None) -> str | N
     или таблица отсутствует. Любые ошибки SQLite превращаются в ``default``,
     чтобы сбой БД не валил приложение целиком.
     """
+    from_cache, value = _cached_value(base_path, key)
+    if from_cache:
+        return default if value is None else value
     db_path = get_database_path(base_path)
     if not os.path.exists(db_path):
         return default
     try:
-        conn = sqlite3.connect(db_path)
+        conn = sqlite3.connect(db_path, timeout=15)
         try:
             row = conn.execute(
                 "SELECT value FROM settings WHERE key = ?", (key,)
@@ -111,7 +172,7 @@ def set_setting(base_path: str, key: str, value) -> None:
     """Записывает (или перезаписывает) значение ``key`` в таблице ``settings``."""
     db_path = get_database_path(base_path)
     ensure_settings_table(db_path)
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15)
     try:
         conn.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
@@ -120,6 +181,9 @@ def set_setting(base_path: str, key: str, value) -> None:
         conn.commit()
     finally:
         conn.close()
+    # Во время старта кэш обязан видеть только что записанное значение.
+    if _preloaded_base is not None and _cache_key(base_path) == _preloaded_base:
+        _preloaded_values[key] = "" if value is None else str(value)
 
 
 def get_int_setting(base_path: str, key: str, default: int) -> int:

@@ -86,7 +86,7 @@ def _ensure_drafts_schema(conn: sqlite3.Connection) -> bool:
 def init_drafts_db(filepath: str) -> str:
     """Инициализирует базу данных drafts.db и создаёт необходимые таблицы и индексы."""
     db_path = get_drafts_db_path(filepath)
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15)
     try:
         if _ensure_drafts_schema(conn):
             conn.commit()
@@ -123,7 +123,7 @@ def save_test_drafts(
         return 0
 
     db_path = get_drafts_db_path(filepath)
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15)
     try:
         _ensure_drafts_schema(conn)
         cur = conn.cursor()
@@ -181,7 +181,7 @@ def delete_drafts_for_test(filepath: str, test_id: int | str) -> int:
         return 0
 
     try:
-        conn = sqlite3.connect(db_path)
+        conn = sqlite3.connect(db_path, timeout=15)
         cur = conn.cursor()
         test_id_int = None
         try:
@@ -216,7 +216,7 @@ def delete_drafts_for_tests(filepath: str, test_ids: Any) -> int:
         return 0
 
     try:
-        conn = sqlite3.connect(db_path)
+        conn = sqlite3.connect(db_path, timeout=15)
         cur = conn.cursor()
         test_ids_set = set(test_ids)
         int_ids = []
@@ -267,7 +267,7 @@ def cleanup_orphan_drafts(filepath: str) -> int:
         return 0
 
     try:
-        main_conn = sqlite3.connect(main_db_path)
+        main_conn = sqlite3.connect(main_db_path, timeout=15)
         main_cur = main_conn.cursor()
         main_cur.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='test_history'"
@@ -280,7 +280,7 @@ def cleanup_orphan_drafts(filepath: str) -> int:
         existing_ids = {int(row[0]) for row in main_cur.fetchall()}
         main_conn.close()
 
-        drafts_conn = sqlite3.connect(drafts_path)
+        drafts_conn = sqlite3.connect(drafts_path, timeout=15)
         drafts_cur = drafts_conn.cursor()
         drafts_cur.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='test_drafts'"
@@ -345,7 +345,7 @@ def get_all_test_sessions_with_drafts(filepath: str) -> List[Dict[str, Any]]:
         return []
 
     try:
-        conn = sqlite3.connect(db_path)
+        conn = sqlite3.connect(db_path, timeout=15)
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
         cur.execute(
@@ -386,7 +386,7 @@ def get_drafts_for_test(
         return {}
 
     try:
-        conn = sqlite3.connect(db_path)
+        conn = sqlite3.connect(db_path, timeout=15)
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
 

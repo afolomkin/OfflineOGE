@@ -10,7 +10,6 @@ import qtawesome as qta
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
-    QAbstractSpinBox,
     QCheckBox,
     QDialog,
     QFileDialog,
@@ -21,6 +20,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -28,6 +28,11 @@ from PySide6.QtWidgets import (
 
 from app.core import settings_repo
 from app.core.app_paths import has_database, read_set_txt, write_set_txt
+from app.core.program_deploy import (
+    deploy_program,
+    program_source,
+    write_workspace_pointer,
+)
 from app.core.subject_profile import (
     SubjectProfile,
     default_grade_thresholds,
@@ -81,6 +86,7 @@ class SetupConfig:
     grade_thresholds: dict[str, int]
     admin_password: str = ""
     copy_from: str = ""
+    deploy_program: bool = False
 
 
 def _icon_label(name: str, color: str = Theme.PRIMARY, size: int = 16) -> QLabel:
@@ -124,7 +130,14 @@ def _separator() -> QFrame:
 class FirstRunWizard(QDialog):
     """Собирает папку данных, предмет, пороги оценок и пароль администратора."""
 
-    def __init__(self, initial_folder: str = "", parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        initial_folder: str = "",
+        parent: QWidget | None = None,
+        *,
+        defaults: SubjectProfile | None = None,
+        source_folder: str = "",
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Первичная настройка OfflineOGE")
         remove_window_close_button(self)
@@ -147,8 +160,12 @@ class FirstRunWizard(QDialog):
         self._updating = False
         self._thresholds_custom = False
         self._copy_from = ""
-        current_data = read_set_txt()
+        current_data = source_folder.strip() or read_set_txt()
         default_source = current_data if has_database(current_data) else ""
+        copy_available = bool(default_source) and (
+            self._count_source_tasks(default_source) > 0
+        )
+        self._program_available = program_source() is not None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(26, 14, 26, 12)
@@ -176,19 +193,23 @@ class FirstRunWizard(QDialog):
         subject_grid.setHorizontalSpacing(14)
         subject_grid.setVerticalSpacing(6)
         subject_grid.addWidget(_caption("НАЗВАНИЕ ПРЕДМЕТА"), 0, 0, 1, 2)
-        self.subject_edit = QLineEdit("Информатике")
+        self.subject_edit = QLineEdit(
+            (defaults.name if defaults is not None else "") or "Информатике"
+        )
         subject_grid.addWidget(self.subject_edit, 1, 0, 1, 2)
         subject_grid.addWidget(_caption("ЗАДАНИЙ В ВАРИАНТЕ"), 2, 0)
         subject_grid.addWidget(_caption("ДЛИТЕЛЬНОСТЬ"), 2, 1)
         self.task_count_spin = QSpinBox()
         self.task_count_spin.setRange(4, 100)
-        self.task_count_spin.setValue(10)
-        self.task_count_spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.task_count_spin.setValue(
+            defaults.task_count if defaults is not None else 10
+        )
         self.duration_spin = QSpinBox()
         self.duration_spin.setRange(15, 600)
-        self.duration_spin.setValue(150)
+        self.duration_spin.setValue(
+            defaults.duration_minutes if defaults is not None else 150
+        )
         self.duration_spin.setSuffix(" мин")
-        self.duration_spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
         subject_grid.addWidget(self.task_count_spin, 3, 0)
         subject_grid.addWidget(self.duration_spin, 3, 1)
         subject_grid.setColumnStretch(0, 1)
@@ -231,6 +252,7 @@ class FirstRunWizard(QDialog):
         self.source_hint.setWordWrap(True)
         self.source_hint.setStyleSheet(HINT_QSS)
         card.addWidget(self.source_hint)
+        self.copy_check.setChecked(copy_available)
         card.addWidget(_separator())
 
         card.addWidget(_section_header("fa5s.star", "Пороги оценок"))
@@ -243,17 +265,49 @@ class FirstRunWizard(QDialog):
             grade_box.addWidget(_caption(f"ОЦЕНКА {grade}"))
             spin = QSpinBox()
             spin.setRange(0, 100)
-            spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+            spin.setToolTip(
+                "Минимальный балл для оценки. Можно ввести число с клавиатуры "
+                "или изменить стрелками."
+            )
             spin.valueChanged.connect(self._mark_custom)
             self.grade_spins[grade] = spin
             grade_box.addWidget(spin)
             grades_row.addLayout(grade_box)
         card.addLayout(grades_row)
         grade_hint = QLabel(
-            "Пороги: 2 < 3 < 4 < 5. Значения можно изменить в админ-панели."
+            "Пороги: 2 < 3 < 4 < 5. Значения подставлены из текущей базы "
+            "и их можно изменить здесь или позже в админ-панели."
         )
+        grade_hint.setWordWrap(True)
         grade_hint.setStyleSheet(HINT_QSS)
         card.addWidget(grade_hint)
+        reset_grades = make_button(
+            "Сбросить по числу заданий", "ghost", "fa5s.undo"
+        )
+        reset_grades.clicked.connect(self._reset_thresholds)
+        card.addWidget(reset_grades, 0, Qt.AlignLeft)
+        card.addWidget(_separator())
+
+        card.addWidget(_section_header("fa5s.window-maximize", "Программа"))
+        self.program_check = QCheckBox(
+            "Скопировать start.exe, папку _internal и set.txt в папку школы"
+        )
+        self.program_check.setCursor(Qt.PointingHandCursor)
+        self.program_check.setChecked(self._program_available)
+        self.program_check.setEnabled(self._program_available)
+        card.addWidget(self.program_check)
+        self.program_check.toggled.connect(self._update_summary)
+        self.copy_check.toggled.connect(self._update_summary)
+        self.program_hint = QLabel(
+            "Папка школы сразу станет готовой к запуску: скопируйте её на "
+            "компьютер и откройте start.exe."
+            if self._program_available
+            else "Собранная программа не найдена (нужны start.exe и _internal). "
+            "База будет создана без неё."
+        )
+        self.program_hint.setWordWrap(True)
+        self.program_hint.setStyleSheet(HINT_QSS)
+        card.addWidget(self.program_hint)
         card.addWidget(_separator())
 
         card.addWidget(_section_header("fa5s.lock", "Пароль администратора"))
@@ -295,8 +349,20 @@ class FirstRunWizard(QDialog):
         self.summary.setWordWrap(True)
         card.addWidget(self.summary)
 
-        root.addWidget(self.card)
-
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            "QScrollArea > QWidget > QWidget { background: transparent; }"
+        )
+        scroll.setWidget(self.card)
+        screen = self.screen()
+        available = screen.availableGeometry().height() if screen else 900
+        scroll.setFixedHeight(min(930, max(420, available - 160)))
+        self._scroll = scroll
+        root.addWidget(scroll)
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
         buttons.addStretch()
@@ -312,7 +378,7 @@ class FirstRunWizard(QDialog):
 
         self.task_count_spin.valueChanged.connect(self._on_task_count_changed)
         self.folder_edit.textChanged.connect(self._update_folder_state)
-        self._apply_default_thresholds(self.task_count_spin.value())
+        self._apply_initial_thresholds(defaults)
         self._update_folder_state()
 
     # ------------------------------------------------------------------ style
@@ -433,14 +499,43 @@ class FirstRunWizard(QDialog):
         if not self._updating:
             self._thresholds_custom = True
 
-    def _apply_default_thresholds(self, task_count: int) -> None:
+    def _apply_thresholds(
+        self, task_count: int, values: dict[str, int]
+    ) -> None:
         self._updating = True
-        values = default_grade_thresholds(task_count)
         for grade, spin in self.grade_spins.items():
             spin.setMaximum(task_count)
-            spin.setValue(values[f"grade_{grade}_min"])
-        self._thresholds_custom = False
+            spin.setValue(int(values.get(f"grade_{grade}_min", 0)))
         self._updating = False
+
+    def _apply_default_thresholds(self, task_count: int) -> None:
+        self._apply_thresholds(task_count, default_grade_thresholds(task_count))
+        self._thresholds_custom = False
+
+    def _apply_initial_thresholds(self, defaults: SubjectProfile | None) -> None:
+        """Подставляет пороги из текущей базы, если они корректны."""
+        task_count = self.task_count_spin.value()
+        fallback = default_grade_thresholds(task_count)
+        values = fallback
+        if defaults is not None:
+            try:
+                candidate = {
+                    key: int(defaults.grade_thresholds.get(key, fallback[key]))
+                    for key in fallback
+                }
+            except (AttributeError, TypeError, ValueError):
+                candidate = fallback
+            g2 = candidate["grade_2_min"]
+            g3 = candidate["grade_3_min"]
+            g4 = candidate["grade_4_min"]
+            g5 = candidate["grade_5_min"]
+            if g2 < g3 < g4 < g5 <= task_count:
+                values = candidate
+        self._apply_thresholds(task_count, values)
+        self._thresholds_custom = values != fallback
+
+    def _reset_thresholds(self) -> None:
+        self._apply_default_thresholds(self.task_count_spin.value())
 
     def _on_task_count_changed(self, value: int) -> None:
         if self._thresholds_custom:
@@ -463,10 +558,12 @@ class FirstRunWizard(QDialog):
             self.password_confirm,
             self.show_password,
             self.copy_check,
+            self.program_check,
             *self.grade_spins.values(),
         ]
         for widget in fields:
             widget.setEnabled(not existing)
+        self.program_check.setEnabled(not existing and self._program_available)
 
         if existing:
             self.show_password.blockSignals(True)
@@ -525,15 +622,21 @@ class FirstRunWizard(QDialog):
                 copy_note = (
                     f" Из «{source}» будут скопированы задания, уровни и микронавыки."
                 )
+        program_note = ""
+        if self.program_check.isChecked() and self._program_available:
+            program_note = (
+                " Также будут скопированы start.exe, папка _internal и set.txt."
+            )
         if os.path.isdir(folder):
             text = (
                 f"В папке будет создана база предмета, профиль и tasks/1…{count}. "
-                "Существующие файлы не удаляются." + copy_note
+                "Существующие файлы не удаляются." + copy_note + program_note
             )
         else:
             text = (
                 f"Папка будет создана. Внутри появятся database.db, drafts.db, "
-                f"subject.json, базовые картинки и tasks/1…{count}." + copy_note
+                f"subject.json, базовые картинки и tasks/1…{count}."
+                + copy_note + program_note
             )
         self._set_summary(
             text,
@@ -668,14 +771,25 @@ class FirstRunWizard(QDialog):
             },
             admin_password="" if self._existing else self.password_edit.text().strip(),
             copy_from="" if self._existing else self._copy_from,
+            deploy_program=(
+                False
+                if self._existing
+                else self.program_check.isChecked() and self._program_available
+            ),
         )
 
 
-def apply_setup_config(config: SetupConfig) -> None:
-    """Создаёт/подключает папку по настройкам мастера и пишет ``set.txt``."""
+def apply_setup_config(config: SetupConfig, *, progress=None) -> None:
+    """Создаёт/подключает папку по настройкам мастера и пишет ``set.txt``.
+
+    Программа копируется до создания базы: если копирование не удалось,
+    не остаётся база без ``start.exe`` и ``_internal``.
+    """
     if config.existing:
         open_existing_workspace(config.folder)
     else:
+        if config.deploy_program:
+            deploy_program(config.folder, progress=progress)
         profile = SubjectProfile(
             name=config.subject_name,
             task_count=config.task_count,
@@ -691,7 +805,44 @@ def apply_setup_config(config: SetupConfig) -> None:
             admin_password=config.admin_password,
             copy_from=config.copy_from,
         )
+        if config.deploy_program:
+            write_workspace_pointer(config.folder)
     write_set_txt(config.folder)
+
+
+def apply_setup_config_with_progress(
+    config: SetupConfig, parent: QWidget | None = None
+) -> None:
+    """То же, что :func:`apply_setup_config`, но с окном прогресса копирования."""
+    if config.existing or not config.deploy_program:
+        apply_setup_config(config)
+        return
+
+    from PySide6.QtWidgets import QApplication, QProgressDialog
+
+    application = QApplication.instance()
+    dialog = QProgressDialog(
+        "Копирование программы в папку школы…", "", 0, 0, parent
+    )
+    dialog.setWindowTitle("Создание новой школы")
+    dialog.setCancelButton(None)
+    dialog.setWindowModality(Qt.WindowModal)
+    dialog.setMinimumDuration(0)
+    dialog.setAutoClose(False)
+    dialog.show()
+
+    def on_progress(done: int, total: int, name: str) -> None:
+        if dialog.maximum() != total:
+            dialog.setMaximum(total)
+        dialog.setValue(done)
+        dialog.setLabelText(f"Копирование программы: {done} из {total}\n{name}")
+        if application is not None:
+            application.processEvents()
+
+    try:
+        apply_setup_config(config, progress=on_progress)
+    finally:
+        dialog.close()
 
 
 def ensure_first_run() -> bool:
@@ -702,6 +853,16 @@ def ensure_first_run() -> bool:
             open_existing_workspace(folder)
         except Exception as exc:
             print(f"[first_run] {exc}")
+            # Молча продолжать нельзя: учитель должен понимать, почему
+            # пропали данные или часть разделов.
+            QMessageBox.warning(
+                None,
+                "Проблема с папкой данных",
+                f"Не удалось подготовить базу:\n{folder}\n\n{exc}\n\n"
+                "Программа продолжит работу, но часть данных может быть "
+                "недоступна. Проверьте доступ к сетевой папке и свободное "
+                "место на диске.",
+            )
         return True
 
     dialog = FirstRunWizard(initial_folder=folder)
@@ -710,7 +871,7 @@ def ensure_first_run() -> bool:
 
     config = dialog.config()
     try:
-        apply_setup_config(config)
+        apply_setup_config_with_progress(config, dialog)
     except Exception as exc:
         QMessageBox.critical(
             dialog,

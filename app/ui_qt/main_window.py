@@ -45,6 +45,15 @@ class _ChartPlaceholder(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         page_background(self)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self._hint = QLabel("Загрузка графиков…")
+        self._hint.setAlignment(Qt.AlignCenter)
+        self._hint.setStyleSheet(
+            f"color: {Theme.TEXT_MUTED}; font-size: {Theme.FONT_SIZE_BODY}px;"
+            " background: transparent;"
+        )
+        layout.addWidget(self._hint)
 
     def refresh(self):
         return
@@ -178,7 +187,7 @@ class _AboutDialog(QDialog):
         title.setStyleSheet("color: white; font-size: 28px; font-weight: bold; background: transparent; letter-spacing: 1px;")
         tbl.addWidget(title)
 
-        ver = _state.vers or "Версия 3.5.9_210526"
+        ver = _state.vers or "Версия неизвестна"
         vlabel = QLabel(ver)
         vlabel.setStyleSheet("color: rgba(255,255,255,0.85); font-size: 14px; background: transparent; letter-spacing: 0.5px;")
         tbl.addWidget(vlabel)
@@ -368,23 +377,20 @@ class MainWindow(QMainWindow):
             self._on_open_draft_review, Qt.QueuedConnection
         )
 
-        # Графики грузим после показа окна: импорт matplotlib и запросы к базе
-        # не должны задерживать первый кадр.
-        QTimer.singleShot(0, self._load_chart_panel)
+        # Графики грузим после первого кадра: импорт matplotlib и запросы к
+        # базе не должны задерживать показ окна. Небольшая задержка гарантирует,
+        # что окно успевает отрисоваться до тяжёлого импорта.
+        QTimer.singleShot(120, self, self._load_chart_panel)
 
-        # Отметка «кто сейчас работает» для админ-панели.
-        try:
-            presence.cleanup_old(_state.filepath)
-        except Exception:
-            pass
+        # Отметка «кто сейчас работает» для админ-панели. Запись в базу
+        # откладываем до первого цикла событий, чтобы не задерживать показ окна.
         self._presence_instance = presence.new_instance_id()
         self._presence_started = time.time()
         self._presence_error_logged = False
         self._presence_timer = QTimer(self)
         self._presence_timer.setInterval(presence.HEARTBEAT_INTERVAL_MS)
         self._presence_timer.timeout.connect(self._presence_beat)
-        self._presence_beat()
-        self._presence_timer.start()
+        QTimer.singleShot(0, self, self._start_presence)
         self.stacked.currentChanged.connect(lambda _index: self._presence_beat())
         app = QApplication.instance()
         if app is not None:
@@ -550,6 +556,14 @@ class MainWindow(QMainWindow):
             _state.subject_profile = load_subject_profile(filepath)
         except Exception as exc:
             print(f"[MainWindow] не удалось перечитать настройки: {exc}")
+
+    def _start_presence(self) -> None:
+        try:
+            presence.cleanup_old(_state.filepath)
+        except Exception as exc:
+            print(f"[presence] очистка старых записей: {exc}")
+        self._presence_beat()
+        self._presence_timer.start()
 
     def _presence_beat(self) -> None:
         """Обновляет отметку активности этого компьютера."""
@@ -913,6 +927,10 @@ class MainWindow(QMainWindow):
         label.raise_()
         self._toast_timer.start(timeout_ms)
 
+    def show_toast(self, text: str, timeout_ms: int = 4000) -> None:
+        """Показывает уведомление (публичный вход для других модулей)."""
+        self._show_toast(text, timeout_ms)
+
     def closeEvent(self, event):  # noqa: N802
         # Пока идёт тест, главное окно не закрываем. Тест сначала спрашивает
         # подтверждение выхода, а после выхода нужно вернуться в главное меню,
@@ -934,7 +952,8 @@ class MainWindow(QMainWindow):
         try:
             from app.core.network_guard import NetworkGuard
             NetworkGuard.unblock_internet()
-        except: pass
+        except Exception as exc:
+            print(f"[exit] не удалось вернуть интернет: {exc}")
         QApplication.quit()
 
     def _show_about(self):

@@ -283,14 +283,29 @@ class SettingsPage(QWidget):
     def _create_new_database(self) -> None:
         from PySide6.QtWidgets import QDialog
 
-        from app.ui_qt.first_run import FirstRunWizard, apply_setup_config
+        from app.ui_qt.first_run import (
+            FirstRunWizard,
+            apply_setup_config_with_progress,
+        )
 
-        dialog = FirstRunWizard(initial_folder="", parent=self)
+        profile = None
+        source = self.filepath or getattr(_state, "filepath", "") or ""
+        if source:
+            try:
+                profile = load_subject_profile(source)
+            except Exception as exc:
+                print(f"[settings] не удалось прочитать профиль: {exc}")
+        dialog = FirstRunWizard(
+            initial_folder="",
+            parent=self,
+            defaults=profile,
+            source_folder=source,
+        )
         if dialog.exec() != QDialog.Accepted:
             return
         config = dialog.config()
         try:
-            apply_setup_config(config)
+            apply_setup_config_with_progress(config, self)
         except Exception as exc:
             QMessageBox.critical(
                 self,
@@ -299,13 +314,17 @@ class SettingsPage(QWidget):
             )
             return
         self.path_entry.setText(os.path.normpath(config.folder))
-        QMessageBox.information(
-            self,
-            "Новая база",
-            "Папка новой школы создана, путь сохранён в set.txt.\n"
+        message = "Папка новой школы создана, путь сохранён в set.txt.\n"
+        if config.deploy_program:
+            message += (
+                "В папке также лежат start.exe, _internal и set.txt — её можно "
+                "скопировать на другой компьютер и запустить start.exe.\n"
+            )
+        message += (
             "Перезапустите программу, чтобы начать работу с новой базой.\n\n"
-            "Учеников можно загрузить через импорт списка.",
+            "Учеников можно загрузить через импорт списка."
         )
+        QMessageBox.information(self, "Новая база", message)
 
     def _build_theory_page(self) -> QWidget:
         page, layout = _section("Теория")

@@ -9,7 +9,6 @@ import random
 import socket
 import sqlite3
 import sys
-import webbrowser
 from collections import defaultdict
 from datetime import datetime
 import getpass
@@ -100,6 +99,8 @@ class Utils:
     def open_image(self, image_path):
         """Открывает изображение с помощью стандартного приложения."""
         if os.path.isfile(image_path):
+            import webbrowser
+
             webbrowser.open(image_path)
         else:
             print("Файл не найден")

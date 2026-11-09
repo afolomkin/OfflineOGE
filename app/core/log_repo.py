@@ -102,7 +102,7 @@ def _ensure_task_mistakes_table(conn: sqlite3.Connection) -> None:
 
 def ensure_log_tables(db_path: str) -> None:
     """Создаёт обе таблицы (``app_log`` и ``task_mistakes``), если их нет."""
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15)
     try:
         _ensure_app_log_table(conn)
         _ensure_task_mistakes_table(conn)
@@ -126,7 +126,7 @@ def append_log(
     """
     db_path = get_database_path(base_path)
     try:
-        conn = sqlite3.connect(db_path)
+        conn = sqlite3.connect(db_path, timeout=15)
         try:
             _ensure_app_log_table(conn)
             conn.execute(
@@ -156,7 +156,7 @@ def append_mistake(base_path: str, task_path: str) -> None:
     ``oshibki.txt``: например ``"/3/3019_3.jpg"``.
     """
     db_path = get_database_path(base_path)
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15)
     try:
         _ensure_task_mistakes_table(conn)
         conn.execute(
@@ -178,7 +178,7 @@ def append_mistakes(base_path: str, task_paths) -> None:
     if not paths:
         return
     db_path = get_database_path(base_path)
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15)
     try:
         _ensure_task_mistakes_table(conn)
         now = datetime.now().isoformat(timespec="seconds")
@@ -200,7 +200,7 @@ def count_mistakes_per_task(base_path: str) -> list[tuple[str, int]]:
     db_path = get_database_path(base_path)
     if not os.path.exists(db_path):
         return []
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15)
     try:
         _ensure_task_mistakes_table(conn)
         rows = conn.execute(
@@ -217,7 +217,7 @@ def count_mistakes_per_task(base_path: str) -> list[tuple[str, int]]:
 def delete_mistakes_by_path(base_path: str, task_path: str) -> int:
     """Удаляет все записи об ошибках конкретного задания. Возвращает число удалённых строк."""
     db_path = get_database_path(base_path)
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15)
     try:
         _ensure_task_mistakes_table(conn)
         cur = conn.execute(
@@ -232,7 +232,7 @@ def delete_mistakes_by_path(base_path: str, task_path: str) -> int:
 def delete_all_mistakes(base_path: str) -> int:
     """Очищает таблицу ``task_mistakes``. Возвращает число удалённых строк."""
     db_path = get_database_path(base_path)
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15)
     try:
         _ensure_task_mistakes_table(conn)
         cur = conn.execute("DELETE FROM task_mistakes")

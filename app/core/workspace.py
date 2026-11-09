@@ -10,7 +10,8 @@ from datetime import date
 
 from app.core import drafts_repo, settings_repo
 from app.core.app_paths import app_base_dir
-from app.core.schema import ensure_full_schema
+from app.core.backup import run_startup_maintenance
+from app.core.schema import SCHEMA_VERSION, ensure_full_schema, schema_version
 from app.core.subject_profile import (
     SubjectProfile,
     load_subject_profile,
@@ -265,9 +266,29 @@ def create_subject_workspace(
     return base_path
 
 
+def _maintain_before_migration(base_path: str) -> None:
+    """Резервная копия и быстрая проверка до возможной миграции схемы."""
+    try:
+        pending = schema_version(base_path) < SCHEMA_VERSION
+        result = run_startup_maintenance(base_path, force=pending)
+    except Exception as exc:
+        print(f"[workspace] обслуживание базы: {exc}")
+        return
+    if result.created:
+        names = ", ".join(os.path.basename(path) for path in result.created)
+        print(f"[backup] созданы копии: {names}")
+    elif result.error:
+        print(f"[backup] {result.error}")
+    if result.integrity and result.integrity != "ok":
+        print(f"[backup] проверка целостности: {result.integrity}")
+
+
 def open_existing_workspace(base_path: str) -> str:
     """Дополняет существующую папку недостающими таблицами и базовыми файлами."""
     base_path = os.path.abspath(base_path)
+    # Копия обязательна до миграции схемы. Раньше обслуживание выполнялось
+    # после открытия папки, когда ensure_full_schema уже могла изменить базу.
+    _maintain_before_migration(base_path)
     ensure_full_schema(base_path)
     drafts_repo.init_drafts_db(base_path)
     try:

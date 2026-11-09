@@ -16,11 +16,17 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import time
 from dataclasses import dataclass
 from datetime import datetime
 
 BACKUP_DIRNAME = "backup"
 BACKUP_EXT = ".db"
+
+#: Временный файл-блокировка, чтобы несколько компьютеров не делали
+#: суточную копию одновременно на общей сетевой папке.
+LOCK_FILENAME = ".backup.lock"
+LOCK_STALE_SECONDS = 15 * 60
 
 #: Сколько последних копий каждого файла хранить.
 KEEP_BACKUPS = 12
@@ -131,6 +137,45 @@ def latest_backup(base_path: str, name: str = "database.db") -> BackupInfo | Non
     return None
 
 
+def _acquire_lock(directory: str) -> str | None:
+    """Пытается взять блокировку копирования.
+
+    ``None`` — копию уже делает другой запуск. Пустая строка — блокировку
+    создать не удалось; копию всё равно делаем, но без защиты от дублей.
+    """
+    path = os.path.join(directory, LOCK_FILENAME)
+    for _attempt in range(2):
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                age = time.time() - os.path.getmtime(path)
+            except OSError:
+                return ""
+            if age < LOCK_STALE_SECONDS:
+                return None
+            try:
+                os.remove(path)
+            except OSError:
+                return ""
+            continue
+        except OSError:
+            return ""
+        try:
+            os.write(fd, str(os.getpid()).encode("ascii", "ignore"))
+        finally:
+            os.close(fd)
+        return path
+    return ""
+
+
+def _release_lock(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 def _prune(directory: str, stem: str, keep: int) -> tuple[str, ...]:
     """Удаляет старые копии, оставляя ``keep`` самых свежих."""
     if keep <= 0:
@@ -210,31 +255,42 @@ def create_backup(
     except OSError as exc:
         return BackupResult(error=f"не удалось создать папку backup: {exc}")
 
+    lock_path = None
+    if not force:
+        lock_path = _acquire_lock(directory)
+        if lock_path is None:
+            # Другой компьютер уже делает суточную копию — не дублируем её.
+            return BackupResult(skipped="копия уже создаётся другим запуском")
+
     created: list[str] = []
     removed: list[str] = []
-    stamp = _stamp()
-    for name in DATABASES:
-        source = _database_path(base_path, name)
-        if not os.path.isfile(source):
-            continue
-        stem = os.path.splitext(name)[0]
-        target = _unique_target(directory, stem, stamp)
-        try:
-            _copy_sqlite(source, target)
-        except (sqlite3.Error, OSError) as exc:
-            created_note = ", ".join(os.path.basename(p) for p in created)
-            detail = f"не удалось скопировать {name}: {exc}"
-            if created_note:
-                detail = f"{detail} (созданы: {created_note})"
-            return BackupResult(
-                created=tuple(created), removed=tuple(removed), error=detail
-            )
-        created.append(target)
-        removed.extend(_prune(directory, stem, keep))
+    try:
+        stamp = _stamp()
+        for name in DATABASES:
+            source = _database_path(base_path, name)
+            if not os.path.isfile(source):
+                continue
+            stem = os.path.splitext(name)[0]
+            target = _unique_target(directory, stem, stamp)
+            try:
+                _copy_sqlite(source, target)
+            except (sqlite3.Error, OSError) as exc:
+                created_note = ", ".join(os.path.basename(p) for p in created)
+                detail = f"не удалось скопировать {name}: {exc}"
+                if created_note:
+                    detail = f"{detail} (созданы: {created_note})"
+                return BackupResult(
+                    created=tuple(created), removed=tuple(removed), error=detail
+                )
+            created.append(target)
+            removed.extend(_prune(directory, stem, keep))
 
-    if not created:
-        return BackupResult(skipped="нет файлов для копирования")
-    return BackupResult(created=tuple(created), removed=tuple(removed))
+        if not created:
+            return BackupResult(skipped="нет файлов для копирования")
+        return BackupResult(created=tuple(created), removed=tuple(removed))
+    finally:
+        if lock_path:
+            _release_lock(lock_path)
 
 
 def run_startup_maintenance(

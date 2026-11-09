@@ -8,11 +8,11 @@ if PACKAGE_DIR not in sys.path:
 from app import _state
 from app.core import settings_repo, tasks_repository, test_history_repo  # noqa: F401 — triggers _deps before Qt
 from app.core.app_paths import read_set_txt
-from app.core.backup import run_startup_maintenance
 from app.core.data_manager import read_students_from_db  # noqa: F401 — triggers _deps before Qt
-from app.core.schema import SCHEMA_VERSION, ensure_full_schema, schema_version
+from app.core.schema import ensure_full_schema
 from app.core.subject_profile import load_subject_profile
 from app.core.utils import Utils
+from app.version import APP_VERSION
 
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import Qt
@@ -29,11 +29,13 @@ def _bootstrap_state():
     _state.filepath = os.path.normpath(fp) if fp else ""
     if not _state.filepath:
         print("[Qt] Папка данных не задана — мастер настройки не завершён.")
-
-    try:
-        _state.vers = settings_repo.get_setting(_state.filepath, "version", "")
-    except:
-        pass
+    else:
+        # Один SELECT всей таблицы settings вместо десятка соединений с
+        # базой во время старта. Кэш снимается после создания главного окна.
+        try:
+            settings_repo.preload_settings(_state.filepath)
+        except Exception as exc:
+            print(f"[Qt] настройки не предзагружены: {exc}")
 
     try:
         sd = settings_repo.get_date_range(
@@ -43,36 +45,21 @@ def _bootstrap_state():
         )
         if sd:
             _state.GRAPH_START_DATE, _state.GRAPH_END_DATE = sd
-    except:
-        pass
+    except Exception as exc:
+        print(f"[Qt] период графиков не прочитан: {exc}")
 
     # Схема БД: создаёт недостающие таблицы и колонки, данные не пересоздаются.
+    # Резервная копия перед миграцией делается в open_existing_workspace().
     try:
         if _state.filepath:
-            # Копия до миграции: если схема что-то испортит, останется
-            # состояние «как было». В обычном запуске — не чаще раза в
-            # сутки, поэтому параллельные запуски учеников её не создают.
-            # Если миграция действительно предстоит, копия обязательна.
-            try:
-                pending = schema_version(_state.filepath) < SCHEMA_VERSION
-            except Exception:
-                pending = False
-            _backup = run_startup_maintenance(_state.filepath, force=pending)
-            if _backup.created:
-                names = ", ".join(os.path.basename(p) for p in _backup.created)
-                print(f"[backup] созданы копии: {names}")
-            elif _backup.error:
-                print(f"[backup] {_backup.error}")
-            if _backup.integrity and _backup.integrity != "ok":
-                print(f"[backup] проверка целостности: {_backup.integrity}")
             ensure_full_schema(_state.filepath)
     except Exception as e:
         print(f"[schema] {e}")
 
     try:
         _state.utils = Utils(_state.filepath)
-    except:
-        pass
+    except Exception as exc:
+        print(f"[Qt] Utils не создан: {exc}")
 
     try:
         _state.current_academic_year = settings_repo.get_current_academic_year(
@@ -83,8 +70,8 @@ def _bootstrap_state():
         _state.subject_name = settings_repo.get_subject_name(_state.filepath)
         _state.oge_title = settings_repo.get_oge_title(_state.filepath)
         _state.max_tasks = settings_repo.get_task_count(_state.filepath)
-    except:
-        pass
+    except Exception as exc:
+        print(f"[Qt] настройки предмета не прочитаны: {exc}")
 
     try:
         _state.subject_profile = load_subject_profile(_state.filepath)
@@ -128,12 +115,26 @@ def _run_qt(app):
     _setup_skills_bridge()
 
     win = MainWindow()
+    # Окно построено — дальше настройки читаются напрямую из базы, чтобы
+    # не показывать устаревшие значения после изменений в админ-панели.
+    settings_repo.clear_preloaded_settings()
     screen = QApplication.primaryScreen()
     if screen is not None:
         # availableGeometry учитывает панель задач: окно разворачивается
         # на рабочую область и не перекрывает кнопку «Пуск».
         win.setGeometry(screen.availableGeometry())
     win.showMaximized()
+
+    # Окно показано — обновление можно считать удачным. Если программа упала
+    # раньше, маркер останется и следующий запуск вернёт прошлую сборку.
+    try:
+        from app.core.self_update import mark_started_ok
+
+        updated = mark_started_ok()
+        if updated:
+            win.show_toast(f"Программа обновлена до версии {updated}")
+    except Exception as exc:  # noqa: BLE001 — не мешаем запуску
+        print(f"[update] подтверждение запуска: {exc}")
 
     return app
 
@@ -156,8 +157,9 @@ def main(ver=""):
         return
 
     _bootstrap_state()
-    if ver:
-        _state.vers = _state.vers or f"Версия {ver}"
+    # Версия — от запущенного exe, а не из базы: после обновления база
+    # может хранить старое значение.
+    _state.vers = f"Версия {ver or APP_VERSION}"
 
     # QApplication.exec() — главный цикл процесса; Qt живёт в главном потоке.
     _run_qt(app)

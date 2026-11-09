@@ -185,7 +185,7 @@ def ensure_full_schema(base_path: str) -> str:
     # ни CREATE, ни ALTER, ни PRAGMA-запись — только читаем user_version.
     if os.path.exists(db_path):
         try:
-            probe = sqlite3.connect(db_path)
+            probe = sqlite3.connect(db_path, timeout=15)
             try:
                 version = probe.execute("PRAGMA user_version").fetchone()[0]
             finally:
@@ -194,7 +194,7 @@ def ensure_full_schema(base_path: str) -> str:
                 return db_path
         except (sqlite3.Error, TypeError, ValueError):
             pass
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15)
     try:
         for statement in _MAIN_SCHEMA:
             conn.execute(statement)
@@ -254,7 +254,7 @@ def schema_version(base_path: str) -> int:
     db_path = database_path(base_path)
     if not os.path.isfile(db_path):
         return 0
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, timeout=15)
     try:
         return int(conn.execute("PRAGMA user_version").fetchone()[0])
     finally:

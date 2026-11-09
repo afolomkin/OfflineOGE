@@ -43,7 +43,7 @@ def get_connection(filepath: str) -> sqlite3.Connection:
             return entry.connection
         if entry is not None:
             _close_entry(thread_id, entry)
-        connection = sqlite3.connect(db_path)
+        connection = sqlite3.connect(db_path, timeout=15)
         _connections[thread_id] = _ConnectionEntry(db_path, connection)
         return connection
 

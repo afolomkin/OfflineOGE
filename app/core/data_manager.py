@@ -29,7 +29,7 @@ def read_students_from_db(db_path, academic_year=None):
     if not os.path.exists(db_path):
         return []
     try:
-        conn = sqlite3.connect(db_path)
+        conn = sqlite3.connect(db_path, timeout=15)
         c = conn.cursor()
         try:
             base_sql = (
