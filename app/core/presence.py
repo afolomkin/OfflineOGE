@@ -1,0 +1,179 @@
+"""Кто сейчас работает с программой.
+
+Каждый запущенный экземпляр раз в полминуты обновляет маленький JSON-файл
+в папке данных (``<данные>/presence``). Админ-панель читает эти файлы и
+показывает компьютеры, которые работают прямо сейчас.
+
+Файлы общие для всех компьютеров, поэтому папка данных должна лежать на
+сетевом диске. Записи, которые не обновлялись дольше ``STALE_AFTER_SECONDS``,
+считаются завершёнными и не показываются.
+"""
+
+from __future__ import annotations
+
+import getpass
+import json
+import os
+import socket
+import time
+import uuid
+from dataclasses import asdict, dataclass
+
+PRESENCE_DIRNAME = "presence"
+HEARTBEAT_INTERVAL_MS = 30_000
+STALE_AFTER_SECONDS = 90
+CLEANUP_AFTER_SECONDS = 24 * 60 * 60
+
+
+@dataclass
+class PresenceEntry:
+    """Одна работающая копия программы."""
+
+    instance_id: str
+    computer_name: str
+    username: str
+    started_at: float
+    updated_at: float
+    student: str = ""
+    section: str = ""
+
+
+def presence_dir(base_path: str) -> str:
+    return os.path.join(base_path, PRESENCE_DIRNAME)
+
+
+def new_instance_id() -> str:
+    """Уникальный идентификатор запуска, пригодный для имени файла."""
+    host = socket.gethostname() or "pc"
+    safe_host = "".join(
+        char if char.isalnum() or char in "-_" else "_" for char in host
+    )[:40]
+    return f"{safe_host}_{os.getpid()}_{uuid.uuid4().hex[:8]}"
+
+
+def current_user() -> str:
+    try:
+        return getpass.getuser()
+    except Exception:
+        return ""
+
+
+def computer_name() -> str:
+    try:
+        return socket.gethostname() or ""
+    except Exception:
+        return ""
+
+
+def write_entry(base_path: str, entry: PresenceEntry) -> bool:
+    """Атомарно записывает heartbeat. ``False`` — нет доступа к папке."""
+    directory = presence_dir(base_path)
+    try:
+        os.makedirs(directory, exist_ok=True)
+        path = os.path.join(directory, f"{entry.instance_id}.json")
+        temporary = path + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as stream:
+            json.dump(asdict(entry), stream, ensure_ascii=False)
+        os.replace(temporary, path)
+        return True
+    except OSError as exc:
+        print(f"[presence] не удалось записать отметку активности: {exc}")
+        return False
+
+
+def remove_entry(base_path: str, instance_id: str) -> None:
+    try:
+        os.remove(os.path.join(presence_dir(base_path), f"{instance_id}.json"))
+    except OSError:
+        pass
+
+
+def _entry_from_data(data: dict) -> PresenceEntry | None:
+    try:
+        return PresenceEntry(
+            instance_id=str(data["instance_id"]),
+            computer_name=str(data.get("computer_name") or ""),
+            username=str(data.get("username") or ""),
+            started_at=float(data.get("started_at") or 0),
+            updated_at=float(data.get("updated_at") or 0),
+            student=str(data.get("student") or ""),
+            section=str(data.get("section") or ""),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def read_entries(
+    base_path: str,
+    *,
+    now: float | None = None,
+    include_stale: bool = False,
+) -> list[PresenceEntry]:
+    """Активные записи, отсортированные по имени компьютера."""
+    directory = presence_dir(base_path)
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+
+    moment = time.time() if now is None else now
+    entries: list[PresenceEntry] = []
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(directory, name)
+        try:
+            with open(path, "r", encoding="utf-8") as stream:
+                data = json.load(stream)
+        except (OSError, ValueError):
+            continue
+        entry = _entry_from_data(data)
+        if entry is None:
+            continue
+        if not include_stale and moment - entry.updated_at > STALE_AFTER_SECONDS:
+            continue
+        entries.append(entry)
+
+    entries.sort(key=lambda item: (item.computer_name.lower(), item.username.lower()))
+    return entries
+
+
+def cleanup_old(base_path: str, *, now: float | None = None) -> int:
+    """Удаляет отметки, которые не обновлялись больше суток."""
+    directory = presence_dir(base_path)
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return 0
+
+    moment = time.time() if now is None else now
+    removed = 0
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(directory, name)
+        try:
+            if moment - os.path.getmtime(path) <= CLEANUP_AFTER_SECONDS:
+                continue
+            os.remove(path)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+__all__ = [
+    "CLEANUP_AFTER_SECONDS",
+    "HEARTBEAT_INTERVAL_MS",
+    "PRESENCE_DIRNAME",
+    "STALE_AFTER_SECONDS",
+    "PresenceEntry",
+    "cleanup_old",
+    "computer_name",
+    "current_user",
+    "new_instance_id",
+    "presence_dir",
+    "read_entries",
+    "remove_entry",
+    "write_entry",
+]

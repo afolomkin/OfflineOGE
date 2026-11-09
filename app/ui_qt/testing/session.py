@@ -450,7 +450,10 @@ class TestSession:
         self.total_spent_before = total
         self.start_time = 0.0
         try:
-            self.utils.filelog(f"Тест отложен: {self.student_key}, вариант {self.variant}")
+            self.utils.filelog(
+                f"Тест отложен: {self.lname} {self.fname} ({self.klass}), "
+                f"вариант №{self.variant}"
+            )
         except Exception:
             pass
 
@@ -661,7 +664,8 @@ class TestSession:
 
         try:
             self.utils.filelog(
-                f"Тест завершён: {self.student_key}, вариант {self.variant}, "
+                f"Тест завершён: {self.lname} {self.fname} ({self.klass}), "
+                f"вариант №{self.variant}, "
                 f"балл {total_score}/{self.total_tasks}, оценка {grade}"
             )
         except Exception:

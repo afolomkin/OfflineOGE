@@ -25,6 +25,7 @@ from app.core.tasks_repository import count_tasks
 from app.core.test_history_repo import count_records
 from app.ui_qt.design.charts import (
     ChartCard,
+    gradient_barh,
     polish_axes,
     show_empty,
     truncate_label,
@@ -506,7 +507,14 @@ class ChartPanel(QWidget):
             Theme.CHART_LEADERS[(len(ordered) - 1 - i) % len(Theme.CHART_LEADERS)]
             for i in range(len(ordered))
         ]
-        bars = ax.barh(range(len(ordered)), scores, color=colors, height=0.66, alpha=0.9)
+        bars = gradient_barh(
+            ax,
+            range(len(ordered)),
+            scores,
+            height=0.66,
+            colors=colors,
+            darken=0.3,
+        )
         ax.set_yticks(range(len(ordered)))
         ax.set_yticklabels(names, fontsize=8)
         top = max(scores) if scores else 0
@@ -626,7 +634,14 @@ class ChartPanel(QWidget):
             Theme.CHART_AVG_COLORS[(len(ordered) - 1 - i) % len(Theme.CHART_AVG_COLORS)]
             for i in range(len(ordered))
         ]
-        bars = ax.barh(range(len(ordered)), values, color=colors, height=0.6)
+        bars = gradient_barh(
+            ax,
+            range(len(ordered)),
+            values,
+            height=0.6,
+            colors=colors,
+            darken=0.3,
+        )
         ax.set_yticks(range(len(ordered)))
         ax.set_yticklabels(names, fontsize=8)
         top = max(values) if values else 5

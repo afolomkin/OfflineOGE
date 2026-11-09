@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core import settings_repo
+from app.core.action_log import log_action
 from app.core.data_manager import read_students_from_db
 from app.editors.student_import import ImportStudent, bulk_insert, parse_file
 from app.ui_qt.common import ask_yes_no
@@ -483,6 +484,17 @@ class StudentsPage(QWidget):
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Не удалось обновить статус: {exc}")
             return
+        names = [
+            f"{s.get('lname', '')} {s.get('fname', '')}".strip()
+            for s in students[:20]
+        ]
+        suffix = "" if len(students) <= 20 else f" и ещё {len(students) - 20}"
+        log_action(
+            "Статус «Сдаёт ОГЭ» "
+            + ("включён: " if new_val else "выключен: ")
+            + ", ".join(names)
+            + suffix
+        )
         self._loading = True
         for index in self.table.selectionModel().selectedRows():
             item = self.table.item(index.row(), 9)
@@ -506,7 +518,27 @@ class StudentsPage(QWidget):
                 cur.execute("ALTER TABLE students ADD COLUMN is_exam INTEGER NOT NULL DEFAULT 0")
 
             existing_ids = {int(r[0]) for r in cur.execute("SELECT id FROM students").fetchall()}
+            old_rows = cur.execute(
+                "SELECT id, klass, lname, fname, och, avg, level,"
+                " academic_year, school, is_exam FROM students"
+            ).fetchall()
+            old_map = {
+                int(row[0]): (
+                    str(row[1] or ""),
+                    str(row[2] or ""),
+                    str(row[3] or ""),
+                    str(row[4] or ""),
+                    round(float(row[5] or 0), 6),
+                    int(row[6] or 0),
+                    str(row[7] or ""),
+                    str(row[8] or ""),
+                    int(row[9] or 0),
+                )
+                for row in old_rows
+            }
             seen_ids = set()
+            added_names: list[str] = []
+            updated_names: list[str] = []
             for s in self.students:
                 klass = str(s.get("klass", "") or "").strip()
                 lname = str(s.get("lname", "") or "").strip()
@@ -534,10 +566,17 @@ class StudentsPage(QWidget):
                         (klass, lname, fname, och, avg, level, ay, school, is_exam),
                     )
                     seen_ids.add(int(cur.lastrowid))
+                    added_names.append(f"{lname} {fname} ({klass})".strip())
                 else:
                     sid = int(raw_id)
                     seen_ids.add(sid)
                     if sid in existing_ids:
+                        new_values = (
+                            klass, lname, fname, och, round(avg, 6), level,
+                            ay, school, is_exam,
+                        )
+                        if old_map.get(sid) != new_values:
+                            updated_names.append(f"{lname} {fname} ({klass})".strip())
                         cur.execute(
                             "UPDATE students SET klass=?, lname=?, fname=?, och=?, avg=?,"
                             " level=?, academic_year=?, school=?, is_exam=? WHERE id=?",
@@ -550,13 +589,39 @@ class StudentsPage(QWidget):
                             " VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?, ?)",
                             (sid, klass, lname, fname, och, avg, level, ay, school, is_exam),
                         )
-            for sid in existing_ids - seen_ids:
+            removed_ids = existing_ids - seen_ids
+            removed_names: list[str] = []
+            if removed_ids:
+                placeholders = ",".join("?" * len(removed_ids))
+                removed_names = [
+                    f"{row[0]} {row[1]} ({row[2]})".strip()
+                    for row in cur.execute(
+                        "SELECT lname, fname, klass FROM students "
+                        f"WHERE id IN ({placeholders})",
+                        tuple(removed_ids),
+                    ).fetchall()
+                ]
+            for sid in removed_ids:
                 cur.execute("DELETE FROM students WHERE id=?", (sid,))
             conn.commit()
             conn.close()
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка сохранения", str(exc))
             return
+        parts = []
+        if added_names:
+            parts.append(f"добавлено {len(added_names)}: " + ", ".join(added_names[:10]))
+        if updated_names:
+            parts.append(
+                f"изменено {len(updated_names)}: "
+                + ", ".join(updated_names[:10])
+            )
+        if removed_names:
+            parts.append(
+                f"удалено {len(removed_names)}: " + ", ".join(removed_names[:10])
+            )
+        if parts:
+            log_action("Сохранены данные учеников: " + "; ".join(parts))
         QMessageBox.information(self, "Сохранено", "Данные учеников сохранены в database.db.")
         self._load_data()
 
@@ -590,6 +655,10 @@ class StudentsPage(QWidget):
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", str(exc))
             return
+        log_action(
+            f"Удалены ученики ({len(names)}): " + ", ".join(names[:20])
+            + ("" if len(names) <= 20 else f" и ещё {len(names) - 20}")
+        )
         self._load_data()
 
     def _recalc_averages(self) -> None:
@@ -597,6 +666,7 @@ class StudentsPage(QWidget):
             return
         try:
             _state.utils.refresh_student_progress()
+            log_action("Пересчитаны средние баллы и уровни учеников")
             self._load_data()
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Не удалось пересчитать средний балл:\n{exc}")
@@ -611,6 +681,7 @@ class StudentsPage(QWidget):
     def _add_students(self) -> None:
         dialog = AddStudentsDialog(self)
         if dialog.exec() == QDialog.Accepted and dialog.inserted:
+            log_action(f"Добавлены ученики: {dialog.inserted}")
             self._load_data()
             QMessageBox.information(self, "Готово", f"Добавлено и сохранено: {dialog.inserted} уч.")
 

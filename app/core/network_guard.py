@@ -13,6 +13,28 @@ class NetworkGuard:
     демон-поток если в таблице ``settings`` (ключ ``internet_control``) записана единица.
     """
 
+    RULE_BLOCK = "OGE_BlockInternet"
+    RULE_ALLOW_LAN = "OGE_AllowLAN"
+
+    @staticmethod
+    def _rule_exists(name: str) -> bool:
+        """Есть ли правило брандмауэра с таким именем."""
+        if sys.platform != "win32":
+            return False
+        try:
+            result = subprocess.run(
+                [
+                    "netsh", "advfirewall", "firewall", "show", "rule",
+                    f"name={name}",
+                ],
+                check=False,
+                capture_output=True,
+            )
+        except Exception:
+            return False
+        output = (result.stdout or b"") + (result.stderr or b"")
+        return name.encode() in output
+
     @staticmethod
     def check_internet():
         """Проверяет internet."""
@@ -33,23 +55,32 @@ class NetworkGuard:
 
         На не-Windows системах функция корректно завершается без ошибки —
         снятие блокировки через ``netsh`` доступно только в Windows.
+        Если правил блокировки нет (контроль интернета выключен), ничего
+        не делает и не пишет запись в журнал.
         """
         try:
             if sys.platform != "win32":
                 return
 
+            blocked = NetworkGuard._rule_exists(
+                NetworkGuard.RULE_BLOCK
+            ) or NetworkGuard._rule_exists(NetworkGuard.RULE_ALLOW_LAN)
+            if not blocked:
+                return
 
             subprocess.run([
                 'netsh', 'advfirewall', 'firewall', 'delete', 'rule',
-                'name=OGE_BlockInternet'
+                f'name={NetworkGuard.RULE_BLOCK}'
             ], check=False, capture_output=True)
 
             subprocess.run([
                 'netsh', 'advfirewall', 'firewall', 'delete', 'rule',
-                'name=OGE_AllowLAN'
+                f'name={NetworkGuard.RULE_ALLOW_LAN}'
             ], check=False, capture_output=True)
 
-            _state.utils.filelog("Блокировка интернета снята")
+            utils = getattr(_state, "utils", None)
+            if utils is not None:
+                utils.filelog("Блокировка интернета снята")
         except Exception as e:
             print(f"Ошибка снятия блокировки интернета: {e}")
 
@@ -78,7 +109,7 @@ class NetworkGuard:
 
             subprocess.run([
                 'netsh', 'advfirewall', 'firewall', 'add', 'rule',
-                'name=OGE_BlockInternet',
+                f'name={NetworkGuard.RULE_BLOCK}',
                 'dir=out',
                 'action=block',
                 'remoteip=0.0.0.0-255.255.255.255'
@@ -87,7 +118,7 @@ class NetworkGuard:
 
             subprocess.run([
                 'netsh', 'advfirewall', 'firewall', 'add', 'rule',
-                'name=OGE_AllowLAN',
+                f'name={NetworkGuard.RULE_ALLOW_LAN}',
                 'dir=out',
                 'action=allow',
                 'remoteip=192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,127.0.0.1'

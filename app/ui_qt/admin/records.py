@@ -43,6 +43,7 @@ from PIL import Image
 from app import _state
 from app.core import anti_cheat, drafts_repo
 from app.core import test_history_repo
+from app.core.action_log import log_action
 from app.core.messaging import MessageManager
 from app.core.offline_exchange import (
     PACKAGE_EXTENSION,
@@ -112,6 +113,30 @@ TABLE_HEADERS = [
 
 # Состояние строки в модели: обычная / заблокированная / проблемная.
 _ROW_NORMAL, _ROW_BLOCKED, _ROW_PROBLEM = 0, 1, 2
+
+
+def _record_student(record: list[str]) -> str:
+    """ФИО ученика из строки записи для журнала."""
+    parts = [
+        record[4] if len(record) > 4 else "",
+        record[5] if len(record) > 5 else "",
+        record[6] if len(record) > 6 else "",
+    ]
+    return " ".join(part for part in parts if str(part).strip()).strip() or "—"
+
+
+def _record_label(record: list[str]) -> str:
+    """Короткое описание записи: ученик, класс, вариант, дата."""
+    klass = str(record[3] if len(record) > 3 else "").strip()
+    variant = str(record[0] if len(record) > 0 else "").lstrip("#").strip()
+    date = str(record[2] if len(record) > 2 else "").strip()
+    student = _record_student(record)
+    tail = ", ".join(part for part in (klass, date) if part)
+    return (
+        f"{student} ({tail}), вариант №{variant}"
+        if tail
+        else f"{student}, вариант №{variant}"
+    )
 
 # Бледные фоны для вариантов, выполненных на разных компьютерах.
 # Первые 15 цветов — из Flet-панели «Записи» (коммит df2e0c8).
@@ -314,6 +339,7 @@ class RecordsPage(QWidget):
         self._computer_colors: dict[str, str] = {}
         self.current_record_index = -1
         self.edited = False
+        self._pending_actions: list[str] = []
         self.filtered_indices: list[int] | None = None
         self._session_cache: dict = {}
         self._task_answer_map = None
@@ -1733,11 +1759,14 @@ class RecordsPage(QWidget):
         if self.current_record_index == -1:
             return
         record = self.records[self.current_record_index]
+        label = _record_label(record)
         if record[0].startswith("#"):
             record[0] = record[0].lstrip("#")
+            self._pending_actions.append(f"Запись разблокирована: {label}")
             QMessageBox.information(self, "Инфо", "Запись разблокирована")
         else:
             record[0] = "#" + record[0]
+            self._pending_actions.append(f"Запись заблокирована: {label}")
             QMessageBox.information(
                 self, "Инфо", "Запись заблокирована (не учитывается в статистике)"
             )
@@ -1750,6 +1779,7 @@ class RecordsPage(QWidget):
     def delete_record(self) -> None:
         if self.current_record_index == -1:
             return
+        label = _record_label(self.records[self.current_record_index])
         del self.records[self.current_record_index]
         if self.current_record_index < len(self._record_years):
             del self._record_years[self.current_record_index]
@@ -1762,6 +1792,7 @@ class RecordsPage(QWidget):
         self.export_test_btn.setEnabled(False)
         self._clear_details()
         self.apply_filter()
+        self._pending_actions.append(f"Удалена запись: {label}")
 
     def export_test_for_student(self) -> None:
         """Экспортирует выбранную запись в .oge-файл для передачи ученику."""
@@ -1801,6 +1832,10 @@ class RecordsPage(QWidget):
                 images,
                 path,
             )
+            log_action(
+                f"Экспортирован тест ученика {info.get('student_name', '—')} "
+                f"({info.get('klass', '—')}), вариант №{info.get('variant_num', '')}"
+            )
             QMessageBox.information(
                 self, "Готово", f"Тест сохранён в файл:\n{path}"
             )
@@ -1820,6 +1855,11 @@ class RecordsPage(QWidget):
             return
         try:
             result = import_result_from_file(path, self.filepath)
+            log_action(
+                f"Импортирован результат ученика {result['student_fio']}, "
+                f"вариант №{result['variant']}: {result['total_score']} "
+                f"из {result['total_tasks']}, оценка {result['grade']}"
+            )
             QMessageBox.information(
                 self,
                 "Результат импортирован",
@@ -1913,6 +1953,12 @@ class RecordsPage(QWidget):
     def save_to_file(self) -> None:
         if not self.records:
             return
+        label = (
+            _record_label(self.records[self.current_record_index])
+            if 0 <= self.current_record_index < len(self.records)
+            else ""
+        )
+        was_edited = self.edited
         changes_for_cascade = self._collect_field_changes()
 
         if changes_for_cascade:
@@ -1984,6 +2030,9 @@ class RecordsPage(QWidget):
                             else:
                                 data["record"][change["idx"]] = change["val"]
                         self._recalculate_single_row(data["record"])
+                    self._pending_actions.append(
+                        f"Каскадно обновлены баллы: {len(affected)} записей"
+                    )
                     QMessageBox.information(
                         self, "Каскад", f"Обновлено записей: {len(affected)}"
                     )
@@ -1998,6 +2047,16 @@ class RecordsPage(QWidget):
             self.save_btn.setEnabled(False)
             self._reset_edited_marker()
             self._session_cache.clear()
+            if changes_for_cascade and label:
+                self._pending_actions.append(
+                    f"Изменена запись: {label}; "
+                    f"изменено заданий: {len(changes_for_cascade)}"
+                )
+            elif was_edited and label:
+                self._pending_actions.append(f"Изменена запись: {label}")
+            for action in self._pending_actions:
+                log_action(action)
+            self._pending_actions.clear()
             QMessageBox.information(self, "Сохранение", "Записи успешно сохранены")
             self._load_records()
             self._reselect_current_record()
@@ -2022,6 +2081,7 @@ class RecordsPage(QWidget):
             else:
                 utils = _state.utils
             utils.refresh_student_progress()
+            log_action("Пересчитаны средние баллы и уровни всех учеников")
         except Exception as exc:
             self._show_notification(f"Ошибка: {exc}", is_error=True)
             return

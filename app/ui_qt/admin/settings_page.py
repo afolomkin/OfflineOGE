@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core import settings_repo
+from app.core.action_log import log_action
 from app.core.app_paths import read_set_txt, write_set_txt
 from app.core.subject_profile import (
     current_profile,
@@ -247,8 +248,64 @@ class SettingsPage(QWidget):
         note.setStyleSheet(NOTE_QSS)
         note.setMaximumWidth(560)
         layout.addWidget(note)
+
+        line = QFrame()
+        line.setFixedHeight(1)
+        line.setStyleSheet(f"background-color: {Theme.BORDER}; border: none;")
+        layout.addWidget(line)
+        new_caption = QLabel("Новая школа")
+        new_caption.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_LARGE}px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY}; background: transparent;"
+        )
+        layout.addWidget(new_caption)
+        new_note = QLabel(
+            "Создайте отдельную папку данных для новой школы. Можно сразу "
+            "скопировать задания, уровни и микронавыки из текущей базы — "
+            "ученики и результаты тестов не переносятся."
+        )
+        new_note.setWordWrap(True)
+        new_note.setStyleSheet(NOTE_QSS)
+        new_note.setMaximumWidth(560)
+        layout.addWidget(new_note)
+        create_row = QHBoxLayout()
+        create_row.setSpacing(8)
+        create_btn = make_button(
+            "Создать новую базу…", "primary", icon="fa5s.plus"
+        )
+        create_btn.clicked.connect(self._create_new_database)
+        create_row.addWidget(create_btn)
+        create_row.addStretch()
+        layout.addLayout(create_row)
         layout.addStretch()
         return self._page_scroll(page)
+
+    def _create_new_database(self) -> None:
+        from PySide6.QtWidgets import QDialog
+
+        from app.ui_qt.first_run import FirstRunWizard, apply_setup_config
+
+        dialog = FirstRunWizard(initial_folder="", parent=self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        config = dialog.config()
+        try:
+            apply_setup_config(config)
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                "Новая база",
+                f"Не удалось создать папку данных:\n{exc}",
+            )
+            return
+        self.path_entry.setText(os.path.normpath(config.folder))
+        QMessageBox.information(
+            self,
+            "Новая база",
+            "Папка новой школы создана, путь сохранён в set.txt.\n"
+            "Перезапустите программу, чтобы начать работу с новой базой.\n\n"
+            "Учеников можно загрузить через импорт списка.",
+        )
 
     def _build_theory_page(self) -> QWidget:
         page, layout = _section("Теория")
@@ -363,7 +420,8 @@ class SettingsPage(QWidget):
         self.year_combo = QComboBox()
         self.year_combo.setEditable(True)
         now = datetime.date.today().year
-        options = [f"{y}-{y + 1}" for y in range(now - 1, now + 30)]
+        first_year = min(2024, now - 1)
+        options = [f"{y}-{y + 1}" for y in range(first_year, now + 30)]
         self.year_combo.addItems(options)
         current_year = self._load_setting("current_academic_year", "") or \
             str(getattr(_state, "current_academic_year", "") or "")
@@ -426,7 +484,7 @@ class SettingsPage(QWidget):
         dates_note.setStyleSheet(NOTE_QSS)
         layout.addWidget(dates_note)
 
-        self.year_combo.currentTextChanged.connect(self._sync_dates_to_year)
+        self.year_combo.currentTextChanged.connect(self._on_year_selected)
         self._sync_dates_to_year(self.year_combo.currentText())
 
         import_btn = make_button(
@@ -481,6 +539,59 @@ class SettingsPage(QWidget):
             return
         self.start_date.setDate(start_date)
         self.end_date.setDate(end_date)
+
+    @staticmethod
+    def _is_full_academic_year(value: str) -> bool:
+        parts = str(value or "").strip().replace("/", "-").split("-")
+        return len(parts) == 2 and all(
+            part.strip().isdigit() and len(part.strip()) == 4 for part in parts
+        )
+
+    def _on_year_selected(self, value: str) -> None:
+        """Применяет учебный год сразу, не дожидаясь кнопки «Сохранить»."""
+        self._sync_dates_to_year(value)
+        if not self._is_full_academic_year(value):
+            return
+        self._apply_year_selection(value)
+
+    def _apply_year_selection(self, value: str) -> None:
+        if not self.filepath or not hasattr(self, "start_date"):
+            return
+        bounds = self._academic_year_bounds(value)
+        if bounds is None:
+            return
+        start_year = bounds[0][:4]
+        academic_year = f"{start_year}-{int(start_year) + 1}"
+        start_date = self.start_date.date().toString("yyyy-MM-dd")
+        end_date = self.end_date.date().toString("yyyy-MM-dd")
+        try:
+            old_year = settings_repo.get_current_academic_year(self.filepath)
+            old_start, old_end = settings_repo.get_date_range(
+                self.filepath, start_date, end_date
+            )
+            settings_repo.set_current_academic_year(self.filepath, academic_year)
+            settings_repo.set_date_range(self.filepath, start_date, end_date)
+            _state.current_academic_year = academic_year
+            _state.GRAPH_START_DATE = start_date
+            _state.GRAPH_END_DATE = end_date
+            if (old_year, old_start, old_end) != (
+                academic_year,
+                start_date,
+                end_date,
+            ):
+                log_action(
+                    f"Изменён учебный год: {old_year or '—'} → {academic_year}; "
+                    f"период {old_start} — {old_end} → {start_date} — {end_date}"
+                )
+        except Exception as exc:
+            print(f"[settings] не удалось применить учебный год: {exc}")
+            return
+        try:
+            from app.ui_qt.bridge import app_bridge
+
+            app_bridge.charts_refresh.emit()
+        except Exception:
+            pass
 
     def _build_subject_page(self) -> QWidget:
         page, layout = _section("Предмет")
@@ -726,6 +837,22 @@ class SettingsPage(QWidget):
         try:
             # Виджеты неоткрытых разделов нужны для чтения настроек.
             self._ensure_all_pages()
+            old_org = settings_repo.get_setting(self.filepath, "organization_name", "")
+            old_start, old_end = settings_repo.get_date_range(
+                self.filepath, "", ""
+            )
+            old_theory = settings_repo.get_int_setting(
+                self.filepath, "theory_perm_level", 0
+            )
+            old_internet = settings_repo.get_int_setting(
+                self.filepath, "internet_control", 0
+            )
+            old_year = settings_repo.get_current_academic_year(self.filepath)
+            old_school = settings_repo.get_current_school(self.filepath)
+            old_subject = settings_repo.get_subject_name(self.filepath)
+            old_task_count = settings_repo.get_task_count(self.filepath)
+            old_thresholds = settings_repo.get_grade_thresholds(self.filepath)
+            old_profile = load_subject_profile(self.filepath)
             org_name = self.org_entry.text()
             path = self.path_entry.text().strip().strip('"').strip("'").strip()
             start_date = self.start_date.date().toString("yyyy-MM-dd")
@@ -854,6 +981,45 @@ class SettingsPage(QWidget):
                 app_bridge.charts_refresh.emit()
             except Exception:
                 pass
+
+            changes: list[str] = []
+            if org_name != old_org:
+                changes.append(f"организация «{org_name}»")
+            if (start_date, end_date) != (old_start, old_end):
+                changes.append(f"период {old_start} — {old_end} → {start_date} — {end_date}")
+            if theory_level != old_theory:
+                changes.append(f"уровень доступа к теории {old_theory} → {theory_level}")
+            if internet_control != old_internet:
+                changes.append(
+                    "контроль интернета "
+                    + ("включён" if internet_control else "выключен")
+                )
+            if ay and ay != old_year:
+                changes.append(f"учебный год {old_year or '—'} → {ay}")
+            if school != old_school:
+                changes.append(f"школа «{school}»")
+            if subject_name != old_subject:
+                changes.append(f"предмет «{old_subject}» → «{subject_name}»")
+            if task_count != old_task_count:
+                changes.append(f"вопросов в варианте {old_task_count} → {task_count}")
+            if thresholds != old_thresholds:
+                changes.append(
+                    "пороги оценок "
+                    + ", ".join(
+                        f"{key}={value}" for key, value in thresholds.items()
+                    )
+                )
+            if self.duration_spin.value() != old_profile.duration_minutes:
+                changes.append(
+                    f"длительность варианта {old_profile.duration_minutes} → "
+                    f"{self.duration_spin.value()} мин"
+                )
+            if new_admin_password is not None:
+                changes.append("пароль администратора изменён")
+            if data_path_changed:
+                changes.append(f"путь к данным «{normalized_data_path}»")
+            if changes:
+                log_action("Изменены настройки: " + "; ".join(changes))
 
             QMessageBox.information(
                 self, "Сохранено", "Настройки успешно сохранены!" + data_path_message

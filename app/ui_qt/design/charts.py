@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import matplotlib
+import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+from matplotlib.colors import LinearSegmentedColormap, to_rgb
 from matplotlib.figure import Figure
+from matplotlib.patches import Rectangle
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
@@ -55,6 +58,58 @@ def configure_matplotlib() -> None:
 
 def chart_color(index: int) -> str:
     return CHART_COLORS[index % len(CHART_COLORS)]
+
+
+def gradient_barh(
+    ax,
+    positions,
+    widths,
+    *,
+    height: float = 0.66,
+    colors=(),
+    darken: float = 0.3,
+    alpha: float = 1.0,
+    zorder: float = 2.0,
+):
+    """Горизонтальные столбики с градиентом «тёмный край → базовый цвет».
+
+    Палитра остаётся прежней, но у каждого столбика появляется объём и
+    контраст. Возвращает прямоугольники — у них те же ``get_width`` /
+    ``get_y`` / ``get_height``, что и у ``ax.barh``, поэтому подписи
+    значений ставятся без изменений.
+    """
+    bars = []
+    for y, width, color in zip(positions, widths, colors):
+        width = float(width)
+        if width <= 0:
+            continue
+        rect = Rectangle(
+            (0.0, float(y) - height / 2.0),
+            width,
+            height,
+            facecolor="none",
+            edgecolor="none",
+            zorder=zorder,
+        )
+        ax.add_patch(rect)
+
+        base = np.array(to_rgb(color))
+        start = base * max(0.0, 1.0 - darken)
+        cmap = LinearSegmentedColormap.from_list("barGradient", [start, base])
+        gradient = np.linspace(0.0, 1.0, 256).reshape(1, -1)
+        image = ax.imshow(
+            gradient,
+            extent=(0.0, width, y - height / 2.0, y + height / 2.0),
+            origin="lower",
+            aspect="auto",
+            cmap=cmap,
+            interpolation="bilinear",
+            alpha=alpha,
+            zorder=zorder,
+        )
+        image.set_clip_path(rect)
+        bars.append(rect)
+    return bars
 
 
 class ChartCanvas(FigureCanvasQTAgg):

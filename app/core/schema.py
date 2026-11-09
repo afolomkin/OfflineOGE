@@ -94,6 +94,13 @@ _MAIN_SCHEMA = (
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS computer_names (
+        computer_name TEXT PRIMARY KEY,
+        display_name  TEXT NOT NULL,
+        updated_at    TEXT NOT NULL
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS test_history (
         id INTEGER PRIMARY KEY,
         student_id INTEGER NOT NULL,

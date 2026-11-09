@@ -1,0 +1,358 @@
+"""Удалённый просмотр экрана: сторона администратора.
+
+Окно показывает уменьшенный кадр выбранного компьютера (не чаще одного
+раза в секунду) и позволяет рисовать поверх него. Рисунок передаётся
+ученику и появляется у него прямо над окном теста.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from datetime import datetime
+
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.core import computer_names, presence, remote_assist
+from app.core.action_log import log_action
+from app.ui_qt.design.widgets import make_button
+from app.ui_qt.theme import Theme
+
+PEN_COLORS = (
+    ("Красный", "#EF4444"),
+    ("Синий", "#2563EB"),
+    ("Зелёный", "#16A34A"),
+    ("Оранжевый", "#F97316"),
+)
+
+
+class _RemoteCanvas(QWidget):
+    """Кадр экрана ученика с рисунком администратора поверх."""
+
+    strokes_changed = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(640, 360)
+        self.setMouseTracking(True)
+        self._image = QImage()
+        self._strokes: list[dict] = []
+        self._drawing = False
+        self._color = PEN_COLORS[0][1]
+        self._last_emit = 0.0
+
+    def set_image(self, image: QImage) -> None:
+        self._image = image
+        self.update()
+
+    def set_color(self, color: str) -> None:
+        self._color = color
+
+    def clear_strokes(self) -> None:
+        self._strokes = []
+        self._drawing = False
+        self.update()
+        self.strokes_changed.emit()
+
+    def _image_rect(self) -> QRect:
+        if self._image.isNull():
+            return QRect()
+        size = self._image.size().scaled(self.size(), Qt.KeepAspectRatio)
+        x = (self.width() - size.width()) // 2
+        y = (self.height() - size.height()) // 2
+        return QRect(x, y, size.width(), size.height())
+
+    def _normalized(self, point: QPoint) -> tuple[float, float] | None:
+        rect = self._image_rect()
+        if rect.isEmpty() or not rect.contains(point):
+            return None
+        return (
+            (point.x() - rect.x()) / max(1, rect.width()),
+            (point.y() - rect.y()) / max(1, rect.height()),
+        )
+
+    def _emit_changed(self, force: bool = False) -> None:
+        now = time.monotonic()
+        if force or now - self._last_emit >= 0.15:
+            self._last_emit = now
+            self.strokes_changed.emit()
+
+    # --------------------------------------------------------------- mouse
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() != Qt.LeftButton:
+            return
+        point = self._normalized(event.position().toPoint())
+        if point is None:
+            return
+        self._strokes.append(
+            {
+                "color": self._color,
+                "width": 3.0,
+                "points": [[point[0], point[1]]],
+            }
+        )
+        self._drawing = True
+        self.update()
+        self._emit_changed(force=True)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if not self._drawing or not self._strokes:
+            return
+        point = self._normalized(event.position().toPoint())
+        if point is None:
+            return
+        self._strokes[-1]["points"].append([point[0], point[1]])
+        self.update()
+        self._emit_changed()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() != Qt.LeftButton or not self._drawing:
+            return
+        self._drawing = False
+        self._emit_changed(force=True)
+
+    # --------------------------------------------------------------- paint
+    @staticmethod
+    def _draw_strokes(painter: QPainter, strokes: list[dict], rect: QRect) -> None:
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        width_scale = max(0.6, rect.width() / 1280.0)
+        for stroke in strokes:
+            if not isinstance(stroke, dict):
+                continue
+            points = stroke.get("points") or []
+            if len(points) < 2:
+                continue
+            color = QColor(str(stroke.get("color") or "#EF4444"))
+            if not color.isValid():
+                color = QColor("#EF4444")
+            pen = QPen(color)
+            try:
+                pen.setWidthF(
+                    max(1.5, float(stroke.get("width") or 3.0) * width_scale)
+                )
+            except (TypeError, ValueError):
+                pen.setWidthF(3.0)
+            pen.setCapStyle(Qt.RoundCap)
+            pen.setJoinStyle(Qt.RoundJoin)
+            painter.setPen(pen)
+
+            path = QPainterPath()
+            first = True
+            for point in points:
+                try:
+                    x = rect.x() + float(point[0]) * rect.width()
+                    y = rect.y() + float(point[1]) * rect.height()
+                except (TypeError, ValueError, IndexError):
+                    continue
+                if first:
+                    path.moveTo(x, y)
+                    first = False
+                else:
+                    path.lineTo(x, y)
+            if not first:
+                painter.drawPath(path)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#0F172A"))
+        rect = self._image_rect()
+        if self._image.isNull() or rect.isEmpty():
+            painter.setPen(QColor("#CBD5E1"))
+            painter.drawText(
+                self.rect(),
+                Qt.AlignCenter,
+                "Ожидание кадра с компьютера ученика…",
+            )
+            return
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        painter.drawImage(rect, self._image)
+        self._draw_strokes(painter, self._strokes, rect)
+
+
+class RemoteViewWindow(QDialog):
+    """Окно наблюдения за одним компьютером."""
+
+    FRAME_MS = 1000
+    SESSION_REFRESH_MS = 5000
+
+    def __init__(
+        self,
+        entry: presence.PresenceEntry,
+        base_path: str,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.entry = entry
+        self.base_path = base_path
+        self.instance_id = entry.instance_id
+        self.display_name = (
+            computer_names.display_name(base_path, entry.computer_name)
+            or entry.computer_name
+            or "компьютер"
+        )
+        self._last_frame_mtime = 0.0
+        self._last_session_write = 0.0
+        self._last_strokes_write = 0.0
+
+        self.setWindowTitle(
+            f"Экран: {self.display_name} — "
+            f"{entry.student or entry.username or 'ученик не выбран'}"
+        )
+        self.resize(1120, 760)
+        self.setMinimumSize(760, 520)
+        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(8)
+
+        header = QHBoxLayout()
+        header.setSpacing(10)
+        info = QVBoxLayout()
+        info.setSpacing(2)
+        title = QLabel(f"Экран компьютера {self.display_name}")
+        title.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_TITLE}px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY};"
+        )
+        info.addWidget(title)
+        details = " • ".join(
+            part
+            for part in (
+                entry.username or "",
+                entry.student or "",
+                entry.section or "",
+            )
+            if part
+        )
+        subtitle = QLabel(details or "Кадр обновляется примерно раз в секунду")
+        subtitle.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+        )
+        info.addWidget(subtitle)
+        header.addLayout(info, 1)
+
+        self.color_combo = QComboBox()
+        for name, value in PEN_COLORS:
+            self.color_combo.addItem(name, value)
+        self.color_combo.setFixedWidth(120)
+        self.color_combo.currentIndexChanged.connect(self._on_color_changed)
+        header.addWidget(self.color_combo)
+
+        clear_btn = make_button("Очистить рисунок", "secondary", "fa5s.eraser")
+        clear_btn.clicked.connect(self._clear_strokes)
+        header.addWidget(clear_btn)
+
+        close_btn = make_button("Закрыть", "secondary", "fa5s.times")
+        close_btn.clicked.connect(self.close)
+        header.addWidget(close_btn)
+        layout.addLayout(header)
+
+        self.canvas = _RemoteCanvas(self)
+        self.canvas.strokes_changed.connect(self._write_strokes)
+        layout.addWidget(self.canvas, 1)
+
+        self.status = QLabel("Подключаюсь к компьютеру…")
+        self.status.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+        )
+        layout.addWidget(self.status)
+
+        self._frame_timer = QTimer(self)
+        self._frame_timer.setInterval(self.FRAME_MS)
+        self._frame_timer.timeout.connect(self._refresh_frame)
+        self._frame_timer.start()
+
+        self._write_session(force=True)
+        log_action(
+            f"Начат просмотр экрана: {self.display_name} "
+            f"({entry.username or 'пользователь не определён'}), "
+            f"ученик: {entry.student or 'не выбран'}"
+        )
+        self._refresh_frame()
+
+    # ------------------------------------------------------------- session
+    def _write_session(self, force: bool = False) -> None:
+        now = time.monotonic()
+        if (
+            not force
+            and now - self._last_session_write < self.SESSION_REFRESH_MS / 1000
+        ):
+            return
+        self._last_session_write = now
+        remote_assist.write_session(
+            self.base_path,
+            self.instance_id,
+            viewer=f"{presence.computer_name()} / {presence.current_user()}",
+        )
+
+    # -------------------------------------------------------------- frames
+    def _refresh_frame(self) -> None:
+        self._write_session()
+        path = remote_assist.frame_path(self.base_path, self.instance_id)
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            self.status.setText(
+                "Кадр ещё не получен. Проверьте, что компьютер ученика включён "
+                "и видит общую папку данных."
+            )
+            return
+        if mtime == self._last_frame_mtime:
+            return
+        self._last_frame_mtime = mtime
+        image = QImage(path)
+        if image.isNull():
+            self.status.setText("Не удалось прочитать кадр с компьютера ученика.")
+            return
+        self.canvas.set_image(image)
+        try:
+            stamp = datetime.fromtimestamp(mtime).strftime("%H:%M:%S")
+        except (OSError, ValueError):
+            stamp = "—"
+        self.status.setText(
+            f"Последний кадр: {stamp} • рисунок виден ученику поверх окна теста"
+        )
+
+    # -------------------------------------------------------------- strokes
+    def _on_color_changed(self) -> None:
+        color = self.color_combo.currentData()
+        if color:
+            self.canvas.set_color(str(color))
+
+    def _write_strokes(self, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and now - self._last_strokes_write < 0.15:
+            return
+        self._last_strokes_write = now
+        remote_assist.write_strokes(
+            self.base_path, self.instance_id, self.canvas._strokes
+        )
+
+    def _clear_strokes(self) -> None:
+        self.canvas._strokes = []
+        self.canvas.update()
+        self._last_strokes_write = 0.0
+        self._write_strokes(force=True)
+
+    # ---------------------------------------------------------------- close
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._frame_timer.stop()
+        remote_assist.stop_session(self.base_path, self.instance_id, remove_files=True)
+        log_action(
+            f"Завершён просмотр экрана: {self.display_name} "
+            f"({self.entry.username or 'пользователь не определён'})"
+        )
+        super().closeEvent(event)
+
+
+__all__ = ["RemoteViewWindow"]

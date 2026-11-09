@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from dataclasses import dataclass
 
 import qtawesome as qta
@@ -10,6 +11,7 @@ import qtawesome as qta
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
+    QCheckBox,
     QDialog,
     QFileDialog,
     QFrame,
@@ -26,7 +28,10 @@ from PySide6.QtWidgets import (
 
 from app.core import settings_repo
 from app.core.app_paths import has_database, read_set_txt, write_set_txt
-from app.core.subject_profile import SubjectProfile, default_grade_thresholds
+from app.core.subject_profile import (
+    SubjectProfile,
+    default_grade_thresholds,
+)
 from app.core.workspace import create_subject_workspace, open_existing_workspace
 from app.ui_qt.design.widgets import (
     Card,
@@ -75,6 +80,7 @@ class SetupConfig:
     duration_minutes: int
     grade_thresholds: dict[str, int]
     admin_password: str = ""
+    copy_from: str = ""
 
 
 def _icon_label(name: str, color: str = Theme.PRIMARY, size: int = 16) -> QLabel:
@@ -140,6 +146,9 @@ class FirstRunWizard(QDialog):
         self._existing = False
         self._updating = False
         self._thresholds_custom = False
+        self._copy_from = ""
+        current_data = read_set_txt()
+        default_source = current_data if has_database(current_data) else ""
 
         root = QVBoxLayout(self)
         root.setContentsMargins(26, 14, 26, 12)
@@ -185,6 +194,43 @@ class FirstRunWizard(QDialog):
         subject_grid.setColumnStretch(0, 1)
         subject_grid.setColumnStretch(1, 1)
         card.addLayout(subject_grid)
+        card.addWidget(_separator())
+
+        card.addWidget(_section_header("fa5s.copy", "Задания и микронавыки"))
+        self.copy_check = QCheckBox(
+            "Скопировать задания, уровни и микронавыки из существующей базы"
+        )
+        self.copy_check.setCursor(Qt.PointingHandCursor)
+        self.copy_check.toggled.connect(self._update_copy_state)
+        card.addWidget(self.copy_check)
+
+        self.copy_note = QLabel(
+            "Ученики, тесты, сообщения и настройки не копируются: "
+            "новая школа начинается с пустого списка учеников."
+        )
+        self.copy_note.setWordWrap(True)
+        self.copy_note.setStyleSheet(NOTE_QSS)
+        card.addWidget(self.copy_note)
+
+        source_row = QHBoxLayout()
+        source_row.setSpacing(10)
+        self.source_edit = QLineEdit(default_source)
+        self.source_edit.setPlaceholderText(
+            "Папка с database.db, откуда взять задания"
+        )
+        self.source_edit.textChanged.connect(self._update_copy_state)
+        self.source_btn = make_button(
+            "Выбрать…", "secondary", "fa5s.folder-open"
+        )
+        self.source_btn.clicked.connect(self._browse_source)
+        source_row.addWidget(self.source_edit, 1)
+        source_row.addWidget(self.source_btn)
+        card.addLayout(source_row)
+
+        self.source_hint = QLabel("")
+        self.source_hint.setWordWrap(True)
+        self.source_hint.setStyleSheet(HINT_QSS)
+        card.addWidget(self.source_hint)
         card.addWidget(_separator())
 
         card.addWidget(_section_header("fa5s.star", "Пороги оценок"))
@@ -315,6 +361,68 @@ class FirstRunWizard(QDialog):
         if folder:
             self.folder_edit.setText(os.path.normpath(folder))
 
+    def _browse_source(self) -> None:
+        start = (
+            self.source_edit.text().strip()
+            or self.folder_edit.text().strip()
+            or os.path.expanduser("~")
+        )
+        folder = QFileDialog.getExistingDirectory(
+            self, "База-источник заданий", start
+        )
+        if folder:
+            self.source_edit.setText(os.path.normpath(folder))
+
+    @staticmethod
+    def _count_source_tasks(source: str) -> int:
+        if not source or not has_database(source):
+            return 0
+        database = os.path.join(source, "database.db")
+        try:
+            conn = sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=10)
+            try:
+                return int(conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0])
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            print(f"[first_run] не удалось прочитать задания источника: {exc}")
+            return 0
+
+    def _update_copy_state(self) -> None:
+        active = self.copy_check.isChecked() and not self._existing
+        self.source_edit.setEnabled(active)
+        self.source_btn.setEnabled(active)
+
+        if not active:
+            self.source_hint.setText("")
+            return
+
+        source = self.source_edit.text().strip()
+        if not source:
+            self.source_hint.setText("Укажите папку-источник с database.db.")
+            return
+        if not has_database(source):
+            self.source_hint.setText(
+                "В выбранной папке нет database.db — задания скопировать не получится."
+            )
+            return
+        target = self.folder_edit.text().strip()
+        if target and os.path.normcase(os.path.abspath(source)) == os.path.normcase(
+            os.path.abspath(target)
+        ):
+            self.source_hint.setText(
+                "Источник совпадает с новой папкой. Выберите другую базу."
+            )
+            return
+        task_total = self._count_source_tasks(source)
+        if task_total <= 0:
+            self.source_hint.setText("В выбранной базе нет заданий.")
+            return
+        self.source_hint.setText(
+            f"Будет перенесено заданий: {task_total}. "
+            "Уровни и микронавыки копируются вместе с ними."
+        )
+
     def _toggle_password(self, shown: bool) -> None:
         mode = QLineEdit.Normal if shown else QLineEdit.Password
         self.password_edit.setEchoMode(mode)
@@ -354,6 +462,7 @@ class FirstRunWizard(QDialog):
             self.password_edit,
             self.password_confirm,
             self.show_password,
+            self.copy_check,
             *self.grade_spins.values(),
         ]
         for widget in fields:
@@ -384,6 +493,7 @@ class FirstRunWizard(QDialog):
             )
             self.create_btn.setText("Создать папку")
 
+        self._update_copy_state()
         self._update_summary()
 
     def _update_summary(self) -> None:
@@ -408,15 +518,22 @@ class FirstRunWizard(QDialog):
             return
 
         count = self.task_count_spin.value()
+        copy_note = ""
+        if self.copy_check.isChecked():
+            source = self.source_edit.text().strip()
+            if source and has_database(source):
+                copy_note = (
+                    f" Из «{source}» будут скопированы задания, уровни и микронавыки."
+                )
         if os.path.isdir(folder):
             text = (
                 f"В папке будет создана база предмета, профиль и tasks/1…{count}. "
-                "Существующие файлы не удаляются."
+                "Существующие файлы не удаляются." + copy_note
             )
         else:
             text = (
                 f"Папка будет создана. Внутри появятся database.db, drafts.db, "
-                f"subject.json, базовые картинки и tasks/1…{count}."
+                f"subject.json, базовые картинки и tasks/1…{count}." + copy_note
             )
         self._set_summary(
             text,
@@ -461,6 +578,42 @@ class FirstRunWizard(QDialog):
         if not subject_name:
             QMessageBox.warning(self, "Предмет", "Укажите название предмета.")
             return
+
+        copy_from = ""
+        if self.copy_check.isChecked():
+            source = self.source_edit.text().strip()
+            if not source:
+                QMessageBox.warning(
+                    self,
+                    "Задания и микронавыки",
+                    "Укажите папку-источник с database.db или снимите галочку.",
+                )
+                return
+            source = os.path.abspath(os.path.expanduser(source))
+            if not has_database(source):
+                QMessageBox.warning(
+                    self,
+                    "Задания и микронавыки",
+                    f"В папке нет database.db:\n{source}",
+                )
+                return
+            if os.path.normcase(source) == os.path.normcase(folder):
+                QMessageBox.warning(
+                    self,
+                    "Задания и микронавыки",
+                    "Источник совпадает с новой папкой. Выберите другую базу.",
+                )
+                return
+            if self._count_source_tasks(source) <= 0:
+                QMessageBox.warning(
+                    self,
+                    "Задания и микронавыки",
+                    "В выбранной базе нет заданий. Выберите другую базу "
+                    "или снимите галочку.",
+                )
+                return
+            copy_from = source
+        self._copy_from = copy_from
 
         grades = {grade: spin.value() for grade, spin in self.grade_spins.items()}
         if not (grades[2] < grades[3] < grades[4] < grades[5]):
@@ -514,7 +667,31 @@ class FirstRunWizard(QDialog):
                 for grade, spin in self.grade_spins.items()
             },
             admin_password="" if self._existing else self.password_edit.text().strip(),
+            copy_from="" if self._existing else self._copy_from,
         )
+
+
+def apply_setup_config(config: SetupConfig) -> None:
+    """Создаёт/подключает папку по настройкам мастера и пишет ``set.txt``."""
+    if config.existing:
+        open_existing_workspace(config.folder)
+    else:
+        profile = SubjectProfile(
+            name=config.subject_name,
+            task_count=config.task_count,
+            max_score=1,
+            answer_type="short",
+            grade_thresholds=config.grade_thresholds,
+            duration_minutes=config.duration_minutes,
+            layout="tasks",
+        )
+        create_subject_workspace(
+            config.folder,
+            profile,
+            admin_password=config.admin_password,
+            copy_from=config.copy_from,
+        )
+    write_set_txt(config.folder)
 
 
 def ensure_first_run() -> bool:
@@ -533,24 +710,7 @@ def ensure_first_run() -> bool:
 
     config = dialog.config()
     try:
-        if config.existing:
-            open_existing_workspace(config.folder)
-        else:
-            profile = SubjectProfile(
-                name=config.subject_name,
-                task_count=config.task_count,
-                max_score=1,
-                answer_type="short",
-                grade_thresholds=config.grade_thresholds,
-                duration_minutes=config.duration_minutes,
-                layout="tasks",
-            )
-            create_subject_workspace(
-                config.folder,
-                profile,
-                admin_password=config.admin_password,
-            )
-        write_set_txt(config.folder)
+        apply_setup_config(config)
     except Exception as exc:
         QMessageBox.critical(
             dialog,

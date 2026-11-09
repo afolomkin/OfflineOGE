@@ -37,6 +37,8 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from app.core import computer_names
+
 
 APP_LOG_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS app_log (
@@ -261,7 +263,9 @@ def _log_where(
     days: int | None,
     search: str,
     computer: str,
+    names: dict[str, str] | None = None,
 ) -> tuple[str, list[str]]:
+    names = names or {}
     where: list[str] = []
     params: list[str] = []
     if days:
@@ -271,15 +275,35 @@ def _log_where(
         where.append("created_at >= ?")
         params.append(threshold)
     if computer:
-        where.append("COALESCE(computer_name, '') = ?")
-        params.append(computer)
+        # В журнале хранится настоящее имя (WIN-...), а фильтр показывает
+        # виртуальное. Переводим выбранное отображаемое имя обратно.
+        raws = [raw for raw, shown in names.items() if shown == computer]
+        if not raws:
+            raws = [computer]
+        placeholders = ", ".join("?" for _ in raws)
+        where.append(f"COALESCE(computer_name, '') IN ({placeholders})")
+        params.extend(raws)
     if search:
         needle = f"%{search.strip()}%"
-        where.append(
+        clause = (
             "(action LIKE ? OR COALESCE(username, '') LIKE ? "
-            "OR COALESCE(computer_name, '') LIKE ?)"
+            "OR COALESCE(computer_name, '') LIKE ?"
         )
         params.extend([needle, needle, needle])
+        # Поиск по виртуальному имени тоже должен находить записи, хотя в
+        # базе лежит исходное WIN-....
+        needles = search.strip().casefold()
+        matches = [
+            raw
+            for raw, shown in names.items()
+            if needles and needles in shown.casefold()
+        ]
+        if matches:
+            placeholders = ", ".join("?" for _ in matches)
+            clause += f" OR COALESCE(computer_name, '') IN ({placeholders})"
+            params.extend(matches)
+        clause += ")"
+        where.append(clause)
     return (" WHERE " + " AND ".join(where)) if where else "", params
 
 
@@ -302,7 +326,10 @@ def fetch_log(
     try:
         if not _app_log_ready(conn):
             return []
-        where, params = _log_where(days=days, search=search, computer=computer)
+        names = computer_names.load_names(base_path)
+        where, params = _log_where(
+            days=days, search=search, computer=computer, names=names
+        )
         rows = conn.execute(
             "SELECT created_at, action, COALESCE(computer_name, ''), "
             "COALESCE(hostname, ''), COALESCE(ip_address, ''), "
@@ -318,7 +345,7 @@ def fetch_log(
         LogEntry(
             created_at=str(row[0]),
             action=str(row[1]),
-            computer_name=str(row[2]),
+            computer_name=names.get(str(row[2]), str(row[2])),
             hostname=str(row[3]),
             ip_address=str(row[4]),
             username=str(row[5]),
@@ -368,7 +395,8 @@ def log_computers(base_path: str) -> list[str]:
         return []
     finally:
         conn.close()
-    return [str(row[0]) for row in rows]
+    names = computer_names.load_names(base_path)
+    return sorted({names.get(str(row[0]), str(row[0])) for row in rows})
 
 
 def log_span(base_path: str) -> tuple[str, str] | None:

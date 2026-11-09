@@ -58,7 +58,12 @@ class Utils:
         self.filepath = filepath
 
     def filelog(self, messagelog):
-        """Запись события в журнал (таблица ``app_log`` в database.db)."""
+        """Запись события в журнал (таблица ``app_log`` в database.db).
+
+        В базе сохраняется настоящее имя компьютера (``WIN-...``). Понятное
+        виртуальное имя подставляется при чтении журнала, поэтому
+        переименование действует и на старые записи.
+        """
         computer_name, hostname, ip_address, username = _host_info()
         log_repo.append_log(
             self.filepath,

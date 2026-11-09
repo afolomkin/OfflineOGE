@@ -1,0 +1,363 @@
+"""Раздел «Кто онлайн» Qt-админки.
+
+Показывает компьютеры, которые прямо сейчас работают с папкой данных.
+Присутствие определяется по heartbeat-файлам из ``<данные>/presence``:
+каждый запущенный экземпляр обновляет свой файл раз в полминуты.
+Записи, которые не обновлялись дольше 90 секунд, считаются завершёнными.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QMessageBox,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app import _state
+from app.core import computer_names, presence
+from app.core.action_log import log_action
+from app.ui_qt.admin.remote_view import RemoteViewWindow
+from app.ui_qt.design.widgets import (
+    Card,
+    empty_state,
+    fit_table_columns,
+    make_button,
+)
+from app.ui_qt.stats.common import (
+    build_header,
+    page_background,
+    stats_table,
+    summary_chip,
+)
+from app.ui_qt.theme import Theme
+
+
+def _format_time(timestamp: float) -> str:
+    try:
+        return datetime.fromtimestamp(timestamp).strftime("%H:%M:%S")
+    except (OSError, ValueError):
+        return "—"
+
+
+def _section_name(value: str) -> str:
+    return {
+        "home": "Главная",
+        "profile": "Мой прогресс",
+        "testing": "Тестирование",
+        "stats": "Статистика",
+        "admin": "Администратор",
+    }.get(value, value or "—")
+
+
+class PresencePage(QWidget):
+    """Список активных компьютеров и выбранных учеников."""
+
+    REFRESH_MS = 5000
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        page_background(self)
+        self._entries: list[presence.PresenceEntry] = []
+        self._remote_window: RemoteViewWindow | None = None
+        self._timer = QTimer(self)
+        self._timer.setInterval(self.REFRESH_MS)
+        self._timer.timeout.connect(self.refresh)
+        self._build_ui()
+        self.refresh()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 12)
+        layout.setSpacing(10)
+
+        header = build_header(
+            "Кто сейчас работает",
+            "Компьютеры, которые прямо сейчас используют эту папку данных. "
+            "Обновление — каждые 5 секунд.",
+            "fa5s.desktop",
+        )
+        refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt")
+        refresh_btn.clicked.connect(self.refresh)
+        header.layout().addWidget(refresh_btn)
+        self.rename_btn = make_button(
+            "Переименовать", "secondary", "fa5s.pen"
+        )
+        self.rename_btn.setEnabled(False)
+        self.rename_btn.setToolTip(
+            "Задать понятное имя компьютера для журнала и списка"
+        )
+        self.rename_btn.clicked.connect(self._rename_computer)
+        header.layout().addWidget(self.rename_btn)
+        self.view_btn = make_button(
+            "Смотреть экран", "primary", "fa5s.desktop"
+        )
+        self.view_btn.setEnabled(False)
+        self.view_btn.setToolTip(
+            "Показать экран выбранного компьютера и рисовать подсказки поверх теста"
+        )
+        self.view_btn.clicked.connect(self._open_remote)
+        header.layout().addWidget(self.view_btn)
+        layout.addWidget(header)
+
+        chips = QHBoxLayout()
+        chips.setSpacing(8)
+        self.chip_online, self.chip_online_val = summary_chip(
+            "Сейчас работают", "0", Theme.SUCCESS
+        )
+        self.chip_students, self.chip_students_val = summary_chip(
+            "С выбранным учеником", "0", Theme.PRIMARY
+        )
+        self.chip_updated, self.chip_updated_val = summary_chip(
+            "Обновлено", "—", Theme.TEXT_SECONDARY
+        )
+        for chip in (self.chip_online, self.chip_students, self.chip_updated):
+            chips.addWidget(chip)
+        chips.addStretch()
+        layout.addLayout(chips)
+
+        card = Card(margins=(18, 14, 18, 14), spacing=8)
+        self.table = stats_table(
+            [
+                "Компьютер",
+                "Пользователь Windows",
+                "Ученик",
+                "Раздел программы",
+                "Запуск",
+                "Активность",
+            ]
+        )
+        self.table.setMinimumHeight(240)
+        fit_table_columns(self.table, min_width=90, max_width=320, fill_column=0)
+        self.table.itemSelectionChanged.connect(self._update_view_button)
+        self.table.doubleClicked.connect(lambda _index: self._open_remote())
+        card.body.addWidget(self.table, 1)
+
+        self.empty = empty_state(
+            "Сейчас никто не работает",
+            "Запустите программу на компьютере — он появится здесь "
+            "в течение 30 секунд.",
+        )
+        card.body.addWidget(self.empty, 1)
+        self.empty.hide()
+
+        layout.addWidget(card, 1)
+
+        hint = QLabel(
+            f"Отметка обновляется каждые "
+            f"{presence.HEARTBEAT_INTERVAL_MS // 1000} секунд. Если компьютер "
+            f"не подавал признаков жизни "
+            f"{presence.STALE_AFTER_SECONDS} секунд, он пропадает из списка. "
+            "Для работы счётчика папка данных должна быть доступна всем "
+            "компьютерам по сети. Кнопка «Смотреть экран» запрашивает "
+            "уменьшенный кадр выбранного компьютера примерно раз в секунду; "
+            "рисунок поверх кадра ученик видит прямо на окне теста. "
+            "Кнопка «Переименовать» задаёт понятное имя вместо WIN-… — оно "
+            "сразу используется в этом списке и в журнале действий."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(
+            f"font-size: 11px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
+        )
+        layout.addWidget(hint)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.refresh()
+        self._timer.start()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._timer.stop()
+        if self._remote_window is not None:
+            try:
+                self._remote_window.close()
+            except Exception:
+                pass
+            self._remote_window = None
+        super().hideEvent(event)
+
+    def refresh(self) -> None:
+        filepath = getattr(_state, "filepath", "") or ""
+        selected = self._selected_entry()
+        selected_id = selected.instance_id if selected is not None else ""
+        try:
+            entries = presence.read_entries(filepath) if filepath else []
+        except Exception as exc:
+            print(f"[presence] не удалось прочитать активные записи: {exc}")
+            entries = []
+
+        names = computer_names.load_names(filepath) if filepath else {}
+        self._entries = list(entries)
+        self.table.blockSignals(True)
+        self.table.setRowCount(0)
+        selected_row = -1
+        for entry in entries:
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            real_name = entry.computer_name or ""
+            shown_name = names.get(real_name, real_name) or "—"
+            values = [
+                shown_name,
+                entry.username or "—",
+                entry.student or "—",
+                _section_name(entry.section),
+                _format_time(entry.started_at),
+                _format_time(entry.updated_at),
+            ]
+            for column, text in enumerate(values):
+                item = self.table.item(row, column)
+                if item is None:
+                    item = QTableWidgetItem()
+                    self.table.setItem(row, column, item)
+                item.setText(str(text))
+                if column == 0 and real_name:
+                    item.setToolTip(
+                        f"Настоящее имя: {real_name}"
+                        if shown_name != real_name
+                        else real_name
+                    )
+            if selected_id and entry.instance_id == selected_id:
+                selected_row = row
+        if selected_row >= 0:
+            self.table.selectRow(selected_row)
+        else:
+            self.table.clearSelection()
+        self.table.blockSignals(False)
+        self._update_view_button()
+
+        self.chip_online_val.setText(str(len(entries)))
+        self.chip_students_val.setText(
+            str(sum(1 for entry in entries if entry.student))
+        )
+        self.chip_updated_val.setText(datetime.now().strftime("%H:%M:%S"))
+
+        has_rows = bool(entries)
+        self.table.setVisible(has_rows)
+        self.empty.setVisible(not has_rows)
+        if has_rows:
+            fit_table_columns(
+                self.table, min_width=90, max_width=320, fill_column=0
+            )
+            self.table.horizontalHeader().setSectionResizeMode(
+                0, QHeaderView.Stretch
+            )
+
+    # ------------------------------------------------------------- actions
+    def _selected_entry(self) -> presence.PresenceEntry | None:
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            return None
+        row = rows[0].row()
+        if 0 <= row < len(self._entries):
+            return self._entries[row]
+        return None
+
+    def _update_view_button(self) -> None:
+        has_selection = self._selected_entry() is not None
+        self.view_btn.setEnabled(has_selection)
+        self.rename_btn.setEnabled(has_selection)
+
+    def _rename_computer(self) -> None:
+        entry = self._selected_entry()
+        if entry is None:
+            return
+        filepath = getattr(_state, "filepath", "") or ""
+        real = entry.computer_name or ""
+        if not filepath or not real:
+            return
+        current = computer_names.display_name(filepath, real)
+        name, accepted = QInputDialog.getText(
+            self,
+            "Имя компьютера",
+            f"Как показывать компьютер {real} в журнале и списке?\n\n"
+            "Пустое поле или исходное имя вернёт название WIN-….",
+            text=current,
+        )
+        if not accepted:
+            return
+        name = name.strip()
+        if len(name) > computer_names.MAX_DISPLAY_NAME:
+            QMessageBox.warning(
+                self,
+                "Имя компьютера",
+                f"Имя не должно быть длиннее "
+                f"{computer_names.MAX_DISPLAY_NAME} символов.",
+            )
+            return
+
+        reset = not name or name == real
+        if reset and current == real:
+            return
+        if not reset:
+            clash = [
+                raw
+                for raw in computer_names.raw_names_for(filepath, name)
+                if raw != real
+            ]
+            if clash:
+                QMessageBox.warning(
+                    self,
+                    "Имя компьютера",
+                    f"Имя «{name}» уже занято компьютером {clash[0]}.\n"
+                    "Выберите другое название.",
+                )
+                return
+
+        if reset:
+            ok = computer_names.clear_name(filepath, real)
+            action = f"Сброшено имя компьютера {real} (было «{current}»)"
+        else:
+            ok = computer_names.set_name(filepath, real, name)
+            action = f"Компьютер {real} переименован: «{current}» → «{name}»"
+        if not ok:
+            QMessageBox.warning(
+                self,
+                "Имя компьютера",
+                "Не удалось сохранить имя. Проверьте доступ к папке данных.",
+            )
+            return
+        log_action(action)
+        self.refresh()
+
+    def _open_remote(self) -> None:
+        entry = self._selected_entry()
+        if entry is None:
+            return
+        if self._remote_window is not None:
+            try:
+                self._remote_window.close()
+            except Exception:
+                pass
+            self._remote_window = None
+        window = RemoteViewWindow(entry, _state.filepath, self)
+        window.setAttribute(Qt.WA_DeleteOnClose, True)
+        window.destroyed.connect(self._on_remote_destroyed)
+        self._remote_window = window
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
+    def _on_remote_destroyed(self, *_args) -> None:
+        self._remote_window = None
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._timer.stop()
+        if self._remote_window is not None:
+            try:
+                self._remote_window.close()
+            except Exception:
+                pass
+            self._remote_window = None
+        super().closeEvent(event)
+
+
+__all__ = ["PresencePage"]

@@ -53,6 +53,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
+from app.core.action_log import log_action
 from app.core import test_history_repo
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
@@ -645,6 +646,10 @@ class AddSkillDialog(QDialog):
                 )
                 conn.commit()
                 conn.close()
+                log_action(
+                    f"Добавлен микронавык «{name}» (задание №{self.task_type}, "
+                    f"приоритет {priority})"
+                )
                 self._load_skills()
             except sqlite3.IntegrityError:
                 QMessageBox.critical(self, "Ошибка", "Навык с таким названием уже существует!")
@@ -1004,6 +1009,10 @@ class ManageSkillsDialog(QDialog):
                 )
                 conn.commit()
                 conn.close()
+                log_action(
+                    f"Добавлен микронавык «{name}» (задание №{t_type}, "
+                    f"приоритет {priority})"
+                )
                 self._load_skills()
             except sqlite3.IntegrityError:
                 QMessageBox.critical(self, "Ошибка", "Навык с таким названием уже существует!")
@@ -1032,6 +1041,10 @@ class ManageSkillsDialog(QDialog):
                 )
                 conn.commit()
                 conn.close()
+                log_action(
+                    f"Изменён микронавык «{current_name}» → «{new_name}» "
+                    f"(ID {skill_id}, приоритет {current_prio} → {new_prio})"
+                )
                 self._load_skills()
             except sqlite3.IntegrityError:
                 QMessageBox.critical(self, "Ошибка", "Навык с таким названием уже существует!")
@@ -1060,6 +1073,10 @@ class ManageSkillsDialog(QDialog):
                 c.execute("DELETE FROM skills WHERE skill_id = ?", (skill_id,))
                 conn.commit()
                 conn.close()
+                log_action(
+                    f"Удалён микронавык «{name}» (ID {skill_id}), "
+                    f"связей с заданиями: {usage}"
+                )
                 self._load_skills()
             except Exception as ex:
                 QMessageBox.critical(self, "Ошибка", f"Ошибка удаления: {ex}")
@@ -2860,6 +2877,10 @@ class SkillsEditorQt(QMainWindow):
             self._update_status()
 
             if not quiet:
+                log_action(
+                    f"Сохранены микронавыки задания {task_id}: "
+                    f"{self.skills_table.rowCount()} шт."
+                )
                 self._show_toast("Навыки успешно сохранены!")
 
             app_bridge.skills_editor_saved.emit()

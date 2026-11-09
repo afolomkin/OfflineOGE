@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
+from app.core.action_log import log_action
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import list_tasks, upsert_task
@@ -345,6 +346,10 @@ class _AddTaskDialog(QDialog):
                 app_bridge.tasks_editor_saved.emit()
             except Exception:
                 pass
+            log_action(
+                f"Добавлено задание №{task_num}: {task_filename}, "
+                f"ответ «{answer}», сложность {difficulty}"
+            )
         except Exception as e:
             QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить:\n{e}")
 
@@ -782,6 +787,9 @@ class _ErrorManagementDialog(QDialog):
         filename_val, answer, difficulty = validated
         task_path, reference_level = self._resolve_task_path(filename_val, difficulty)
         upsert_task(_state.filepath, task_path, answer, str(difficulty), reference_level)
+        log_action(
+            f"Изменён ответ задания {task_path}: «{answer}», сложность {difficulty}"
+        )
         self._update_tree()
 
     def _save_changes(self):
@@ -795,6 +803,10 @@ class _ErrorManagementDialog(QDialog):
             return
         task_path, reference_level = self._resolve_task_path(filename_val, difficulty)
         upsert_task(_state.filepath, task_path, answer, str(difficulty), reference_level)
+        log_action(
+            f"Изменён ответ задания {task_path} с каскадным пересчётом: "
+            f"«{answer}», сложность {difficulty}"
+        )
         self._update_tree()
         self.tree.scrollToTop()
         try:
@@ -814,6 +826,7 @@ class _ErrorManagementDialog(QDialog):
             return
         try:
             log_repo.delete_mistakes_by_path(_state.filepath, item.text())
+            log_action(f"Удалена ошибка ученика по заданию: {item.text()}")
             self._update_tree()
         except Exception as e:
             QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить:\n{e}")
@@ -827,6 +840,7 @@ class _ErrorManagementDialog(QDialog):
             return
         try:
             log_repo.delete_all_mistakes(_state.filepath)
+            log_action("Очищены все ошибки учеников")
             self._update_tree()
         except Exception as e:
             QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить:\n{e}")

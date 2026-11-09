@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sqlite3
 import sys
 from datetime import date
 
@@ -98,10 +99,132 @@ def seed_workspace_defaults(
         settings_repo.set_admin_password(base_path, admin_password)
 
 
+#: Таблицы, которые переносятся в новую базу: задания, уровни и микронавыки.
+CONTENT_TABLES = ("skills", "tasks", "task_skills")
+
+
+def _column_names(conn: sqlite3.Connection, table: str) -> list[str]:
+    return [str(row[1]) for row in conn.execute(f'PRAGMA table_info("{table}")')]
+
+
+def _copy_content_tables(source_db: str, target_db: str) -> dict[str, int]:
+    """Копирует ``skills``, ``tasks`` и ``task_skills`` в пустую новую базу."""
+    src = sqlite3.connect(f"file:{source_db}?mode=ro", uri=True, timeout=30)
+    dst = sqlite3.connect(target_db, timeout=30)
+    counts: dict[str, int] = {}
+    try:
+        for table in CONTENT_TABLES:
+            if not _column_names(dst, table):
+                raise ValueError(f"В новой базе нет таблицы {table}")
+            occupied = dst.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+            if occupied:
+                raise ValueError(
+                    f"В новой базе таблица {table} уже содержит {occupied} строк"
+                )
+        dst.execute("BEGIN IMMEDIATE")
+        for table in CONTENT_TABLES:
+            src_cols = _column_names(src, table)
+            dst_cols = set(_column_names(dst, table))
+            columns = [name for name in src_cols if name in dst_cols]
+            if not columns:
+                counts[table] = 0
+                continue
+            quoted = ", ".join(f'"{name}"' for name in columns)
+            placeholders = ", ".join("?" for _ in columns)
+            rows = src.execute(f'SELECT {quoted} FROM "{table}"').fetchall()
+            if rows:
+                dst.executemany(
+                    f'INSERT INTO "{table}" ({quoted}) VALUES ({placeholders})',
+                    rows,
+                )
+            counts[table] = len(rows)
+        dst.commit()
+    except Exception:
+        dst.rollback()
+        raise
+    finally:
+        src.close()
+        dst.close()
+    return counts
+
+
+def _copy_theory_files(source_path: str, target_path: str) -> int:
+    """Копирует картинки теории, не перенося устаревший ``perm.txt``."""
+    source_root = os.path.join(source_path, "teoriya")
+    if not os.path.isdir(source_root):
+        return 0
+    target_root = os.path.join(target_path, "teoriya")
+    copied = 0
+    for current, _dirs, files in os.walk(source_root):
+        relative = os.path.relpath(current, source_root)
+        destination = (
+            target_root if relative == "." else os.path.join(target_root, relative)
+        )
+        os.makedirs(destination, exist_ok=True)
+        for name in files:
+            if name.lower() == "perm.txt":
+                continue
+            source_file = os.path.join(current, name)
+            try:
+                shutil.copy2(source_file, os.path.join(destination, name))
+            except OSError as exc:
+                print(f"[workspace] не удалось скопировать теорию {name}: {exc}")
+                continue
+            copied += 1
+    return copied
+
+
+def copy_subject_content(
+    source_path: str,
+    target_path: str,
+    task_numbers=None,
+) -> dict[str, int]:
+    """Переносит задания, уровни, микронавыки и файлы в новую папку.
+
+    Ученики, тесты, сообщения и настройки не копируются: новая школа
+    начинается с пустого списка учеников.
+    """
+    source_path = os.path.abspath(source_path)
+    target_path = os.path.abspath(target_path)
+    source_db = os.path.join(source_path, "database.db")
+    target_db = os.path.join(target_path, "database.db")
+    if not os.path.isfile(source_db):
+        raise FileNotFoundError(f"В источнике нет database.db: {source_path}")
+    if os.path.normcase(source_path) == os.path.normcase(target_path):
+        raise ValueError("Источник и новая база совпадают")
+
+    counts = _copy_content_tables(source_db, target_db)
+
+    source_storage = TaskStorage(source_path, task_numbers=[])
+    numbers = set(source_storage.discover_task_numbers())
+    if task_numbers:
+        numbers |= {int(number) for number in task_numbers}
+    target_storage = TaskStorage(
+        target_path,
+        layout=LAYOUT_TASKS,
+        task_numbers=sorted(numbers),
+    )
+    files = 0
+    for number in sorted(numbers):
+        destination = target_storage.ensure_task_dir(number)
+        for name, source_file in source_storage.task_files(number):
+            try:
+                shutil.copy2(source_file, os.path.join(destination, name))
+            except OSError as exc:
+                print(f"[workspace] не удалось скопировать {name}: {exc}")
+                continue
+            files += 1
+
+    counts["files"] = files
+    counts["theory"] = _copy_theory_files(source_path, target_path)
+    return counts
+
+
 def create_subject_workspace(
     base_path: str,
     profile: SubjectProfile,
     admin_password: str | None = None,
+    copy_from: str = "",
 ) -> str:
     """Создаёт новую папку предмета со схемой, профилем и ``tasks/1..N``."""
     base_path = os.path.abspath(base_path)
@@ -133,6 +256,12 @@ def create_subject_workspace(
         storage.ensure_task_dir(number)
 
     seed_workspace_defaults(base_path, profile, admin_password=admin_password)
+    if copy_from:
+        copy_subject_content(
+            copy_from,
+            base_path,
+            task_numbers=profile.task_numbers(),
+        )
     return base_path
 
 

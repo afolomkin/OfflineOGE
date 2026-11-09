@@ -14,6 +14,7 @@ from PySide6.QtCore import Qt, QTimer, QSize, QRect
 from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QPen, QBrush
 
 from app import _state
+from app.core.action_log import log_action
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import (
@@ -663,6 +664,7 @@ class TasksEditorQt(QMainWindow):
         answer = task.get("answer", "")
         new_level = self.level_spin.value()
         new_ref = self.ref_level_spin.value()
+        old_level = task.get("level", "—")
         try:
             upsert_task(_state.filepath, path, answer, str(new_level), str(new_ref))
             task["level"] = str(new_level)
@@ -672,6 +674,9 @@ class TasksEditorQt(QMainWindow):
             if item:
                 item.setData(Qt.UserRole + 5, new_level)
                 self.task_list.update()
+            log_action(
+                f"Изменён уровень задания {path}: {old_level} → {new_level}"
+            )
             self._show_toast("Уровень задания обновлён")
         except Exception as e:
             self._show_toast(f"Ошибка сохранения: {e}", error=True)
@@ -768,6 +773,9 @@ class TasksEditorQt(QMainWindow):
             except Exception:
                 pass
             self._show_toast(f"Перемещено: {old_num}/{filename} → {new_num}/{filename}")
+            log_action(
+                f"Задание перемещено: {old_num}/{filename} → {new_num}/{filename}"
+            )
         except Exception as e:
             self._load_tasks(selected_path=old_path)
             self._show_toast(f"Ошибка перемещения: {e}", error=True)
@@ -785,6 +793,10 @@ class TasksEditorQt(QMainWindow):
             )
             self._refresh_text()
             self._load_tasks()
+            log_action(
+                "Сохранено массовое редактирование заданий"
+                + (f"; пропущено строк без файлов: {skipped}" if skipped else "")
+            )
             if skipped:
                 self._show_toast(
                     f"Сохранено. Пропущено строк без файлов: {skipped}"
@@ -823,6 +835,7 @@ class TasksEditorQt(QMainWindow):
             deleted = delete_tasks_without_files(_state.filepath)
             self._refresh_text()
             self._load_tasks()
+            log_action(f"Удалены задания без файлов: {len(deleted)}")
             self._show_toast(f"Удалено заданий без файлов: {len(deleted)}")
         except Exception as e:
             self._show_toast(f"Ошибка удаления: {e}", error=True)

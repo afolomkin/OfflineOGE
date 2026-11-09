@@ -17,8 +17,9 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QLinearGradient
 
 from app import _state
-from app.core import settings_repo
+from app.core import presence, settings_repo
 from app.core.student_profile_repo import load_profile
+from app.core.subject_profile import load_subject_profile
 from app.testing.practice_variant import (
     PRACTICE_TASK_COUNT,
     build_practice_images,
@@ -28,6 +29,7 @@ from app.ui_qt.design.widgets import page_background, remove_window_close_button
 from app.ui_qt.theme import Theme
 from app.ui_qt.student.cabinet import StudentProfilePage
 from app.ui_qt.student.picker import StudentPickerDialog
+from app.ui_qt.remote_assist import RemoteAssistController
 from app.ui_qt.testing_view import TestingView
 
 
@@ -370,6 +372,27 @@ class MainWindow(QMainWindow):
         # не должны задерживать первый кадр.
         QTimer.singleShot(0, self._load_chart_panel)
 
+        # Отметка «кто сейчас работает» для админ-панели.
+        try:
+            presence.cleanup_old(_state.filepath)
+        except Exception:
+            pass
+        self._presence_instance = presence.new_instance_id()
+        self._presence_started = time.time()
+        self._presence_error_logged = False
+        self._presence_timer = QTimer(self)
+        self._presence_timer.setInterval(presence.HEARTBEAT_INTERVAL_MS)
+        self._presence_timer.timeout.connect(self._presence_beat)
+        self._presence_beat()
+        self._presence_timer.start()
+        self.stacked.currentChanged.connect(lambda _index: self._presence_beat())
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._presence_stop)
+
+        # Удалённый просмотр экрана: включается только по запросу администратора.
+        self._remote_assist = RemoteAssistController(self)
+
     def _load_chart_panel(self) -> None:
         if getattr(self, "_chart_loaded", False):
             return
@@ -485,12 +508,104 @@ class MainWindow(QMainWindow):
         window.showMaximized()
         window.raise_()
         window.activateWindow()
+        self._presence_beat()
 
     def _on_admin_closed(self):
         self._admin_window = None
         self.sidebar.set_current("home")
         self.stacked.setCurrentWidget(self.chart_panel)
+        self._presence_beat()
+        self._reload_global_settings()
         self.chart_panel.refresh()
+        try:
+            self.testing_panel._load_students()
+        except Exception as exc:
+            print(f"[MainWindow] не удалось обновить список учеников: {exc}")
+        if self._cabinet_open:
+            try:
+                self.cabinet_panel.refresh()
+            except Exception as exc:
+                print(f"[MainWindow] не удалось обновить кабинет: {exc}")
+
+    def _reload_global_settings(self) -> None:
+        """Перечитывает настройки из базы после работы админ-панели."""
+        filepath = _state.filepath
+        if not filepath:
+            return
+        try:
+            start, end = settings_repo.get_date_range(
+                filepath,
+                default_start=_state.GRAPH_START_DATE or "2022-09-01",
+                default_end=_state.GRAPH_END_DATE or "2030-12-31",
+            )
+            _state.GRAPH_START_DATE, _state.GRAPH_END_DATE = start, end
+            _state.current_academic_year = settings_repo.get_current_academic_year(
+                filepath
+            )
+            _state.current_school = settings_repo.get_current_school(filepath)
+            _state.grade_thresholds = settings_repo.get_grade_thresholds(filepath)
+            _state.subject_name = settings_repo.get_subject_name(filepath)
+            _state.oge_title = settings_repo.get_oge_title(filepath)
+            _state.max_tasks = settings_repo.get_task_count(filepath)
+            _state.subject_profile = load_subject_profile(filepath)
+        except Exception as exc:
+            print(f"[MainWindow] не удалось перечитать настройки: {exc}")
+
+    def _presence_beat(self) -> None:
+        """Обновляет отметку активности этого компьютера."""
+        filepath = _state.filepath
+        if not filepath:
+            return
+        student = ""
+        if self._active_test is not None:
+            session = getattr(self._active_test, "session", None)
+            if session is not None:
+                student = f"{session.lname} {session.fname}".strip()
+                if session.klass:
+                    student = f"{student} ({session.klass})"
+        elif self._cabinet_open:
+            profile = getattr(self.cabinet_panel, "profile", None)
+            if profile is not None:
+                student = f"{profile.lname} {profile.fname}".strip()
+                if profile.klass:
+                    student = f"{student} ({profile.klass})"
+        section = "home"
+        if self._active_test is not None:
+            section = "testing"
+        elif self._cabinet_open:
+            section = "profile"
+        elif getattr(self, "_admin_window", None) is not None:
+            section = "admin"
+        elif getattr(self, "_stats_window", None) is not None:
+            section = "stats"
+        elif self.stacked.currentWidget() is self.testing_panel:
+            section = "testing"
+        entry = presence.PresenceEntry(
+            instance_id=self._presence_instance,
+            computer_name=presence.computer_name(),
+            username=presence.current_user(),
+            started_at=self._presence_started,
+            updated_at=time.time(),
+            student=student,
+            section=section,
+        )
+        if not presence.write_entry(filepath, entry) and not self._presence_error_logged:
+            self._presence_error_logged = True
+            print("[presence] счётчик онлайн недоступен: нет записи в папку данных")
+
+    def _presence_stop(self) -> None:
+        timer = getattr(self, "_presence_timer", None)
+        if timer is not None:
+            timer.stop()
+        remote = getattr(self, "_remote_assist", None)
+        if remote is not None:
+            try:
+                remote.stop()
+            except Exception:
+                pass
+        filepath = _state.filepath
+        if filepath:
+            presence.remove_entry(filepath, self._presence_instance)
 
     def _open_stats_window(self):
         """Открыть Qt-статистику (основной вход по клику на вкладку)."""
@@ -508,11 +623,13 @@ class MainWindow(QMainWindow):
         window.showMaximized()
         window.raise_()
         window.activateWindow()
+        self._presence_beat()
 
     def _on_stats_closed(self):
         self._stats_window = None
         self.sidebar.set_current("home")
         self.stacked.setCurrentWidget(self.chart_panel)
+        self._presence_beat()
 
     def _build_content(self):
         self.stacked = QStackedWidget()

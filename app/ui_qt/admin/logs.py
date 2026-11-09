@@ -174,7 +174,9 @@ class LogsPage(QWidget):
         row.addWidget(self.computer_combo)
 
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("Поиск по действию или пользователю…")
+        self.search_edit.setPlaceholderText(
+            "Поиск по действию, пользователю или компьютеру…"
+        )
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.setFixedHeight(34)
         self.search_edit.setMinimumWidth(240)
@@ -213,6 +215,11 @@ class LogsPage(QWidget):
         index = self.computer_combo.findText(current)
         self.computer_combo.setCurrentIndex(max(0, index))
         self.computer_combo.blockSignals(False)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        # Имена компьютеров могли измениться, пока страница была скрыта.
+        self._reload_computers()
+        super().showEvent(event)
 
     def refresh(self) -> None:
         if not self._loaded:

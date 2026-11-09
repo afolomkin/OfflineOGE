@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>AuraSound Pro X — карточка товара</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #040506; }
+  body { display: flex; justify-content: center; }
+
+  #card {
+    position: relative;
+    width: 1200px;
+    height: 1600px;
+    overflow: hidden;
+    color: #f4f1ea;
+    font-family: "Segoe UI", Arial, sans-serif;
+    background:
+      radial-gradient(820px 640px at 68% 33%, rgba(211, 171, 95, 0.18), transparent 68%),
+      radial-gradient(720px 520px at 12% 6%, rgba(96, 118, 150, 0.13), transparent 70%),
+      radial-gradient(900px 700px at 50% 110%, rgba(211, 171, 95, 0.08), transparent 65%),
+      linear-gradient(158deg, #12151a 0%, #0a0c0f 46%, #070809 100%);
+    display: flex;
+    flex-direction: column;
+    padding: 70px 80px 54px;
+  }
+
+  /* тонкая внутренняя рамка */
+  #card::before {
+    content: "";
+    position: absolute;
+    inset: 26px;
+    border: 1px solid rgba(211, 171, 95, 0.20);
+    border-radius: 10px;
+    pointer-events: none;
+  }
+
+  header.top {
+    position: relative;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .brand {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 40px;
+    letter-spacing: 14px;
+    background: linear-gradient(120deg, #f7e8bd, #d3ab5f 55%, #9c7938);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .series {
+    font-size: 17px;
+    letter-spacing: 5px;
+    color: #8e949d;
+    text-transform: uppercase;
+  }
+
+  .badge {
+    position: absolute;
+    z-index: 6;
+    top: 132px;
+    left: 80px;
+    padding: 12px 22px;
+    border: 1px solid rgba(211, 171, 95, 0.55);
+    border-radius: 999px;
+    color: #e8cf94;
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: 4px;
+    text-transform: uppercase;
+    background: rgba(211, 171, 95, 0.07);
+  }
+
+  .rating {
+    position: absolute;
+    z-index: 6;
+    top: 132px;
+    right: 80px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 20px;
+    color: #c9ced6;
+  }
+  .rating b { color: #f5e9c8; font-size: 26px; }
+  .stars { color: #d3ab5f; letter-spacing: 2px; font-size: 21px; }
+
+  /* ---------------------------------------------------------------- товар */
+  .hero {
+    position: relative;
+    z-index: 2;
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 540px;
+    margin-top: 4px;
+  }
+  .hero::before {
+    content: "";
+    position: absolute;
+    width: 660px;
+    height: 660px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(211,171,95,0.20), rgba(211,171,95,0.05) 48%, transparent 70%);
+    filter: blur(12px);
+  }
+  .hero::after {
+    content: "";
+    position: absolute;
+    bottom: 42px;
+    width: 620px;
+    height: 68px;
+    border-radius: 50%;
+    background: radial-gradient(ellipse, rgba(0,0,0,0.72), transparent 70%);
+    filter: blur(14px);
+  }
+  svg.hp {
+    position: relative;
+    z-index: 3;
+    width: 740px;
+    height: 700px;
+    overflow: visible;
+  }
+
+  .spark {
+    position: absolute;
+    border-radius: 50%;
+    background: #e8cf94;
+    box-shadow: 0 0 14px 4px rgba(211,171,95,0.35);
+    z-index: 4;
+  }
+
+  /* ---------------------------------------------------------------- текст */
+  .info {
+    position: relative;
+    z-index: 5;
+    padding-top: 8px;
+  }
+  .eyebrow {
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: 6px;
+    text-transform: uppercase;
+    color: #c9a45f;
+  }
+  h1 {
+    margin-top: 12px;
+    font-size: 84px;
+    line-height: 1.03;
+    font-weight: 700;
+    letter-spacing: -1px;
+  }
+  h1 .model {
+    background: linear-gradient(115deg, #f9edc9 0%, #e2c07a 42%, #b98f43 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+  .lead {
+    margin-top: 16px;
+    max-width: 900px;
+    font-size: 26px;
+    line-height: 1.35;
+    color: #a7adb6;
+  }
+
+  .features {
+    display: flex;
+    gap: 22px;
+    margin-top: 32px;
+  }
+  .feature {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 16px 18px;
+    border: 1px solid rgba(211, 171, 95, 0.17);
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.028);
+  }
+  .feature svg { flex: none; }
+  .feature .t { font-size: 20px; font-weight: 600; color: #ece8de; }
+  .feature .s { font-size: 15px; color: #8e949d; margin-top: 3px; }
+
+  .buyrow {
+    display: flex;
+    align-items: flex-end;
+    gap: 30px;
+    margin-top: 34px;
+  }
+  .price {
+    font-size: 92px;
+    font-weight: 700;
+    line-height: 0.95;
+    letter-spacing: -2px;
+    color: #f7f3ea;
+  }
+  .price small { font-size: 40px; font-weight: 500; color: #c9a45f; }
+  .oldprice {
+    font-size: 30px;
+    color: #7f858e;
+    text-decoration: line-through;
+    padding-bottom: 14px;
+  }
+  .discount {
+    margin-left: auto;
+    margin-bottom: 10px;
+    padding: 12px 22px;
+    border-radius: 999px;
+    font-size: 24px;
+    font-weight: 700;
+    color: #1a1408;
+    background: linear-gradient(115deg, #f7e8bd, #d3ab5f 55%, #b68c42);
+    box-shadow: 0 8px 26px rgba(211,171,95,0.24);
+  }
+
+  footer.bottom {
+    position: relative;
+    z-index: 5;
+    margin-top: auto;
+    padding-top: 26px;
+    border-top: 1px solid rgba(211, 171, 95, 0.16);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 17px;
+    color: #8e949d;
+    letter-spacing: 1px;
+  }
+  footer.bottom b { color: #d8c088; font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="card">
+
+  <header class="top">
+    <div class="brand">AURA</div>
+    <div class="series">Premium audio · 2026</div>
+  </header>
+
+  <div class="badge">Хит продаж</div>
+  <div class="rating">
+    <span class="stars">★★★★★</span>
+    <b>4.9</b>
+    <span>· 2 480 отзывов</span>
+  </div>
+
+  <!-- частицы -->
+  <span class="spark" style="left:178px;top:352px;width:5px;height:5px;opacity:.55"></span>
+  <span class="spark" style="left:978px;top:300px;width:7px;height:7px;opacity:.65"></span>
+  <span class="spark" style="left:1050px;top:520px;width:4px;height:4px;opacity:.45"></span>
+  <span class="spark" style="left:150px;top:640px;width:4px;height:4px;opacity:.4"></span>
+  <span class="spark" style="left:930px;top:760px;width:5px;height:5px;opacity:.35"></span>
+  <span class="spark" style="left:280px;top:250px;width:3px;height:3px;opacity:.5"></span>
+
+  <div class="hero">
+    <svg class="hp" viewBox="0 0 700 680" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#565d68"/>
+          <stop offset="0.35" stop-color="#2a2f37"/>
+          <stop offset="0.72" stop-color="#14171c"/>
+          <stop offset="1" stop-color="#0a0b0e"/>
+        </linearGradient>
+        <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#f9edc9"/>
+          <stop offset="0.45" stop-color="#d9b46a"/>
+          <stop offset="1" stop-color="#8f6c2f"/>
+        </linearGradient>
+        <linearGradient id="cup" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#3a4049"/>
+          <stop offset="0.42" stop-color="#181c22"/>
+          <stop offset="1" stop-color="#07080a"/>
+        </linearGradient>
+        <linearGradient id="cushion" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#30353d"/>
+          <stop offset="0.6" stop-color="#14171b"/>
+          <stop offset="1" stop-color="#0a0b0e"/>
+        </linearGradient>
+        <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5">
+          <stop offset="0" stop-color="#e2c07a" stop-opacity="0.30"/>
+          <stop offset="0.55" stop-color="#d3ab5f" stop-opacity="0.08"/>
+          <stop offset="1" stop-color="#d3ab5f" stop-opacity="0"/>
+        </radialGradient>
+        <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+          <feGaussianBlur stdDeviation="16"/>
+        </filter>
+        <filter id="shadow" x="-40%" y="-40%" width="180%" height="180%">
+          <feDropShadow dx="0" dy="20" stdDeviation="20" flood-color="#000000" flood-opacity="0.62"/>
+        </filter>
+      </defs>
+
+      <ellipse cx="350" cy="350" rx="330" ry="310" fill="url(#halo)"/>
+
+      <!-- дужка -->
+      <path d="M120 352 C120 128 580 128 580 352" fill="none"
+            stroke="url(#metal)" stroke-width="80" stroke-linecap="round"
+            filter="url(#shadow)"/>
+      <path d="M120 352 C120 128 580 128 580 352" fill="none"
+            stroke="url(#gold)" stroke-width="4.5" opacity="0.55"/>
+      <path d="M120 352 C120 128 580 128 580 352" fill="none"
+            stroke="#ffffff" stroke-width="2" opacity="0.10"/>
+
+      <!-- внутренняя подушка дужки -->
+      <path d="M150 342 C150 162 550 162 550 342" fill="none"
+            stroke="#0a0b0e" stroke-width="42" opacity="0.96"/>
+      <path d="M156 330 C160 180 540 180 544 330" fill="none"
+            stroke="#2f353d" stroke-width="3" opacity="0.55"/>
+
+      <!-- блик на дужке -->
+      <path d="M172 296 C190 196 300 166 352 160" fill="none"
+            stroke="#ffffff" stroke-width="5" opacity="0.16" stroke-linecap="round"/>
+
+      <!-- крепления -->
+      <rect x="94" y="322" width="52" height="82" rx="24" fill="url(#metal)" stroke="#4a505a" stroke-width="1.2"/>
+      <rect x="554" y="322" width="52" height="82" rx="24" fill="url(#metal)" stroke="#4a505a" stroke-width="1.2"/>
+      <rect x="108" y="334" width="24" height="54" rx="12" fill="url(#gold)" opacity="0.55"/>
+      <rect x="568" y="334" width="24" height="54" rx="12" fill="url(#gold)" opacity="0.55"/>
+
+      <!-- левая чашка -->
+      <g transform="translate(120 446)" filter="url(#shadow)">
+        <rect x="-86" y="-108" width="172" height="264" rx="84"
+              fill="url(#cup)" stroke="#454b55" stroke-width="2"/>
+        <rect x="-68" y="-86" width="136" height="220" rx="66"
+              fill="url(#cushion)" stroke="#232830" stroke-width="2"/>
+        <rect x="-54" y="-62" width="108" height="164" rx="52"
+              fill="#0a0b0e" stroke="url(#gold)" stroke-width="3"/>
+        <text x="0" y="22" text-anchor="middle" font-family="Georgia, serif"
+              font-size="58" fill="url(#gold)" opacity="0.92">A</text>
+        <path d="M-66 -58 C-58 -78 -34 -86 0 -88" fill="none"
+              stroke="#ffffff" stroke-width="3" opacity="0.13" stroke-linecap="round"/>
+      </g>
+
+      <!-- правая чашка -->
+      <g transform="translate(580 446)" filter="url(#shadow)">
+        <rect x="-86" y="-108" width="172" height="264" rx="84"
+              fill="url(#cup)" stroke="#454b55" stroke-width="2"/>
+        <rect x="-68" y="-86" width="136" height="220" rx="66"
+              fill="url(#cushion)" stroke="#232830" stroke-width="2"/>
+        <rect x="-54" y="-62" width="108" height="164" rx="52"
+              fill="#0a0b0e" stroke="url(#gold)" stroke-width="3"/>
+        <text x="0" y="22" text-anchor="middle" font-family="Georgia, serif"
+              font-size="58" fill="url(#gold)" opacity="0.92">A</text>
+        <path d="M-66 -58 C-58 -78 -34 -86 0 -88" fill="none"
+              stroke="#ffffff" stroke-width="3" opacity="0.13" stroke-linecap="round"/>
+      </g>
+
+      <!-- золотые акценты на дужке -->
+      <circle cx="120" cy="352" r="11" fill="url(#gold)" opacity="0.75"/>
+      <circle cx="580" cy="352" r="11" fill="url(#gold)" opacity="0.75"/>
+    </svg>
+  </div>
+
+  <div class="info">
+    <div class="eyebrow">Беспроводные наушники</div>
+    <h1>AuraSound <span class="model">Pro X</span></h1>
+    <p class="lead">Активное шумоподавление, чистый звук и до 30 часов автономности — для музыки, учёбы и дороги.</p>
+
+    <div class="features">
+      <div class="feature">
+        <svg width="38" height="38" viewBox="0 0 40 40" fill="none" stroke="#d3ab5f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M7 20h4l3.5-9 5 18 4-13 3 4h6.5"/>
+        </svg>
+        <div>
+          <div class="t">Шумоподавление</div>
+          <div class="s">активное, до −35 дБ</div>
+        </div>
+      </div>
+      <div class="feature">
+        <svg width="38" height="38" viewBox="0 0 40 40" fill="none" stroke="#d3ab5f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="7" y="13" width="22" height="14" rx="3"/>
+          <path d="M32 18v4"/>
+          <path d="M11 17v6M16 17v6M21 17v6"/>
+        </svg>
+        <div>
+          <div class="t">До 30 часов</div>
+          <div class="s">работа без подзарядки</div>
+        </div>
+      </div>
+      <div class="feature">
+        <svg width="38" height="38" viewBox="0 0 40 40" fill="none" stroke="#d3ab5f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 6v28M20 6l9 8-9 7M20 20l9 7-9 7"/>
+        </svg>
+        <div>
+          <div class="t">Bluetooth 5.3</div>
+          <div class="s">стабильное соединение</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="buyrow">
+      <div class="price">4 990 <small>₽</small></div>
+      <div class="oldprice">6 490 ₽</div>
+      <div class="discount">−23%</div>
+    </div>
+  </div>
+
+  <footer class="bottom">
+    <div><b>Гарантия 12 месяцев</b> · бесплатная доставка</div>
+    <div>AURA · PREMIUM AUDIO SERIES</div>
+  </footer>
+</div>
+</body>
+</html>

@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core import test_history_repo
+from app.core.action_log import log_action
 from app.core.offline_exchange import import_test_from_file, PACKAGE_EXTENSION
 from app.core.utils import Utils
 from app.testing.adaptive_variant import build_adaptive_variant
@@ -266,7 +267,10 @@ class TestingView(QWidget):
                         "student": [cn, sn, fn, pt, str(saved["variant"]), str(saved["date"])],
                         "images": list(saved["images"]),
                     }
-                    utils.filelog(f"Возобновление теста для {student_key}")
+                    utils.filelog(
+                        f"Возобновлён отложенный тест: {sn} {fn} ({cn}), "
+                        f"вариант №{saved['variant']}"
+                    )
                     return True
                 else:
                     utils.delete_student_session(student_key)
@@ -301,6 +305,11 @@ class TestingView(QWidget):
                 "student": [cn, sn, fn, pt, str(variant_number), date_str],
                 "images": selected_images,
             }
+            fio = " ".join(part for part in (sn, fn, pt) if part).strip()
+            log_action(
+                f"Формирую вариант №{variant_number} для ученика {fio} "
+                f"({cn}), заданий: {len(selected_images)}"
+            )
 
     def _find_uch_record(self, uch_info, db_path):
         if not os.path.exists(db_path):
