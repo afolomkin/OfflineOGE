@@ -10,13 +10,11 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
 from PySide6.QtWidgets import (
-    QFrame,
-    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QTimer, Signal
 
 from app import _state
 from app.core.data_manager import read_students_from_db
@@ -41,7 +39,9 @@ class _ChartCanvas(FigureCanvasQTAgg):
     def __init__(self, fig):
         super().__init__(fig)
         self._last_draw_size = None
-        self.setMinimumSize(240, 140)
+        # Минимумы намеренно маленькие: график должен ужиматься под экран,
+        # а не включать прокрутку страницы.
+        self.setMinimumSize(120, 60)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setStyleSheet("background: transparent;")
 
@@ -424,22 +424,15 @@ class ChartPanel(QWidget):
         )
         root.addWidget(self.summary_strip)
 
-        self.grid = ResponsiveGrid(min_column_width=380, spacing=18, max_columns=3)
-
-        # На низких экранах (нетбуки) ряды карточек не помещаются целиком.
-        # Прокрутка сохраняет доступ ко всем графикам и позволяет окну
-        # оставаться в пределах экрана.
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.scroll.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
-            "QScrollArea > QWidget > QWidget { background: transparent; }"
+        # Сетка сама подбирает число колонок и по ширине, и по высоте:
+        # при нехватке места карточки ужимаются, а прокрутка не появляется.
+        self.grid = ResponsiveGrid(
+            min_column_width=380,
+            spacing=18,
+            max_columns=3,
+            min_row_height=120,
         )
-        self.scroll.viewport().setStyleSheet("background: transparent;")
-        self.scroll.setWidget(self.grid)
-        root.addWidget(self.scroll, 1)
+        root.addWidget(self.grid, 1)
         self._rebuild_cards()
 
     def _rebuild_cards(self):
@@ -455,7 +448,7 @@ class ChartPanel(QWidget):
 
     def _card(self, title, icon):
         card = ChartCard(title, icon, elevated=True)
-        card.setMinimumHeight(290)
+        card.setMinimumHeight(0)
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         fig, canvas = _create_canvas()
         card.addWidget(canvas, 1)

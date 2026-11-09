@@ -210,6 +210,7 @@ class ChartCard(QFrame):
         # узких экранах длинные названия переносятся, а не режут сетку.
         title_label.setWordWrap(True)
         title_label.setMinimumWidth(0)
+        title_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         title_label.setStyleSheet(
             f"color: {Theme.TEXT_PRIMARY}; font-size: 13px; font-weight: 600;"
             "background: transparent;"
@@ -220,6 +221,7 @@ class ChartCard(QFrame):
             subtitle_label = QLabel(subtitle)
             subtitle_label.setWordWrap(True)
             subtitle_label.setMinimumWidth(0)
+            subtitle_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             subtitle_label.setStyleSheet(
                 f"color: {Theme.TEXT_MUTED}; font-size: 11px; background: transparent;"
             )

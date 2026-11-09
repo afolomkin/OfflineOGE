@@ -13,7 +13,7 @@ from app.ui_qt.design.shell import ShellWindow, Sidebar
 from app.ui_qt.stats.class_dynamics import ClassDynamicsPage
 
 
-DEFAULT_SECTION = "class_dynamics"
+DEFAULT_SECTION = "class_stats"
 
 # Группы и пункты меню повторяют app/stats/hub.py.
 NAV_ITEMS = (

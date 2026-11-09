@@ -133,18 +133,22 @@ class FlowLayout(QLayout):
 
 
 class ResponsiveGrid(QWidget):
-    """Сетка карточек: число колонок подбирается по фактической ширине."""
+    """Сетка карточек: число колонок подбирается по ширине и высоте."""
 
     def __init__(
         self,
         min_column_width: int = 340,
         spacing: int = 16,
         max_columns: int = 0,
+        min_row_height: int = 0,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._min_column_width = max(160, min_column_width)
         self._max_columns = max(0, max_columns)
+        # Если задан, сетка добавляет колонки при нехватке высоты, чтобы
+        # все карточки помещались без вертикальной прокрутки.
+        self._min_row_height = max(0, min_row_height)
         self._spacing = spacing
         self._columns = 0
         self._widgets: list[QWidget] = []
@@ -181,6 +185,16 @@ class ResponsiveGrid(QWidget):
             return
         width = self.width()
         columns = max(1, width // self._min_column_width)
+        if self._min_row_height and self.height() > 0:
+            # Сколько рядов влезет по высоте — столько и оставляем,
+            # остальное раскидываем в дополнительные колонки.
+            max_rows = max(
+                1,
+                (self.height() + self._spacing)
+                // (self._min_row_height + self._spacing),
+            )
+            needed = (len(self._widgets) + max_rows - 1) // max_rows
+            columns = max(columns, needed)
         if self._max_columns:
             columns = min(columns, self._max_columns)
         columns = min(columns, len(self._widgets))

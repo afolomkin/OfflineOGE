@@ -510,6 +510,10 @@ class JournalDialog(QDialog):
         self.only_exam.setStyleSheet(checkbox_style())
         self.only_exam.toggled.connect(self._fill)
         toolbar.addWidget(self.only_exam)
+        self.hide_empty = QCheckBox("Убрать без оценок")
+        self.hide_empty.setStyleSheet(checkbox_style())
+        self.hide_empty.toggled.connect(self._fill)
+        toolbar.addWidget(self.hide_empty)
         self.avg_label = QLabel("Средний балл класса: -")
         self.avg_label.setStyleSheet(
             f"font-size: 13px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
@@ -545,9 +549,22 @@ class JournalDialog(QDialog):
 
         self._fill()
 
-    def _fill(self) -> None:
+    def _visible_rows(self) -> list:
         only_exam = self.only_exam.isChecked()
-        rows = [row for row in self._data.rows if row.is_exam or not only_exam]
+        hide_empty = self.hide_empty.isChecked()
+        rows = []
+        for row in self._data.rows:
+            if only_exam and not row.is_exam:
+                continue
+            if hide_empty and not any(
+                value > 0 for values in row.grades.values() for value in values
+            ):
+                continue
+            rows.append(row)
+        return rows
+
+    def _fill(self) -> None:
+        rows = self._visible_rows()
         self.table.setRowCount(len(rows))
         class_sum = 0
         class_count = 0
@@ -602,8 +619,7 @@ class JournalDialog(QDialog):
         if not path:
             return
         try:
-            only_exam = self.only_exam.isChecked()
-            rows = [row for row in self._data.rows if row.is_exam or not only_exam]
+            rows = self._visible_rows()
             excel_data = []
             date_headers = [d.strftime("%d.%m") for d in self._data.dates]
             for row in rows:
