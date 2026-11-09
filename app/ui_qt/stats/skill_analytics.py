@@ -1,4 +1,4 @@
-"""Раздел «Аналитика навыков» Qt-админки.
+"""Раздел «Аналитика навыков» центра статистики.
 
 Порт Tk-окна `app/skills/analytics.py`: четыре вкладки — тепловая карта
 ученик×навык, рейтинг проблемных навыков, прогресс освоения, сравнение
@@ -44,7 +44,7 @@ from app.ui_qt.stats.common import (
 from app.ui_qt.theme import Theme
 
 
-class AnalyticsPage(QWidget):
+class SkillAnalyticsPage(QWidget):
     """Аналитика навыков по классу за период (4 вкладки)."""
 
     def __init__(self, parent: QWidget | None = None) -> None:

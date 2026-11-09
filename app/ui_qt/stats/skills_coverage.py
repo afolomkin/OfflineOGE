@@ -1,4 +1,4 @@
-"""Раздел «Проблемные навыки» Qt-админки.
+"""Раздел «Проблемные микронавыки» центра статистики.
 
 Порт Tk-панели `app/skills/low_coverage.py`: навыки с малым количеством
 заданий (порог задаётся), фильтр «только проблемные», сводка, экспорт
@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.ui.theme import Theme as TkTheme
-from app.ui_qt.admin.skill_tasks_dialog import SkillTasksDialog
+from app.ui_qt.stats.skill_tasks_dialog import SkillTasksDialog
 from app.ui_qt.design.widgets import (
     PageHeader,
     build_filter_card,
@@ -56,7 +56,7 @@ FETCH_QUERY = """
 """
 
 
-class LowCoveragePage(QWidget):
+class SkillsCoveragePage(QWidget):
     """Навыки с малым количеством заданий (покрытие заданиями)."""
 
     MAX_TASKS = 5

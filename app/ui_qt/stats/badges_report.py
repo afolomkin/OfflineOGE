@@ -1,4 +1,4 @@
-"""Раздел «Бейджи» Qt-админки.
+"""Раздел «Бейджи учеников» центра статистики.
 
 Отчёт по наградам учеников: автоматические бейджи за прогресс и бейджи,
 которые учитель выдал вручную через «Карточку ученика». Данные собираются
@@ -182,7 +182,7 @@ class _StudentBadges:
         return " · ".join(f"★ {badge.title}" for badge in self.manual)
 
 
-class BadgesPage(QWidget):
+class BadgesReportPage(QWidget):
     """Отчёт «Бейджи учеников»: кто какие награды получил."""
 
     def __init__(self, parent: QWidget | None = None) -> None:

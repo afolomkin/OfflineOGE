@@ -35,27 +35,19 @@ DEFAULT_SECTION = "records"
 
 # Группы и пункты меню повторяют сайдбар Тк-админки (app/admin/panel.py).
 NAV_ITEMS = (
-    ("group", "Основные"),
+    ("group", "Данные"),
     ("records", "Записи", "fa5s.table"),
     ("students", "Пользователи", "fa5s.users"),
-    ("badges", "Бейджи", "fa5s.medal"),
     ("drafts", "Черновики решений", "fa5s.edit"),
     ("group", "Навыки"),
-    ("skills", "Навыки ученика", "fa5s.star"),
-    ("skills_report", "Отчёт навыков", "fa5s.file-alt"),
-    ("problem_skills", "Проблемные навыки", "fa5s.exclamation-triangle"),
     ("priority_skills", "Приоритеты навыков", "fa5s.sort-amount-down"),
-    ("group", "Аналитика"),
-    ("dynamics", "Динамика", "fa5s.chart-line"),
-    ("analytics", "Аналитика навыков", "fa5s.chart-bar"),
-    ("theory_report", "Отчёт по теории", "fa5s.book-open"),
+    ("skill_labeler", "Редактор навыков", "fa5s.edit"),
+    ("answers_editor", "Задания для тестов", "fa5s.book"),
     ("group", "Обслуживание"),
     ("health", "Здоровье базы", "fa5s.database"),
     ("logs", "Журнал действий", "fa5s.history"),
     ("group", "Прочее"),
     ("messages", "Переписка", "fa5s.envelope"),
-    ("skill_labeler", "Редактор навыков", "fa5s.edit"),
-    ("answers_editor", "Задания для тестов", "fa5s.book"),
     ("level_recalc", "Корректировка уровней", "fa5s.sliders-h"),
     ("level_reset", "Сброс к эталону", "fa5s.undo"),
     ("settings", "Настройка", "fa5s.cog"),
@@ -67,22 +59,16 @@ WINDOW_SECTIONS = {
     "answers_editor": ("Редактор заданий", "app.editors.tasks_editor_qt", "TasksEditorQt"),
 }
 
-# Перенесённые страницы: раздел → (модуль, класс).
+# Перенесённые страницы: раздел → (модуль, класс). Здесь остаются только
+# разделы, которые меняют данные; статистика живёт в «Центре статистики».
 PAGE_MODULES = {
     "records": ("app.ui_qt.admin.records", "RecordsPage"),
     "students": ("app.ui_qt.admin.students", "StudentsPage"),
-    "badges": ("app.ui_qt.admin.badges", "BadgesPage"),
     "drafts": ("app.ui_qt.admin.drafts", "DraftsPage"),
-    "skills_report": ("app.ui_qt.admin.skills_usage", "SkillsUsagePage"),
-    "problem_skills": ("app.ui_qt.admin.low_coverage", "LowCoveragePage"),
     "priority_skills": ("app.ui_qt.admin.priority", "PriorityPage"),
-    "dynamics": ("app.ui_qt.admin.dynamics", "DynamicsPage"),
-    "analytics": ("app.ui_qt.admin.analytics", "AnalyticsPage"),
-    "theory_report": ("app.ui_qt.admin.theory_report", "TheoryReportPage"),
     "health": ("app.ui_qt.admin.health", "HealthPage"),
     "logs": ("app.ui_qt.admin.logs", "LogsPage"),
     "messages": ("app.ui_qt.admin.messages", "MessagesPage"),
-    "skills": ("app.ui_qt.stats.student_skills", "StudentSkillsPage"),
     "level_recalc": ("app.ui_qt.admin.level_recalc", "LevelRecalcPage"),
     "level_reset": ("app.ui_qt.admin.level_reset", "LevelResetPage"),
     "settings": ("app.ui_qt.admin.settings_page", "SettingsPage"),
@@ -94,23 +80,16 @@ PAGE_MODULES = {
 # совпадать с PAGE_MODULES и WINDOW_SECTIONS.
 import app.editors.tasks_editor_qt as _hi_tasks_editor  # noqa: F401
 import app.skills.skills_editor_qt as _hi_skills_editor  # noqa: F401
-import app.ui_qt.admin.analytics as _hi_analytics  # noqa: F401
-import app.ui_qt.admin.badges as _hi_badges  # noqa: F401
 import app.ui_qt.admin.drafts as _hi_drafts  # noqa: F401
-import app.ui_qt.admin.dynamics as _hi_dynamics  # noqa: F401
 import app.ui_qt.admin.health as _hi_health  # noqa: F401
 import app.ui_qt.admin.level_recalc as _hi_level_recalc  # noqa: F401
 import app.ui_qt.admin.level_reset as _hi_level_reset  # noqa: F401
 import app.ui_qt.admin.logs as _hi_logs  # noqa: F401
-import app.ui_qt.admin.low_coverage as _hi_low_coverage  # noqa: F401
 import app.ui_qt.admin.messages as _hi_messages  # noqa: F401
 import app.ui_qt.admin.priority as _hi_priority  # noqa: F401
 import app.ui_qt.admin.records as _hi_records  # noqa: F401
 import app.ui_qt.admin.settings_page as _hi_settings_page  # noqa: F401
-import app.ui_qt.admin.skills_usage as _hi_skills_usage  # noqa: F401
 import app.ui_qt.admin.students as _hi_students  # noqa: F401
-import app.ui_qt.admin.theory_report as _hi_theory_report  # noqa: F401
-import app.ui_qt.stats.student_skills as _hi_student_skills  # noqa: F401
 
 
 def _try_import_page(section: str) -> QWidget | None:

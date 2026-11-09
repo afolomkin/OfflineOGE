@@ -23,11 +23,18 @@ NAV_ITEMS = (
     ("class_dynamics", "Динамика класса", "fa5s.chart-line"),
     ("group", "Ученики"),
     ("individual", "Индивидуальный анализ", "fa5s.user"),
+    ("skill_dynamics", "Динамика навыков", "fa5s.chart-area"),
+    ("badges_report", "Бейджи учеников", "fa5s.medal"),
+    ("group", "Навыки"),
     ("student_skills", "Навыки ученика", "fa5s.user-graduate"),
     ("class_skills", "Навыки класса", "fa5s.users"),
+    ("skill_analytics", "Аналитика навыков", "fa5s.chart-bar"),
+    ("skills_usage", "Использование навыков", "fa5s.tags"),
+    ("skills_coverage", "Проблемные микронавыки", "fa5s.exclamation-triangle"),
     ("group", "Теория"),
     ("theory_analysis", "Анализ использования теории", "fa5s.book-open"),
     ("theory_graph", "График использования теории", "fa5s.book"),
+    ("theory_report", "Отчёт по теории", "fa5s.file-alt"),
     ("group", "Прочее"),
     ("time_check", "Проверка времени", "fa5s.clock"),
     ("group", "Учителю"),
@@ -111,6 +118,30 @@ class StatisticsWindow(ShellWindow):
             from app.ui_qt.stats.class_skills import ClassSkillsPage
 
             return ClassSkillsPage()
+        if section == "skill_dynamics":
+            from app.ui_qt.stats.skill_dynamics import SkillDynamicsPage
+
+            return SkillDynamicsPage()
+        if section == "badges_report":
+            from app.ui_qt.stats.badges_report import BadgesReportPage
+
+            return BadgesReportPage()
+        if section == "skill_analytics":
+            from app.ui_qt.stats.skill_analytics import SkillAnalyticsPage
+
+            return SkillAnalyticsPage()
+        if section == "skills_usage":
+            from app.ui_qt.stats.skills_usage import SkillsUsagePage
+
+            return SkillsUsagePage()
+        if section == "skills_coverage":
+            from app.ui_qt.stats.skills_coverage import SkillsCoveragePage
+
+            return SkillsCoveragePage()
+        if section == "theory_report":
+            from app.ui_qt.stats.theory_report import TheoryReportPage
+
+            return TheoryReportPage()
         if section == "theory_analysis":
             from app.ui_qt.stats.theory import TheoryAnalysisPage
 

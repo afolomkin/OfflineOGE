@@ -1,4 +1,4 @@
-"""Раздел «Отчёт навыков» Qt-админки.
+"""Раздел «Использование навыков» центра статистики.
 
 Порт Tk-панели `app/skills/usage_report.py`: использование микронавыков
 в базе (сколько заданий привязано), цветовая индикация по отношению к
@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.ui.theme import Theme as TkTheme
-from app.ui_qt.admin.skill_tasks_dialog import SkillTasksDialog
+from app.ui_qt.stats.skill_tasks_dialog import SkillTasksDialog
 from app.ui_qt.design.widgets import PageHeader, fit_table_columns, make_button
 from app.ui_qt.stats.common import db_path, stats_table
 from app.ui_qt.theme import Theme
