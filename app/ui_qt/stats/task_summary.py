@@ -12,10 +12,9 @@ import datetime
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
-from PySide6.QtCore import QDate, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
-    QDateEdit,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -44,11 +43,8 @@ from app.ui_qt.stats.common import (
     load_class_list,
     make_figure,
 )
+from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
-
-
-def _qdate_to_date(value: QDate) -> datetime.date:
-    return datetime.date(value.year(), value.month(), value.day())
 
 
 def _entry_style() -> str:
@@ -87,23 +83,13 @@ def _class_row(layout, on_change=None) -> QComboBox:
     return combo
 
 
-def _date_pair(layout) -> tuple[QDateEdit, QDateEdit]:
+def _period_row(layout) -> PeriodSelector:
+    """Добавляет в панель фильтров выбор готового периода."""
     layout.addSpacing(8)
-    layout.addWidget(filter_label("Период с:"))
-    start = QDateEdit()
-    start.setCalendarPopup(True)
-    start.setDisplayFormat("yyyy-MM-dd")
-    start.setFixedHeight(34)
-    start.setStyleSheet(combo_style())
-    layout.addWidget(start)
-    layout.addWidget(filter_label("по:"))
-    end = QDateEdit()
-    end.setCalendarPopup(True)
-    end.setDisplayFormat("yyyy-MM-dd")
-    end.setFixedHeight(34)
-    end.setStyleSheet(combo_style())
-    layout.addWidget(end)
-    return start, end
+    layout.addWidget(filter_label("Период:"))
+    selector = PeriodSelector()
+    layout.addWidget(selector)
+    return selector
 
 
 def _fill_classes(combo: QComboBox) -> None:
@@ -117,12 +103,6 @@ def _fill_classes(combo: QComboBox) -> None:
         if index >= 0:
             combo.setCurrentIndex(index)
     combo.blockSignals(False)
-
-
-def _apply_period(start: QDateEdit, end: QDateEdit) -> None:
-    period_start, period_end = scope.admin_period()
-    start.setDate(QDate(period_start.year, period_start.month, period_start.day))
-    end.setDate(QDate(period_end.year, period_end.month, period_end.day))
 
 
 class TaskSummaryPage(QWidget):
@@ -174,7 +154,8 @@ class TaskSummaryPage(QWidget):
 
         controls = FilterBar()
         self.heatmap_class = _class_row(controls)
-        self.heatmap_start, self.heatmap_end = _date_pair(controls)
+        self.heatmap_period = _period_row(controls)
+        self.heatmap_period.changed.connect(self._draw_heatmap)
         build_btn = make_button("Построить карту", "primary", "fa5s.fire")
         build_btn.clicked.connect(self._draw_heatmap)
         controls.addWidget(build_btn)
@@ -196,8 +177,7 @@ class TaskSummaryPage(QWidget):
         data = load_task_records(
             db_path(),
             klass,
-            _qdate_to_date(self.heatmap_start.date()),
-            _qdate_to_date(self.heatmap_end.date()),
+            *self.heatmap_period.period(),
             academic_year=scope.current_academic_year() or None,
         )
         if not data:
@@ -283,21 +263,9 @@ class TaskSummaryPage(QWidget):
         panel_layout.addWidget(self.tasks_edit)
 
         panel_layout.addWidget(_step_label("4. Период:"))
-        self.student_start = QDateEdit()
-        self.student_end = QDateEdit()
-        for date_edit in (self.student_start, self.student_end):
-            date_edit.setCalendarPopup(True)
-            date_edit.setDisplayFormat("yyyy-MM-dd")
-            date_edit.setFixedHeight(34)
-            date_edit.setStyleSheet(combo_style())
-        row = QHBoxLayout()
-        row.addWidget(filter_label("с:"))
-        row.addWidget(self.student_start, 1)
-        panel_layout.addLayout(row)
-        row2 = QHBoxLayout()
-        row2.addWidget(filter_label("по:"))
-        row2.addWidget(self.student_end, 1)
-        panel_layout.addLayout(row2)
+        self.student_period = PeriodSelector()
+        self.student_period.changed.connect(self._draw_student_charts)
+        panel_layout.addWidget(self.student_period)
 
         build_btn = make_button("Построить графики", "primary", "fa5s.chart-area")
         build_btn.clicked.connect(self._draw_student_charts)
@@ -361,8 +329,7 @@ class TaskSummaryPage(QWidget):
         data = load_task_records(
             db_path(),
             self.student_class.currentText().strip(),
-            _qdate_to_date(self.student_start.date()),
-            _qdate_to_date(self.student_end.date()),
+            *self.student_period.period(),
             academic_year=scope.current_academic_year() or None,
         )
         student_data = [row for row in data if row.fio == student]
@@ -455,7 +422,8 @@ class TaskSummaryPage(QWidget):
 
         controls = FilterBar()
         self.growth_class = _class_row(controls)
-        self.growth_start, self.growth_end = _date_pair(controls)
+        self.growth_period = _period_row(controls)
+        self.growth_period.changed.connect(self._draw_class_growth)
         build_btn = make_button("Показать рост", "primary", "fa5s.chart-line")
         build_btn.clicked.connect(self._draw_class_growth)
         controls.addWidget(build_btn)
@@ -477,8 +445,7 @@ class TaskSummaryPage(QWidget):
         data = load_task_records(
             db_path(),
             klass,
-            _qdate_to_date(self.growth_start.date()),
-            _qdate_to_date(self.growth_end.date()),
+            *self.growth_period.period(),
             academic_year=scope.current_academic_year() or None,
         )
         if not data:
@@ -547,12 +514,6 @@ class TaskSummaryPage(QWidget):
             self.growth_class,
         ):
             _fill_classes(combo)
-        for start, end in (
-            (self.heatmap_start, self.heatmap_end),
-            (self.student_start, self.student_end),
-            (self.growth_start, self.growth_end),
-        ):
-            _apply_period(start, end)
         self._update_students_list()
         self._draw_heatmap()
 

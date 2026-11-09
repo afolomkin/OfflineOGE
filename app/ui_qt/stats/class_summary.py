@@ -9,13 +9,12 @@ from __future__ import annotations
 
 import datetime
 
-from PySide6.QtCore import QDate, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QDateEdit,
     QDialog,
     QFileDialog,
     QFrame,
@@ -61,6 +60,7 @@ from app.ui_qt.stats.common import (
     make_figure,
     stats_table,
 )
+from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
 DANGER_SOFT = "#FEF2F2"
@@ -73,10 +73,6 @@ def _table_headers(num_tasks: int) -> list[str]:
     )
 
 
-def _qdate_to_date(value: QDate) -> datetime.date:
-    return datetime.date(value.year(), value.month(), value.day())
-
-
 class ClassSummaryPage(QWidget):
     """Повторяет Tk-панель `ClassSummaryPanel` на Qt (MVP)."""
 
@@ -86,7 +82,6 @@ class ClassSummaryPage(QWidget):
         self._num_tasks = current_profile().task_count
         self._build_ui()
         self._load_classes()
-        self._apply_period()
         QTimer.singleShot(0, self.refresh)
 
     # ------------------------------------------------------------------ UI
@@ -96,13 +91,33 @@ class ClassSummaryPage(QWidget):
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
 
-        outer.addWidget(
-            build_header(
-                "Статистика класса",
-                "Оценки, результаты по заданиям и журнал класса",
-                "fa5s.chart-bar",
-            )
+        header = build_header(
+            "Статистика класса",
+            "Оценки, результаты по заданиям и журнал класса",
+            "fa5s.chart-bar",
         )
+        outer.addWidget(header)
+
+        # Действия — в шапке страницы: панель фильтров остаётся одной
+        # строкой, и таблица получает больше высоты.
+        header_actions = header.layout()
+        header_actions.setSpacing(8)
+        refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt", height=32)
+        refresh_btn.clicked.connect(self.refresh)
+        journal_btn = make_button("Журнал", "primary", "fa5s.table", height=32)
+        journal_btn.setToolTip("Открыть журнал класса")
+        journal_btn.clicked.connect(self._open_journal)
+        csv_btn = make_button("CSV", "secondary", height=32)
+        csv_btn.setToolTip("Экспорт таблицы в CSV")
+        csv_btn.clicked.connect(self._export_csv)
+        variant_btn = make_button("Вариант", "warning", "fa5s.file-pdf", height=32)
+        variant_btn.setToolTip("Сформировать вариант по проблемным заданиям")
+        variant_btn.clicked.connect(self._generate_problem_variant)
+        batch_btn = make_button("Подбор", "secondary", "fa5s.layer-group", height=32)
+        batch_btn.setToolTip("Подбор варианта: пакет вариантов по заданиям")
+        batch_btn.clicked.connect(self._open_batch_dialog)
+        for button in (refresh_btn, journal_btn, csv_btn, variant_btn, batch_btn):
+            header_actions.addWidget(button)
 
         filter_card, filters = build_filter_card()
         filters.addWidget(filter_label("Класс:"))
@@ -114,21 +129,10 @@ class ClassSummaryPage(QWidget):
         filters.addWidget(self.class_combo)
 
         filters.addSpacing(8)
-        filters.addWidget(filter_label("Период с:"))
-        self.start_edit = QDateEdit()
-        self.start_edit.setCalendarPopup(True)
-        self.start_edit.setDisplayFormat("yyyy-MM-dd")
-        self.start_edit.setFixedHeight(34)
-        self.start_edit.setStyleSheet(combo_style())
-        filters.addWidget(self.start_edit)
-
-        filters.addWidget(filter_label("по:"))
-        self.end_edit = QDateEdit()
-        self.end_edit.setCalendarPopup(True)
-        self.end_edit.setDisplayFormat("yyyy-MM-dd")
-        self.end_edit.setFixedHeight(34)
-        self.end_edit.setStyleSheet(combo_style())
-        filters.addWidget(self.end_edit)
+        filters.addWidget(filter_label("Период:"))
+        self.period = PeriodSelector()
+        self.period.changed.connect(self.refresh)
+        filters.addWidget(self.period)
 
         self.only_exam_check = QCheckBox("Только сдающие (*)")
         self.only_exam_check.setStyleSheet(checkbox_style())
@@ -141,27 +145,7 @@ class ClassSummaryPage(QWidget):
             f"color: {Theme.TEXT_SECONDARY}; background: transparent;"
         )
         filters.addWidget(self.count_label)
-
-        filters.addStretch()
         outer.addWidget(filter_card)
-
-        actions_card, actions = build_filter_card()
-        refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt")
-        refresh_btn.clicked.connect(self.refresh)
-        journal_btn = make_button("Открыть журнал", "primary", "fa5s.table")
-        journal_btn.clicked.connect(self._open_journal)
-        csv_btn = make_button("CSV", "secondary")
-        csv_btn.clicked.connect(self._export_csv)
-        variant_btn = make_button(
-            "Вариант по проблемам", "warning", "fa5s.file-pdf"
-        )
-        variant_btn.clicked.connect(self._generate_problem_variant)
-        batch_btn = make_button("Подбор варианта", "secondary", "fa5s.layer-group")
-        batch_btn.clicked.connect(self._open_batch_dialog)
-        for button in (refresh_btn, journal_btn, csv_btn, variant_btn, batch_btn):
-            actions.addWidget(button)
-        actions.addStretch()
-        outer.addWidget(actions_card)
 
         splitter = QSplitter(Qt.Vertical)
         splitter.setHandleWidth(8)
@@ -180,19 +164,20 @@ class ClassSummaryPage(QWidget):
         table_layout.addWidget(self.table)
         splitter.addWidget(table_card)
 
-        chart_card = ChartCard(
-            "Сумма баллов по заданиям", "fa5s.chart-bar", "Выбранный период"
-        )
+        chart_card = ChartCard("Сумма баллов", "fa5s.chart-bar", "По заданиям")
         self.chart_holder = QWidget()
         self.chart_holder.setStyleSheet("background: transparent;")
         self.chart_layout = QVBoxLayout(self.chart_holder)
-        self.chart_layout.setContentsMargins(10, 8, 10, 8)
+        self.chart_layout.setContentsMargins(10, 4, 10, 4)
         self.chart_layout.setSpacing(0)
         chart_card.addWidget(self.chart_holder)
+        # График — компактная полоса внизу: фиксированная высота, чтобы
+        # всё оставшееся место досталось таблице.
+        chart_card.setFixedHeight(230)
         splitter.addWidget(chart_card)
 
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 0)
         outer.addWidget(splitter, 1)
 
     # -------------------------------------------------------------- filters
@@ -210,11 +195,6 @@ class ClassSummaryPage(QWidget):
                 self.class_combo.setCurrentIndex(index)
         self.class_combo.blockSignals(False)
 
-    def _apply_period(self) -> None:
-        start, end = scope.admin_period()
-        self.start_edit.setDate(QDate(start.year, start.month, start.day))
-        self.end_edit.setDate(QDate(end.year, end.month, end.day))
-
     # --------------------------------------------------------------- render
     def refresh(self) -> None:
         klass = self.class_combo.currentText().strip()
@@ -222,8 +202,7 @@ class ClassSummaryPage(QWidget):
             self._set_empty("Класс не выбран — данных для отображения нет")
             return
 
-        start = _qdate_to_date(self.start_edit.date())
-        end = _qdate_to_date(self.end_edit.date())
+        start, end = self.period.period()
         if start > end:
             self._set_empty("Начало периода позже конца — проверьте даты")
             return
@@ -346,7 +325,7 @@ class ClassSummaryPage(QWidget):
                     pass
 
         fig, canvas = make_figure()
-        fig.set_size_inches(12, 2.8)
+        fig.set_size_inches(12, 1.7)
         ax = fig.add_subplot(111)
         bars = ax.bar(
             range(1, self._num_tasks + 1), sums, color=Theme.PRIMARY, alpha=0.9
@@ -364,7 +343,7 @@ class ClassSummaryPage(QWidget):
         polish_axes(ax, grid_axis="y")
         fig.subplots_adjust(left=0.05, right=0.995, top=0.95, bottom=0.14)
 
-        canvas.setFixedHeight(int(2.8 * 100) + 10)
+        canvas.setFixedHeight(170)
         self.chart_layout.addWidget(canvas)
         self.chart_layout.addStretch()
 
@@ -475,8 +454,7 @@ class ClassSummaryPage(QWidget):
         if not klass or klass == "Нет данных":
             QMessageBox.warning(self, "Внимание", "Выберите класс")
             return
-        start = _qdate_to_date(self.start_edit.date())
-        end = _qdate_to_date(self.end_edit.date())
+        start, end = self.period.period()
         try:
             data = load_journal(
                 db_path(),
@@ -488,9 +466,7 @@ class ClassSummaryPage(QWidget):
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить журнал:\n{exc}")
             return
-        if not data.rows or not any(
-            any(grades for grades in row.grades.values()) for row in data.rows
-        ):
+        if not data.rows or not data.dates:
             QMessageBox.information(
                 self, "Информация", "Нет данных за выбранный период"
             )
@@ -534,18 +510,28 @@ class JournalDialog(QDialog):
         self.only_exam.setStyleSheet(checkbox_style())
         self.only_exam.toggled.connect(self._fill)
         toolbar.addWidget(self.only_exam)
+        self.avg_label = QLabel("Средний балл класса: -")
+        self.avg_label.setStyleSheet(
+            f"font-size: 13px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
+            "background: transparent;"
+        )
+        toolbar.addWidget(self.avg_label)
         toolbar.addStretch()
         close_btn = make_button("Закрыть", "secondary", height=32)
         close_btn.clicked.connect(self.accept)
         toolbar.addWidget(close_btn)
         layout.addLayout(toolbar)
 
-        headers = ["ФИО"] + [
+        headers = ["ФИО", "Ср."] + [
             f"{d.strftime('%d.%m')}{' *' if lesson_day is not None and d.weekday() == lesson_day else ''}"
             for d in data.dates
-        ] + ["Ср."]
+        ]
         self.table = stats_table(headers)
         self.table.setColumnWidth(0, 230)
+        self.table.setColumnWidth(1, 64)
+        avg_header = self.table.horizontalHeaderItem(1)
+        if avg_header is not None:
+            avg_header.setToolTip("Средний балл ученика за период")
         layout.addWidget(self.table, 1)
 
         self._data = data
@@ -563,6 +549,8 @@ class JournalDialog(QDialog):
         only_exam = self.only_exam.isChecked()
         rows = [row for row in self._data.rows if row.is_exam or not only_exam]
         self.table.setRowCount(len(rows))
+        class_sum = 0
+        class_count = 0
         for row_index, row in enumerate(rows):
             name = f"{row.fio} *".strip() if row.is_exam else row.fio
             total_sum = 0
@@ -570,10 +558,12 @@ class JournalDialog(QDialog):
             name_item = QTableWidgetItem(name)
             name_item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
             self.table.setItem(row_index, 0, name_item)
-            for date_index, record_date in enumerate(self._data.dates, 1):
+            for date_index, record_date in enumerate(self._data.dates, 2):
                 grades = row.grades.get(record_date, [])
                 text = ", ".join(str(g) for g in grades)
-                self.table.setItem(row_index, date_index, QTableWidgetItem(text))
+                item = QTableWidgetItem(text)
+                item.setTextAlignment(Qt.AlignCenter)
+                self.table.setItem(row_index, date_index, item)
                 for grade in grades:
                     try:
                         total_sum += int(grade)
@@ -581,9 +571,22 @@ class JournalDialog(QDialog):
                     except (TypeError, ValueError):
                         pass
             average = f"{total_sum / total_count:.2f}" if total_count else "-"
-            self.table.setItem(
-                row_index, len(self._data.dates) + 1, QTableWidgetItem(average)
+            avg_item = QTableWidgetItem(average)
+            avg_item.setTextAlignment(Qt.AlignCenter)
+            if total_count:
+                font = avg_item.font()
+                font.setBold(True)
+                avg_item.setFont(font)
+                avg_item.setForeground(QColor(Theme.PRIMARY))
+            self.table.setItem(row_index, 1, avg_item)
+            class_sum += total_sum
+            class_count += total_count
+        if class_count:
+            self.avg_label.setText(
+                f"Средний балл класса: {class_sum / class_count:.2f}"
             )
+        else:
+            self.avg_label.setText("Средний балл класса: -")
         self.table.resizeRowsToContents()
 
     def _export_excel(self) -> None:
@@ -622,7 +625,7 @@ class JournalDialog(QDialog):
                 excel_data.append(row_dict)
 
             frame = pd.DataFrame(excel_data)
-            frame = frame[["ФИО"] + date_headers + ["Ср. оценка"]]
+            frame = frame[["ФИО", "Ср. оценка"] + date_headers]
             with pd.ExcelWriter(path, engine="openpyxl") as writer:
                 frame.to_excel(
                     writer, sheet_name=f"Журнал {self._klass}", index=False

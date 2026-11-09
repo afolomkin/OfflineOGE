@@ -1,4 +1,4 @@
-"""Раздел «Динамика» Qt-админки.
+"""Раздел «Динамика навыков» центра статистики.
 
 Порт Tk-окна `app/skills/dynamics.py`: динамика освоения навыков
 ученика между двумя датами — сводка (улучшено/ухудшено/без изменений)
@@ -36,7 +36,7 @@ from app import _state
 from app.stats.data import skill_admin
 
 
-class DynamicsPage(QWidget):
+class SkillDynamicsPage(QWidget):
     """Динамика навыков ученика между двумя датами."""
 
     def __init__(self, parent: QWidget | None = None) -> None:

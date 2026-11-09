@@ -135,6 +135,9 @@ def build_app_qss() -> str:
         font-weight: bold;
     }}
     QHeaderView::section:horizontal {{ border-right: 1px solid {Theme.DIVIDER}; }}
+    /* Пустое место справа от последней колонки иначе красится тёмным
+       фоном стиля по умолчанию. */
+    QHeaderView {{ background-color: {Theme.BG_CARD}; }}
     QTableCornerButton::section {{
         background-color: {Theme.BG_CARD};
         border: none;

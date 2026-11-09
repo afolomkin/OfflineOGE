@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 
 from app.core import test_history_repo
 from app.core.data_manager import read_students_from_db
@@ -164,17 +164,13 @@ def load_journal(
     *,
     academic_year: str | None = None,
 ) -> JournalData:
-    """Журнал класса: все ученики класса × все даты периода.
+    """Журнал класса: все ученики класса × даты, когда были оценки.
 
     Строки включают и учеников без записей за период (как в legacy),
-    оценки собираются из записей test_history.
+    оценки собираются из записей test_history. Колонками идут только те
+    даты, когда хотя бы один ученик получил хотя бы одну оценку, — пустые
+    дни периода в журнале не показываются.
     """
-    dates: list[date] = []
-    current = date_from
-    while current <= date_to:
-        dates.append(current)
-        current += timedelta(days=1)
-
     exam_keys = _exam_keys(db_path, academic_year)
     grades_by_fio: dict[str, dict[date, list[int]]] = {}
     for record in test_history_repo.iter_records(
@@ -199,6 +195,16 @@ def load_journal(
         grades_by_fio.setdefault(fio, {}).setdefault(record_date, []).append(
             int(record.get("grade") or 0)
         )
+
+    # Колонки — только дни с реальными оценками (0 = оценки нет).
+    dates = sorted(
+        {
+            record_date
+            for grades in grades_by_fio.values()
+            for record_date, values in grades.items()
+            if any(value > 0 for value in values)
+        }
+    )
 
     # Ученики класса из таблицы students — чтобы журнал был полным.
     try:

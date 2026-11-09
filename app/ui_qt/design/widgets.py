@@ -619,6 +619,7 @@ TABLE_STYLE = f"""
         background-color: {Theme.PRIMARY_LIGHT};
         color: {Theme.TEXT_PRIMARY};
     }}
+    QHeaderView {{ background-color: {Theme.BG_CARD}; }}
     QHeaderView::section {{
         background-color: {Theme.BG_CARD};
         color: {Theme.TEXT_SECONDARY};
