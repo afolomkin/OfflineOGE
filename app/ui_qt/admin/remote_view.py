@@ -38,7 +38,7 @@ PEN_COLORS = (
 class _RemoteCanvas(QWidget):
     """Кадр экрана ученика с рисунком администратора поверх."""
 
-    strokes_changed = Signal()
+    strokes_changed = Signal(bool)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -61,7 +61,7 @@ class _RemoteCanvas(QWidget):
         self._strokes = []
         self._drawing = False
         self.update()
-        self.strokes_changed.emit()
+        self.strokes_changed.emit(True)
 
     def _image_rect(self) -> QRect:
         if self._image.isNull():
@@ -84,7 +84,9 @@ class _RemoteCanvas(QWidget):
         now = time.monotonic()
         if force or now - self._last_emit >= 0.15:
             self._last_emit = now
-            self.strokes_changed.emit()
+            # force передаём дальше: последний штрих нельзя терять из-за
+            # ограничения частоты записи на общую папку.
+            self.strokes_changed.emit(force)
 
     # --------------------------------------------------------------- mouse
     def mousePressEvent(self, event) -> None:  # noqa: N802
@@ -275,7 +277,15 @@ class RemoteViewWindow(QDialog):
         self._frame_timer.timeout.connect(self._refresh_frame)
         self._frame_timer.start()
 
+        self._strokes_timer = QTimer(self)
+        self._strokes_timer.setSingleShot(True)
+        self._strokes_timer.setInterval(160)
+        self._strokes_timer.timeout.connect(self._flush_strokes)
+
         self._write_session(force=True)
+        # Новое подключение начинается с чистого листа: рисунок прошлого
+        # сеанса не должен висеть у ученика.
+        self._write_strokes(force=True)
         log_action(
             f"Начат просмотр экрана: {self.display_name} "
             f"({entry.username or 'пользователь не определён'}), "
@@ -422,11 +432,19 @@ class RemoteViewWindow(QDialog):
     def _write_strokes(self, force: bool = False) -> None:
         now = time.monotonic()
         if not force and now - self._last_strokes_write < 0.15:
+            # Запись отложена, но не потеряна: последний штрих дошлём таймером,
+            # иначе ученик видит начало линии без конца.
+            if not self._strokes_timer.isActive():
+                self._strokes_timer.start()
             return
+        self._strokes_timer.stop()
         self._last_strokes_write = now
         remote_assist.write_strokes(
             self.base_path, self.instance_id, self.canvas._strokes
         )
+
+    def _flush_strokes(self) -> None:
+        self._write_strokes(force=True)
 
     def _clear_strokes(self) -> None:
         self.canvas._strokes = []

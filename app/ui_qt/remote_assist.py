@@ -1,4 +1,4 @@
-"""Удалённый просмотр экрана: сторона ученика.
+﻿"""Удалённый просмотр экрана: сторона ученика.
 
 Администратор пишет запрос в общую папку данных, а этот контроллер раз в
 секунду отправляет уменьшенный JPEG-кадр текущего окна (теста или главного)
@@ -136,7 +136,7 @@ class RemoteAssistController(QObject):
         self._frames_sent = 0
         self._last_error = ""
         self._last_report = 0.0
-        self._last_strokes_mtime = 0.0
+        self._strokes_key = None
         self._last_session_mtime = 0.0
         self._last_session_seen = 0.0
         self._overlay = RemoteOverlay()
@@ -187,7 +187,7 @@ class RemoteAssistController(QObject):
 
         if not self._active:
             self._active = True
-            self._last_strokes_mtime = 0.0
+            self._strokes_key = None
             self._capture_timer.start()
             self._capture()
         # Подтверждение отправляем до снятия кадра и повторяем, пока не
@@ -278,6 +278,7 @@ class RemoteAssistController(QObject):
         self._last_error = ""
         self._capture_timer.stop()
         self._session = {}
+        self._strokes_key = None
         self._overlay.set_strokes([])
         self._overlay.hide()
         if self.base_path and self.instance_id:
@@ -347,19 +348,31 @@ class RemoteAssistController(QObject):
 
     def _refresh_strokes(self) -> None:
         path = remote_assist.strokes_path(self.base_path, self.instance_id)
-        try:
-            mtime = os.path.getmtime(path)
-        except OSError:
-            if self._last_strokes_mtime:
-                self._last_strokes_mtime = 0.0
+        if not os.path.exists(path):
+            if self._strokes_key is not None:
+                self._strokes_key = None
                 self._overlay.set_strokes([])
             return
-        if mtime == self._last_strokes_mtime:
+        # Файл читаем каждый такт: полагаться на время изменения нельзя —
+        # кэш общей папки отдаёт старое время и рисунок «застревает».
+        try:
+            mtime = os.path.getmtime(path)
+            size = os.path.getsize(path)
+        except OSError:
             return
-        self._last_strokes_mtime = mtime
-        self._overlay.set_strokes(
-            remote_assist.read_strokes(self.base_path, self.instance_id)
-        )
+        data = remote_assist.read_json(path)
+        if data is None:
+            return  # файл переписывается прямо сейчас — подождём такт
+        try:
+            changed_at = float(data.get("updated_at") or 0)
+        except (TypeError, ValueError):
+            changed_at = 0.0
+        key = (mtime, size, changed_at)
+        if key == self._strokes_key:
+            return
+        self._strokes_key = key
+        strokes = data.get("strokes")
+        self._overlay.set_strokes(strokes if isinstance(strokes, list) else [])
 
     # -------------------------------------------------------------- public
     def stop(self) -> None:
