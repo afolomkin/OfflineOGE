@@ -164,6 +164,9 @@ class RemoteAssistController(QObject):
         if session is None:
             if self._active:
                 self._stop()
+                return
+            # Просмотра нет, но папку уже создавали: пусть окно администратора
+            # знает, что программа жива и запроса не видит.
             self._report(False)
             return
 
