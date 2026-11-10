@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QWidget
 
 from app import _state
 from app.core import remote_assist
+from app.version import APP_VERSION
 
 
 class RemoteOverlay(QWidget):
@@ -158,6 +159,17 @@ class RemoteAssistController(QObject):
             self._last_strokes_mtime = 0.0
             self._capture_timer.start()
             self._capture()
+            self._send_ack()
+
+    def _send_ack(self) -> None:
+        """Отмечает, что запрос получен, — даже если кадр снять не удалось."""
+        if not self.base_path or not self.instance_id:
+            return
+        remote_assist.write_ack(
+            self.base_path,
+            self.instance_id,
+            {"version": APP_VERSION},
+        )
 
     def _stop(self) -> None:
         self._active = False

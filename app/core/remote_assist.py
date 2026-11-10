@@ -4,6 +4,7 @@
 
 ``<данные>/remote/<instance_id>/``
     ``session.json`` — запрос администратора на просмотр;
+    ``ack.json``    — отметка ученика «запрос получен» (с версией программы);
     ``frame.jpg``   — последний кадр экрана ученика;
     ``strokes.json``— рисунок администратора поверх кадра.
 
@@ -20,8 +21,8 @@ import time
 
 REMOTE_DIRNAME = "remote"
 DEFAULT_INTERVAL_MS = 1000
-DEFAULT_MAX_WIDTH = 1280
-DEFAULT_QUALITY = 55
+DEFAULT_MAX_WIDTH = 1024
+DEFAULT_QUALITY = 50
 SESSION_TTL_SECONDS = 20
 
 
@@ -48,17 +49,33 @@ def strokes_path(base_path: str, instance_id: str) -> str:
     return os.path.join(instance_dir(base_path, instance_id), "strokes.json")
 
 
+def ack_path(base_path: str, instance_id: str) -> str:
+    return os.path.join(instance_dir(base_path, instance_id), "ack.json")
+
+
 def _atomic_write(path: str, data: bytes) -> bool:
+    """Атомарная запись с повторами: на общей папке файл может быть занят."""
+    temporary = f"{path}.{os.getpid()}.tmp"
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        temporary = path + ".tmp"
         with open(temporary, "wb") as stream:
             stream.write(data)
-        os.replace(temporary, path)
-        return True
+        for attempt in range(3):
+            try:
+                os.replace(temporary, path)
+                return True
+            except OSError:
+                if attempt == 2:
+                    raise
+                time.sleep(0.05)
     except OSError as exc:
         print(f"[remote] не удалось записать {path}: {exc}")
+        try:
+            os.remove(temporary)
+        except OSError:
+            pass
         return False
+    return False
 
 
 def write_json(path: str, payload: dict) -> bool:
@@ -119,8 +136,22 @@ def stop_session(base_path: str, instance_id: str, *, remove_files: bool = True)
     directory = instance_dir(base_path, instance_id)
     names = ["session.json"]
     if remove_files:
-        names += ["frame.jpg", "strokes.json", "frame.jpg.tmp", "strokes.json.tmp"]
+        names += ["frame.jpg", "strokes.json", "ack.json"]
     for name in names:
+        try:
+            os.remove(os.path.join(directory, name))
+        except OSError:
+            pass
+    if not remove_files:
+        return
+    # Недописанные временные файлы могли остаться после сбоя сети.
+    try:
+        leftovers = os.listdir(directory)
+    except OSError:
+        return
+    for name in leftovers:
+        if not name.endswith(".tmp"):
+            continue
         try:
             os.remove(os.path.join(directory, name))
         except OSError:
@@ -129,6 +160,17 @@ def stop_session(base_path: str, instance_id: str, *, remove_files: bool = True)
 
 def write_frame(base_path: str, instance_id: str, data: bytes) -> bool:
     return _atomic_write(frame_path(base_path, instance_id), data)
+
+
+def write_ack(base_path: str, instance_id: str, info: dict) -> bool:
+    """Отметка «запрос получен» — чтобы админ видел, что программа ответила."""
+    payload = dict(info or {})
+    payload["updated_at"] = time.time()
+    return write_json(ack_path(base_path, instance_id), payload)
+
+
+def read_ack(base_path: str, instance_id: str) -> dict | None:
+    return read_json(ack_path(base_path, instance_id))
 
 
 def write_strokes(base_path: str, instance_id: str, strokes: list[dict]) -> bool:
@@ -150,14 +192,17 @@ __all__ = [
     "DEFAULT_QUALITY",
     "REMOTE_DIRNAME",
     "SESSION_TTL_SECONDS",
+    "ack_path",
     "frame_path",
     "instance_dir",
+    "read_ack",
     "read_session",
     "read_strokes",
     "remote_dir",
     "session_path",
     "stop_session",
     "strokes_path",
+    "write_ack",
     "write_frame",
     "write_json",
     "write_session",

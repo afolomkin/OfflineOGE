@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from app import _state
-from app.core import adaptive, anti_cheat, drafts_repo, settings_repo, test_history_repo
+from app.core import adaptive, anti_cheat, drafts_repo, pending_sessions, settings_repo, test_history_repo
 from app.core.subject_profile import current_profile
 from app.core.tasks_repository import get_answer_map
 from app.core.utils import Utils
@@ -159,11 +159,10 @@ class TestSession:
     def _restore(self) -> None:
         """Подхватывает отложенную сессию, если вариант совпадает."""
         try:
-            sessions = self.utils.load_sessions()
+            saved = pending_sessions.load_session(self.filepath, self.student_key)
         except Exception:
-            sessions = {}
+            saved = None
 
-        saved = sessions.get(self.student_key)
         if not saved or str(saved.get("variant", "")) != str(self.variant):
             # Свежий тест: не тащим времена из предыдущего прохождения.
             _state.task_elapsed_time = {}
@@ -444,9 +443,7 @@ class TestSession:
             },
             "canvas_size": list(self.canvas_size),
         }
-        sessions = self.utils.load_sessions()
-        sessions[self.student_key] = session_data
-        self.utils.save_sessions(sessions)
+        pending_sessions.save_session(self.filepath, self.student_key, session_data)
         self.total_spent_before = total
         self.start_time = 0.0
         try:

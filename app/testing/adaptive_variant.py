@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
-from app.core.tasks_repository import get_task_filenames_by_level_and_task_number
+from app.core.tasks_repository import get_task_filenames_by_level
 
 
 PRIORITY_COEFFICIENTS = {
@@ -142,15 +142,14 @@ def _load_positions(
     raw_positions: list[tuple[int, str, list[str], list[str], dict[str, str]]] = []
     task_ids: list[str] = []
     storage = TaskStorage(base_path, task_numbers=range(1, task_count + 1))
+    level_files_by_number = get_task_filenames_by_level(base_path, level)
 
     for task_num in range(1, task_count + 1):
         entries = storage.task_files(task_num)
         all_files = [name for name, _full in entries]
         files_by_name = {name: full for name, full in entries}
         all_files_set = set(all_files)
-        level_files = get_task_filenames_by_level_and_task_number(
-            base_path, level, task_num
-        )
+        level_files = level_files_by_number.get(task_num, [])
         filenames = [name for name in level_files if name in all_files_set]
         raw_positions.append(
             (task_num, storage.existing_task_dir(task_num), filenames, all_files, files_by_name)

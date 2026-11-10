@@ -360,16 +360,29 @@ def get_answer_map(base_path):
     return answers
 
 
+def get_task_filenames_by_level(base_path, level):
+    """Имена файлов по номерам заданий для одного уровня.
+
+    Один запрос к таблице ``tasks`` на весь вариант вместо отдельного
+    запроса на каждый номер задания — на сетевой базе это заметная
+    экономия времени при старте теста.
+    """
+    task_level = int(level)
+    grouped: dict[int, list[str]] = {}
+    for task in list_tasks(base_path):
+        if task["level"] != task_level:
+            continue
+        image_path = task["image_path"]
+        number_text, _sep, name = image_path.partition("/")
+        if not name or not number_text.isdigit():
+            continue
+        grouped.setdefault(int(number_text), []).append(os.path.basename(name))
+    return grouped
+
+
 def get_task_filenames_by_level_and_task_number(base_path, level, task_number):
     """Возвращает имена файлов заданий заданного номера и уровня."""
-    task_number_prefix = f"{int(task_number)}/"
-    task_level = int(level)
-    filenames = []
-    for task in list_tasks(base_path):
-        image_path = task["image_path"]
-        if task["level"] == task_level and image_path.startswith(task_number_prefix):
-            filenames.append(os.path.basename(image_path))
-    return filenames
+    return list(get_task_filenames_by_level(base_path, level).get(int(task_number), ()))
 
 
 def format_tasks_text(base_path):

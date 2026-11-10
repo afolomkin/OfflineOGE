@@ -16,6 +16,7 @@ import getpass
 from app import _state
 
 from app.core.data_manager import read_students_from_db
+from app.core import pending_sessions
 from app.core import test_history_repo
 from app.core import log_repo
 from app.core.task_storage import TaskStorage
@@ -106,28 +107,20 @@ class Utils:
             print("Файл не найден")
 
     def load_sessions(self):
-        """Загрузка сессий учеников."""
-        session_file = self.filepath + "/active_sessions.json"
-        if not os.path.exists(session_file):
-            return {}
-        try:
-            with open(session_file, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return {}
+        """Все отложенные тесты (для совместимости со старым API).
+
+        Основной путь — :func:`app.core.pending_sessions.load_session`:
+        он читает только файл нужного ученика, а не общий JSON на всех.
+        """
+        return pending_sessions.load_all(self.filepath)
 
     def save_sessions(self, data):
         """Сохранение сессий учеников."""
-        session_file = self.filepath + "/active_sessions.json"
-        with open(session_file, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=4)
+        pending_sessions.save_all(self.filepath, data)
 
     def delete_student_session(self, student_key):
         """Удаление сессии ученика."""
-        sessions = self.load_sessions()
-        if student_key in sessions:
-            del sessions[student_key]
-            self.save_sessions(sessions)
+        pending_sessions.delete_session(self.filepath, student_key)
 
     def load_class_list(self, academic_year=None):
         """Загрузка списка классов из таблицы students в database.db.

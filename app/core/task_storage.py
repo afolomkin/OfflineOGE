@@ -185,15 +185,21 @@ class TaskStorage:
         for layout in (self.layout, self.alternate_layout):
             directory = self.task_dir(number, layout)
             try:
-                names = sorted(os.listdir(directory))
+                with os.scandir(directory) as scanned:
+                    entries = sorted(scanned, key=lambda item: item.name)
             except OSError:
                 continue
-            for name in names:
-                full = os.path.join(directory, name)
-                if name in seen or not os.path.isfile(full):
+            for entry in entries:
+                name = entry.name
+                if name in seen:
+                    continue
+                try:
+                    if not entry.is_file():
+                        continue
+                except OSError:
                     continue
                 seen.add(name)
-                result.append((name, full))
+                result.append((name, entry.path))
         return result
 
     def scan_entries(self) -> list[tuple[str, str]]:

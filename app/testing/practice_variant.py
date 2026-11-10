@@ -14,7 +14,7 @@ import os
 import random
 
 from app.core.task_storage import TaskStorage
-from app.core.tasks_repository import get_task_filenames_by_level_and_task_number
+from app.core.tasks_repository import get_task_filenames_by_level
 from app.testing.adaptive_variant import _score_task, load_task_skills
 
 PRACTICE_TASK_COUNT = 3
@@ -29,6 +29,7 @@ def _rank_candidates(
     task_num: int,
     db_path: str,
     student_skills: dict,
+    level_files_by_number: dict[int, list[str]] | None = None,
 ) -> list[str]:
     """Физические пути заданий номера, отсортированные «слабые первыми»."""
     storage = TaskStorage(base_path, task_numbers=(task_num,))
@@ -37,11 +38,11 @@ def _rank_candidates(
         return []
 
     by_name = {name: full for name, full in entries}
+    if level_files_by_number is None:
+        level_files_by_number = get_task_filenames_by_level(base_path, level)
     level_names = [
         name
-        for name in get_task_filenames_by_level_and_task_number(
-            base_path, level, task_num
-        )
+        for name in level_files_by_number.get(task_num, [])
         if name in by_name
     ]
     names = level_names or list(by_name)
@@ -86,9 +87,15 @@ def build_practice_images(
         return []
 
     db_path = db_path or os.path.join(base_path, "database.db")
+    level_files_by_number = get_task_filenames_by_level(base_path, level)
     pools = {
         task_num: _rank_candidates(
-            base_path, level, task_num, db_path, student_skills
+            base_path,
+            level,
+            task_num,
+            db_path,
+            student_skills,
+            level_files_by_number,
         )
         for task_num in types
     }

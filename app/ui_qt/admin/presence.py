@@ -26,6 +26,7 @@ from app import _state
 from app.core import computer_names, presence
 from app.core.action_log import log_action
 from app.ui_qt.admin.remote_view import RemoteViewWindow
+from app.version import APP_VERSION
 from app.ui_qt.design.widgets import (
     Card,
     empty_state,
@@ -56,6 +57,22 @@ def _section_name(value: str) -> str:
         "stats": "Статистика",
         "admin": "Администратор",
     }.get(value, value or "—")
+
+
+def _version_parts(value: str) -> tuple[int, ...]:
+    parts = []
+    for chunk in str(value or "").split("."):
+        digits = "".join(char for char in chunk if char.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts) or (0,)
+
+
+def _supports_remote_view(entry: presence.PresenceEntry) -> bool:
+    """Умеет ли версия на компьютере присылать кадры экрана."""
+    version = str(entry.version or "").strip()
+    if not version:
+        return False
+    return _version_parts(version) >= _version_parts(APP_VERSION)
 
 
 class PresencePage(QWidget):
@@ -102,7 +119,8 @@ class PresencePage(QWidget):
         )
         self.view_btn.setEnabled(False)
         self.view_btn.setToolTip(
-            "Показать экран выбранного компьютера и рисовать подсказки поверх теста"
+            "Показать экран выбранного компьютера и рисовать подсказки поверх теста. "
+            f"Работает на компьютерах с версией {APP_VERSION} и новее."
         )
         self.view_btn.clicked.connect(self._open_remote)
         header.layout().addWidget(self.view_btn)
@@ -128,6 +146,7 @@ class PresencePage(QWidget):
         self.table = stats_table(
             [
                 "Компьютер",
+                "Версия",
                 "Пользователь Windows",
                 "Ученик",
                 "Раздел программы",
@@ -160,6 +179,8 @@ class PresencePage(QWidget):
             "компьютерам по сети. Кнопка «Смотреть экран» запрашивает "
             "уменьшенный кадр выбранного компьютера примерно раз в секунду; "
             "рисунок поверх кадра ученик видит прямо на окне теста. "
+            f"Кадры умеют присылать только версии {APP_VERSION} и новее — "
+            "это видно в колонке «Версия» (прочерк — старая сборка). "
             "Кнопка «Переименовать» задаёт понятное имя вместо WIN-… — оно "
             "сразу используется в этом списке и в журнале действий."
         )
@@ -207,6 +228,7 @@ class PresencePage(QWidget):
             shown_name = names.get(real_name, real_name) or "—"
             values = [
                 shown_name,
+                entry.version or "—",
                 entry.username or "—",
                 entry.student or "—",
                 _section_name(entry.section),
@@ -224,6 +246,13 @@ class PresencePage(QWidget):
                         f"Настоящее имя: {real_name}"
                         if shown_name != real_name
                         else real_name
+                    )
+                if column == 1:
+                    item.setToolTip(
+                        f"Версия программы: {entry.version}"
+                        if entry.version
+                        else "Версия не определена — скорее всего, на компьютере "
+                        f"сборка ниже {APP_VERSION}. Удалённый просмотр не работает."
                     )
             if selected_id and entry.instance_id == selected_id:
                 selected_row = row
@@ -332,6 +361,26 @@ class PresencePage(QWidget):
         entry = self._selected_entry()
         if entry is None:
             return
+        if not _supports_remote_view(entry):
+            filepath = getattr(_state, "filepath", "") or ""
+            name = (
+                computer_names.display_name(filepath, entry.computer_name)
+                or entry.computer_name
+                or "компьютер"
+            )
+            shown = entry.version or "не определена"
+            answer = QMessageBox.question(
+                self,
+                "Удалённый просмотр",
+                f"На компьютере {name} версия {shown}, а для показа экрана "
+                f"нужна {APP_VERSION} или новее.\n\n"
+                "Скорее всего, кадры не придут: обновите программу на этом "
+                "компьютере.\n\nОткрыть окно всё равно?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
         if self._remote_window is not None:
             try:
                 self._remote_window.close()

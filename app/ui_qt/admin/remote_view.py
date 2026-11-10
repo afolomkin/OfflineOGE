@@ -26,6 +26,7 @@ from app.core import computer_names, presence, remote_assist
 from app.core.action_log import log_action
 from app.ui_qt.design.widgets import make_button
 from app.ui_qt.theme import Theme
+from app.version import APP_VERSION
 
 PEN_COLORS = (
     ("Красный", "#EF4444"),
@@ -202,6 +203,8 @@ class RemoteViewWindow(QDialog):
         self._last_frame_mtime = 0.0
         self._last_session_write = 0.0
         self._last_strokes_write = 0.0
+        self._opened_at = time.monotonic()
+        self._last_frame_at: float | None = None
 
         self.setWindowTitle(
             f"Экран: {self.display_name} — "
@@ -231,6 +234,7 @@ class RemoteViewWindow(QDialog):
                 entry.username or "",
                 entry.student or "",
                 entry.section or "",
+                f"версия {entry.version}" if entry.version else "",
             )
             if part
         )
@@ -302,26 +306,71 @@ class RemoteViewWindow(QDialog):
         try:
             mtime = os.path.getmtime(path)
         except OSError:
-            self.status.setText(
-                "Кадр ещё не получен. Проверьте, что компьютер ученика включён "
-                "и видит общую папку данных."
-            )
+            self._show_waiting()
             return
         if mtime == self._last_frame_mtime:
+            self._check_freshness()
             return
         self._last_frame_mtime = mtime
-        image = QImage(path)
+
+        # Читаем кадр байтами и декодируем из памяти: файл на общей папке
+        # не остаётся открытым, пока идёт разбор картинки.
+        image = QImage()
+        try:
+            with open(path, "rb") as stream:
+                image = QImage.fromData(stream.read())
+        except OSError:
+            image = QImage()
         if image.isNull():
             self.status.setText("Не удалось прочитать кадр с компьютера ученика.")
             return
+
+        self._last_frame_at = time.monotonic()
         self.canvas.set_image(image)
         try:
             stamp = datetime.fromtimestamp(mtime).strftime("%H:%M:%S")
         except (OSError, ValueError):
             stamp = "—"
+        version = self.entry.version or "не определена"
         self.status.setText(
-            f"Последний кадр: {stamp} • рисунок виден ученику поверх окна теста"
+            f"Последний кадр: {stamp} • версия {version} • "
+            "рисунок виден ученику поверх окна теста"
         )
+
+    def _show_waiting(self) -> None:
+        """Кадров ещё нет: подсказываем, что проверить."""
+        since = self._last_frame_at or self._opened_at
+        waited = max(0, int(time.monotonic() - since))
+        if self._last_frame_at is None and waited < 6:
+            self.status.setText("Подключаюсь к компьютеру…")
+            return
+        ack = remote_assist.read_ack(self.base_path, self.instance_id)
+        if ack:
+            version = str(ack.get("version") or "не определена")
+            self.status.setText(
+                f"Компьютер получил запрос (версия {version}), но кадры не "
+                f"приходят ({waited} с). Возможно, окно программы свёрнуто "
+                "или на компьютере нет прав на запись в общую папку."
+            )
+            return
+        version = self.entry.version or "не определена"
+        self.status.setText(
+            f"Кадры не приходят ({waited} с). Версия на компьютере: {version}. "
+            f"Проверьте, что там запущена версия {APP_VERSION} или новее "
+            "и компьютер видит общую папку данных."
+        )
+
+    def _check_freshness(self) -> None:
+        """Новый кадр не появился: предупреждаем, если связь пропала."""
+        if self._last_frame_at is None:
+            self._show_waiting()
+            return
+        age = int(time.monotonic() - self._last_frame_at)
+        if age > 5:
+            self.status.setText(
+                f"Кадры перестали приходить ({age} с назад). Возможно, ученик "
+                "закрыл программу или пропала связь с папкой данных."
+            )
 
     # -------------------------------------------------------------- strokes
     def _on_color_changed(self) -> None:

@@ -20,6 +20,7 @@ from app import _state
 from app.core import presence, settings_repo
 from app.core.student_profile_repo import load_profile
 from app.core.subject_profile import load_subject_profile
+from app.version import APP_VERSION
 from app.testing.practice_variant import (
     PRACTICE_TASK_COUNT,
     build_practice_images,
@@ -602,6 +603,7 @@ class MainWindow(QMainWindow):
             updated_at=time.time(),
             student=student,
             section=section,
+            version=APP_VERSION,
         )
         if not presence.write_entry(filepath, entry) and not self._presence_error_logged:
             self._presence_error_logged = True

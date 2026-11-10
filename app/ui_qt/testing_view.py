@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
+from app.core import pending_sessions
 from app.core import test_history_repo
 from app.core.action_log import log_action
 from app.core.offline_exchange import import_test_from_file, PACKAGE_EXTENSION
@@ -252,8 +253,8 @@ class TestingView(QWidget):
         student_key = f"{cn}_{sn}_{fn}_{pt}"
         try:
             utils = _state.utils or Utils(_state.filepath)
-            sessions = utils.load_sessions()
-            if student_key in sessions:
+            saved = pending_sessions.load_session(_state.filepath, student_key)
+            if saved:
                 if _ask_yes_no(
                     self,
                     "Найден черновик",
@@ -262,7 +263,6 @@ class TestingView(QWidget):
                     yes_text="Продолжить",
                     no_text="Начать заново",
                 ):
-                    saved = sessions[student_key]
                     _state.pending_test_data = {
                         "student": [cn, sn, fn, pt, str(saved["variant"]), str(saved["date"])],
                         "images": list(saved["images"]),
@@ -273,7 +273,7 @@ class TestingView(QWidget):
                     )
                     return True
                 else:
-                    utils.delete_student_session(student_key)
+                    pending_sessions.delete_session(_state.filepath, student_key)
         except Exception as ex:
             print(f"Ошибка проверки черновика: {ex}")
         return False

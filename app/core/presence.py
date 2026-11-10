@@ -36,6 +36,8 @@ class PresenceEntry:
     updated_at: float
     student: str = ""
     section: str = ""
+    #: Версия программы на этом компьютере (пусто у старых сборок).
+    version: str = ""
 
 
 def presence_dir(base_path: str) -> str:
@@ -98,6 +100,7 @@ def _entry_from_data(data: dict) -> PresenceEntry | None:
             updated_at=float(data.get("updated_at") or 0),
             student=str(data.get("student") or ""),
             section=str(data.get("section") or ""),
+            version=str(data.get("version") or ""),
         )
     except (KeyError, TypeError, ValueError):
         return None
