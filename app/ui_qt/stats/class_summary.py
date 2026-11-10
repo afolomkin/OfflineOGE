@@ -129,10 +129,18 @@ class ClassSummaryPage(QWidget):
         filters.addWidget(self.class_combo)
 
         filters.addSpacing(8)
-        filters.addWidget(filter_label("Период:"))
-        self.period = PeriodSelector()
+        # Подпись и выбор периода — один блок: при нехватке ширины
+        # они переносятся на новую строку вместе, а не по отдельности.
+        period_row = QHBoxLayout()
+        period_row.setContentsMargins(0, 0, 0, 0)
+        period_row.setSpacing(8)
+        period_row.addWidget(filter_label("Период:"))
+        # По умолчанию — текущая неделя; при необходимости период
+        # задаётся вручную полями «От» и «До».
+        self.period = PeriodSelector(default_key="week", allow_custom=True)
         self.period.changed.connect(self.refresh)
-        filters.addWidget(self.period)
+        period_row.addWidget(self.period)
+        filters.addLayout(period_row)
 
         self.only_exam_check = QCheckBox("Только сдающие (*)")
         self.only_exam_check.setStyleSheet(checkbox_style())

@@ -2,8 +2,8 @@
 
 Вместо двух полей с датами страницы используют один компактный список
 пресетов. Так отчёт открывается в понятном периоде («этот месяц»,
-«прошлая неделя»), а календарный попап с системной тёмной палитрой
-больше не нужен.
+«прошлая неделя»). Если нужен произвольный диапазон, включается режим
+«Свой период» — тогда рядом появляются поля «От» и «До».
 """
 
 from __future__ import annotations
@@ -12,11 +12,11 @@ import calendar
 import datetime as dt
 import re
 
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QWidget
+from PySide6.QtCore import QDate, QTimer, Signal
+from PySide6.QtWidgets import QComboBox, QDateEdit, QHBoxLayout, QWidget
 
 from app import _state
-from app.ui_qt.stats.common import combo_style
+from app.ui_qt.stats.common import combo_style, filter_label
 
 MONTH_NAMES = (
     "Январь",
@@ -35,6 +35,10 @@ MONTH_NAMES = (
 
 #: Пресет, который выбирается при открытии страницы.
 DEFAULT_KEY = "month"
+
+#: Пункт «Свой период»: вместо готового диапазона показывает поля «От»/«До».
+CUSTOM_KEY = "custom"
+CUSTOM_LABEL = "Свой период"
 
 
 def _week_range(today: dt.date, weeks_ago: int = 0) -> tuple[dt.date, dt.date]:
@@ -74,6 +78,14 @@ def _format_range(start: dt.date, end: dt.date) -> str:
     return f"{start:%d.%m} – {end:%d.%m}"
 
 
+def _qdate_to_date(value: QDate) -> dt.date:
+    return dt.date(value.year(), value.month(), value.day())
+
+
+def _date_to_qdate(value: dt.date) -> QDate:
+    return QDate(value.year, value.month, value.day)
+
+
 def _build_presets(today: dt.date) -> list[tuple[str, str, dt.date, dt.date]]:
     """(подпись, ключ, начало, конец) — в порядке показа в списке."""
     week_start, week_end = _week_range(today)
@@ -108,13 +120,23 @@ def _build_presets(today: dt.date) -> list[tuple[str, str, dt.date, dt.date]]:
 
 
 class PeriodSelector(QWidget):
-    """Компактный список готовых периодов (даты — в подсказке)."""
+    """Список готовых периодов и, при необходимости, диапазон «От — До»."""
 
     changed = Signal()
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        default_key: str = DEFAULT_KEY,
+        allow_custom: bool = False,
+    ) -> None:
         super().__init__(parent)
         self.setStyleSheet("background: transparent;")
+
+        self._allow_custom = allow_custom
+        self._last_preset_range: tuple[dt.date, dt.date] | None = None
+        self._custom_range: tuple[dt.date, dt.date] | None = None
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -127,37 +149,127 @@ class PeriodSelector(QWidget):
         self.combo.setMinimumWidth(170)
         self.combo.setSizeAdjustPolicy(QComboBox.AdjustToContents)
         self.combo.setStyleSheet(combo_style())
-        self.combo.addItems([label for label, _key, _start, _end in self._presets])
+        labels = [label for label, _key, _start, _end in self._presets]
+        if allow_custom:
+            labels.append(CUSTOM_LABEL)
+        self.combo.addItems(labels)
         default_index = next(
-            (index for index, item in enumerate(self._presets) if item[1] == DEFAULT_KEY),
+            (index for index, item in enumerate(self._presets) if item[1] == default_key),
             0,
         )
         self.combo.setCurrentIndex(default_index)
         layout.addWidget(self.combo)
 
+        # Поля произвольного периода: видны только в режиме «Свой период».
+        self._from_label = filter_label("От:")
+        self.start_edit = self._make_date_edit()
+        self._to_label = filter_label("До:")
+        self.end_edit = self._make_date_edit()
+        for widget in (self._from_label, self.start_edit, self._to_label, self.end_edit):
+            layout.addWidget(widget)
+
+        # Ввод даты с клавиатуры не должен дёргать отчёт на каждый символ.
+        self._changed_timer = QTimer(self)
+        self._changed_timer.setSingleShot(True)
+        self._changed_timer.setInterval(250)
+        self._changed_timer.timeout.connect(self.changed.emit)
+
+        self.start_edit.dateChanged.connect(
+            lambda _value: self._on_date_changed(start=True)
+        )
+        self.end_edit.dateChanged.connect(
+            lambda _value: self._on_date_changed(start=False)
+        )
         self.combo.currentIndexChanged.connect(self._on_changed)
+
+        self._set_custom_visible(False)
+        self._last_preset_range = self._preset_period()
         self._update_range()
 
     # ------------------------------------------------------------- API
     def period(self) -> tuple[dt.date, dt.date]:
-        index = max(0, self.combo.currentIndex())
-        _label, _key, start, end = self._presets[index]
-        return start, end
+        if self._is_custom():
+            return (
+                _qdate_to_date(self.start_edit.date()),
+                _qdate_to_date(self.end_edit.date()),
+            )
+        return self._preset_period()
 
     def key(self) -> str:
-        index = max(0, self.combo.currentIndex())
-        return self._presets[index][1]
+        if self._is_custom():
+            return CUSTOM_KEY
+        return self._presets[self._preset_index()][1]
 
     def set_key(self, key: str) -> None:
+        if key == CUSTOM_KEY and self._allow_custom:
+            self.combo.setCurrentIndex(len(self._presets))
+            return
         for index, item in enumerate(self._presets):
             if item[1] == key:
                 self.combo.setCurrentIndex(index)
                 return
 
     # --------------------------------------------------------- internal
+    def _make_date_edit(self) -> QDateEdit:
+        edit = QDateEdit()
+        edit.setCalendarPopup(True)
+        edit.setDisplayFormat("dd.MM.yyyy")
+        edit.setFixedHeight(34)
+        edit.setMinimumWidth(132)
+        edit.setStyleSheet(combo_style())
+        return edit
+
+    def _preset_index(self) -> int:
+        return min(max(0, self.combo.currentIndex()), len(self._presets) - 1)
+
+    def _preset_period(self) -> tuple[dt.date, dt.date]:
+        _label, _key, start, end = self._presets[self._preset_index()]
+        return start, end
+
+    def _is_custom(self) -> bool:
+        return self._allow_custom and self.combo.currentIndex() >= len(self._presets)
+
+    def _set_custom_visible(self, visible: bool) -> None:
+        for widget in (self._from_label, self.start_edit, self._to_label, self.end_edit):
+            widget.setVisible(visible)
+        self.updateGeometry()
+
+    def _set_dates(self, start: dt.date, end: dt.date) -> None:
+        for edit, value in ((self.start_edit, start), (self.end_edit, end)):
+            edit.blockSignals(True)
+            edit.setDate(_date_to_qdate(value))
+            edit.blockSignals(False)
+
     def _on_changed(self, _index: int) -> None:
+        if self._is_custom():
+            # Первый вход в «Свой период» начинается с последнего готового
+            # диапазона (на страницах по умолчанию — текущая неделя).
+            if self._custom_range is None:
+                self._custom_range = (
+                    self._last_preset_range or _week_range(dt.date.today())
+                )
+            self._set_dates(*self._custom_range)
+        else:
+            self._last_preset_range = self._preset_period()
+        self._set_custom_visible(self._is_custom())
         self._update_range()
         self.changed.emit()
+
+    def _on_date_changed(self, *, start: bool) -> None:
+        if not self._is_custom():
+            return
+        start_date = _qdate_to_date(self.start_edit.date())
+        end_date = _qdate_to_date(self.end_edit.date())
+        # Диапазон не «переворачиваем»: вторая дата подтягивается за первой.
+        if start_date > end_date:
+            if start:
+                end_date = start_date
+            else:
+                start_date = end_date
+            self._set_dates(start_date, end_date)
+        self._custom_range = (start_date, end_date)
+        self._update_range()
+        self._changed_timer.start()
 
     def _update_range(self) -> None:
         # Точные даты — в подсказке: список остаётся компактным.
@@ -165,4 +277,4 @@ class PeriodSelector(QWidget):
         self.combo.setToolTip(f"Период отчёта: {_format_range(start, end)}")
 
 
-__all__ = ["PeriodSelector", "academic_start_year"]
+__all__ = ["CUSTOM_KEY", "PeriodSelector", "academic_start_year"]
