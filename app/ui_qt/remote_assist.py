@@ -42,7 +42,13 @@ class RemoteOverlay(QWidget):
         self._strokes: list[dict] = []
 
     def set_target(self, target: QWidget | None) -> None:
+        if target is self._target:
+            return
+        # Рисунок относится к конкретному окну. Ученик вышел из теста —
+        # подсказки снимаем, иначе они висят поверх меню.
         self._target = target
+        self._strokes = []
+        self.hide()
 
     def set_strokes(self, strokes: list[dict]) -> None:
         self._strokes = strokes if isinstance(strokes, list) else []
@@ -335,9 +341,9 @@ class RemoteAssistController(QObject):
         self._frames_sent += 1
         self._last_error = ""
 
-        self._refresh_strokes()
         self._overlay.set_target(target)
         self._overlay.refresh_geometry()
+        self._refresh_strokes()
 
     def _refresh_strokes(self) -> None:
         path = remote_assist.strokes_path(self.base_path, self.instance_id)

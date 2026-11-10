@@ -136,8 +136,16 @@ def read_entries(
         entry = _entry_from_data(data)
         if entry is None:
             continue
-        if not include_stale and moment - entry.updated_at > STALE_AFTER_SECONDS:
-            continue
+        if not include_stale:
+            age = moment - entry.updated_at
+            try:
+                # Часы на компьютерах расходятся на минуты: если файл heartbeat
+                # свежий по времени сервера, запись считаем живой.
+                age_file = moment - os.path.getmtime(path)
+            except OSError:
+                age_file = age
+            if min(age, age_file) > STALE_AFTER_SECONDS:
+                continue
         entries.append(entry)
 
     entries.sort(key=lambda item: (item.computer_name.lower(), item.username.lower()))

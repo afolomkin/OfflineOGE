@@ -277,7 +277,12 @@ def _log_where(
     if computer:
         # В журнале хранится настоящее имя (WIN-...), а фильтр показывает
         # виртуальное. Переводим выбранное отображаемое имя обратно.
-        raws = [raw for raw, shown in names.items() if shown == computer]
+        raws = [
+            raw
+            for raw, shown in names.items()
+            if computer_names.normalize_name(shown)
+            == computer_names.normalize_name(computer)
+        ]
         if not raws:
             raws = [computer]
         placeholders = ", ".join("?" for _ in raws)
@@ -345,7 +350,7 @@ def fetch_log(
         LogEntry(
             created_at=str(row[0]),
             action=str(row[1]),
-            computer_name=names.get(str(row[2]), str(row[2])),
+            computer_name=computer_names.lookup(names, str(row[2])),
             hostname=str(row[3]),
             ip_address=str(row[4]),
             username=str(row[5]),
@@ -396,7 +401,7 @@ def log_computers(base_path: str) -> list[str]:
     finally:
         conn.close()
     names = computer_names.load_names(base_path)
-    return sorted({names.get(str(row[0]), str(row[0])) for row in rows})
+    return sorted({computer_names.lookup(names, str(row[0])) for row in rows})
 
 
 def log_span(base_path: str) -> tuple[str, str] | None:

@@ -8,6 +8,6 @@
 from __future__ import annotations
 
 APP_VERSION = "4.0.8"
-APP_BUILD = 2026111003
+APP_BUILD = 2026111004
 
 __all__ = ["APP_BUILD", "APP_VERSION"]

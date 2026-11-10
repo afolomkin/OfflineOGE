@@ -224,7 +224,7 @@ class PresencePage(QWidget):
             row = self.table.rowCount()
             self.table.insertRow(row)
             real_name = entry.computer_name or ""
-            shown_name = names.get(real_name, real_name) or "—"
+            shown_name = computer_names.lookup(names, real_name) or "—"
             values = [
                 shown_name,
                 entry.version or "—",
