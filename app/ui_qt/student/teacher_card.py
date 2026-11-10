@@ -32,7 +32,6 @@ from app import _state
 from app.core import cabinet_rewards
 from app.core.messaging import MessageManager
 from app.core.student_profile_repo import (
-    MASTERED_THRESHOLD,
     StudentProfile,
     load_profile,
 )
@@ -52,6 +51,7 @@ from app.ui_qt.student.cabinet import (
     _fmt_date,
     _grade_color,
     _progress,
+    _skill_tooltip,
     _title,
     build_growth_card,
 )
@@ -447,10 +447,10 @@ class StudentCardDialog(QDialog):
             _card_heading(
                 "Карта навыков",
                 "fa5s.brain",
-                "Средняя освоенность микронавыков по номеру задания",
+                "Средняя освоенность всех микронавыков по номеру задания",
             )
         )
-        if not profile.skills:
+        if not profile.skills or not profile.raw_skills:
             card.body.addWidget(_caption("Навыки ещё не сформированы."))
             return card
 
@@ -460,29 +460,42 @@ class StudentCardDialog(QDialog):
         grid.setVerticalSpacing(6)
         grid.setColumnStretch(1, 1)
         for row, skill in enumerate(profile.skills):
+            tooltip = _skill_tooltip(skill)
             name = QLabel(f"Задание {skill.task_type}")
-            name.setFixedWidth(86)
+            name.setFixedWidth(112)
             name.setStyleSheet(
                 f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: "
                 f"{Theme.TEXT_SECONDARY}; background: transparent;"
             )
-            if skill.names:
-                name.setToolTip("\n".join(skill.names[:6]))
             color = Theme.SUCCESS if skill.mastered else Theme.PRIMARY
+            bar = _progress(skill.percent, 100, color)
             value = QLabel(f"{skill.percent}%")
-            value.setFixedWidth(40)
+            value.setFixedWidth(76)
             value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             value.setStyleSheet(
                 f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: 600;"
                 f"color: {color}; background: transparent;"
             )
+            count = QLabel(f"{skill.mastered_count} из {skill.skill_count}")
+            count.setFixedWidth(84)
+            count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            count.setStyleSheet(
+                f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: "
+                f"{Theme.TEXT_TERTIARY}; background: transparent;"
+            )
             grid.addWidget(name, row, 0)
-            grid.addWidget(_progress(skill.percent, 100, color), row, 1)
+            grid.addWidget(bar, row, 1)
             grid.addWidget(value, row, 2)
+            grid.addWidget(count, row, 3)
+            for widget in (name, bar, value, count):
+                widget.setToolTip(tooltip)
         card.body.addLayout(grid)
         card.body.addWidget(
             _caption(
-                f"Освоено при {int(MASTERED_THRESHOLD * 100)}% и выше."
+                "Процент — средняя освоенность всех микронавыков номера. "
+                "«4 из 9» — сколько освоено (85% и выше). "
+                "Зелёное — все микронавыки освоены; наведи на строку, "
+                "чтобы увидеть список и приоритеты."
             )
         )
         return card

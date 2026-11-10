@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core import cabinet_rewards
 from app.core.student_profile_repo import (
-    MASTERED_THRESHOLD,
+    SkillGroup,
     StudentProfile,
     load_profile,
 )
@@ -108,6 +108,23 @@ def _animate_value(bar: QProgressBar, value: int, duration: int = 650) -> None:
     animation.setEndValue(target)
     animation.setEasingCurve(QEasingCurve.OutCubic)
     animation.start(QAbstractAnimation.DeleteWhenStopped)
+
+
+def _skill_tooltip(skill: SkillGroup) -> str:
+    """Подсказка по всем микронавыкам номера задания."""
+    lines = [
+        f"Задание №{skill.task_type} · освоено "
+        f"{skill.mastered_count} из {skill.skill_count}"
+    ]
+    if skill.items:
+        lines.append("")
+        for item in sorted(skill.items, key=lambda entry: (entry.value, entry.name)):
+            name = item.name or f"Навык {item.skill_id}"
+            priority = f" · {item.priority}" if item.priority else ""
+            lines.append(f"{item.marker} {name} — {item.percent}%{priority}")
+        lines.append("")
+        lines.append("✓ освоен · • в процессе · ○ не начат")
+    return "\n".join(lines)
 
 
 def _card_heading(text: str, icon: str, hint: str = "") -> QWidget:
@@ -544,7 +561,8 @@ class StudentProfilePage(QWidget):
             actions.append(
                 (
                     "fa5s.dumbbell",
-                    f"Подтянуть задание №{weak.task_type}: сейчас {weak.percent}%",
+                    f"Подтянуть задание №{weak.task_type}: {weak.percent}% · "
+                    f"освоено {weak.mastered_count} из {weak.skill_count}",
                     "Потренировать",
                     lambda task_type=weak.task_type: (
                         self.practice_requested.emit(task_type)
@@ -682,12 +700,11 @@ class StudentProfilePage(QWidget):
         weak = min(profile.skills, key=lambda item: item.value) if profile.skills else None
         if weak is not None:
             if weak.mastered:
-                parts.append(
-                    f"Сильнее всего — задание №{weak.task_type} ({weak.percent}%)."
-                )
+                parts.append("Все микронавыки освоены — можно закреплять результат.")
             else:
                 parts.append(
-                    f"Слабое место — задание №{weak.task_type} ({weak.percent}%)."
+                    f"Слабее всего — задание №{weak.task_type} ({weak.percent}%, "
+                    f"освоено {weak.mastered_count} из {weak.skill_count})."
                 )
         return " ".join(parts)
 
@@ -868,10 +885,10 @@ class StudentProfilePage(QWidget):
             _card_heading(
                 "Карта навыков",
                 "fa5s.brain",
-                "Средняя освоенность микронавыков по номеру задания",
+                "Средняя освоенность всех микронавыков по номеру задания",
             )
         )
-        if not profile.skills:
+        if not profile.skills or not profile.raw_skills:
             card.body.addWidget(
                 _caption("Навыки появятся после первых решённых заданий.")
             )
@@ -883,19 +900,28 @@ class StudentProfilePage(QWidget):
         grid.setVerticalSpacing(7)
         grid.setColumnStretch(1, 1)
         for row, skill in enumerate(profile.skills):
+            tooltip = _skill_tooltip(skill)
             name = QLabel(f"Задание {skill.task_type}")
-            name.setFixedWidth(86)
+            name.setFixedWidth(112)
             name.setStyleSheet(
                 f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: "
                 f"{Theme.TEXT_SECONDARY}; background: transparent;"
             )
             color = Theme.SUCCESS if skill.mastered else Theme.PRIMARY
+            bar = _progress(skill.percent, 100, color)
             value = QLabel(f"{skill.percent}%")
-            value.setFixedWidth(40)
+            value.setFixedWidth(76)
             value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             value.setStyleSheet(
                 f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: 600;"
                 f"color: {color}; background: transparent;"
+            )
+            count = QLabel(f"{skill.mastered_count} из {skill.skill_count}")
+            count.setFixedWidth(84)
+            count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            count.setStyleSheet(
+                f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: "
+                f"{Theme.TEXT_TERTIARY}; background: transparent;"
             )
             train_btn = make_button("", "ghost", "fa5s.dumbbell", height=24)
             train_btn.setFixedWidth(30)
@@ -909,18 +935,19 @@ class StudentProfilePage(QWidget):
                 )
             )
             grid.addWidget(name, row, 0)
-            grid.addWidget(_progress(skill.percent, 100, color), row, 1)
+            grid.addWidget(bar, row, 1)
             grid.addWidget(value, row, 2)
-            grid.addWidget(train_btn, row, 3)
-            if skill.names:
-                grid.itemAtPosition(row, 0).widget().setToolTip(
-                    "\n".join(skill.names[:6])
-                )
+            grid.addWidget(count, row, 3)
+            grid.addWidget(train_btn, row, 4)
+            for widget in (name, bar, value, count):
+                widget.setToolTip(tooltip)
         card.body.addLayout(grid)
         card.body.addWidget(
             _caption(
-                f"Освоено при {int(MASTERED_THRESHOLD * 100)}% и выше. "
-                "Наведи на задание, чтобы увидеть микронавыки."
+                "Процент — средняя освоенность всех микронавыков номера. "
+                "«4 из 9» — сколько освоено (85% и выше). "
+                "Зелёное — все микронавыки освоены; наведи на строку, "
+                "чтобы увидеть список и приоритеты."
             )
         )
         return card

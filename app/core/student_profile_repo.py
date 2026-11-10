@@ -50,21 +50,76 @@ _LEVEL_TITLES = (
 
 
 @dataclass(frozen=True)
-class SkillGroup:
-    """Освоенность одного номера задания (среднее по его микронавыкам)."""
+class SkillItem:
+    """Микронавык номера задания и его освоенность у ученика."""
 
-    task_type: int
+    skill_id: int
+    name: str
     value: float
-    skill_count: int
-    names: tuple[str, ...] = ()
+    priority: str = ""
 
     @property
     def percent(self) -> int:
         return max(0, min(100, int(round(self.value * 100))))
 
     @property
+    def started(self) -> bool:
+        return self.value > 0.0
+
+    @property
     def mastered(self) -> bool:
         return self.value >= MASTERED_THRESHOLD
+
+    @property
+    def marker(self) -> str:
+        """Символ для подсказки: освоен / в процессе / не начат."""
+        if self.mastered:
+            return "✓"
+        if self.started:
+            return "•"
+        return "○"
+
+
+@dataclass(frozen=True)
+class SkillGroup:
+    """Освоенность одного номера задания по всем его микронавыкам.
+
+    ``value`` — среднее по *всем* микронавыкам номера из справочника
+    ``skills``. Невстреченный навык считается нулём, иначе карта показывала
+    бы 100% при частично сформированном наборе.
+
+    ``mastered`` — задание освоено только тогда, когда освоен каждый его
+    микронавык (≥ ``MASTERED_THRESHOLD``). Среднего недостаточно: 8 из 9
+    навыков по 100% и один не начатый всё ещё не полный набор.
+    """
+
+    task_type: int
+    value: float
+    items: tuple[SkillItem, ...] = ()
+
+    @property
+    def percent(self) -> int:
+        return max(0, min(100, int(round(self.value * 100))))
+
+    @property
+    def skill_count(self) -> int:
+        return len(self.items)
+
+    @property
+    def mastered_count(self) -> int:
+        return sum(1 for item in self.items if item.mastered)
+
+    @property
+    def started_count(self) -> int:
+        return sum(1 for item in self.items if item.started)
+
+    @property
+    def mastered(self) -> bool:
+        return bool(self.items) and all(item.mastered for item in self.items)
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        return tuple(item.name for item in self.items if item.name)
 
 
 @dataclass(frozen=True)
@@ -482,38 +537,52 @@ def _skill_groups(
 ) -> tuple[list[SkillGroup], int, int]:
     try:
         rows = conn.execute(
-            "SELECT skill_id, task_type, skill_name FROM skills ORDER BY task_type, skill_id"
+            "SELECT skill_id, task_type, skill_name, COALESCE(priority, '') AS priority "
+            "FROM skills ORDER BY task_type, skill_id"
         ).fetchall()
     except sqlite3.Error:
         rows = []
 
-    by_type: dict[int, list[tuple[int, str, float]]] = {}
+    if not student_skills:
+        # У нового ученика ещё нет ни одного навыка: не показываем карту из
+        # нулей и не назначаем «слабое задание». Общий справочник при этом
+        # нужен для счётчика «освоено X из Y».
+        total = sum(1 for row in rows if int(row["task_type"] or 0) > 0)
+        return [], 0, total
+
+    by_type: dict[int, list[SkillItem]] = {}
     for row in rows:
         skill_id = int(row["skill_id"])
         task_type = int(row["task_type"] or 0)
         if task_type <= 0:
             continue
-        if skill_id in student_skills:
-            by_type.setdefault(task_type, []).append(
-                (skill_id, row["skill_name"] or "", student_skills[skill_id])
+        by_type.setdefault(task_type, []).append(
+            SkillItem(
+                skill_id=skill_id,
+                name=row["skill_name"] or "",
+                # Невстреченный микронавык — это 0, а не пропуск в знаменателе.
+                value=_clamp(student_skills.get(skill_id, 0.0)),
+                priority=row["priority"] or "",
             )
+        )
 
     groups: list[SkillGroup] = []
+    mastered = 0
+    total = 0
     for task_type in sorted(by_type):
         items = by_type[task_type]
-        value = sum(item[2] for item in items) / len(items)
-        names = tuple(item[1] for item in items if item[1])
+        total += len(items)
+        mastered += sum(1 for item in items if item.mastered)
+        value = sum(item.value for item in items) / len(items)
         groups.append(
             SkillGroup(
                 task_type=task_type,
                 value=_clamp(value),
-                skill_count=len(items),
-                names=names,
+                items=tuple(items),
             )
         )
 
-    mastered = sum(1 for value in student_skills.values() if value >= MASTERED_THRESHOLD)
-    return groups, mastered, len(student_skills)
+    return groups, mastered, total
 
 
 def _load_tests(conn: sqlite3.Connection, student_id: int, today: date) -> dict:
@@ -854,7 +923,10 @@ def _build_goals(
             title=f"Решить {GOAL_WEAK_TASKS} задания №{weak.task_type}",
             done=int(counts.get(weak.task_type, 0)),
             target=GOAL_WEAK_TASKS,
-            hint=f"слабое место: {weak.percent}%",
+            hint=(
+                f"слабое место: {weak.percent}% · освоено "
+                f"{weak.mastered_count} из {weak.skill_count}"
+            ),
         )
     )
     return goals
