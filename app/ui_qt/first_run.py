@@ -879,12 +879,21 @@ class FirstRunWizard(QDialog):
         )
 
 
-def apply_setup_config(config: SetupConfig, *, progress=None) -> None:
+def apply_setup_config(
+    config: SetupConfig,
+    *,
+    progress=None,
+    write_current_pointer: bool = True,
+) -> None:
     """Создаёт/подключает папку по настройкам мастера и пишет ``set.txt``.
 
     Данные всегда создаются в отдельной папке. Если выбрано копирование
     программы, она попадает в другую папку; ``set.txt`` в ней указывает на
     папку данных. Рядом с ``start.exe`` не появляются база и задания.
+
+    ``write_current_pointer=False`` нужен при создании новой школы: тогда
+    текущая установка продолжает смотреть в свою папку данных, а ``set.txt``
+    создаётся только в новой папке программы.
     """
     folder = validate_data_folder(config.folder)
     if config.existing:
@@ -914,15 +923,21 @@ def apply_setup_config(config: SetupConfig, *, progress=None) -> None:
                 data_folder=folder,
                 progress=progress,
             )
-    write_set_txt(folder)
+    if write_current_pointer:
+        write_set_txt(folder)
 
 
 def apply_setup_config_with_progress(
-    config: SetupConfig, parent: QWidget | None = None
+    config: SetupConfig,
+    parent: QWidget | None = None,
+    *,
+    write_current_pointer: bool = True,
 ) -> None:
     """То же, что :func:`apply_setup_config`, но с окном прогресса копирования."""
     if config.existing or not config.deploy_program:
-        apply_setup_config(config)
+        apply_setup_config(
+            config, write_current_pointer=write_current_pointer
+        )
         return
 
     from PySide6.QtWidgets import QApplication, QProgressDialog
@@ -947,7 +962,11 @@ def apply_setup_config_with_progress(
             application.processEvents()
 
     try:
-        apply_setup_config(config, progress=on_progress)
+        apply_setup_config(
+            config,
+            progress=on_progress,
+            write_current_pointer=write_current_pointer,
+        )
     finally:
         dialog.close()
 
@@ -978,12 +997,25 @@ def ensure_first_run() -> bool:
 
     config = dialog.config()
     try:
-        apply_setup_config_with_progress(config, dialog)
+        apply_setup_config_with_progress(
+            config,
+            dialog,
+            write_current_pointer=not config.deploy_program,
+        )
     except Exception as exc:
         QMessageBox.critical(
             dialog,
             "Ошибка настройки",
             f"Не удалось подготовить папку данных:\n{exc}",
+        )
+        return False
+    if config.deploy_program:
+        QMessageBox.information(
+            dialog,
+            "Программа скопирована",
+            "Программа и set.txt находятся в папке:\n"
+            f"{config.program_folder}\n\n"
+            "Запустите start.exe из этой папки. Текущая папка не изменена.",
         )
         return False
     return True

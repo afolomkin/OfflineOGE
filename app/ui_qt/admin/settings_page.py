@@ -350,8 +350,11 @@ class SettingsPage(QWidget):
         if dialog.exec() != QDialog.Accepted:
             return
         config = dialog.config()
+        write_current = not config.deploy_program
         try:
-            apply_setup_config_with_progress(config, self)
+            apply_setup_config_with_progress(
+                config, self, write_current_pointer=write_current
+            )
         except Exception as exc:
             QMessageBox.critical(
                 self,
@@ -359,19 +362,32 @@ class SettingsPage(QWidget):
                 f"Не удалось создать папку данных:\n{exc}",
             )
             return
-        self.path_entry.setText(os.path.normpath(config.folder))
-        message = "Папка новой школы создана, путь сохранён в set.txt.\n"
+        if write_current:
+            self.path_entry.setText(os.path.normpath(config.folder))
+            message = "Папка новой школы создана, путь сохранён в set.txt.\n"
+        else:
+            self.path_entry.setText(os.path.normpath(self.filepath))
+            message = (
+                "Папка новой школы создана. Текущая установка не изменена.\n"
+            )
         if config.deploy_program:
             message += (
-                "Программа скопирована в отдельную папку "
+                "Программа и set.txt скопированы в отдельную папку "
                 f"«{config.program_folder}»: там только start.exe, _internal "
                 "и set.txt. Данные лежат в папке из set.txt.\n"
+                "Запустите start.exe из этой папки.\n"
             )
-        message += (
-            "Перезапустите программу, чтобы начать работу с новой базой.\n\n"
-            "Пользователей можно загрузить из раздела «Подготовка базы» "
-            "или через импорт списка."
-        )
+        if write_current:
+            message += (
+                "Перезапустите программу, чтобы начать работу с новой базой.\n\n"
+                "Пользователей можно загрузить из раздела «Подготовка базы» "
+                "или через импорт списка."
+            )
+        else:
+            message += (
+                "Пользователей можно загрузить в новой программе через "
+                "раздел «Подготовка базы» или через импорт списка."
+            )
         QMessageBox.information(self, "Новая база", message)
 
     def _import_database(self) -> None:
