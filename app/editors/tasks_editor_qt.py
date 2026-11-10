@@ -15,6 +15,7 @@ from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QPen, QBrush
 
 from app import _state
 from app.core.action_log import log_action
+from app.core.app_paths import read_set_txt
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import (
@@ -703,7 +704,13 @@ class TasksEditorQt(QMainWindow):
         ) != QMessageBox.Yes:
             return
 
-        base_dir = os.path.abspath(_state.filepath) if _state.filepath else os.getcwd()
+        base_dir = os.path.abspath(_state.filepath) if _state.filepath else read_set_txt()
+        if not base_dir:
+            self._show_toast(
+                "Папка данных не задана. Откройте мастер настройки.", error=True
+            )
+            return
+        base_dir = os.path.abspath(base_dir)
         storage = TaskStorage(base_dir)
         new_path = f"{new_num}/{filename}"
         new_dir = storage.task_dir(new_num)

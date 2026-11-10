@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
     QDateEdit,
+    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -35,7 +36,15 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core import settings_repo
 from app.core.action_log import log_action
-from app.core.app_paths import read_set_txt, write_set_txt
+from app.core.app_paths import (
+    data_folder_conflict,
+    has_database,
+    normalize_folder,
+    read_set_txt,
+    same_path,
+    validate_data_folder,
+    write_set_txt,
+)
 from app.core.subject_profile import (
     current_profile,
     default_grade_thresholds,
@@ -277,6 +286,43 @@ class SettingsPage(QWidget):
         create_row.addWidget(create_btn)
         create_row.addStretch()
         layout.addLayout(create_row)
+
+        prep_line = QFrame()
+        prep_line.setFixedHeight(1)
+        prep_line.setStyleSheet(
+            f"background-color: {Theme.BORDER}; border: none;"
+        )
+        layout.addWidget(prep_line)
+        prep_caption = QLabel("Подготовка базы")
+        prep_caption.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_LARGE}px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY}; background: transparent;"
+        )
+        layout.addWidget(prep_caption)
+        prep_note = QLabel(
+            "Подключите готовую базу или загрузите пользователей из файла. "
+            "База, задания и backup хранятся только в папке данных из set.txt — "
+            "рядом с start.exe остаются только start.exe, set.txt и _internal."
+        )
+        prep_note.setWordWrap(True)
+        prep_note.setStyleSheet(NOTE_QSS)
+        prep_note.setMaximumWidth(620)
+        layout.addWidget(prep_note)
+
+        prep_row = QHBoxLayout()
+        prep_row.setSpacing(8)
+        db_import_btn = make_button(
+            "Импорт базы данных…", "secondary", icon="fa5s.database"
+        )
+        db_import_btn.clicked.connect(self._import_database)
+        prep_row.addWidget(db_import_btn)
+        users_import_btn = make_button(
+            "Импорт пользователей", "secondary", icon="fa5s.users"
+        )
+        users_import_btn.clicked.connect(self._import_users)
+        prep_row.addWidget(users_import_btn)
+        prep_row.addStretch()
+        layout.addLayout(prep_row)
         layout.addStretch()
         return self._page_scroll(page)
 
@@ -317,14 +363,117 @@ class SettingsPage(QWidget):
         message = "Папка новой школы создана, путь сохранён в set.txt.\n"
         if config.deploy_program:
             message += (
-                "В папке также лежат start.exe, _internal и set.txt — её можно "
-                "скопировать на другой компьютер и запустить start.exe.\n"
+                "Программа скопирована в отдельную папку "
+                f"«{config.program_folder}»: там только start.exe, _internal "
+                "и set.txt. Данные лежат в папке из set.txt.\n"
             )
         message += (
             "Перезапустите программу, чтобы начать работу с новой базой.\n\n"
-            "Учеников можно загрузить через импорт списка."
+            "Пользователей можно загрузить из раздела «Подготовка базы» "
+            "или через импорт списка."
         )
         QMessageBox.information(self, "Новая база", message)
+
+    def _import_database(self) -> None:
+        """Подключает готовую базу из отдельной папки и пишет путь в set.txt."""
+        start = self._load_data_path() or os.path.expanduser("~")
+        folder = QFileDialog.getExistingDirectory(
+            self, "Папка с database.db", start
+        )
+        if not folder:
+            return
+        try:
+            folder = validate_data_folder(folder)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Импорт базы данных", str(exc))
+            return
+        if not has_database(folder):
+            QMessageBox.warning(
+                self,
+                "Импорт базы данных",
+                f"В выбранной папке нет database.db:\n{folder}",
+            )
+            return
+        current = normalize_folder(self.filepath)
+        if same_path(folder, current):
+            QMessageBox.information(
+                self, "Импорт базы данных",
+                "Эта база уже открыта в программе.",
+            )
+            return
+        reply = QMessageBox.question(
+            self,
+            "Импорт базы данных",
+            "Подключить базу из папки:\n"
+            f"{folder}\n\n"
+            "Путь будет сохранён в set.txt. База, задания и backup останутся "
+            "в этой папке, а рядом с start.exe не появятся новые файлы.\n\n"
+            "Продолжить?",
+            QMessageBox.Yes | QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        try:
+            from app.core.workspace import open_existing_workspace
+
+            open_existing_workspace(folder)
+            write_set_txt(folder)
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                "Импорт базы данных",
+                f"Не удалось подключить базу:\n{exc}",
+            )
+            return
+        self._pending_data_path = folder
+        self.path_entry.setText(folder)
+        log_action(f"Подключена база данных: {folder}")
+        QMessageBox.information(
+            self,
+            "Импорт базы данных",
+            "База подключена, путь сохранён в set.txt.\n\n"
+            "Перезапустите программу, чтобы начать работу с ней.",
+        )
+
+    def _import_users(self) -> None:
+        """Импортирует пользователей в текущую или только что созданную базу."""
+        from app.ui_qt.admin.students import AddStudentsDialog
+
+        target = self.path_entry.text().strip() if hasattr(
+            self, "path_entry"
+        ) else ""
+        target = normalize_folder(target) if target else ""
+        if not target or not has_database(target):
+            target = normalize_folder(self.filepath)
+        if not target or not has_database(target):
+            QMessageBox.warning(
+                self,
+                "Импорт пользователей",
+                "Сначала создайте или подключите базу данных.",
+            )
+            return
+        db_path = os.path.join(target, "database.db")
+        try:
+            year = settings_repo.get_current_academic_year(target)
+            school = settings_repo.get_current_school(target)
+        except Exception:
+            year = str(getattr(_state, "current_academic_year", "") or "")
+            school = str(getattr(_state, "current_school", "") or "")
+        dialog = AddStudentsDialog(
+            self,
+            db_path=db_path,
+            default_year=year,
+            default_school=school,
+        )
+        if dialog.exec() != QDialog.Accepted or not dialog.inserted:
+            return
+        log_action(f"Импортированы пользователи: {dialog.inserted}")
+        QMessageBox.information(
+            self,
+            "Импорт пользователей",
+            f"Импортировано и сохранено: {dialog.inserted} пользователей.\n"
+            f"База: {target}",
+        )
 
     def _build_theory_page(self) -> QWidget:
         page, layout = _section("Теория")
@@ -882,9 +1031,10 @@ class SettingsPage(QWidget):
             if not path:
                 raise Exception("Путь к данным не может быть пустым!")
 
-            normalized_data_path = os.path.normpath(
-                os.path.abspath(os.path.expanduser(path))
-            )
+            normalized_data_path = normalize_folder(path)
+            conflict = data_folder_conflict(normalized_data_path)
+            if conflict:
+                raise Exception(conflict)
             current_data_path = self._pending_data_path or (
                 os.path.normpath(os.path.abspath(self.filepath)) if self.filepath else ""
             )
@@ -1052,7 +1202,10 @@ class SettingsPage(QWidget):
         value = str(path or "").strip().strip('"').strip("'")
         if not value:
             raise Exception("Путь к данным не может быть пустым!")
-        value = os.path.normpath(os.path.abspath(os.path.expanduser(value)))
+        value = normalize_folder(value)
+        conflict = data_folder_conflict(value)
+        if conflict:
+            raise Exception(conflict)
         try:
             write_set_txt(value)
         except Exception as exc:

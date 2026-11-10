@@ -1,9 +1,9 @@
-"""Копирование программы в папку новой школы.
+"""Копирование программы в отдельную папку установки.
 
-Мастер создания базы умеет собрать самодостаточную папку: рядом с
-``database.db`` появляются ``start.exe``, ``_internal`` и ``set.txt``.
-Такую папку можно целиком скопировать на компьютер новой школы и запускать
-``start.exe`` — программа сразу откроет базу из этой же папки.
+Папка программы содержит только ``start.exe``, ``_internal`` и ``set.txt``.
+``set.txt`` указывает на папку данных, которая может лежать локально или на
+сервере. База, задания, теория, картинки, черновики и backup в папку
+программы не попадают.
 
 Источник программы:
 
@@ -19,7 +19,14 @@ import sys
 import time
 from collections.abc import Callable
 
-from app.core.app_paths import app_base_dir, atomic_write_text
+from app.core.app_paths import (
+    app_base_dir,
+    atomic_write_text,
+    normalize_folder,
+    path_is_within,
+    same_path,
+    validate_data_folder,
+)
 
 ProgressCallback = Callable[[int, int, str], None]
 
@@ -56,37 +63,52 @@ def program_source() -> tuple[str, str] | None:
     return None
 
 
-def _same_path(first: str, second: str) -> bool:
-    return os.path.normcase(os.path.abspath(first)) == os.path.normcase(
-        os.path.abspath(second)
-    )
-
-
-def _within(path: str, parent: str) -> bool:
-    try:
-        return os.path.normcase(os.path.commonpath([path, parent])) == os.path.normcase(
-            parent
-        )
-    except ValueError:
-        return False
-
-
-def _check_target(target_dir: str, source_exe: str) -> None:
-    source_dir = os.path.dirname(source_exe)
-    if _same_path(target_dir, source_dir):
-        raise ValueError("Нельзя создать базу в папке программы.")
-    if _within(target_dir, source_dir) or _within(source_dir, target_dir):
+def validate_program_folder(program_dir: str, data_dir: str) -> str:
+    """Проверяет, что папка программы отделена от папки данных."""
+    program = normalize_folder(program_dir)
+    data = validate_data_folder(data_dir)
+    if not program:
+        raise ValueError("Папка программы не задана.")
+    if same_path(program, data):
         raise ValueError(
-            "Папка школы не должна находиться внутри папки программы "
-            "или содержать её."
+            "Папка программы не может совпадать с папкой данных. "
+            "start.exe, _internal и set.txt должны лежать отдельно."
+        )
+    if path_is_within(program, data) or path_is_within(data, program):
+        raise ValueError(
+            "Папка программы и папка данных не должны находиться одна внутри "
+            "другой. Выберите отдельные каталоги."
+        )
+    return program
+
+
+def _check_target(target_dir: str, source_exe: str, data_dir: str) -> None:
+    source_dir = os.path.dirname(source_exe)
+    validate_program_folder(target_dir, data_dir)
+    if same_path(target_dir, source_dir):
+        raise ValueError(
+            "Нельзя копировать программу в текущую папку программы: "
+            "она уже запущена из неё."
+        )
+    if path_is_within(target_dir, source_dir) or path_is_within(
+        source_dir, target_dir
+    ):
+        raise ValueError(
+            "Новая папка программы не должна находиться внутри текущей "
+            "папки программы или содержать её."
         )
 
 
-def write_workspace_pointer(target_dir: str) -> str:
-    """Пишет ``set.txt`` внутри папки школы и возвращает путь к файлу."""
-    folder = os.path.abspath(target_dir)
+def write_workspace_pointer(target_dir: str, data_dir: str) -> str:
+    """Пишет ``set.txt`` в папке программы с путём к папке данных."""
+    folder = normalize_folder(target_dir)
+    data_folder = normalize_folder(data_dir)
+    if not folder:
+        raise ValueError("Папка программы не задана.")
+    if not data_folder:
+        raise ValueError("Папка данных не задана.")
     path = os.path.join(folder, SET_TXT_FILENAME)
-    atomic_write_text(path, folder)
+    atomic_write_text(path, data_folder)
     return path
 
 
@@ -135,7 +157,7 @@ def _copy_files(
     copied = 0
     for source_file, target_file in files:
         os.makedirs(os.path.dirname(target_file), exist_ok=True)
-        if not _same_path(source_file, target_file):
+        if not same_path(source_file, target_file):
             for attempt in range(3):
                 try:
                     shutil.copy2(source_file, target_file)
@@ -154,28 +176,32 @@ def _copy_files(
 def deploy_program(
     target_dir: str,
     *,
+    data_folder: str,
     progress: ProgressCallback | None = None,
 ) -> dict[str, int | str]:
-    """Копирует exe и ``_internal`` в папку школы и пишет ``set.txt``.
+    """Копирует exe и ``_internal`` в отдельную папку программы.
 
-    Возвращает сведения о копировании. Если собранная программа не найдена,
+    ``set.txt`` в этой папке указывает на ``data_folder``. Данные в папку
+    программы не копируются. Если собранная программа не найдена,
     выбрасывает ``FileNotFoundError``.
     """
-    folder = os.path.abspath(target_dir)
+    folder = normalize_folder(target_dir)
+    data = validate_data_folder(data_folder)
     source = program_source()
     if source is None:
         raise FileNotFoundError(
             "Не найдена собранная программа: нужны start.exe и папка _internal."
         )
     source_exe, source_internal = source
-    _check_target(folder, source_exe)
+    _check_target(folder, source_exe, data)
 
     os.makedirs(folder, exist_ok=True)
     copied = _copy_files(source_exe, source_internal, folder, progress)
-    pointer = write_workspace_pointer(folder)
+    pointer = write_workspace_pointer(folder, data)
     return {
         "files": copied,
         "folder": folder,
+        "data_folder": data,
         "set_txt": pointer,
     }
 
@@ -186,5 +212,6 @@ __all__ = [
     "SET_TXT_FILENAME",
     "deploy_program",
     "program_source",
+    "validate_program_folder",
     "write_workspace_pointer",
 ]

@@ -27,11 +27,18 @@ from PySide6.QtWidgets import (
 )
 
 from app.core import settings_repo
-from app.core.app_paths import has_database, read_set_txt, write_set_txt
+from app.core.app_paths import (
+    data_folder_conflict,
+    has_database,
+    normalize_folder,
+    read_set_txt,
+    validate_data_folder,
+    write_set_txt,
+)
 from app.core.program_deploy import (
     deploy_program,
     program_source,
-    write_workspace_pointer,
+    validate_program_folder,
 )
 from app.core.subject_profile import (
     SubjectProfile,
@@ -87,6 +94,7 @@ class SetupConfig:
     admin_password: str = ""
     copy_from: str = ""
     deploy_program: bool = False
+    program_folder: str = ""
 
 
 def _icon_label(name: str, color: str = Theme.PRIMARY, size: int = 16) -> QLabel:
@@ -290,17 +298,35 @@ class FirstRunWizard(QDialog):
 
         card.addWidget(_section_header("fa5s.window-maximize", "Программа"))
         self.program_check = QCheckBox(
-            "Скопировать start.exe, папку _internal и set.txt в папку школы"
+            "Скопировать программу в отдельную папку"
         )
         self.program_check.setCursor(Qt.PointingHandCursor)
-        self.program_check.setChecked(self._program_available)
+        self.program_check.setChecked(False)
         self.program_check.setEnabled(self._program_available)
         card.addWidget(self.program_check)
+
+        program_row = QHBoxLayout()
+        program_row.setSpacing(10)
+        self.program_folder_edit = QLineEdit()
+        self.program_folder_edit.setPlaceholderText(
+            "Папка для start.exe, _internal и set.txt"
+        )
+        self.program_browse_btn = make_button(
+            "Выбрать…", "secondary", "fa5s.folder-open"
+        )
+        self.program_browse_btn.clicked.connect(self._browse_program)
+        program_row.addWidget(self.program_folder_edit, 1)
+        program_row.addWidget(self.program_browse_btn)
+        card.addLayout(program_row)
+
+        self.program_check.toggled.connect(self._update_program_state)
         self.program_check.toggled.connect(self._update_summary)
         self.copy_check.toggled.connect(self._update_summary)
+        self.program_folder_edit.textChanged.connect(self._update_summary)
         self.program_hint = QLabel(
-            "Папка школы сразу станет готовой к запуску: скопируйте её на "
-            "компьютер и откройте start.exe."
+            "В папке программы останутся только start.exe, _internal и set.txt. "
+            "База, задания, теория, картинки, черновики и backup будут лежать "
+            "в папке данных."
             if self._program_available
             else "Собранная программа не найдена (нужны start.exe и _internal). "
             "База будет создана без неё."
@@ -439,6 +465,24 @@ class FirstRunWizard(QDialog):
         if folder:
             self.source_edit.setText(os.path.normpath(folder))
 
+    def _browse_program(self) -> None:
+        start = (
+            self.program_folder_edit.text().strip()
+            or os.path.dirname(self.folder_edit.text().strip())
+            or os.path.expanduser("~")
+        )
+        folder = QFileDialog.getExistingDirectory(
+            self, "Папка программы", start
+        )
+        if folder:
+            self.program_folder_edit.setText(os.path.normpath(folder))
+
+    def _update_program_state(self) -> None:
+        enabled = self.program_check.isChecked() and not self._existing
+        self.program_folder_edit.setEnabled(enabled)
+        self.program_browse_btn.setEnabled(enabled)
+        self._update_summary()
+
     @staticmethod
     def _count_source_tasks(source: str) -> int:
         if not source or not has_database(source):
@@ -547,7 +591,8 @@ class FirstRunWizard(QDialog):
 
     def _update_folder_state(self) -> None:
         folder = self.folder_edit.text().strip()
-        existing = bool(folder) and has_database(folder)
+        conflict = data_folder_conflict(folder) if folder else ""
+        existing = bool(folder) and not conflict and has_database(folder)
         self._existing = existing
 
         fields = [
@@ -563,7 +608,15 @@ class FirstRunWizard(QDialog):
         ]
         for widget in fields:
             widget.setEnabled(not existing)
-        self.program_check.setEnabled(not existing and self._program_available)
+        self.program_check.setEnabled(
+            not existing and self._program_available and not conflict
+        )
+        if conflict:
+            self.program_check.setChecked(False)
+            self.program_folder_edit.clear()
+        self._update_program_state()
+        if hasattr(self, "create_btn"):
+            self.create_btn.setEnabled(not conflict)
 
         if existing:
             self.show_password.blockSignals(True)
@@ -604,6 +657,16 @@ class FirstRunWizard(QDialog):
             )
             return
 
+        conflict = data_folder_conflict(folder)
+        if conflict:
+            self._set_summary(
+                conflict,
+                tint(Theme.DANGER, 0.10),
+                tint(Theme.DANGER, 0.35),
+                Theme.DANGER,
+            )
+            return
+
         if has_database(folder):
             self._set_summary(
                 "В папке найдена database.db. Настройки предмета, пороги оценок "
@@ -624,9 +687,14 @@ class FirstRunWizard(QDialog):
                 )
         program_note = ""
         if self.program_check.isChecked() and self._program_available:
-            program_note = (
-                " Также будут скопированы start.exe, папка _internal и set.txt."
-            )
+            program_folder = self.program_folder_edit.text().strip()
+            if program_folder:
+                program_note = (
+                    f" Программа будет скопирована в отдельную папку "
+                    f"«{program_folder}»; set.txt укажет на папку данных."
+                )
+            else:
+                program_note = " Укажите отдельную папку программы."
         if os.path.isdir(folder):
             text = (
                 f"В папке будет создана база предмета, профиль и tasks/1…{count}. "
@@ -650,7 +718,11 @@ class FirstRunWizard(QDialog):
         if not folder:
             QMessageBox.warning(self, "Папка данных", "Выберите папку данных.")
             return
-        folder = os.path.abspath(os.path.expanduser(folder))
+        try:
+            folder = validate_data_folder(folder)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Папка данных", str(exc))
+            return
 
         if has_database(folder):
             reply = QMessageBox.question(
@@ -754,13 +826,36 @@ class FirstRunWizard(QDialog):
             self.password_confirm.setFocus()
             return
 
+        if self.program_check.isChecked():
+            if not self._program_available:
+                QMessageBox.warning(
+                    self,
+                    "Программа",
+                    "Собранная программа не найдена: нужны start.exe и _internal.",
+                )
+                return
+            program_folder = self.program_folder_edit.text().strip()
+            if not program_folder:
+                QMessageBox.warning(
+                    self,
+                    "Папка программы",
+                    "Укажите отдельную папку для start.exe, _internal и set.txt.",
+                )
+                self.program_folder_edit.setFocus()
+                return
+            try:
+                validate_program_folder(program_folder, folder)
+            except ValueError as exc:
+                QMessageBox.warning(self, "Папка программы", str(exc))
+                return
+
         self._existing = False
         self.folder_edit.setText(folder)
         self.accept()
 
     def config(self) -> SetupConfig:
         return SetupConfig(
-            folder=os.path.abspath(self.folder_edit.text().strip()),
+            folder=normalize_folder(self.folder_edit.text()),
             existing=self._existing,
             subject_name=self.subject_edit.text().strip() or "Информатике",
             task_count=self.task_count_spin.value(),
@@ -776,20 +871,25 @@ class FirstRunWizard(QDialog):
                 if self._existing
                 else self.program_check.isChecked() and self._program_available
             ),
+            program_folder=(
+                ""
+                if self._existing or not self.program_check.isChecked()
+                else normalize_folder(self.program_folder_edit.text())
+            ),
         )
 
 
 def apply_setup_config(config: SetupConfig, *, progress=None) -> None:
     """Создаёт/подключает папку по настройкам мастера и пишет ``set.txt``.
 
-    Программа копируется до создания базы: если копирование не удалось,
-    не остаётся база без ``start.exe`` и ``_internal``.
+    Данные всегда создаются в отдельной папке. Если выбрано копирование
+    программы, она попадает в другую папку; ``set.txt`` в ней указывает на
+    папку данных. Рядом с ``start.exe`` не появляются база и задания.
     """
+    folder = validate_data_folder(config.folder)
     if config.existing:
-        open_existing_workspace(config.folder)
+        open_existing_workspace(folder)
     else:
-        if config.deploy_program:
-            deploy_program(config.folder, progress=progress)
         profile = SubjectProfile(
             name=config.subject_name,
             task_count=config.task_count,
@@ -800,14 +900,21 @@ def apply_setup_config(config: SetupConfig, *, progress=None) -> None:
             layout="tasks",
         )
         create_subject_workspace(
-            config.folder,
+            folder,
             profile,
             admin_password=config.admin_password,
             copy_from=config.copy_from,
         )
         if config.deploy_program:
-            write_workspace_pointer(config.folder)
-    write_set_txt(config.folder)
+            program_folder = validate_program_folder(
+                config.program_folder, folder
+            )
+            deploy_program(
+                program_folder,
+                data_folder=folder,
+                progress=progress,
+            )
+    write_set_txt(folder)
 
 
 def apply_setup_config_with_progress(
@@ -822,9 +929,9 @@ def apply_setup_config_with_progress(
 
     application = QApplication.instance()
     dialog = QProgressDialog(
-        "Копирование программы в папку школы…", "", 0, 0, parent
+        "Копирование программы в отдельную папку…", "", 0, 0, parent
     )
-    dialog.setWindowTitle("Создание новой школы")
+    dialog.setWindowTitle("Подготовка программы")
     dialog.setCancelButton(None)
     dialog.setWindowModality(Qt.WindowModal)
     dialog.setMinimumDuration(0)

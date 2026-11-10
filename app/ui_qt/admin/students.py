@@ -693,14 +693,23 @@ class AddStudentsDialog(QDialog):
     обе очереди попадают в один список и вносятся одним bulk_insert.
     """
 
-    def __init__(self, parent: QWidget) -> None:
+    def __init__(
+        self,
+        parent: QWidget,
+        *,
+        db_path: str = "",
+        default_year: str = "",
+        default_school: str = "",
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Добавление учеников")
         remove_window_close_button(self)
         self.resize(1100, 680)
         self.inserted = 0
         self.pending: list[dict] = []
-        self.db_path = os.path.join(_state.filepath, "database.db")
+        self.db_path = db_path or os.path.join(_state.filepath, "database.db")
+        self._default_year = default_year
+        self._default_school = default_school
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 12)
@@ -754,8 +763,16 @@ class AddStudentsDialog(QDialog):
         self.class_combo = QComboBox()
         self.class_combo.setEditable(True)
         self.class_combo.addItems(existing_classes)
-        self.year_edit = QLineEdit(str(getattr(_state, "current_academic_year", "") or ""))
-        self.school_edit = QLineEdit(str(getattr(_state, "current_school", "") or ""))
+        year_default = (
+            self._default_year
+            or str(getattr(_state, "current_academic_year", "") or "")
+        )
+        school_default = (
+            self._default_school
+            or str(getattr(_state, "current_school", "") or "")
+        )
+        self.year_edit = QLineEdit(year_default)
+        self.school_edit = QLineEdit(school_default)
         self.lname_edit = QLineEdit()
         self.fname_edit = QLineEdit()
         self.och_edit = QLineEdit()

@@ -55,6 +55,7 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core.action_log import log_action
 from app.core import test_history_repo
+from app.core.app_paths import read_set_txt
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.ui_qt.bridge import app_bridge
@@ -1942,7 +1943,10 @@ class SkillsEditorQt(QMainWindow):
         elif _state.filepath:
             self.image_base = _state.filepath
         else:
-            self.image_base = os.path.abspath("fle")
+            self.image_base = read_set_txt() or os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                "fle",
+            )
 
         self.image_base = self.image_base.rstrip("/").rstrip("\\")
         self.db_file = os.path.join(self.image_base, "database.db")

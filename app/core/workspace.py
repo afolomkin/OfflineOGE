@@ -9,7 +9,7 @@ import sys
 from datetime import date
 
 from app.core import drafts_repo, settings_repo
-from app.core.app_paths import app_base_dir
+from app.core.app_paths import app_base_dir, validate_data_folder
 from app.core.backup import run_startup_maintenance
 from app.core.schema import SCHEMA_VERSION, ensure_full_schema, schema_version
 from app.core.subject_profile import (
@@ -228,7 +228,7 @@ def create_subject_workspace(
     copy_from: str = "",
 ) -> str:
     """Создаёт новую папку предмета со схемой, профилем и ``tasks/1..N``."""
-    base_path = os.path.abspath(base_path)
+    base_path = validate_data_folder(base_path)
     os.makedirs(base_path, exist_ok=True)
 
     ensure_full_schema(base_path)
