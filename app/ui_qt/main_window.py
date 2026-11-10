@@ -1,5 +1,6 @@
 import os
 import sys
+import threading
 import time
 from datetime import datetime
 
@@ -12,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import (
     Qt, QTimer, QPropertyAnimation, QEasingCurve, QRect, QRectF, QPointF, QEvent,
-    Signal
+    QObject, Signal
 )
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QLinearGradient
 
@@ -34,6 +35,13 @@ from app.ui_qt.remote_assist import RemoteAssistController
 from app.ui_qt.testing_view import TestingView
 
 
+class _ChartLoadSignals(QObject):
+    """Мост из фонового потока загрузки графиков в поток Qt."""
+
+    ready = Signal(object)
+    failed = Signal(str)
+
+
 class _ChartPlaceholder(QWidget):
     """Лёгкая заглушка главной страницы до фоновой загрузки графиков.
 
@@ -48,8 +56,11 @@ class _ChartPlaceholder(QWidget):
         page_background(self)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self._hint = QLabel("Загрузка графиков…")
+        self._hint = QLabel(
+            "Загрузка графиков…\nМеню уже доступно: можно перейти в «Тестирование»."
+        )
         self._hint.setAlignment(Qt.AlignCenter)
+        self._hint.setWordWrap(True)
         self._hint.setStyleSheet(
             f"color: {Theme.TEXT_MUTED}; font-size: {Theme.FONT_SIZE_BODY}px;"
             " background: transparent;"
@@ -378,9 +389,16 @@ class MainWindow(QMainWindow):
             self._on_open_draft_review, Qt.QueuedConnection
         )
 
-        # Графики грузим после первого кадра: импорт matplotlib и запросы к
-        # базе не должны задерживать показ окна. Небольшая задержка гарантирует,
-        # что окно успевает отрисоваться до тяжёлого импорта.
+        # Графики грузим после первого кадра и в фоновом потоке: импорт
+        # matplotlib и запросы к базе не должны задерживать показ окна и
+        # блокировать кнопки меню, пока идёт построение диаграмм.
+        self._chart_loaded = False
+        self._chart_loading = False
+        # Без parent: если окно закроется раньше фонового потока, объект-
+        # отправитель доживёт до конца загрузки и не будет удалён из-под него.
+        self._chart_signals = _ChartLoadSignals()
+        self._chart_signals.ready.connect(self._on_chart_data_ready)
+        self._chart_signals.failed.connect(self._on_chart_data_failed)
         QTimer.singleShot(120, self, self._load_chart_panel)
 
         # Отметка «кто сейчас работает» для админ-панели. Запись в базу
@@ -401,16 +419,50 @@ class MainWindow(QMainWindow):
         self._remote_assist = RemoteAssistController(self)
 
     def _load_chart_panel(self) -> None:
-        if getattr(self, "_chart_loaded", False):
+        if self._chart_loaded or self._chart_loading:
             return
-        self._chart_loaded = True
+        self._chart_loading = True
+        signals = self._chart_signals
+
+        def worker() -> None:
+            # Импорт matplotlib и чтение базы — самая тяжёлая часть запуска.
+            # Держим её вне потока Qt, чтобы кнопки меню оставались живыми.
+            try:
+                from app.ui_qt.main_charts import _ChartData
+
+                data = _ChartData()
+                data.collect()
+            except Exception as e:  # noqa: BLE001
+                try:
+                    signals.failed.emit(str(e))
+                except RuntimeError:
+                    pass
+                return
+            try:
+                signals.ready.emit(data)
+            except RuntimeError:
+                pass
+
+        self._chart_thread = threading.Thread(
+            target=worker, name="chart-loader", daemon=True
+        )
+        self._chart_thread.start()
+
+    def _on_chart_data_ready(self, data) -> None:
+        self._chart_loading = False
+        if self._chart_loaded:
+            return
         try:
             from app.ui_qt.main_charts import ChartPanel
 
-            panel = ChartPanel()
-        except Exception as e:
+            panel = ChartPanel(data=data, incremental=True)
+        except Exception as e:  # noqa: BLE001
             print(f"[MainWindow] Не удалось загрузить графики: {e}")
+            placeholder = getattr(self, "chart_panel", None)
+            if isinstance(placeholder, _ChartPlaceholder):
+                placeholder._hint.setText("Не удалось загрузить графики")
             return
+        self._chart_loaded = True
         panel.profile_requested.connect(self.open_cabinet)
         placeholder = self.chart_panel
         was_current = self.stacked.currentWidget() is placeholder
@@ -418,8 +470,17 @@ class MainWindow(QMainWindow):
         self.stacked.removeWidget(placeholder)
         placeholder.deleteLater()
         self.chart_panel = panel
+        # Если учитель уже ушёл на «Тестирование», не возвращаем его
+        # принудительно на главную: графики догрузятся в фоне.
         if was_current:
             self.stacked.setCurrentWidget(panel)
+
+    def _on_chart_data_failed(self, message: str) -> None:
+        self._chart_loading = False
+        print(f"[MainWindow] Не удалось загрузить графики: {message}")
+        placeholder = getattr(self, "chart_panel", None)
+        if isinstance(placeholder, _ChartPlaceholder):
+            placeholder._hint.setText("Не удалось загрузить графики")
 
     def _on_open_draft_review(self, test_info, initial_task_idx):
         """Открывает Qt-окно черновиков по сигналу из Tk-админки (мост)."""
@@ -479,7 +540,11 @@ class MainWindow(QMainWindow):
             if self._cabinet_open:
                 self.close_cabinet("manual")
             self.stacked.setCurrentWidget(self.chart_panel)
-            self.chart_panel.refresh()
+            if isinstance(self.chart_panel, _ChartPlaceholder):
+                # Первая загрузка ещё идёт или сорвалась — попробуем снова.
+                self._load_chart_panel()
+            else:
+                self.chart_panel.refresh()
             return
         if key == "profile":
             self.open_cabinet()

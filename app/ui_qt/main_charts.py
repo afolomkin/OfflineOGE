@@ -346,12 +346,16 @@ class _ChartData:
 class ChartPanel(QWidget):
     profile_requested = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, data=None, incremental: bool = False):
         super().__init__(parent)
         page_background(self)
-        self.data = _ChartData()
-        self.data.collect()
+        self.data = data if data is not None else _ChartData()
+        if data is None:
+            self.data.collect()
         self._data_signature = self._signature()
+        self._incremental = incremental
+        self._card_builders: list = []
+        self._build_pending = False
         self._setup_ui()
 
     @staticmethod
@@ -369,6 +373,10 @@ class ChartPanel(QWidget):
         signature = self._signature()
         if hasattr(self, "grid") and signature == self._data_signature:
             return
+        # Если карточки ещё строились по одной, прекращаем эту очередь:
+        # ниже панель перестроится целиком по свежим данным.
+        self._card_builders = []
+        self._build_pending = False
         self.data = _ChartData()
         self.data.collect()
         self._data_signature = signature
@@ -381,6 +389,9 @@ class ChartPanel(QWidget):
 
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
+        if self._build_pending and self._card_builders:
+            self._build_pending = False
+            QTimer.singleShot(0, self._build_next_card)
         self._schedule_redraw()
 
     def resizeEvent(self, event):  # noqa: N802
@@ -433,7 +444,10 @@ class ChartPanel(QWidget):
             min_row_height=120,
         )
         root.addWidget(self.grid, 1)
-        self._rebuild_cards()
+        if self._incremental:
+            self._start_incremental_cards()
+        else:
+            self._rebuild_cards()
 
     def _rebuild_cards(self):
         for card in (
@@ -445,6 +459,39 @@ class ChartPanel(QWidget):
             self._build_dynamics(),
         ):
             self.grid.addWidget(card)
+
+    def _start_incremental_cards(self) -> None:
+        """Строить графики по одному, возвращая управление циклу событий.
+
+        Пока панель не видна (учитель уже ушёл на «Тестирование»), очередь
+        приостанавливается и не отнимает процессор у других страниц.
+        """
+        self._card_builders = [
+            self._build_solutions,
+            self._build_top_rating,
+            self._build_class_averages,
+            self._build_skills,
+            self._build_top_avg,
+            self._build_dynamics,
+        ]
+        QTimer.singleShot(0, self._build_next_card)
+
+    def _build_next_card(self) -> None:
+        if not self._card_builders:
+            self._build_pending = False
+            return
+        if not self.isVisible():
+            self._build_pending = True
+            return
+        builder = self._card_builders.pop(0)
+        try:
+            card = builder()
+        except Exception as exc:  # noqa: BLE001 — одна карточка не должна ломать экран
+            print(f"[ChartPanel] не удалось построить график: {exc}")
+            card = None
+        if card is not None:
+            self.grid.addWidget(card)
+        QTimer.singleShot(0, self._build_next_card)
 
     def _card(self, title, icon):
         card = ChartCard(title, icon, elevated=True)
