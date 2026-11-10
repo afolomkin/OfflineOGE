@@ -23,10 +23,9 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import computer_names, presence
+from app.core import computer_names, presence, remote_assist
 from app.core.action_log import log_action
 from app.ui_qt.admin.remote_view import RemoteViewWindow
-from app.version import APP_VERSION
 from app.ui_qt.design.widgets import (
     Card,
     empty_state,
@@ -72,7 +71,7 @@ def _supports_remote_view(entry: presence.PresenceEntry) -> bool:
     version = str(entry.version or "").strip()
     if not version:
         return False
-    return _version_parts(version) >= _version_parts(APP_VERSION)
+    return _version_parts(version) >= _version_parts(remote_assist.MIN_CLIENT_VERSION)
 
 
 class PresencePage(QWidget):
@@ -120,7 +119,7 @@ class PresencePage(QWidget):
         self.view_btn.setEnabled(False)
         self.view_btn.setToolTip(
             "Показать экран выбранного компьютера и рисовать подсказки поверх теста. "
-            f"Работает на компьютерах с версией {APP_VERSION} и новее."
+            f"Работает на компьютерах с версией {remote_assist.MIN_CLIENT_VERSION} и новее."
         )
         self.view_btn.clicked.connect(self._open_remote)
         header.layout().addWidget(self.view_btn)
@@ -179,7 +178,7 @@ class PresencePage(QWidget):
             "компьютерам по сети. Кнопка «Смотреть экран» запрашивает "
             "уменьшенный кадр выбранного компьютера примерно раз в секунду; "
             "рисунок поверх кадра ученик видит прямо на окне теста. "
-            f"Кадры умеют присылать только версии {APP_VERSION} и новее — "
+            f"Кадры умеют присылать только версии {remote_assist.MIN_CLIENT_VERSION} и новее — "
             "это видно в колонке «Версия» (прочерк — старая сборка). "
             "Кнопка «Переименовать» задаёт понятное имя вместо WIN-… — оно "
             "сразу используется в этом списке и в журнале действий."
@@ -252,7 +251,7 @@ class PresencePage(QWidget):
                         f"Версия программы: {entry.version}"
                         if entry.version
                         else "Версия не определена — скорее всего, на компьютере "
-                        f"сборка ниже {APP_VERSION}. Удалённый просмотр не работает."
+                        f"сборка ниже {remote_assist.MIN_CLIENT_VERSION}. Удалённый просмотр не работает."
                     )
             if selected_id and entry.instance_id == selected_id:
                 selected_row = row
@@ -373,7 +372,7 @@ class PresencePage(QWidget):
                 self,
                 "Удалённый просмотр",
                 f"На компьютере {name} версия {shown}, а для показа экрана "
-                f"нужна {APP_VERSION} или новее.\n\n"
+                f"нужна {remote_assist.MIN_CLIENT_VERSION} или новее.\n\n"
                 "Скорее всего, кадры не придут: обновите программу на этом "
                 "компьютере.\n\nОткрыть окно всё равно?",
                 QMessageBox.Yes | QMessageBox.No,

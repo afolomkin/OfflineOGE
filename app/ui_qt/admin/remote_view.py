@@ -26,7 +26,6 @@ from app.core import computer_names, presence, remote_assist
 from app.core.action_log import log_action
 from app.ui_qt.design.widgets import make_button
 from app.ui_qt.theme import Theme
-from app.version import APP_VERSION
 
 PEN_COLORS = (
     ("Красный", "#EF4444"),
@@ -356,7 +355,7 @@ class RemoteViewWindow(QDialog):
         version = self.entry.version or "не определена"
         self.status.setText(
             f"Кадры не приходят ({waited} с). Версия на компьютере: {version}. "
-            f"Проверьте, что там запущена версия {APP_VERSION} или новее "
+            f"Проверьте, что там запущена версия {remote_assist.MIN_CLIENT_VERSION} или новее "
             "и компьютер видит общую папку данных."
         )
 

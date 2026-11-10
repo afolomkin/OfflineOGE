@@ -25,6 +25,10 @@ DEFAULT_MAX_WIDTH = 1024
 DEFAULT_QUALITY = 50
 SESSION_TTL_SECONDS = 20
 
+#: Первая версия программы, которая умеет присылать кадры экрана.
+#: Нужна, чтобы админка не предупреждала о «старой» сборке зря.
+MIN_CLIENT_VERSION = "4.0.7"
+
 
 def remote_dir(base_path: str) -> str:
     return os.path.join(base_path, REMOTE_DIRNAME)
@@ -190,6 +194,7 @@ __all__ = [
     "DEFAULT_INTERVAL_MS",
     "DEFAULT_MAX_WIDTH",
     "DEFAULT_QUALITY",
+    "MIN_CLIENT_VERSION",
     "REMOTE_DIRNAME",
     "SESSION_TTL_SECONDS",
     "ack_path",
