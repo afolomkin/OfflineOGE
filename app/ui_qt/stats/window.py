@@ -43,6 +43,7 @@ NAV_ITEMS = (
     ("missing_students", "Кто выпал", "fa5s.user-slash"),
     ("exam_protocol", "Протокол контрольной", "fa5s.clipboard-check"),
     ("class_compare", "Сравнение классов", "fa5s.balance-scale"),
+    ("class_year_compare", "Сравнение классов и лет", "fa5s.history"),
     ("training_effect", "Эффект тренировок", "fa5s.dumbbell"),
     ("before_after", "До / после по заданиям", "fa5s.exchange-alt"),
     ("teacher_report", "Прогресс класса", "fa5s.clipboard-list"),
@@ -178,6 +179,10 @@ class StatisticsWindow(ShellWindow):
             from app.ui_qt.stats.class_compare import ClassComparePage
 
             return ClassComparePage()
+        if section == "class_year_compare":
+            from app.ui_qt.stats.class_year_compare import ClassYearComparePage
+
+            return ClassYearComparePage()
         if section == "training_effect":
             from app.ui_qt.stats.training_effect import TrainingEffectPage
 
