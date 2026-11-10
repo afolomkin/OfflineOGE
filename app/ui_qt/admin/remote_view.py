@@ -343,6 +343,34 @@ class RemoteViewWindow(QDialog):
         if self._last_frame_at is None and waited < 6:
             self.status.setText("Подключаюсь к компьютеру…")
             return
+        client = remote_assist.read_client(self.base_path, self.instance_id)
+        if client:
+            seen = bool(client.get("session_seen"))
+            try:
+                frames = int(client.get("frames") or 0)
+            except (TypeError, ValueError):
+                frames = 0
+            error = str(client.get("error") or "").strip()
+            hint = str(client.get("hint") or "").strip()
+            path = str(client.get("base_path") or "").strip() or "не определена"
+            version = str(client.get("version") or "не определена")
+            if not seen:
+                self.status.setText(
+                    f"Программа ученика работает (версия {version}), но запрос не "
+                    f"видит ({waited} с): {hint}. Её папка данных: {path}."
+                )
+            elif frames == 0:
+                self.status.setText(
+                    f"Запрос ученик получил (версия {version}), но ни один кадр не "
+                    f"ушёл ({waited} с): {error or 'причина неизвестна'}. "
+                    f"Папка данных: {path}."
+                )
+            else:
+                self.status.setText(
+                    f"Запрос ученик получил (версия {version}), кадров: {frames}, "
+                    f"но новые не приходят ({waited} с). {error}".strip()
+                )
+            return
         ack = remote_assist.read_ack(self.base_path, self.instance_id)
         if ack:
             version = str(ack.get("version") or "не определена")
@@ -353,6 +381,20 @@ class RemoteViewWindow(QDialog):
             )
             return
         version = self.entry.version or "не определена"
+        state = ""
+        try:
+            for item in presence.read_entries(self.base_path, include_stale=True):
+                if item.instance_id == self.instance_id:
+                    state = item.remote_state
+                    break
+        except Exception:  # noqa: BLE001 — диагностика не должна мешать просмотру
+            state = ""
+        if state:
+            self.status.setText(
+                f"Кадры не приходят ({waited} с). Состояние программы ученика: "
+                f"{state}. Версия: {version}."
+            )
+            return
         self.status.setText(
             f"Кадры не приходят ({waited} с). Версия на компьютере: {version}. "
             f"Проверьте, что там запущена версия {remote_assist.MIN_CLIENT_VERSION} или новее "

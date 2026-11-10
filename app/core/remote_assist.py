@@ -57,6 +57,11 @@ def ack_path(base_path: str, instance_id: str) -> str:
     return os.path.join(instance_dir(base_path, instance_id), "ack.json")
 
 
+def client_path(base_path: str, instance_id: str) -> str:
+    """Состояние программы ученика: что она видит и какие кадры шлёт."""
+    return os.path.join(instance_dir(base_path, instance_id), "client.json")
+
+
 def _atomic_write(path: str, data: bytes) -> bool:
     """Атомарная запись с повторами: на общей папке файл может быть занят."""
     temporary = f"{path}.{os.getpid()}.tmp"
@@ -125,7 +130,7 @@ def write_session(
 
 def read_session(base_path: str, instance_id: str) -> dict | None:
     data = read_json(session_path(base_path, instance_id))
-    if not data:
+    if data is None:
         return None
     try:
         if float(data.get("expires_at") or 0) < time.time():
@@ -135,12 +140,20 @@ def read_session(base_path: str, instance_id: str) -> dict | None:
     return data if data.get("active", True) else None
 
 
+def session_mtime(base_path: str, instance_id: str) -> float:
+    """Время изменения файла запроса (0 — файла нет)."""
+    try:
+        return os.path.getmtime(session_path(base_path, instance_id))
+    except OSError:
+        return 0.0
+
+
 def stop_session(base_path: str, instance_id: str, *, remove_files: bool = True) -> None:
     """Завершает просмотр и убирает кадры с общей папки."""
     directory = instance_dir(base_path, instance_id)
     names = ["session.json"]
     if remove_files:
-        names += ["frame.jpg", "strokes.json", "ack.json"]
+        names += ["frame.jpg", "strokes.json", "ack.json", "client.json"]
     for name in names:
         try:
             os.remove(os.path.join(directory, name))
@@ -177,6 +190,17 @@ def read_ack(base_path: str, instance_id: str) -> dict | None:
     return read_json(ack_path(base_path, instance_id))
 
 
+def write_client(base_path: str, instance_id: str, info: dict) -> bool:
+    """Отчёт программы ученика: видит ли она запрос и что мешает кадрам."""
+    payload = dict(info or {})
+    payload["updated_at"] = time.time()
+    return write_json(client_path(base_path, instance_id), payload)
+
+
+def read_client(base_path: str, instance_id: str) -> dict | None:
+    return read_json(client_path(base_path, instance_id))
+
+
 def write_strokes(base_path: str, instance_id: str, strokes: list[dict]) -> bool:
     return write_json(
         strokes_path(base_path, instance_id),
@@ -198,16 +222,20 @@ __all__ = [
     "REMOTE_DIRNAME",
     "SESSION_TTL_SECONDS",
     "ack_path",
+    "client_path",
     "frame_path",
     "instance_dir",
     "read_ack",
+    "read_client",
     "read_session",
     "read_strokes",
     "remote_dir",
+    "session_mtime",
     "session_path",
     "stop_session",
     "strokes_path",
     "write_ack",
+    "write_client",
     "write_frame",
     "write_json",
     "write_session",

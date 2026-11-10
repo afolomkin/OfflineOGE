@@ -38,6 +38,8 @@ class PresenceEntry:
     section: str = ""
     #: Версия программы на этом компьютере (пусто у старых сборок).
     version: str = ""
+    #: Состояние удалённого просмотра: папка данных, видит ли запрос, ошибки.
+    remote_state: str = ""
 
 
 def presence_dir(base_path: str) -> str:
@@ -101,6 +103,7 @@ def _entry_from_data(data: dict) -> PresenceEntry | None:
             student=str(data.get("student") or ""),
             section=str(data.get("section") or ""),
             version=str(data.get("version") or ""),
+            remote_state=str(data.get("remote_state") or ""),
         )
     except (KeyError, TypeError, ValueError):
         return None

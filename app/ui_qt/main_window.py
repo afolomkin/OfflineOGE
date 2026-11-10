@@ -604,10 +604,19 @@ class MainWindow(QMainWindow):
             student=student,
             section=section,
             version=APP_VERSION,
+            remote_state=self._remote_state(),
         )
         if not presence.write_entry(filepath, entry) and not self._presence_error_logged:
             self._presence_error_logged = True
             print("[presence] счётчик онлайн недоступен: нет записи в папку данных")
+
+    def _remote_state(self) -> str:
+        """Диагностика удалённого просмотра для отметки присутствия."""
+        remote = getattr(self, "_remote_assist", None)
+        try:
+            return remote.state_text() if remote is not None else ""
+        except Exception:  # noqa: BLE001 — диагностика не должна мешать работе
+            return ""
 
     def _presence_stop(self) -> None:
         timer = getattr(self, "_presence_timer", None)

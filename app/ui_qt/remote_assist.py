@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 from PySide6.QtCore import QBuffer, QIODevice, QObject, QPoint, QRect, QTimer, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
@@ -114,15 +115,24 @@ class RemoteAssistController(QObject):
     """Следит за запросом администратора и отправляет кадры экрана."""
 
     POLL_MS = 2000
+    REPORT_MS = 2000
+    #: Сколько секунд считаем запрос живым по обновлению его файла.
+    SESSION_GRACE_S = 10.0
 
     def __init__(self, window: QWidget) -> None:
         super().__init__(window)
         self.window = window
-        self.base_path = getattr(_state, "filepath", "")
+        self.base_path = getattr(_state, "filepath", "") or ""
         self.instance_id = getattr(window, "_presence_instance", "")
         self._session: dict = {}
         self._active = False
+        self._acked = False
+        self._frames_sent = 0
+        self._last_error = ""
+        self._last_report = 0.0
         self._last_strokes_mtime = 0.0
+        self._last_session_mtime = 0.0
+        self._last_session_seen = 0.0
         self._overlay = RemoteOverlay()
 
         self._capture_timer = QTimer(self)
@@ -137,12 +147,24 @@ class RemoteAssistController(QObject):
 
     # ------------------------------------------------------------- session
     def _poll(self) -> None:
+        # Папка данных могла задаться уже после создания окна (мастер настройки).
+        current = getattr(_state, "filepath", "") or ""
+        if current:
+            self.base_path = current
         if not self.base_path or not self.instance_id:
             return
+
+        live = self._session_is_live()
         session = remote_assist.read_session(self.base_path, self.instance_id)
+        if session is None and live:
+            # Часы на компьютерах могут расходиться на минуты, и по expires_at
+            # запрос выглядел бы просроченным. Пока администратор переписывает
+            # файл запроса, просмотр считаем активным.
+            session = {}
         if session is None:
             if self._active:
                 self._stop()
+            self._report(False)
             return
 
         self._session = session
@@ -159,20 +181,92 @@ class RemoteAssistController(QObject):
             self._last_strokes_mtime = 0.0
             self._capture_timer.start()
             self._capture()
-            self._send_ack()
+        # Подтверждение отправляем до снятия кадра и повторяем, пока не
+        # запишется: иначе сбой кадра оставляет администратора без ответа.
+        self._send_ack()
+        self._report(True)
+
+    def _session_is_live(self) -> bool:
+        """Обновляется ли файл запроса — без опоры на часы компьютеров."""
+        mtime = remote_assist.session_mtime(self.base_path, self.instance_id)
+        if not mtime:
+            self._last_session_mtime = 0.0
+            self._last_session_seen = 0.0
+            return False
+        if mtime != self._last_session_mtime:
+            self._last_session_mtime = mtime
+            self._last_session_seen = time.monotonic()
+            return True
+        return (time.monotonic() - self._last_session_seen) < self.SESSION_GRACE_S
 
     def _send_ack(self) -> None:
-        """Отмечает, что запрос получен, — даже если кадр снять не удалось."""
-        if not self.base_path or not self.instance_id:
+        """Отмечает, что запрос получен. Повторяем, пока запись не удастся."""
+        if self._acked or not self.base_path or not self.instance_id:
             return
-        remote_assist.write_ack(
+        self._acked = remote_assist.write_ack(
             self.base_path,
             self.instance_id,
             {"version": APP_VERSION},
         )
 
+    def _session_hint(self) -> str:
+        """Почему запрос не принят: файла нет, срок вышел или он отключён."""
+        path = remote_assist.session_path(self.base_path, self.instance_id)
+        if not os.path.exists(path):
+            return "файла запроса нет"
+        data = remote_assist.read_json(path)
+        if not data:
+            return "файл запроса не читается"
+        if not data.get("active", True):
+            return "запрос помечен как неактивный"
+        try:
+            left = float(data.get("expires_at") or 0) - time.time()
+        except (TypeError, ValueError):
+            return "в запросе нет срока"
+        return f"до конца запроса {left:.0f} с"
+
+    def _report(self, session_seen: bool) -> None:
+        """Пишет client.json — по нему админка показывает причину простоя."""
+        base = self.base_path
+        if not base or not self.instance_id:
+            return
+        try:
+            if not os.path.isdir(remote_assist.instance_dir(base, self.instance_id)):
+                return  # просмотр не запрашивали — лишних папок не создаём
+        except OSError:
+            return
+        now = time.monotonic()
+        if now - self._last_report < self.REPORT_MS / 1000:
+            return
+        self._last_report = now
+        remote_assist.write_client(
+            base,
+            self.instance_id,
+            {
+                "version": APP_VERSION,
+                "base_path": base,
+                "instance_id": self.instance_id,
+                "session_seen": bool(session_seen),
+                "frames": self._frames_sent,
+                "error": self._last_error,
+                "hint": self._session_hint(),
+            },
+        )
+
+    def state_text(self) -> str:
+        """Короткая строка для presence: путь данных, запрос, ошибки."""
+        base = self.base_path or "—"
+        seen = "да" if self._active else "нет"
+        text = f"путь={base}; запрос={seen}; кадров={self._frames_sent}"
+        if self._last_error:
+            text += f"; ошибка={self._last_error}"
+        return text[:200]
+
     def _stop(self) -> None:
         self._active = False
+        self._acked = False
+        self._frames_sent = 0
+        self._last_error = ""
         self._capture_timer.stop()
         self._session = {}
         self._overlay.set_strokes([])
@@ -192,15 +286,23 @@ class RemoteAssistController(QObject):
     def _capture(self) -> None:
         if not self._active:
             return
+        try:
+            self._capture_once()
+        except Exception as exc:  # noqa: BLE001 — просмотр не должен ломать ученика
+            self._last_error = f"{type(exc).__name__}: {exc}"
+
+    def _capture_once(self) -> None:
         target = self._capture_target()
         if target is None:
             return
         try:
             pixmap = target.grab()
         except Exception as exc:
+            self._last_error = f"кадр не снят: {exc}"
             print(f"[remote] не удалось снять кадр: {exc}")
             return
         if pixmap.isNull():
+            self._last_error = "пустой кадр окна"
             return
 
         try:
@@ -220,11 +322,15 @@ class RemoteAssistController(QObject):
         buffer.open(QIODevice.WriteOnly)
         if not pixmap.save(buffer, "JPEG", quality):
             buffer.close()
+            self._last_error = "не удалось сжать кадр в JPEG"
             return
-        remote_assist.write_frame(
-            self.base_path, self.instance_id, bytes(buffer.data())
-        )
+        data = bytes(buffer.data())
         buffer.close()
+        if not remote_assist.write_frame(self.base_path, self.instance_id, data):
+            self._last_error = "не удалось записать кадр в папку данных"
+            return
+        self._frames_sent += 1
+        self._last_error = ""
 
         self._refresh_strokes()
         self._overlay.set_target(target)
