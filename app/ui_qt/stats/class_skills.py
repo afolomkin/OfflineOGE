@@ -635,8 +635,12 @@ class ClassSkillsPage(QWidget):
             for column in range(1, table.columnCount()):
                 item = table.horizontalHeaderItem(column)
                 name = item.text() if item is not None else ""
+                # Фамилия с именем не должна обрезаться: колонка растёт по
+                # фактической ширине подписи (с разумным потолком, чтобы
+                # таблица не расползлась на километр).
                 table.setColumnWidth(
-                    column, max(80, min(220, metrics.horizontalAdvance(name) + 32))
+                    column,
+                    max(90, min(340, metrics.horizontalAdvance(name) + 40)),
                 )
             table.verticalHeader().setDefaultSectionSize(self._base_row_height)
             return
@@ -650,7 +654,20 @@ class ClassSkillsPage(QWidget):
         table.setColumnWidth(0, skill_width)
         for column in range(1, table.columnCount()):
             table.setColumnWidth(column, per)
+        self._fit_compact_header()
         self._fit_matrix_rows()
+
+    def _fit_compact_header(self) -> None:
+        """Высота шапки по самой длинной подписи — иначе фамилии обрезаются."""
+        table = self.matrix_table
+        header = table.horizontalHeader()
+        metrics = QFontMetrics(header.font())
+        longest = 0
+        for column in range(1, table.columnCount()):
+            item = table.horizontalHeaderItem(column)
+            if item is not None:
+                longest = max(longest, metrics.horizontalAdvance(item.text()))
+        header.setFixedHeight(max(96, min(280, longest + 28)))
 
     def _fit_matrix_rows(self) -> None:
         """Сжатый режим: высота строк, чтобы все навыки влезли по вертикали."""

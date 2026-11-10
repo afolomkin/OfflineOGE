@@ -108,6 +108,11 @@ class PriorityEditDialog(QDialog):
         self.setFixedWidth(520)
         self._skill = skill
         self._conn = conn
+        # Словари кнопок нужны уже в _prio_row(): раньше они создавались
+        # после первого вызова, и диалог падал с AttributeError — кнопка
+        # «Изменить приоритеты» выглядела нерабочей.
+        self._cur_buttons: dict[str, QPushButton] = {}
+        self._ref_buttons: dict[str, QPushButton] = {}
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 12)
@@ -158,9 +163,6 @@ class PriorityEditDialog(QDialog):
         save.clicked.connect(self._save)
         buttons.addWidget(save)
         layout.addLayout(buttons)
-
-        self._cur_buttons: dict[str, QPushButton] = {}
-        self._ref_buttons: dict[str, QPushButton] = {}
 
     def _prio_row(self, current: str, setter) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -294,7 +296,6 @@ class PriorityPage(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Interactive)
         self.table.setSortingEnabled(True)
         self.table.doubleClicked.connect(lambda _i: self._open_edit_dialog())
-        self.table.itemSelectionChanged.connect(self._on_row_select)
         layout.addWidget(self.table, 1)
 
         actions = QHBoxLayout()
@@ -303,13 +304,19 @@ class PriorityPage(QWidget):
         actions.addWidget(self.sel_label, 1)
         edit_ref_btn = make_button("Изменить приоритеты", "primary", "fa5s.pen")
         edit_ref_btn.clicked.connect(self._open_edit_dialog)
+        edit_ref_btn.setEnabled(False)
         actions.addWidget(edit_ref_btn)
         self._edit_ref_btn = edit_ref_btn
         reset_one_btn = make_button("Откатить к эталону", "secondary", "fa5s.undo")
         reset_one_btn.clicked.connect(self._reset_one)
+        reset_one_btn.setEnabled(False)
         actions.addWidget(reset_one_btn)
         self._reset_one_btn = reset_one_btn
         layout.addLayout(actions)
+
+        # Подключаем после создания кнопок: обработчик выбора строки
+        # включает/выключает их через self._edit_ref_btn.
+        self.table.itemSelectionChanged.connect(self._on_row_select)
 
     def _stat_badge(self, row: QHBoxLayout, title: str, color: str) -> QLabel:
         frame = QFrame()
@@ -411,9 +418,14 @@ class PriorityPage(QWidget):
 
     def _selected_skill(self) -> dict | None:
         rows = self.table.selectionModel().selectedRows()
-        if not rows:
+        if rows:
+            row = rows[0].row()
+        else:
+            # Клик по строке может не дать "selectedRows" при программном
+            # выборе — подстраховываемся текущей строкой.
+            row = self.table.currentRow()
+        if row < 0:
             return None
-        row = rows[0].row()
         name_item = self.table.item(row, 1)
         type_item = self.table.item(row, 0)
         if name_item is None or type_item is None:
@@ -425,6 +437,8 @@ class PriorityPage(QWidget):
         return None
 
     def _on_row_select(self) -> None:
+        if not hasattr(self, "_edit_ref_btn"):
+            return
         skill = self._selected_skill()
         if skill is None:
             self.sel_label.setText("Выберите микронавык в списке для редактирования")
@@ -460,7 +474,18 @@ class PriorityPage(QWidget):
                 self, "Выбор навыка", "Сначала выберите микронавык в таблице."
             )
             return
-        dialog = PriorityEditDialog(skill, self._conn, self)
+        if self._conn is None:
+            QMessageBox.critical(
+                self, "Ошибка", "Нет подключения к базе данных."
+            )
+            return
+        try:
+            dialog = PriorityEditDialog(skill, self._conn, self)
+        except Exception as exc:  # noqa: BLE001 — не оставлять «мёртвую» кнопку
+            QMessageBox.critical(
+                self, "Ошибка", f"Не удалось открыть настройку приоритетов:\n{exc}"
+            )
+            return
         if dialog.exec() == QDialog.Accepted:
             self._load_data()
 

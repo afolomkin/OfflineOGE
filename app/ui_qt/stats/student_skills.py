@@ -8,10 +8,6 @@
 
 from __future__ import annotations
 
-import textwrap
-
-import numpy as np
-
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
@@ -44,7 +40,6 @@ from app.stats.data.skills import (
     load_student_skills,
     read_classes,
 )
-from app.ui_qt.design.charts import ChartCard
 from app.ui_qt.design.widgets import (
     fit_table_columns,
     make_button,
@@ -59,10 +54,10 @@ from app.ui_qt.stats.common import (
     db_path,
     empty_state,
     filter_label,
-    make_figure,
     stats_table,
     summary_chip,
 )
+from app.ui_qt.stats.radar_charts import fill_radar_layout
 from app.ui_qt.theme import Theme
 
 # Цвета статусов — из legacy-панели.
@@ -96,13 +91,20 @@ class StudentSkillsPage(QWidget):
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
 
-        outer.addWidget(
-            build_header(
-                "Навыки ученика",
-                "Индивидуальный отчёт по микронавыкам и домашняя работа",
-                "fa5s.user-graduate",
-            )
+        header = build_header(
+            "Навыки ученика",
+            "Индивидуальный отчёт по микронавыкам и домашняя работа",
+            "fa5s.user-graduate",
         )
+        # «Графики» — в шапке, а не внизу таблицы: там кнопку не видно
+        # без прокрутки и её приходилось искать.
+        self.graphs_btn = make_button(
+            "Графики", "secondary", "fa5s.chart-pie", height=34
+        )
+        self.graphs_btn.setToolTip("Лепестковые диаграммы по номерам заданий")
+        self.graphs_btn.clicked.connect(self._show_graphs)
+        header.layout().addWidget(self.graphs_btn)
+        outer.addWidget(header)
 
         filter_card, filters = build_filter_card()
 
@@ -225,9 +227,6 @@ class StudentSkillsPage(QWidget):
             self._summary_labels[key] = value_label
             summary_row.addWidget(chip)
         summary_row.addStretch()
-        graphs_btn = make_button("Графики", "secondary", "fa5s.chart-pie", height=30)
-        graphs_btn.clicked.connect(self._show_graphs)
-        summary_row.addWidget(graphs_btn)
         table_layout.addLayout(summary_row)
         self.body.addWidget(table_page)
 
@@ -641,54 +640,17 @@ class StudentSkillsPage(QWidget):
         for skill in report.skills.values():
             tasks.setdefault(skill.task_type, []).append(skill)
 
-        for task_type in sorted(tasks.keys()):
-            skills_list = sorted(tasks[task_type], key=lambda s: s.skill_name)
-            skills_list = [s for s in skills_list if s.percent != 0]
-            if not skills_list:
-                continue
-
-            labels = [textwrap.fill(s.skill_name, width=18) for s in skills_list]
-            values = [s.percent for s in skills_list]
-            num_vars = len(labels)
-            angles = np.linspace(0, 2 * np.pi, num_vars, endpoint=False).tolist()
-            plot_values = values + values[:1]
-            plot_angles = angles + angles[:1]
-
-            fig, canvas = make_figure()
-            fig.set_size_inches(7, 4.8)
-            ax = fig.add_subplot(111, polar=True)
-            ax.fill(plot_angles, plot_values, color=Theme.PRIMARY, alpha=0.25)
-            ax.plot(plot_angles, plot_values, color=Theme.PRIMARY, linewidth=2)
-            ax.set_xticks(angles)
-            ax.set_xticklabels(labels, fontsize=9)
-            for index, label_obj in enumerate(ax.get_xticklabels()):
-                priority = str(skills_list[index].priority).lower()
-                if "высок" in priority:
-                    label_obj.set_color(Theme.DANGER)
-                    label_obj.set_fontweight("bold")
-                else:
-                    label_obj.set_color(Theme.TEXT_SECONDARY)
-            ax.set_ylim(0, 100)
-            ax.set_yticks([25, 50, 75, 100])
-            ax.set_yticklabels(["25%", "50%", "75%", "100%"], fontsize=8)
-            ax.tick_params(pad=14)
-            ax.grid(True, alpha=0.6, linewidth=0.8)
-            fig.subplots_adjust(left=0.16, right=0.84, top=0.86, bottom=0.14)
-
-            card = ChartCard(
-                f"Задание {task_type}",
-                "fa5s.chart-pie",
-                f"{len(skills_list)} навыков",
+        groups = [
+            (
+                task_type,
+                [
+                    (skill.skill_name, skill.percent, skill.priority)
+                    for skill in sorted(tasks[task_type], key=lambda s: s.skill_name)
+                ],
             )
-            card.addWidget(canvas)
-            canvas.setFixedHeight(480)
-            self.graphs_layout.addWidget(card)
-
-        if not self.graphs_layout.count():
-            self.graphs_layout.addWidget(
-                empty_state("Нет навыков с ненулевым прогрессом")
-            )
-        self.graphs_layout.addStretch()
+            for task_type in sorted(tasks.keys())
+        ]
+        fill_radar_layout(self.graphs_layout, groups)
         self._graphs_dirty = False
 
 

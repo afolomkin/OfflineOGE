@@ -302,6 +302,19 @@ class SkillAnalyticsPage(QWidget):
                 )
         fig.colorbar(im, ax=ax, fraction=0.02, pad=0.01)
         fig.tight_layout()
+        # tight_layout не всегда учитывает длинные «Фамилия Имя» слева.
+        # Считаем фактическую ширину подписей и при необходимости отступаем.
+        try:
+            renderer = fig.canvas.get_renderer()
+            widths = [
+                label.get_window_extent(renderer=renderer).width
+                for label in ax.get_yticklabels()
+            ]
+            need_left = (max(widths, default=0) + 24) / fig.bbox.width
+            if need_left > fig.subplotpars.left:
+                fig.subplots_adjust(left=min(0.5, need_left))
+        except Exception:
+            pass
 
         holder = QFrame()
         apply_card(holder, 10)

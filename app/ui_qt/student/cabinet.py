@@ -127,7 +127,9 @@ def _skill_tooltip(skill: SkillGroup) -> str:
     return "\n".join(lines)
 
 
-def _card_heading(text: str, icon: str, hint: str = "") -> QWidget:
+def _card_heading(
+    text: str, icon: str, hint: str = "", action: QWidget | None = None
+) -> QWidget:
     block = QWidget()
     block.setStyleSheet("background: transparent;")
     layout = QVBoxLayout(block)
@@ -149,6 +151,8 @@ def _card_heading(text: str, icon: str, hint: str = "") -> QWidget:
     row.addWidget(badge)
     row.addWidget(_title(text))
     row.addStretch()
+    if action is not None:
+        row.addWidget(action)
     layout.addLayout(row)
     if hint:
         layout.addWidget(_caption(hint))
@@ -881,11 +885,19 @@ class StudentProfilePage(QWidget):
 
     def _build_skills(self, profile: StudentProfile) -> QWidget:
         card = Card(margins=(16, 14, 16, 14), spacing=9)
+        radar_btn = make_button(
+            "Диаграммы", "secondary", "fa5s.chart-pie", height=30
+        )
+        radar_btn.setToolTip(
+            "Лепестковые диаграммы по формированию микронавыков"
+        )
+        radar_btn.clicked.connect(self._open_skill_radar)
         card.body.addWidget(
             _card_heading(
                 "Карта навыков",
                 "fa5s.brain",
                 "Средняя освоенность всех микронавыков по номеру задания",
+                action=radar_btn,
             )
         )
         if not profile.skills or not profile.raw_skills:
@@ -1059,7 +1071,18 @@ class StudentProfilePage(QWidget):
         card.body.addLayout(grid)
         return card
 
-    # ------------------------------------------------------------------- mail
+    # --------------------------------------------------------------- графики
+    def _open_skill_radar(self) -> None:
+        """Отдельное окно с лепестковыми диаграммами микронавыков."""
+        profile = self._profile
+        if profile is None:
+            return
+        from app.ui_qt.student.skill_radar import SkillRadarDialog
+
+        dialog = SkillRadarDialog(profile, self.window())
+        dialog.exec()
+
+    # ------------------------------------------------------------ разбор и почта
     def _open_test_review(self, test_id: int) -> None:
         """Открывает разбор конкретного теста из списка «Последние тесты»."""
         profile = self._profile
