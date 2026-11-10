@@ -3135,6 +3135,9 @@ if __name__ == "__main__":
     app = QApplication.instance() or QApplication(sys.argv)
     app.setPalette(Theme.palette())
     app.setStyleSheet(Theme.qss())
+    from app.ui_qt.design import tooltips
+
+    tooltips.install(app)
     win = SkillsEditorQt()
     win.show()
     sys.exit(app.exec())

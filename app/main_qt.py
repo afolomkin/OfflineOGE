@@ -21,6 +21,7 @@ from PySide6.QtGui import QFont
 from app.ui_qt.first_run import ensure_first_run
 from app.ui_qt.theme import Theme
 from app.ui_qt.main_window import MainWindow
+from app.ui_qt.design import tooltips
 from app.ui_qt.design.focus import remove_focus_rectangles
 
 
@@ -101,6 +102,9 @@ def _create_app():
     # Рамку фокуса отключаем до QSS: базовым должен остаться нативный стиль.
     remove_focus_rectangles(app)
     app.setStyleSheet(Theme.qss())
+    # Подсказки: локальные стили виджетов перекрывают QToolTip из общего QSS,
+    # поэтому текст подсказок приводим к читаемому виду глобально.
+    tooltips.install(app)
     return app
 
 
