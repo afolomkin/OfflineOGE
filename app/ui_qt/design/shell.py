@@ -86,6 +86,7 @@ class Sidebar(QFrame):
         footer_text: str = "",
         on_exit=None,
         on_brand_click=None,
+        brand_tooltip: str = "",
         width: int = 250,
         brand: str = "compact",
         item_height: int = 40,
@@ -109,6 +110,8 @@ class Sidebar(QFrame):
         brand_widget = self._build_brand(title, subtitle, logo_path, brand)
         if on_brand_click is not None:
             brand_widget.setCursor(Qt.PointingHandCursor)
+            if brand_tooltip:
+                brand_widget.setToolTip(brand_tooltip)
             brand_widget.mousePressEvent = lambda event: (
                 on_brand_click() if event.button() == Qt.LeftButton else None
             )

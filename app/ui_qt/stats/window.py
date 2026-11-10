@@ -73,9 +73,12 @@ class StatisticsWindow(ShellWindow):
             subtitle="Центр анализа",
             logo_path=logo_path,
             on_exit=self.close,
+            on_brand_click=lambda: self.navigate("home"),
+            brand_tooltip="На главную",
         )
         self.setup_shell(sidebar)
 
+        self.add_page("home", lambda: self._create_page("home"))
         for item in NAV_ITEMS:
             if item[0] != "group":
                 self.add_page(item[0], lambda section=item[0]: self._create_page(section))
@@ -91,18 +94,43 @@ class StatisticsWindow(ShellWindow):
         page = self.select(section)
         if page is None:
             return
+        if section == "home":
+            self.setWindowTitle("Статистика — Обзор")
+            return
         title = next(
             (item[1] for item in NAV_ITEMS if item[0] == section), "Статистика"
         )
         self.setWindowTitle(f"Статистика — {title}")
 
+    def _show_group(self, group) -> None:
+        """Открыть раздел обзора со всеми его отчётами."""
+        from app.ui_qt.stats.home import StatsGroupPage
+
+        key = f"group:{group.title}"
+        if key not in self._factories:
+            page = StatsGroupPage(group)
+            page.back_requested.connect(lambda: self.navigate("home"))
+            page.report_selected.connect(self.navigate)
+            self.add_page(key, page)
+        if self.select(key) is not None:
+            self.setWindowTitle(f"Статистика — {group.title}")
+
     def _create_page(self, section: str) -> QWidget | None:
+        if section == "home":
+            from app.ui_qt.stats.home import StatsHomePage
+
+            page = StatsHomePage(NAV_ITEMS)
+            page.report_selected.connect(self.navigate)
+            page.group_selected.connect(self._show_group)
+            return page
         if section == "class_dynamics":
             return ClassDynamicsPage()
         if section == "class_stats":
             from app.ui_qt.stats.class_summary import ClassSummaryPage
 
-            return ClassSummaryPage()
+            page = ClassSummaryPage()
+            page.open_overview.connect(lambda: self.navigate("home"))
+            return page
         if section == "task_stats":
             from app.ui_qt.stats.task_summary import TaskSummaryPage
 

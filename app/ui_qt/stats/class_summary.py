@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import datetime
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Signal, Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -75,6 +75,8 @@ def _table_headers(num_tasks: int) -> list[str]:
 
 class ClassSummaryPage(QWidget):
     """Повторяет Tk-панель `ClassSummaryPanel` на Qt (MVP)."""
+
+    open_overview = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -153,6 +155,17 @@ class ClassSummaryPage(QWidget):
             f"color: {Theme.TEXT_SECONDARY}; background: transparent;"
         )
         filters.addWidget(self.count_label)
+
+        # Плиточное меню отчётов доступно прямо из окна статистики класса:
+        # кнопка открывает обзор в этом же окне, не уводя в отдельный диалог.
+        filters.addSpacing(8)
+        overview_btn = make_button(
+            "Меню отчётов", "secondary", "fa5s.th-large", height=34
+        )
+        overview_btn.setToolTip("Открыть обзор отчётов плитками")
+        overview_btn.clicked.connect(lambda: self.open_overview.emit())
+        filters.addWidget(overview_btn)
+
         outer.addWidget(filter_card)
 
         splitter = QSplitter(Qt.Vertical)
