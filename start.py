@@ -50,9 +50,9 @@ def _startup_update():
     except Exception as exc:  # noqa: BLE001 — проверка не должна ломать запуск
         print(f"[update] проверка запущенных копий: {exc}")
     try:
-        from app.core.self_update import run_startup_update
+        from app.core.update_flow import run
 
-        return run_startup_update()
+        return run()
     except Exception as exc:  # noqa: BLE001 — обновление не должно ломать запуск
         print(f"[update] {exc}")
         return None
@@ -92,12 +92,8 @@ if __name__ == "__main__":
 
     result = _startup_update()
     if result is not None and result.restarted:
-        # Новая версия уже запущена отдельным процессом.
+        # Файлы заменяет отдельный скрипт, он же запустит программу заново.
         sys.exit(0)
-    if result is not None and result.applied:
-        # Файл заменён, но перезапуск не удался. Этот процесс работает на
-        # старом коде и не должен подтверждать обновление за новый exe.
-        os.environ["OFFLINEOGE_UPDATE_UNCONFIRMED"] = "1"
 
     from app.version import APP_VERSION
 

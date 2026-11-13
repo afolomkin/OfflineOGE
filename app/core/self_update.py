@@ -1,4 +1,10 @@
-"""Самообновление программы из папки данных.
+"""Старый канал самообновления (манифест + один exe).
+
+.. note::
+   Начиная с 4.0.12 запуск использует :mod:`app.core.update_flow`: он
+   синхронизирует всю папку программы с ``<данные>/update/program`` и не
+   читает манифест. Этот модуль оставлен ради ``tools/make_update.py`` и
+   клиентов 4.0.9–4.0.11, которые ещё умеют только схему с манифестом.
 
 Обновление публикуется в ``<папка данных>/update``: рядом лежат
 ``manifest.json`` и новый ``start.exe``. При запуске программа сравнивает
@@ -772,6 +778,13 @@ def mark_started_ok(*, program_dir: str | None = None) -> str:
     return version
 
 
+# Публичные имена для нового потока обновления (app/core/update_flow.py):
+# координация скачивания и журнал уже отлажены здесь, дублировать их незачем.
+acquire_download_slot = _acquire_slot
+release_download_slot = _release_slot
+log_update = _log
+
+
 __all__ = [
     "KIND_EXE",
     "KIND_FULL",
@@ -779,8 +792,11 @@ __all__ = [
     "UPDATE_DIRNAME",
     "Manifest",
     "UpdateResult",
+    "acquire_download_slot",
+    "log_update",
     "mark_started_ok",
     "read_manifest",
+    "release_download_slot",
     "run_startup_update",
     "sha256_file",
 ]

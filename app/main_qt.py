@@ -140,13 +140,24 @@ def _run_qt(app):
     # Окно показано — обновление можно считать удачным. Если программа упала
     # раньше, маркер останется и следующий запуск вернёт прошлую сборку.
     try:
-        from app.core.self_update import mark_started_ok
+        from app.core.update_flow import mark_started_ok
 
         updated = mark_started_ok()
         if updated:
             win.show_toast(f"Программа обновлена до версии {updated}")
     except Exception as exc:  # noqa: BLE001 — не мешаем запуску
         print(f"[update] подтверждение запуска: {exc}")
+
+    # Досылка результатов, которые не попали в базу при сдаче (база была
+    # занята другой копией или пропала сеть).
+    try:
+        from app.core import result_queue
+
+        result_queue.start_background(
+            _state.filepath, os.path.join(_state.filepath, "database.db")
+        )
+    except Exception as exc:  # noqa: BLE001 — не мешаем запуску
+        print(f"[queue] фоновая досылка не запущена: {exc}")
 
     return app
 
@@ -196,6 +207,15 @@ def main(ver=""):
     # сценарии сторож уже установлен из start.py до импорта Qt.
     db_guard.install()
     app = _create_app()
+    # Qt поднялся — обновлённая сборка рабочая, откатывать её не нужно.
+    # Делается до мастера настройки: иначе компьютеры без папки данных
+    # откатывали бы нормальное обновление, не дойдя до главного окна.
+    try:
+        from app.core.update_flow import mark_booted
+
+        mark_booted()
+    except Exception as exc:  # noqa: BLE001 — не мешаем запуску
+        print(f"[update] отметка запуска: {exc}")
     if not single_instance.ensure_single_instance(
         ver or APP_VERSION,
         confirm=_confirm_close_all,
