@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "subject": "Информатике",
+  "task_count": 10,
+  "max_score": 1,
+  "answer_type": "short",
+  "duration_minutes": 150,
+  "layout": "numbered",
+  "grade_thresholds": {
+    "grade_2_min": 0,
+    "grade_3_min": 4,
+    "grade_4_min": 6,
+    "grade_5_min": 9
+  },
+  "tasks": [
+    {
+      "number": 1,
+      "max_score": 1,
+      "answer_type": "short"
+    },
+    {
+      "number": 2,
+      "max_score": 1,
+      "answer_type": "short"
+    },
+    {
+      "number": 3,
+      "max_score": 1,
+      "answer_type": "short"
+    },
+    {
+      "number": 4,
+      "max_score": 1,
+      "answer_type": "short"
+    },
+    {
+      "number": 5,
+      "max_score": 1,
+      "answer_type": "short"
+    },
+    {
+      "number": 6,
+      "max_score": 1,
+      "answer_type": "short"
+    },
+    {
+      "number": 7,
+      "max_score": 1,
+      "answer_type": "short"
+    },
+    {
+      "number": 8,
+      "max_score": 1,
+      "answer_type": "short"
+    },
+    {
+      "number": 9,
+      "max_score": 1,
+      "answer_type": "short"
+    },
+    {
+      "number": 10,
+      "max_score": 1,
+      "answer_type": "short"
+    }
+  ]
+}
