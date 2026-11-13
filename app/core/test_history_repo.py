@@ -44,7 +44,12 @@ import random
 import sqlite3
 from typing import Iterable, Iterator
 
-from app.core.db_pool import close_connection, get_connection
+from app.core.db_pool import (
+    READ_TIMEOUT,
+    SCREEN_TIMEOUT,
+    close_connection,
+    get_connection,
+)
 
 
 VARIANT_ID_MIN = 100_000
@@ -61,8 +66,19 @@ def _reset_connection(db_path: str) -> None:
     close_connection(db_path)
 
 
-def _table_exists(conn: sqlite3.Connection) -> bool:
+#: Базы, в которых наличие и колонки ``test_history`` уже проверены.
+#: Проверка делает два запроса (sqlite_master + PRAGMA table_info) и
+#: вызывалась при каждом чтении истории — на сетевой базе это лишние
+#: сетевые запросы на каждый экран. Таблица не удаляется, поэтому
+#: положительный результат кэшируется до конца работы программы.
+_schema_checked: set[str] = set()
+
+
+def _table_exists(conn: sqlite3.Connection, db_path: str | None = None) -> bool:
     """Проверяет наличие таблицы ``test_history`` в базе."""
+    key = os.path.abspath(db_path) if db_path else ""
+    if key and key in _schema_checked:
+        return True
     c = conn.cursor()
     c.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='test_history'"
@@ -98,7 +114,11 @@ def _table_exists(conn: sqlite3.Connection) -> bool:
                 conn.commit()
         except sqlite3.Error:
             pass
+        else:
+            if key:
+                _schema_checked.add(key)
     return exists
+
 
 
 def _resolve_student_id(conn: sqlite3.Connection, klass: str, lname: str,
@@ -195,7 +215,7 @@ def insert_test_record(
     conn = connection if connection is not None else _connect(db_path)
     should_commit = connection is None
     try:
-        if not _table_exists(conn):
+        if not _table_exists(conn, db_path):
             raise RuntimeError(
                 "Таблица test_history отсутствует. Запустите "
                 ".any_files/add_scripts/migrate_statistic_to_db.py для её создания."
@@ -316,7 +336,7 @@ def iter_records(
         return iter(())
     conn = _connect(db_path)
     try:
-        if not _table_exists(conn):
+        if not _table_exists(conn, db_path):
             return iter(())
         c = conn.cursor()
 
@@ -372,7 +392,7 @@ def get_anti_cheat(db_path: str, test_id: int) -> dict:
         return {}
     conn = _connect(db_path)
     try:
-        if not _table_exists(conn):
+        if not _table_exists(conn, db_path):
             return {}
         row = conn.execute(
             "SELECT COALESCE(anti_cheat, '') FROM test_history WHERE id = ?",
@@ -390,13 +410,55 @@ def get_anti_cheat(db_path: str, test_id: int) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def iter_chart_rows(
+    db_path: str,
+    *,
+    date_from: str | None = None,
+    date_to: str | None = None,
+) -> list[tuple]:
+    """Лёгкие строки для графиков главного экрана.
+
+    Возвращает ``(test_date, tasks_json, theory_total, klass, lname, fname,
+    och)`` — только то, что нужно графикам. Полные записи
+    (:func:`iter_records`) тянут ещё ``duration``, ``computer_name``,
+    ``anti_cheat`` и ``academic_year`` и разбирают лишний JSON; на сетевой
+    базе это заметная часть времени открытия главного экрана.
+    """
+    if not os.path.exists(db_path):
+        return []
+    conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
+    try:
+        if not _table_exists(conn, db_path):
+            return []
+        sql = (
+            "SELECT th.test_date, th.tasks, COALESCE(th.theory_total, 0), "
+            "COALESCE(s.klass,''), COALESCE(s.lname,''), "
+            "COALESCE(s.fname,''), COALESCE(s.och,'') "
+            "FROM test_history th "
+            "LEFT JOIN students s ON s.id = th.student_id "
+            "WHERE COALESCE(th.blocked, 0) = 0"
+        )
+        params: list = []
+        if date_from is not None:
+            sql += " AND th.test_date >= ?"
+            params.append(date_from)
+        if date_to is not None:
+            sql += " AND th.test_date <= ?"
+            params.append(date_to)
+        sql += " ORDER BY th.test_date, th.id"
+        return conn.execute(sql, params).fetchall()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+
+
 def count_records(db_path: str, *, include_blocked: bool = False) -> int:
     """Число записей ``test_history`` без чтения и разбора JSON задач."""
     if not os.path.exists(db_path):
         return 0
     conn = _connect(db_path)
     try:
-        if not _table_exists(conn):
+        if not _table_exists(conn, db_path):
             return 0
         sql = "SELECT COUNT(*) FROM test_history"
         if not include_blocked:
@@ -657,9 +719,11 @@ def used_variant_ids(db_path: str) -> set:
     """
     if not os.path.exists(db_path):
         return set()
-    conn = _connect(db_path)
+    # Короткий таймаут: это чтение по нажатию кнопки, ждать занятую базу
+    # полминуты нельзя — интерфейс сообщит о занятости сразу.
+    conn = get_connection(db_path, timeout=READ_TIMEOUT)
     try:
-        if not _table_exists(conn):
+        if not _table_exists(conn, db_path):
             return set()
         c = conn.cursor()
         c.execute("SELECT id FROM test_history")
@@ -675,7 +739,7 @@ def get_max_rowid(db_path: str) -> int:
         return 0
     conn = _connect(db_path)
     try:
-        if not _table_exists(conn):
+        if not _table_exists(conn, db_path):
             return 0
         row = conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM test_history").fetchone()
         return int(row[0]) if row and row[0] is not None else 0
@@ -693,7 +757,7 @@ def existing_classes(db_path: str, academic_year: str | None = None) -> list:
         return []
     conn = _connect(db_path)
     try:
-        if not _table_exists(conn):
+        if not _table_exists(conn, db_path):
             return []
         c = conn.cursor()
         sql = (
@@ -740,7 +804,7 @@ def save_legacy_lines(db_path: str, lines: Iterable) -> int:
     inserted = 0
     deleted_ids: set[int] = set()
     try:
-        if not _table_exists(conn):
+        if not _table_exists(conn, db_path):
             raise RuntimeError(
                 "Таблица test_history отсутствует. Запустите "
                 ".any_files/add_scripts/migrate_statistic_to_db.py для её создания."
@@ -959,7 +1023,7 @@ def delete_record(db_path: str, variant_id: int) -> bool:
     """
     conn = _connect(db_path)
     try:
-        if not _table_exists(conn):
+        if not _table_exists(conn, db_path):
             return False
         c = conn.cursor()
         c.execute(

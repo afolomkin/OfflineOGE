@@ -11,6 +11,7 @@ from dataclasses import dataclass
 class _ConnectionEntry:
     filepath: str
     connection: sqlite3.Connection
+    timeout: float = -1.0
 
 
 _connections: dict[int, _ConnectionEntry] = {}
@@ -34,18 +35,66 @@ def _close_entry(thread_id: int, entry: _ConnectionEntry) -> None:
     _connections.pop(thread_id, None)
 
 
-def get_connection(filepath: str) -> sqlite3.Connection:
+#: Обычный таймаут: записи, где лучше подождать освобождения базы.
+DEFAULT_TIMEOUT = 15.0
+
+#: Таймаут для экранных чтений. На сетевой папке заблокированная база
+#: заставляет ждать полный ``busy_timeout`` (и ещё столько же на Windows),
+#: поэтому окна читают с коротким таймаутом и быстро сообщают о занятости,
+#: вместо того чтобы «думать» минуту.
+READ_TIMEOUT = 2.0
+
+#: Таймаут для чтений, которые нельзя просто пропустить (списки учеников).
+SCREEN_TIMEOUT = 3.0
+
+
+def _apply_timeout(connection: sqlite3.Connection, timeout: float) -> None:
+    try:
+        connection.execute(f"PRAGMA busy_timeout = {int(max(0.0, timeout) * 1000)}")
+    except sqlite3.Error:
+        pass
+
+
+def get_connection(
+    filepath: str, *, timeout: float = DEFAULT_TIMEOUT
+) -> sqlite3.Connection:
+    """Соединение из пула с нужным таймаутом ожидания блокировки.
+
+    Соединение переиспользуется в пределах потока, поэтому ``timeout``
+    применяется к каждому вызову: экранные чтения просят короткий таймаут
+    и быстро сообщают о занятости, записи ждут дольше.
+    """
     db_path = _normalize_path(filepath)
     thread_id = threading.get_ident()
     with _lock:
         entry = _connections.get(thread_id)
         if entry is not None and entry.filepath == db_path:
+            if entry.timeout != timeout:
+                _apply_timeout(entry.connection, timeout)
+                entry.timeout = timeout
             return entry.connection
         if entry is not None:
             _close_entry(thread_id, entry)
-        connection = sqlite3.connect(db_path, timeout=15)
-        _connections[thread_id] = _ConnectionEntry(db_path, connection)
+        connection = sqlite3.connect(db_path, timeout=timeout)
+        _connections[thread_id] = _ConnectionEntry(db_path, connection, timeout)
         return connection
+
+
+def open_read_connection(
+    filepath: str, *, timeout: float = READ_TIMEOUT
+) -> sqlite3.Connection:
+    """Соединение ``mode=ro`` с коротким таймаутом для экранных чтений.
+
+    Соединение не кэшируется: его нужно закрыть после использования.
+    Отдельный путь нужен для операций, которые не должны ждать общий
+    ``busy_timeout`` пула (15 с) и не пишут в базу.
+    """
+    db_path = _normalize_path(filepath)
+    if not os.path.isfile(db_path):
+        raise sqlite3.OperationalError(f"нет файла базы: {db_path}")
+    uri = f"file:{db_path.replace(os.sep, '/')}?mode=ro"
+    return sqlite3.connect(uri, uri=True, timeout=timeout)
+
 
 
 def close_connection(filepath: str | None = None) -> None:

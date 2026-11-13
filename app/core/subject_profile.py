@@ -9,12 +9,18 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import dataclass, field
 
 from app.core import settings_repo
 
 SUBJECT_PROFILE_FILENAME = "subject.json"
 PROFILE_SCHEMA_VERSION = 1
+
+#: Сколько секунд держать профиль в памяти. Настройки меняются редко,
+#: а чтение профиля — это десяток запросов в ``settings``.
+_PROFILE_CACHE_TTL_SECONDS = 15.0
+_profile_cache: dict[str, tuple[float, "SubjectProfile"]] = {}
 
 ANSWER_TYPES = ("short", "choice")
 
@@ -162,7 +168,13 @@ def _profile_path(base_path: str) -> str:
 
 
 def load_subject_profile(base_path: str = "") -> SubjectProfile:
-    """Читает ``subject.json``; при отсутствии собирает профиль из settings."""
+    """Читает ``subject.json``; при отсутствии собирает профиль из settings.
+
+    Результат кэшируется на :data:`_PROFILE_CACHE_TTL_SECONDS`: профиль —
+    неизменяемый объект, а чтение запускает десяток запросов в ``settings``
+    (на сетевой базе это десятки миллисекунд на каждый экран). Кэш
+    сбрасывается при сохранении профиля и изменении настроек.
+    """
     if not base_path:
         try:
             from app import _state
@@ -170,6 +182,27 @@ def load_subject_profile(base_path: str = "") -> SubjectProfile:
         except Exception:
             base_path = ""
 
+    key = os.path.normcase(os.path.abspath(base_path)) if base_path else ""
+    if key:
+        cached = _profile_cache.get(key)
+        if cached is not None and time.monotonic() - cached[0] < _PROFILE_CACHE_TTL_SECONDS:
+            return cached[1]
+
+    profile = _build_subject_profile(base_path)
+    if key:
+        _profile_cache[key] = (time.monotonic(), profile)
+    return profile
+
+
+def invalidate_profile_cache(base_path: str = "") -> None:
+    """Сбрасывает кэш профиля (после сохранения ``subject.json``/настроек)."""
+    if base_path:
+        _profile_cache.pop(os.path.normcase(os.path.abspath(base_path)), None)
+    else:
+        _profile_cache.clear()
+
+
+def _build_subject_profile(base_path: str) -> SubjectProfile:
     raw: dict = {}
     path = _profile_path(base_path) if base_path else ""
     if path and os.path.exists(path):
@@ -239,6 +272,7 @@ def save_subject_profile(base_path: str, profile: SubjectProfile) -> str:
     os.makedirs(base_path, exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
+    invalidate_profile_cache(base_path)
     return path
 
 

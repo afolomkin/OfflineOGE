@@ -1,7 +1,11 @@
 """Auto-split from start.py (classes: MessageManager)."""
 
-from app._deps import *  # noqa: F401,F403
-from app import _state
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime
+
+from app import _state  # noqa: F401  (совместимость с прежними импортами)
 
 
 class MessageManager:

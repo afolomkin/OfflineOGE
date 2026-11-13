@@ -246,7 +246,8 @@ class ResultPage(QWidget):
         outer.setSpacing(12)
 
         practice = bool(getattr(self.result, "practice", False))
-        if practice:
+        no_save = bool(getattr(self.result, "no_save", False))
+        if practice or no_save:
             color = Theme.PRIMARY
             grade_text = f"{self.result.total_score}/{self.result.total_tasks}"
         else:
@@ -263,24 +264,37 @@ class ResultPage(QWidget):
         grade.setStyleSheet(
             f"background-color: {tint(color, 0.12)}; color: {color};"
             f"border: 1px solid {tint(color, 0.35)}; border-radius: {Theme.RADIUS_LG}px;"
-            f"font-size: {22 if practice else 34}px; font-weight: bold;"
+            f"font-size: {22 if (practice or no_save) else 34}px; font-weight: bold;"
         )
         hl.addWidget(grade)
 
         text = QVBoxLayout()
         text.setContentsMargins(0, 0, 0, 0)
         text.setSpacing(2)
-        title = QLabel("Тренировка завершена" if practice else "Тест завершён")
+        if no_save:
+            title_text = (
+                getattr(self.result, "result_title", "") or "Тест завершён"
+            )
+        elif practice:
+            title_text = "Тренировка завершена"
+        else:
+            title_text = "Тест завершён"
+        title = QLabel(title_text)
         title.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_TITLE}px; font-weight: bold;"
             f"color: {Theme.TEXT_PRIMARY}; background: transparent;"
         )
         text.addWidget(title)
-        who = " · ".join(
-            part for part in (self.result.student_fio, self.result.klass) if part
-        )
-        if practice:
-            who = " · ".join(part for part in (who, "в журнал не записывается") if part)
+        if no_save:
+            who = f"Класс {self.result.klass} · результат не сохраняется"
+        else:
+            who = " · ".join(
+                part for part in (self.result.student_fio, self.result.klass) if part
+            )
+            if practice:
+                who = " · ".join(
+                    part for part in (who, "в журнал не записывается") if part
+                )
         subtitle = QLabel(who or f"Вариант №{self.result.variant}")
         subtitle.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_TERTIARY};"
@@ -304,7 +318,7 @@ class ResultPage(QWidget):
         back.clicked.connect(self.back_requested.emit)
         hl.addWidget(back)
 
-        if not practice:
+        if not practice and not no_save:
             export_btn = make_button(
                 "Экспорт результата", "secondary", icon="fa5s.file-export", height=28
             )
@@ -314,7 +328,7 @@ class ResultPage(QWidget):
         header.body.addLayout(hl)
         outer.addWidget(header)
 
-        if not practice:
+        if not practice and not no_save:
             outer.addWidget(self._build_anti_cheat_card())
 
         chart_card = Card(margins=(16, 12, 16, 10), spacing=8)
@@ -558,7 +572,12 @@ class TestWindow(QMainWindow):
         title = _state.oge_title or "Тестирование"
         if self.session.practice:
             title = f"Тренировка · {title}"
-        self.setWindowTitle(f"{title} | Вариант №{self.session.variant}")
+        if self.session.no_save:
+            self.setWindowTitle(
+                f"{self.session.mode_title or 'Тест'} · {self.session.klass}"
+            )
+        else:
+            self.setWindowTitle(f"{title} | Вариант №{self.session.variant}")
         remove_window_close_button(self)
         self.setMinimumSize(1000, 650)
         self.resize(1400, 900)
@@ -573,6 +592,12 @@ class TestWindow(QMainWindow):
             later_btn = getattr(self, "later_btn", None)
             if later_btn is not None:
                 later_btn.hide()
+        if self.session.no_save:
+            # Разбор ничего не сохраняет: ни черновиков, ни пакета варианта.
+            for name in ("later_btn", "export_variant_btn"):
+                button = getattr(self, name, None)
+                if button is not None:
+                    button.hide()
         self._start_timer()
 
         self._focus_banner_timer = QTimer(self)
@@ -649,16 +674,22 @@ class TestWindow(QMainWindow):
         info = QVBoxLayout()
         info.setContentsMargins(0, 0, 0, 0)
         info.setSpacing(0)
-        student = QLabel(f"{self.session.lname} {self.session.fname}")
+        if self.session.no_save:
+            student_text = f"Класс {self.session.klass}"
+            meta_text = f"{self.session.mode_title or 'Тест'} · {self.session.test_date}"
+        else:
+            student_text = f"{self.session.lname} {self.session.fname}"
+            meta_text = (
+                f"{self.session.klass} · Вариант №{self.session.variant}"
+                f" · {self.session.test_date}"
+            )
+        student = QLabel(student_text)
         student.setStyleSheet(
             f"font-size: 15px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
             "background: transparent;"
         )
         info.addWidget(student)
-        meta = QLabel(
-            f"{self.session.klass} · Вариант №{self.session.variant}"
-            f" · {self.session.test_date}"
-        )
+        meta = QLabel(meta_text)
         meta.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
             "background: transparent;"
@@ -940,16 +971,24 @@ class TestWindow(QMainWindow):
         layout.setSpacing(10)
 
         info = Card(margins=(14, 10, 14, 10), spacing=2)
-        name = QLabel(f"{self.session.lname} {self.session.fname}")
+        if self.session.no_save:
+            name_text = f"Класс {self.session.klass}"
+            info_meta_text = (
+                f"{self.session.mode_title or 'Тест'} · {self.session.test_date}"
+            )
+        else:
+            name_text = f"{self.session.lname} {self.session.fname}"
+            info_meta_text = (
+                f"Класс: {self.session.klass}  |  Вариант: {self.session.variant}"
+            )
+        name = QLabel(name_text)
         name.setStyleSheet(
             f"font-size: 16px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
             "background: transparent;"
         )
         info.body.addWidget(name)
 
-        meta = QLabel(
-            f"Класс: {self.session.klass}  |  Вариант: {self.session.variant}"
-        )
+        meta = QLabel(info_meta_text)
         meta.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
             "background: transparent;"
@@ -1025,7 +1064,10 @@ class TestWindow(QMainWindow):
         layout.addWidget(self.later_btn)
 
         self.finish_btn = make_button(
-            "Сдать работу", "success", "fa5s.check-circle", height=50
+            "Завершить" if self.session.no_save else "Сдать работу",
+            "success",
+            "fa5s.check-circle",
+            height=50,
         )
         self.finish_btn.setStyleSheet(
             self.finish_btn.styleSheet() + "QPushButton { font-size: 16px; }"
@@ -1362,13 +1404,9 @@ class TestWindow(QMainWindow):
         if self._focus_away_since is None:
             self._focus_away_since = time.monotonic()
             self._focus_lost_count += 1
-            try:
-                self.session.utils.filelog(
-                    f"Уход из окна теста: {self.session.student_key}, "
-                    f"вариант {self.session.variant} ({self._focus_lost_count})"
-                )
-            except Exception:
-                pass
+            # Намеренно не пишем в базу на каждый Alt+Tab: на сетевой
+            # папке такие случайные записи сталкиваются со сдачей работ.
+            # Счётчик попадёт в результат и в итоговую запись журнала.
 
     def _focus_stats(self) -> tuple[int, float]:
         away = self._focus_away_seconds
@@ -1409,11 +1447,19 @@ class TestWindow(QMainWindow):
     def _finish(self) -> None:
         if self._finished:
             return
+        if self.session.no_save:
+            dialog_title = "Завершение теста"
+            question = "Завершить? Результат не будет сохранён."
+            yes_text = "Завершить"
+        else:
+            dialog_title = "Завершение теста"
+            question = "Сдать работу? После сдачи изменить ответы будет нельзя."
+            yes_text = "Сдать"
         if not _ask_yes_no(
             self,
-            "Завершение теста",
-            "Сдать работу? После сдачи изменить ответы будет нельзя.",
-            yes_text="Сдать",
+            dialog_title,
+            question,
+            yes_text=yes_text,
             no_text="Вернуться",
         ):
             return
@@ -1429,9 +1475,13 @@ class TestWindow(QMainWindow):
         except Exception as ex:
             QApplication.restoreOverrideCursor()
             self._set_busy(False)
+            if self.session.no_save:
+                title_text = "Не удалось завершить тест"
+            else:
+                title_text = "Не удалось сохранить результат"
             QMessageBox.critical(
                 self,
-                "Не удалось сохранить результат",
+                title_text,
                 f"{ex}\n\nОтветы не потеряны: тест можно сдать ещё раз.",
             )
             return
@@ -1478,9 +1528,13 @@ class TestWindow(QMainWindow):
         if bar is not None:
             bar.setEnabled(not busy)
         if busy:
-            self.finish_btn.setText("Сохранение…")
+            self.finish_btn.setText(
+                "Подсчёт…" if self.session.no_save else "Сохранение…"
+            )
         else:
-            self.finish_btn.setText("Сдать работу")
+            self.finish_btn.setText(
+                "Завершить" if self.session.no_save else "Сдать работу"
+            )
 
     def _back_to_menu(self) -> None:
         self._closing = True

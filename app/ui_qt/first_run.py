@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import time
 from dataclasses import dataclass
 
 import qtawesome as qta
@@ -971,23 +972,46 @@ def apply_setup_config_with_progress(
         dialog.close()
 
 
+def _is_lock_error(exc: Exception) -> bool:
+    """Похоже ли исключение на временную блокировку SQLite."""
+    text = str(exc).lower()
+    return (
+        "database is locked" in text
+        or "database table is locked" in text
+        or "заблокирован" in text
+    )
+
+
 def ensure_first_run() -> bool:
     """Показывает мастер, если базы ещё нет. ``False`` — пользователь отменил."""
     folder = read_set_txt()
     if has_database(folder):
-        try:
-            open_existing_workspace(folder)
-        except Exception as exc:
-            print(f"[first_run] {exc}")
+        # Короткая блокировка соседней копией — не повод показывать
+        # тревожное окно. Даём базе освободиться и повторяем попытку.
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                open_existing_workspace(folder)
+                last_error = None
+                break
+            except Exception as exc:
+                last_error = exc
+                if not _is_lock_error(exc) or attempt == 2:
+                    break
+                print(f"[first_run] база занята, повтор {attempt + 2}/3")
+                time.sleep(1.5)
+        if last_error is not None:
+            print(f"[first_run] {last_error}")
             # Молча продолжать нельзя: учитель должен понимать, почему
             # пропали данные или часть разделов.
             QMessageBox.warning(
                 None,
                 "Проблема с папкой данных",
-                f"Не удалось подготовить базу:\n{folder}\n\n{exc}\n\n"
+                f"Не удалось подготовить базу:\n{folder}\n\n{last_error}\n\n"
                 "Программа продолжит работу, но часть данных может быть "
-                "недоступна. Проверьте доступ к сетевой папке и свободное "
-                "место на диске.",
+                "недоступна. Если в сообщении «database is locked», базу "
+                "удерживает другая копия программы: откройте «Админка → "
+                "Здоровье базы» и нажмите «Проверить блокировку».",
             )
         return True
 

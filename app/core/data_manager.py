@@ -5,6 +5,7 @@ import sqlite3
 
 from app import _state
 from app.core import test_history_repo
+from app.core.db_pool import SCREEN_TIMEOUT, get_connection
 
 
 STUDENTS_DF_COLUMNS = [
@@ -29,7 +30,10 @@ def read_students_from_db(db_path, academic_year=None):
     if not os.path.exists(db_path):
         return []
     try:
-        conn = sqlite3.connect(db_path, timeout=15)
+        # Соединение берём из пула: на сетевой папке открытие нового файла
+        # базы заметно дороже повторного использования уже открытого.
+        # Таймаут короткий — занятая база не должна подвешивать список.
+        conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
         c = conn.cursor()
         try:
             base_sql = (
@@ -72,7 +76,7 @@ def read_students_from_db(db_path, academic_year=None):
                 )
                 c.execute(base_sql)
         rows = c.fetchall()
-        conn.close()
+        # Соединение остаётся в пуле: close() закрывал бы общий файл базы.
     except Exception as e:
         print(f"Ошибка при чтении students из database.db: {e}")
         return []

@@ -6,7 +6,9 @@ if PACKAGE_DIR not in sys.path:
     sys.path.insert(0, PACKAGE_DIR)
 
 from app import _state
+from app.core import db_guard
 from app.core import settings_repo, tasks_repository, test_history_repo  # noqa: F401 — triggers _deps before Qt
+from app.core import single_instance
 from app.core.app_paths import read_set_txt
 from app.core.data_manager import read_students_from_db  # noqa: F401 — triggers _deps before Qt
 from app.core.schema import ensure_full_schema
@@ -14,8 +16,8 @@ from app.core.subject_profile import load_subject_profile
 from app.core.utils import Utils
 from app.version import APP_VERSION
 
-from PySide6.QtWidgets import QApplication
-from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 
 from app.ui_qt.first_run import ensure_first_run
@@ -23,6 +25,10 @@ from app.ui_qt.theme import Theme
 from app.ui_qt.main_window import MainWindow
 from app.ui_qt.design import tooltips
 from app.ui_qt.design.focus import remove_focus_rectangles
+from app.ui_qt.design.widgets import (
+    install_window_fit_filter,
+    maximize_window,
+)
 
 
 def _bootstrap_state():
@@ -89,6 +95,9 @@ def _create_app():
     app = QApplication.instance() or QApplication(sys.argv)
 
     _compute_scale()
+    # Любое окно, открытое позже, не должно оказаться больше рабочей
+    # области — особенно на 10-дюймовых экранах 1024×600.
+    install_window_fit_filter(app)
 
     font = QFont()
     font.setFamilies([Theme.FONT_FAMILY])
@@ -122,12 +131,11 @@ def _run_qt(app):
     # Окно построено — дальше настройки читаются напрямую из базы, чтобы
     # не показывать устаревшие значения после изменений в админ-панели.
     settings_repo.clear_preloaded_settings()
-    screen = QApplication.primaryScreen()
-    if screen is not None:
-        # availableGeometry учитывает панель задач: окно разворачивается
-        # на рабочую область и не перекрывает кнопку «Пуск».
-        win.setGeometry(screen.availableGeometry())
-    win.showMaximized()
+    # На 10-дюймовых экранах разворачиваем окно на рабочую область и
+    # повторяем это после первого кадра: некоторые оконные менеджеры
+    # применяют showMaximized() до окончательного расчёта рамки.
+    maximize_window(win)
+    QTimer.singleShot(0, win, win.showMaximized)
 
     # Окно показано — обновление можно считать удачным. Если программа упала
     # раньше, маркер останется и следующий запуск вернёт прошлую сборку.
@@ -153,8 +161,47 @@ def _compute_scale():
         _state.SCALE_FACTOR = 1.0
 
 
+def _confirm_close_all(instances: list[single_instance.InstanceInfo]) -> bool:
+    """Диалог второго запуска: закрыть все копии или только это окно."""
+    box = QMessageBox()
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle("OfflineOGE уже запущена")
+    box.setText("Программа уже запущена на этом компьютере.")
+    details = single_instance.describe_instances(instances)
+    info = f"Найдено копий: {len(instances)}."
+    if details:
+        info += "\n" + details
+    info += (
+        "\n\nЗакрыть все копии и запустить эту?\n"
+        "Копии, которые висят в памяти без окна, тоже будут закрыты."
+    )
+    box.setInformativeText(info)
+    close_btn = box.addButton(
+        "Закрыть все копии", QMessageBox.ButtonRole.AcceptRole
+    )
+    exit_btn = box.addButton(
+        "Закрыть это окно", QMessageBox.ButtonRole.RejectRole
+    )
+    box.setDefaultButton(exit_btn)
+    box.exec()
+    return box.clickedButton() is close_btn
+
+
+def _notify_single_instance(title: str, text: str) -> None:
+    QMessageBox.warning(None, title, text)
+
+
 def main(ver=""):
+    # Fallback для запуска через ``python -m app.main_qt``: в обычном
+    # сценарии сторож уже установлен из start.py до импорта Qt.
+    db_guard.install()
     app = _create_app()
+    if not single_instance.ensure_single_instance(
+        ver or APP_VERSION,
+        confirm=_confirm_close_all,
+        notify=_notify_single_instance,
+    ):
+        return
 
     # Мастер первого запуска: без папки данных главное окно не открываем.
     if not ensure_first_run():

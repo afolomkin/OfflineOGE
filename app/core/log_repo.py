@@ -119,34 +119,40 @@ def append_log(
     hostname: str = "",
     ip_address: str = "",
     username: str = "",
+    connection: sqlite3.Connection | None = None,
 ) -> None:
     """Дописывает запись в таблицу ``app_log``.
 
     Сбой БД глушится — журналирование не должно валить приложение.
+    ``connection`` позволяет войти в общую транзакцию вызывающего (сдача
+    теста): тогда отдельного commit нет, а ошибка пробрасывается наверх.
     """
     db_path = get_database_path(base_path)
+    owns_connection = connection is None
+    conn = connection if connection is not None else sqlite3.connect(db_path, timeout=15)
     try:
-        conn = sqlite3.connect(db_path, timeout=15)
-        try:
-            _ensure_app_log_table(conn)
-            conn.execute(
-                "INSERT INTO app_log "
-                "(created_at, action, computer_name, hostname, ip_address, username) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (
-                    datetime.now().isoformat(timespec="seconds"),
-                    action,
-                    computer_name,
-                    hostname,
-                    ip_address,
-                    username,
-                ),
-            )
+        _ensure_app_log_table(conn)
+        conn.execute(
+            "INSERT INTO app_log "
+            "(created_at, action, computer_name, hostname, ip_address, username) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                datetime.now().isoformat(timespec="seconds"),
+                action,
+                computer_name,
+                hostname,
+                ip_address,
+                username,
+            ),
+        )
+        if owns_connection:
             conn.commit()
-        finally:
-            conn.close()
     except sqlite3.Error:
-        pass
+        if not owns_connection:
+            raise
+    finally:
+        if owns_connection:
+            conn.close()
 
 
 def append_mistake(base_path: str, task_path: str) -> None:
@@ -168,17 +174,24 @@ def append_mistake(base_path: str, task_path: str) -> None:
         conn.close()
 
 
-def append_mistakes(base_path: str, task_paths) -> None:
+def append_mistakes(
+    base_path: str,
+    task_paths,
+    *,
+    connection: sqlite3.Connection | None = None,
+) -> None:
     """Записывает несколько ошибок одной транзакцией.
 
     На сетевой папке это заметно быстрее, чем отдельный commit на каждую
-    ошибку: при сдаче работы их может быть до десяти.
+    ошибку: при сдаче работы их может быть до десяти. ``connection``
+    позволяет записать ошибки в общую транзакцию сдачи теста.
     """
     paths = [str(path) for path in task_paths if path]
     if not paths:
         return
     db_path = get_database_path(base_path)
-    conn = sqlite3.connect(db_path, timeout=15)
+    owns_connection = connection is None
+    conn = connection if connection is not None else sqlite3.connect(db_path, timeout=15)
     try:
         _ensure_task_mistakes_table(conn)
         now = datetime.now().isoformat(timespec="seconds")
@@ -186,9 +199,11 @@ def append_mistakes(base_path: str, task_paths) -> None:
             "INSERT INTO task_mistakes (created_at, task_path) VALUES (?, ?)",
             [(now, path) for path in paths],
         )
-        conn.commit()
+        if owns_connection:
+            conn.commit()
     finally:
-        conn.close()
+        if owns_connection:
+            conn.close()
 
 
 def count_mistakes_per_task(base_path: str) -> list[tuple[str, int]]:

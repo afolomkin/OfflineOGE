@@ -1,4 +1,4 @@
-"""Настройки кабинета: имя растения, горшок, бейджи и цель класса.
+"""Настройки кабинета: имя растения, горшок, достижения и цель класса.
 
 Всё хранится в таблице ``settings`` под одним ключом ``cabinet_prefs`` в
 формате JSON. Это не меняет схему базы и работает на старых базах: если
@@ -26,7 +26,7 @@ PLANT_NAME_MAX = 20
 
 @dataclass(frozen=True)
 class ManualBadge:
-    """Бейдж, который учитель выдаёт вручную."""
+    """Достижение, которое учитель выдаёт вручную."""
 
     key: str
     title: str
@@ -228,7 +228,7 @@ def set_plant(
 
 
 def set_manual_badges(filepath: str, student_id: int, keys) -> dict:
-    """Заменяет набор ручных бейджей ученика."""
+    """Заменяет набор ручных достижений ученика."""
     prefs = load_prefs(filepath)
     entry = _student_entry(prefs, student_id)
     entry["manual_badges"] = _clean_manual_badges(keys)

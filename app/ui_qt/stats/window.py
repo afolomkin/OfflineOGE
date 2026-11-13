@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QWidget
 from app import _state
 from app.ui_qt.bridge import app_bridge
 from app.ui_qt.design.shell import ShellWindow, Sidebar
+from app.ui_qt.design.widgets import available_geometry
 from app.ui_qt.stats.class_dynamics import ClassDynamicsPage
 
 
@@ -24,7 +25,7 @@ NAV_ITEMS = (
     ("group", "Ученики"),
     ("individual", "Индивидуальный анализ", "fa5s.user"),
     ("skill_dynamics", "Динамика навыков", "fa5s.chart-area"),
-    ("badges_report", "Бейджи учеников", "fa5s.medal"),
+    ("badges_report", "Достижения учеников", "fa5s.medal"),
     ("group", "Навыки"),
     ("student_skills", "Навыки ученика", "fa5s.user-graduate"),
     ("class_skills", "Навыки класса", "fa5s.users"),
@@ -62,7 +63,8 @@ class StatisticsWindow(ShellWindow):
         super().__init__("Центр статистики", min_size=(1000, 650), parent=parent)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self._closed_emitted = False
-        self.resize(1400, 900)
+        area = available_geometry(self)
+        self.resize(min(1400, area.width()), min(900, area.height()))
 
         logo_path = (
             os.path.join(_state.filepath, "logo.png") if _state.filepath else ""

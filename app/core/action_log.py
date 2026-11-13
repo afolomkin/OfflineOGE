@@ -1,32 +1,85 @@
 """Короткие записи в журнал действий (``app_log``).
 
-Общий помощник для разделов, которые меняют данные. Запись пишется только
-после успешного изменения; сбой журнала не должен влиять на работу
-программы, поэтому все ошибки глушатся.
+Общий помощник для разделов, которые меняют данные. Запись выполняется в
+фоновом потоке и одной транзакцией на пачку: на сетевой базе отдельный
+``INSERT`` с ``commit`` занимает десятки миллисекунд, а при занятой базе —
+секунды, и кнопки интерфейса не должны из-за этого замирать. Сбой журнала
+не должен влиять на работу программы, поэтому все ошибки глушатся.
 """
 
 from __future__ import annotations
 
+import atexit
+import os
+import threading
+import time
+
 from app import _state
+
+#: Как часто накопленные строки уходят в базу.
+FLUSH_INTERVAL_SECONDS = 2.0
+
+_pending: list[str] = []
+_lock = threading.Lock()
+_writer: threading.Thread | None = None
 
 
 def log_action(action: str) -> None:
-    """Дописывает одну строку в журнал действий."""
+    """Ставит одну строку в очередь журнала действий."""
     text = str(action or "").strip()
     if not text:
         return
-    try:
-        utils = getattr(_state, "utils", None)
-        if utils is None:
-            from app.core.utils import Utils
+    global _writer
+    with _lock:
+        _pending.append(text)
+        if _writer is None or not _writer.is_alive():
+            _writer = threading.Thread(
+                target=_flush_loop, name="action-log", daemon=True
+            )
+            _writer.start()
 
-            filepath = getattr(_state, "filepath", "")
-            if not filepath:
+
+def flush() -> None:
+    """Немедленно записывает накопленные строки (например, при выходе)."""
+    with _lock:
+        batch = _pending[:]
+        _pending.clear()
+        global _writer
+        _writer = None
+    if batch:
+        _write(batch)
+
+
+def _flush_loop() -> None:
+    while True:
+        time.sleep(FLUSH_INTERVAL_SECONDS)
+        with _lock:
+            if not _pending:
                 return
-            utils = Utils(filepath)
-        utils.filelog(text)
+            batch = _pending[:]
+            _pending.clear()
+        if batch:
+            _write(batch)
+
+
+def _write(batch: list[str]) -> None:
+    try:
+        filepath = getattr(_state, "filepath", "")
+        if not filepath:
+            return
+        from app.core.db_pool import get_connection
+        from app.core.utils import Utils
+
+        utils = getattr(_state, "utils", None) or Utils(filepath)
+        db_path = os.path.join(filepath, "database.db")
+        conn = get_connection(db_path)
+        for text in batch:
+            utils.filelog(text, connection=conn)
+        conn.commit()
     except Exception:
         pass
 
 
-__all__ = ["log_action"]
+atexit.register(flush)
+
+__all__ = ["log_action", "flush"]

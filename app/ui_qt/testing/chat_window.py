@@ -87,6 +87,7 @@ class StudentChatWindow(QMainWindow):
         remove_window_close_button(self)
         self.setMinimumSize(600, 500)
         self.resize(1000, 800)
+        self.setWindowState(self.windowState() | Qt.WindowMaximized)
 
         self.msg_manager.mark_all_as_read(self.student_id, reader_type="student")
 

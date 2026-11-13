@@ -42,6 +42,7 @@ class SkillRadarDialog(QDialog):
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         remove_window_close_button(self)
         self.resize(1080, 780)
+        self.setWindowState(self.windowState() | Qt.WindowMaximized)
         page_background(self)
 
         layout = QVBoxLayout(self)

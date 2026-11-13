@@ -10,7 +10,7 @@ from datetime import date
 
 from app.core import drafts_repo, settings_repo
 from app.core.app_paths import app_base_dir, validate_data_folder
-from app.core.backup import run_startup_maintenance
+from app.core.backup import create_backup
 from app.core.schema import SCHEMA_VERSION, ensure_full_schema, schema_version
 from app.core.subject_profile import (
     SubjectProfile,
@@ -267,20 +267,27 @@ def create_subject_workspace(
 
 
 def _maintain_before_migration(base_path: str) -> None:
-    """Резервная копия и быстрая проверка до возможной миграции схемы."""
+    """Резервная копия базы только перед реальной миграцией схемы.
+
+    При обычном запуске ничего не копируется и не проверяется: на сетевой
+    папке суточная копия и ``quick_check`` читали всю базу (замер — 2,2 с)
+    на каждом старте у каждого компьютера. Копию вручную можно сделать в
+    «Админка → Здоровье базы»; обязательная страховка остаётся только перед
+    сменой версии схемы, когда база действительно будет изменена.
+    """
     try:
-        pending = schema_version(base_path) < SCHEMA_VERSION
-        result = run_startup_maintenance(base_path, force=pending)
+        if schema_version(base_path) >= SCHEMA_VERSION:
+            return
+        result = create_backup(base_path, force=True)
     except Exception as exc:
-        print(f"[workspace] обслуживание базы: {exc}")
+        print(f"[workspace] копия перед миграцией: {exc}")
         return
     if result.created:
         names = ", ".join(os.path.basename(path) for path in result.created)
         print(f"[backup] созданы копии: {names}")
     elif result.error:
         print(f"[backup] {result.error}")
-    if result.integrity and result.integrity != "ok":
-        print(f"[backup] проверка целостности: {result.integrity}")
+
 
 
 def open_existing_workspace(base_path: str) -> str:

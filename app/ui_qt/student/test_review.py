@@ -89,6 +89,7 @@ class TestReviewDialog(QDialog):
         self._theory_cache: dict[int, str] = {}
         self.setWindowTitle("Разбор теста")
         self.setMinimumSize(920, 700)
+        self.setWindowState(self.windowState() | Qt.WindowMaximized)
         self.setStyleSheet(f"QDialog {{ background-color: {Theme.BG_BASE}; }}")
         self._build_ui()
         self._fill_data()

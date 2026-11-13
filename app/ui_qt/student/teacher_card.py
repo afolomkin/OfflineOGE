@@ -1,7 +1,7 @@
 """Карточка ученика для учителя.
 
 Показывает тот же прогресс, что и кабинет «Мой прогресс», но открывается
-из админки и добавляет учительские действия: письмо ученику, ручные бейджи
+из админки и добавляет учительские действия: письмо ученику, ручные достижения
 и общую цель класса. Все данные профиля считаются на чтении; настройки
 кабинета сохраняются в таблицу ``settings`` (ключ ``cabinet_prefs``).
 """
@@ -59,11 +59,11 @@ from app.ui_qt.theme import Theme
 
 
 class ManualBadgesDialog(QDialog):
-    """Выбор ручных бейджей ученика."""
+    """Выбор ручных достижений ученика."""
 
     def __init__(self, selected, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Бейджи ученика")
+        self.setWindowTitle("Достижения ученика")
         remove_window_close_button(self)
         self.resize(520, 460)
         layout = QVBoxLayout(self)
@@ -72,7 +72,7 @@ class ManualBadgesDialog(QDialog):
         layout.addWidget(_title("Что отметить?", 17))
         layout.addWidget(
             _caption(
-                "Эти бейджи не считаются автоматически — их выдаёт учитель."
+                "Эти достижения не выдаются автоматически — их отмечает учитель."
             )
         )
 
@@ -200,6 +200,7 @@ class StudentCardDialog(QDialog):
         self.setWindowTitle("Карточка ученика")
         remove_window_close_button(self)
         self.resize(1240, 850)
+        self.setWindowState(self.windowState() | Qt.WindowMaximized)
         self.setStyleSheet(f"QDialog {{ background-color: {Theme.BG_BASE}; }}")
 
         root = QVBoxLayout(self)
@@ -292,7 +293,7 @@ class StudentCardDialog(QDialog):
         mail.clicked.connect(self._send_message)
         header.layout().addWidget(mail)
 
-        badges = make_button("Бейджи", "secondary", "fa5s.medal")
+        badges = make_button("Достижения", "secondary", "fa5s.medal")
         badges.clicked.connect(self._edit_badges)
         header.layout().addWidget(badges)
 
@@ -505,7 +506,7 @@ class StudentCardDialog(QDialog):
         earned = sum(1 for badge in profile.badges if badge.earned)
         card.body.addWidget(
             _card_heading(
-                "Бейджи",
+                "Достижения",
                 "fa5s.medal",
                 f"Получено {earned} из {len(profile.badges)}",
             )
@@ -606,7 +607,7 @@ class StudentCardDialog(QDialog):
             )
         except Exception as ex:  # noqa: BLE001
             QMessageBox.critical(
-                self, "Ошибка", f"Не удалось сохранить бейджи:\n{ex}"
+                self, "Ошибка", f"Не удалось сохранить достижения:\n{ex}"
             )
             return
         self.refresh()

@@ -29,6 +29,8 @@ from __future__ import annotations
 import os
 import sqlite3
 
+from app.core.db_pool import SCREEN_TIMEOUT, close_connection, get_connection
+
 
 SETTINGS_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS settings (
@@ -153,14 +155,14 @@ def get_setting(base_path: str, key: str, default: str | None = None) -> str | N
     if not os.path.exists(db_path):
         return default
     try:
-        conn = sqlite3.connect(db_path, timeout=15)
-        try:
-            row = conn.execute(
-                "SELECT value FROM settings WHERE key = ?", (key,)
-            ).fetchone()
-        finally:
-            conn.close()
+        # Соединение из пула: одно открытие файла на десяток настроек
+        # вместо отдельного подключения к сетевой базе на каждый ключ.
+        conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
+        row = conn.execute(
+            "SELECT value FROM settings WHERE key = ?", (key,)
+        ).fetchone()
     except sqlite3.Error:
+        close_connection(db_path)
         return default
     if row is None:
         return default
@@ -184,6 +186,13 @@ def set_setting(base_path: str, key: str, value) -> None:
     # Во время старта кэш обязан видеть только что записанное значение.
     if _preloaded_base is not None and _cache_key(base_path) == _preloaded_base:
         _preloaded_values[key] = "" if value is None else str(value)
+    # Профиль предмета собирается из настроек — его кэш тоже устарел.
+    try:
+        from app.core.subject_profile import invalidate_profile_cache
+
+        invalidate_profile_cache(base_path)
+    except Exception:
+        pass
 
 
 def get_int_setting(base_path: str, key: str, default: int) -> int:

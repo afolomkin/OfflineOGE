@@ -15,6 +15,7 @@ from app import _state
 from app.core import pending_sessions
 from app.core import test_history_repo
 from app.core.action_log import log_action
+from app.core.db_pool import open_read_connection
 from app.core.offline_exchange import import_test_from_file, PACKAGE_EXTENSION
 from app.core.utils import Utils
 from app.testing.adaptive_variant import build_adaptive_variant
@@ -29,6 +30,10 @@ from app.ui_qt.stats.common import combo_style
 from app.ui_qt.student.selector import StudentSelector
 from app.ui_qt.theme import Theme
 from app.ui_qt.testing.common import ask_yes_no as _ask_yes_no
+
+
+class DbBusyError(RuntimeError):
+    """База занята другой копией программы или недоступна для чтения."""
 
 
 class TestingView(QWidget):
@@ -162,8 +167,20 @@ class TestingView(QWidget):
         date_str = self.date_edit.date().toString("yyyy-MM-dd")
 
         _state.pending_test_data = None
-        variant_number = self._generate_variant_number()
-        self._prepare_test(cn, sn, fn, pt, variant_number, date_str)
+        try:
+            variant_number = self._generate_variant_number()
+            self._prepare_test(cn, sn, fn, pt, variant_number, date_str)
+        except DbBusyError as exc:
+            QMessageBox.warning(
+                self,
+                "База занята",
+                "Не удалось подготовить тест: база сейчас занята другой копией "
+                f"программы или недоступна.\n\n{exc}\n\n"
+                "Подождите несколько секунд и нажмите кнопку ещё раз. "
+                "Если не помогает — «Админка → Здоровье базы» → "
+                "«Проверить блокировку».",
+            )
+            return
 
         if not _state.pending_test_data:
             QMessageBox.warning(
@@ -243,7 +260,10 @@ class TestingView(QWidget):
 
     def _generate_variant_number(self):
         db_path = os.path.join(_state.filepath, "database.db")
-        used_numbers = test_history_repo.used_variant_ids(db_path)
+        try:
+            used_numbers = test_history_repo.used_variant_ids(db_path)
+        except sqlite3.Error as exc:
+            raise DbBusyError(str(exc)) from exc
         while True:
             new_number = random.randint(1000000, 9999999)
             if new_number not in used_numbers:
@@ -284,65 +304,91 @@ class TestingView(QWidget):
 
         db_path = os.path.join(_state.filepath, "database.db")
 
-        student_info = (cn, sn, fn, pt)
-        uch_level, student_id = self._find_uch_record(student_info, db_path)
-
-        student_skills = {}
-        if student_id is not None:
-            student_skills = self._get_student_skills(student_id, db_path)
-
-        if uch_level is not None:
-            selected_images = build_adaptive_variant(
-                base_path=_state.filepath,
-                level=uch_level,
-                student_skills=student_skills,
-                db_path=db_path,
-                task_count=_state.subject_profile.task_count
-                if getattr(_state, "subject_profile", None)
-                else None,
-            )
-            _state.pending_test_data = {
-                "student": [cn, sn, fn, pt, str(variant_number), date_str],
-                "images": selected_images,
-            }
-            fio = " ".join(part for part in (sn, fn, pt) if part).strip()
-            log_action(
-                f"Формирую вариант №{variant_number} для ученика {fio} "
-                f"({cn}), заданий: {len(selected_images)}"
-            )
-
-    def _find_uch_record(self, uch_info, db_path):
-        if not os.path.exists(db_path):
-            return None, None
+        # Одно соединение только для чтения на весь подбор варианта: раньше
+        # ученик, его навыки, задания и навыки заданий читались отдельными
+        # подключениями (каждое — открытие файла базы по сети). Короткий
+        # таймаут нужен, чтобы занятая база не морозила окно на минуту.
         try:
-            conn = sqlite3.connect(db_path)
-            c = conn.cursor()
-            c.execute(
+            connection = open_read_connection(db_path)
+        except sqlite3.Error as exc:
+            raise DbBusyError(str(exc)) from exc
+
+        try:
+            uch_level, student_id = self._find_uch_record(
+                (cn, sn, fn, pt), connection=connection
+            )
+
+            student_skills = {}
+            if student_id is not None:
+                student_skills = self._get_student_skills(
+                    student_id, connection=connection
+                )
+
+            if uch_level is not None:
+                selected_images = build_adaptive_variant(
+                    base_path=_state.filepath,
+                    level=uch_level,
+                    student_skills=student_skills,
+                    db_path=db_path,
+                    task_count=_state.subject_profile.task_count
+                    if getattr(_state, "subject_profile", None)
+                    else None,
+                    connection=connection,
+                )
+                _state.pending_test_data = {
+                    "student": [cn, sn, fn, pt, str(variant_number), date_str],
+                    "images": selected_images,
+                }
+                fio = " ".join(part for part in (sn, fn, pt) if part).strip()
+                log_action(
+                    f"Формирую вариант №{variant_number} для ученика {fio} "
+                    f"({cn}), заданий: {len(selected_images)}"
+                )
+        except sqlite3.Error as exc:
+            raise DbBusyError(str(exc)) from exc
+        finally:
+            connection.close()
+
+    def _find_uch_record(self, uch_info, db_path=None, *, connection=None):
+        own_connection = connection is None
+        if own_connection:
+            if not db_path or not os.path.exists(db_path):
+                return None, None
+            conn = sqlite3.connect(db_path, timeout=5)
+        else:
+            conn = connection
+        try:
+            row = conn.execute(
                 "SELECT level, id FROM students "
                 "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
                 "AND COALESCE(och, '') = ? LIMIT 1",
                 uch_info,
-            )
-            row = c.fetchone()
-            conn.close()
+            ).fetchone()
             return row if row else (None, None)
-        except Exception as ex:
-            print(f"Ошибка поиска ученика: {ex}")
-            return None, None
+        finally:
+            if own_connection:
+                conn.close()
 
-    def _get_student_skills(self, student_id, db_path):
-        if not os.path.exists(db_path):
-            return {}
+    def _get_student_skills(self, student_id, db_path=None, *, connection=None):
+        own_connection = connection is None
+        if own_connection:
+            if not db_path or not os.path.exists(db_path):
+                return {}
+            conn = sqlite3.connect(db_path, timeout=5)
+        else:
+            conn = connection
         try:
-            conn = sqlite3.connect(db_path)
-            c = conn.cursor()
-            c.execute("SELECT skills FROM students WHERE id = ?", (student_id,))
-            row = c.fetchone()
-            conn.close()
-            if row and row[0]:
+            row = conn.execute(
+                "SELECT skills FROM students WHERE id = ?", (student_id,)
+            ).fetchone()
+        finally:
+            if own_connection:
+                conn.close()
+        if row and row[0]:
+            try:
                 return json.loads(row[0])
-        except Exception as ex:
-            print(f"Ошибка получения навыков ученика: {ex}")
+            except (TypeError, ValueError):
+                return {}
         return {}
 
     def _load_students(self):

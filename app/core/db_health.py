@@ -77,7 +77,7 @@ def _connect(base_path: str) -> sqlite3.Connection | None:
     if not base_path or not os.path.isfile(path):
         return None
     try:
-        return sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)
+        return sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1.0)
     except sqlite3.Error:
         return None
 
@@ -260,7 +260,7 @@ def delete_orphan_tests(base_path: str) -> int:
     path = _database_path(base_path)
     if not os.path.isfile(path):
         return 0
-    conn = sqlite3.connect(path, timeout=30)
+    conn = sqlite3.connect(path, timeout=3)
     try:
         cur = conn.execute(
             "DELETE FROM test_history "

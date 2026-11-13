@@ -1,9 +1,8 @@
-"""Раздел «Бейджи учеников» центра статистики.
+"""Раздел «Достижения учеников» центра статистики.
 
-Отчёт по наградам учеников: автоматические бейджи за прогресс и бейджи,
-которые учитель выдал вручную через «Карточку ученика». Данные собираются
-из того же профиля, что и кабинет, поэтому отчёт всегда совпадает с тем,
-что видит ученик.
+Автоматические награды за прогресс и достижения, которые учитель выдал
+вручную через «Карточку ученика». Данные собираются из того же профиля,
+что и кабинет, поэтому отчёт всегда совпадает с тем, что видит ученик.
 """
 
 from __future__ import annotations
@@ -54,19 +53,19 @@ from app.ui_qt.theme import Theme
 COLUMNS = (
     ("Класс", 70),
     ("Ученик", 250),
-    ("Бейджи", 440),
+    ("Достижения", 440),
     ("Вручную", 230),
     ("Всего", 70),
 )
 
-# Роль хранит бейджи строки в виде кортежей (название, иконка, вручную).
+# Роль хранит достижения строки в виде кортежей (название, иконка, вручную).
 BADGES_ROLE = Qt.UserRole + 1
 CHIP_HEIGHT = 22
 CHIP_GAP = 5
 
 
 class _BadgeChipsDelegate(QStyledItemDelegate):
-    """Рисует бейджи цветными плашками с иконками вместо простого текста."""
+    """Рисует достижения цветными плашками с иконками вместо простого текста."""
 
     def paint(self, painter, option, index) -> None:  # noqa: N802
         opt = QStyleOptionViewItem(option)
@@ -103,7 +102,7 @@ class _BadgeChipsDelegate(QStyledItemDelegate):
                 x = inner.left()
                 y += CHIP_HEIGHT + 4
                 if y + CHIP_HEIGHT > inner.bottom() + 1:
-                    # В ячейку поместились не все бейджи: показываем остаток.
+                    # В ячейку поместились не все достижения: показываем остаток.
                     rest = len(badges) - position
                     overflow = f"+{rest}"
                     overflow_width = 8 + metrics.horizontalAdvance(overflow) + 9
@@ -152,7 +151,7 @@ class _BadgeChipsDelegate(QStyledItemDelegate):
 
 
 class _StudentBadges:
-    """Строка отчёта: ученик и его полученные бейджи."""
+    """Строка отчёта: ученик и его полученные достижения."""
 
     __slots__ = ("student_id", "klass", "fio", "badges", "manual")
 
@@ -183,7 +182,7 @@ class _StudentBadges:
 
 
 class BadgesReportPage(QWidget):
-    """Отчёт «Бейджи учеников»: кто какие награды получил."""
+    """Отчёт «Достижения учеников»: кто какие награды получил."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -203,14 +202,14 @@ class BadgesReportPage(QWidget):
         layout.setSpacing(10)
 
         header = build_header(
-            "Бейджи учеников",
-            "Автоматические награды и бейджи, выданные учителем вручную",
+            "Достижения учеников",
+            "Автоматические награды и достижения, выданные учителем вручную",
             "fa5s.medal",
         )
         h = header.layout()
         self.chip_students, self.chip_students_val = summary_chip("Учеников", "0")
-        self.chip_awarded, self.chip_awarded_val = summary_chip("С бейджами", "0")
-        self.chip_badges, self.chip_badges_val = summary_chip("Бейджей", "0", "#F59E0B")
+        self.chip_awarded, self.chip_awarded_val = summary_chip("С достижениями", "0")
+        self.chip_badges, self.chip_badges_val = summary_chip("Достижений", "0", "#F59E0B")
         self.chip_manual, self.chip_manual_val = summary_chip("Вручную", "0", "#B45309")
         for chip in (
             self.chip_students,
@@ -222,7 +221,7 @@ class BadgesReportPage(QWidget):
         self.open_card_btn = make_button(
             "Карточка ученика", "primary", icon="fa5s.id-card", height=30
         )
-        self.open_card_btn.setToolTip("Открыть прогресс, навыки и бейджи ученика")
+        self.open_card_btn.setToolTip("Открыть прогресс, навыки и достижения ученика")
         self.open_card_btn.clicked.connect(self._open_selected_card)
         self.open_card_btn.setEnabled(False)
         h.addWidget(self.open_card_btn)
@@ -244,7 +243,7 @@ class BadgesReportPage(QWidget):
         self.class_combo.currentTextChanged.connect(lambda _t: self._populate())
         frow.addWidget(self.class_combo)
 
-        frow.addWidget(filter_label("Бейдж:"))
+        frow.addWidget(filter_label("Достижение:"))
         self.badge_combo = QComboBox()
         self.badge_combo.setMinimumWidth(160)
         self.badge_combo.setStyleSheet(combo_style())
@@ -252,7 +251,7 @@ class BadgesReportPage(QWidget):
         frow.addWidget(self.badge_combo)
 
         self.manual_check = QCheckBox("Только с ручными")
-        self.manual_check.setToolTip("Показать учеников, которым учитель выдал бейдж")
+        self.manual_check.setToolTip("Показать учеников, которым учитель выдал достижение")
         self.manual_check.toggled.connect(lambda _v: self._populate())
         frow.addWidget(self.manual_check)
 
@@ -307,9 +306,9 @@ class BadgesReportPage(QWidget):
         self.empty_label.hide()
 
         hint = QLabel(
-            "Плашки показывают полученные бейджи, оранжевые — выданы учителем "
+            "Плашки показывают полученные достижения, оранжевые — выданы учителем "
             "вручную. Наведите курсор на плашку или строку, чтобы увидеть "
-            "названия. Двойной клик открывает карточку ученика, где бейджи "
+            "названия. Двойной клик открывает карточку ученика, где достижения "
             "можно выдать или снять."
         )
         hint.setWordWrap(True)
@@ -370,7 +369,7 @@ class BadgesReportPage(QWidget):
         for row in self._rows:
             for badge in row.badges:
                 self._badge_options.setdefault(badge.key, badge.title)
-        # Сначала ручные награды и ученики с наибольшим числом бейджей:
+        # Сначала ручные награды и ученики с наибольшим числом достижений:
         # отчёт открывается на самом интересном, а не на пустых строках.
         self._rows.sort(
             key=lambda row: (-len(row.manual), -len(row.badges), row.klass, row.fio)
@@ -489,7 +488,7 @@ class BadgesReportPage(QWidget):
         self._update_selection()
 
     def _apply_row_heights(self) -> None:
-        """Высота строки зависит от бейджей: после сортировки её нужно обновить."""
+        """Высота строки зависит от достижений: после сортировки её нужно обновить."""
         for row in range(self.table.rowCount()):
             item = self.table.item(row, 2)
             badges = item.data(BADGES_ROLE) if item is not None else None

@@ -12,6 +12,8 @@ from matplotlib.patches import Rectangle
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QAbstractScrollArea,
+    QApplication,
     QFrame,
     QGraphicsDropShadowEffect,
     QHBoxLayout,
@@ -121,6 +123,21 @@ class ChartCanvas(FigureCanvasQTAgg):
         vertical = QSizePolicy.Expanding if expanding else QSizePolicy.Fixed
         self.setSizePolicy(policy, vertical)
         self.setStyleSheet("background: transparent;")
+
+    def wheelEvent(self, event) -> None:  # noqa: N802
+        """Прокручивает родительскую область вместо перехвата колеса.
+
+        Matplotlib принимает wheel-события на canvas, из-за чего графики
+        внутри QScrollArea перестают листаться. Передаём событие viewport
+        ближайшей прокручиваемой области.
+        """
+        parent = self.parentWidget()
+        while parent is not None and not isinstance(parent, QAbstractScrollArea):
+            parent = parent.parentWidget()
+        if parent is None:
+            event.ignore()
+            return
+        QApplication.sendEvent(parent.viewport(), event)
 
 
 def make_figure(

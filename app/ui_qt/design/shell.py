@@ -6,7 +6,7 @@ import os
 
 import qtawesome as qta
 
-from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
@@ -21,7 +21,10 @@ from PySide6.QtWidgets import (
 )
 
 from app.ui_qt.design.icons import set_icon
-from app.ui_qt.design.widgets import remove_window_close_button
+from app.ui_qt.design.widgets import (
+    available_geometry,
+    remove_window_close_button,
+)
 from app.ui_qt.theme import Theme
 
 
@@ -317,9 +320,19 @@ class ShellWindow(QMainWindow):
         super().__init__(parent)
         self.setWindowTitle(title)
         remove_window_close_button(self)
-        self.setMinimumSize(*min_size)
-        self.resize(1400, 900)
+        area = available_geometry(self)
+        # Минимум не должен быть больше рабочего стола: иначе на 10"
+        # ноутбуке нижние кнопки страниц уезжают за край экрана.
+        self.setMinimumSize(
+            min(min_size[0], max(560, area.width() - 16)),
+            min(min_size[1], max(360, area.height() - 16)),
+        )
+        self.resize(
+            min(1400, area.width()),
+            min(900, area.height()),
+        )
         self.setStyleSheet(f"QMainWindow {{ background-color: {Theme.BG_BASE}; }}")
+        self._auto_maximized = False
 
         self._central = QWidget()
         self.setCentralWidget(self._central)
@@ -337,6 +350,14 @@ class ShellWindow(QMainWindow):
         self._root.addWidget(sidebar)
         self._root.addWidget(self.stack, 1)
         sidebar.selected.connect(self.on_sidebar_selected)
+
+    def showEvent(self, event) -> None:
+        """Первое открытие — сразу на всю рабочую область экрана."""
+        super().showEvent(event)
+        if self._auto_maximized:
+            return
+        self._auto_maximized = True
+        QTimer.singleShot(0, self, self.showMaximized)
 
     def on_sidebar_selected(self, key: str) -> None:
         """Реакция на клик в меню: по умолчанию просто меняет страницу.

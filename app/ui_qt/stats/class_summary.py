@@ -112,13 +112,20 @@ class ClassSummaryPage(QWidget):
         csv_btn = make_button("CSV", "secondary", height=32)
         csv_btn.setToolTip("Экспорт таблицы в CSV")
         csv_btn.clicked.connect(self._export_csv)
-        variant_btn = make_button("Вариант", "warning", "fa5s.file-pdf", height=32)
-        variant_btn.setToolTip("Сформировать вариант по проблемным заданиям")
-        variant_btn.clicked.connect(self._generate_problem_variant)
-        batch_btn = make_button("Подбор", "secondary", "fa5s.layer-group", height=32)
+        variant_btn = make_button("Разбор проблемных заданий", "warning", "fa5s.play-circle", height=32)
+        variant_btn.setToolTip(
+            "Открыть вариант по проблемным заданиям в окне теста (без сохранения)"
+        )
+        variant_btn.clicked.connect(self._open_problem_review)
+        full_btn = make_button("Все задания", "secondary", "fa5s.list-ol", height=32)
+        full_btn.setToolTip(
+            "Полный вариант из всех номеров заданий в окне теста (без сохранения)"
+        )
+        full_btn.clicked.connect(self._open_full_test)
+        batch_btn = make_button("Подготовить вариант", "secondary", "fa5s.layer-group", height=32)
         batch_btn.setToolTip("Подбор варианта: пакет вариантов по заданиям")
         batch_btn.clicked.connect(self._open_batch_dialog)
-        for button in (refresh_btn, journal_btn, csv_btn, variant_btn, batch_btn):
+        for button in (refresh_btn, journal_btn, csv_btn, variant_btn, full_btn, batch_btn):
             header_actions.addWidget(button)
 
         filter_card, filters = build_filter_card()
@@ -401,19 +408,137 @@ class ClassSummaryPage(QWidget):
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Ошибка сохранения CSV:\n{exc}")
 
-    def _generate_problem_variant(self) -> None:
-        """PDF «вариант для работы над ошибками» по слабым заданиям."""
+    def _open_problem_review(self) -> None:
+        """Разбор проблемных заданий в обычном окне теста, без сохранения."""
         if not self._records:
             QMessageBox.warning(self, "Внимание", "Сначала загрузите данные")
             return
 
+        images = self._problem_review_images()
+        if not images:
+            QMessageBox.information(
+                self,
+                "Инфо",
+                "Не удалось найти задания для проблемных номеров",
+            )
+            return
+        self._start_test_window(
+            images,
+            mode_title="Разбор проблемных заданий",
+            result_title="Разбор завершён",
+        )
+
+    def _open_full_test(self) -> None:
+        """Полный вариант по всем номерам заданий, без сохранения."""
+        images = self._full_variant_images()
+        if not images:
+            QMessageBox.information(
+                self,
+                "Инфо",
+                "Не удалось найти задания: проверьте папки с заданиями в базе.",
+            )
+            return
+        self._start_test_window(
+            images,
+            mode_title="Полный вариант",
+            result_title="Тест завершён",
+        )
+
+    def _start_test_window(
+        self,
+        images: list[str],
+        mode_title: str,
+        result_title: str,
+    ) -> None:
+        """Открывает окно теста по готовому списку картинок (без сохранения)."""
+        klass = self.class_combo.currentText().strip()
+        if not klass or klass == "Нет данных":
+            QMessageBox.warning(self, "Внимание", "Выберите класс")
+            return
+
+        main = self.window()
+        if getattr(main, "_active_test", None) is not None:
+            QMessageBox.information(
+                self, "Идёт тестирование", "Сначала завершите текущий тест."
+            )
+            return
+
+        from app.ui_qt.testing.test_window import TestWindow
+
+        _state.pending_test_data = {
+            "student": [
+                klass,
+                f"Класс {klass}",
+                "",
+                "",
+                "",
+                datetime.datetime.now().strftime("%Y-%m-%d"),
+            ],
+            "images": images,
+            "no_save": True,
+            "mode_title": mode_title,
+            "result_title": result_title,
+        }
+        try:
+            window = TestWindow()
+        except Exception as exc:  # noqa: BLE001
+            _state.pending_test_data = None
+            QMessageBox.critical(
+                self, "Не удалось открыть тест", f"Ошибка запуска:\n{exc}"
+            )
+            return
+
+        window.closed.connect(lambda: self._on_test_window_closed(window))
+        embed = getattr(main, "embed_test_window", None)
+        if main is not None and callable(embed):
+            embed(window)
+            return
+        window.showMaximized()
+
+    def _on_test_window_closed(self, window: QWidget) -> None:
+        main = self.window()
+        release = getattr(main, "release_test_window", None)
+        if main is not None and callable(release):
+            release(window)
+
+    def _full_variant_images(self) -> list[str]:
+        """По одному случайному заданию каждого номера варианта."""
         import os
         import random
-        import subprocess
 
-        from app import _state
-        from app.stats.data.pdf_reports import generate_problem_variant_pdf
+        from app.core.tasks_repository import list_tasks
 
+        storage = TaskStorage(_state.filepath)
+        extensions = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp")
+        try:
+            tasks = list_tasks(_state.filepath)
+        except Exception:
+            tasks = []
+
+        images: list[str] = []
+        for number in current_profile().task_numbers():
+            prefix = f"{number}/"
+            candidates = [
+                storage.resolve_abs(str(task.get("image_path", "")))
+                for task in tasks
+                if str(task.get("image_path", "")).startswith(prefix)
+            ]
+            candidates = [
+                path for path in candidates if path and os.path.isfile(path)
+            ]
+            if not candidates:
+                # База пустая — берём файлы прямо из папки задания.
+                candidates = [
+                    path
+                    for filename, path in storage.task_files(number)
+                    if filename.lower().endswith(extensions)
+                ]
+            if candidates:
+                images.append(random.choice(candidates))
+        return images
+
+    def _weak_task_indexes(self) -> list[int]:
+        """Номера заданий (от 0), где класс набрал меньше среднего."""
         task_sums = [0] * self._num_tasks
         for record in self._records:
             for index in range(self._num_tasks):
@@ -422,45 +547,46 @@ class ClassSummaryPage(QWidget):
                 except (IndexError, ValueError):
                     pass
         average = sum(task_sums) / self._num_tasks if self._num_tasks else 0
-        weak = [i for i, value in enumerate(task_sums) if value < average]
+        weak = [index for index, value in enumerate(task_sums) if value < average]
         if not weak:
-            weak = sorted(
-                range(self._num_tasks), key=lambda i: task_sums[i]
-            )[:3]
+            weak = sorted(range(self._num_tasks), key=lambda i: task_sums[i])[:3]
+        return sorted(weak)
 
-        tasks_to_print: list[tuple[int, str]] = []
+    def _problem_review_images(self) -> list[str]:
+        """По одному заданию на каждый проблемный номер (полные пути)."""
+        import os
+        import random
+
         storage = TaskStorage(_state.filepath)
-        for task_index in weak:
-            images = list(
-                {
-                    (record.tasks.get(str(task_index + 1)) or {}).get("image", "")
-                    for record in self._records
-                    if (record.tasks.get(str(task_index + 1)) or {}).get("image")
-                }
-            )
-            random.shuffle(images)
-            for image in images[:3]:
-                full = storage.resolve_abs(f"{task_index + 1}/{image}")
-                if full:
-                    tasks_to_print.append((task_index + 1, full))
+        extensions = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp")
+        images: list[str] = []
+        for index in self._weak_task_indexes():
+            number = index + 1
+            names = {
+                (record.tasks.get(str(number)) or {}).get("image", "")
+                for record in self._records
+            }
+            names.discard("")
+            candidates = sorted(names)
+            random.shuffle(candidates)
 
-        if not tasks_to_print:
-            QMessageBox.information(
-                self, "Инфо", "Не удалось найти файлы изображений для выбранных заданий"
-            )
-            return
-
-        try:
-            pdf_path = generate_problem_variant_pdf(
-                _state.filepath,
-                self.class_combo.currentText().strip(),
-                tasks_to_print,
-            )
-        except Exception as exc:
-            QMessageBox.critical(self, "Ошибка", f"Ошибка генерации PDF:\n{exc}")
-            return
-
-        open_file(pdf_path)
+            found = ""
+            for name in candidates:
+                full = storage.resolve_abs(f"{number}/{name}")
+                if full and os.path.isfile(full):
+                    found = full
+                    break
+            if not found:
+                files = [
+                    path
+                    for filename, path in storage.task_files(number)
+                    if filename.lower().endswith(extensions)
+                ]
+                if files:
+                    found = random.choice(files)
+            if found:
+                images.append(found)
+        return images
 
     def _open_batch_dialog(self) -> None:
         if not self._records:

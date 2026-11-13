@@ -27,7 +27,12 @@ from app.testing.practice_variant import (
     build_practice_images,
 )
 from app.ui_qt.design.shell import Sidebar
-from app.ui_qt.design.widgets import page_background, remove_window_close_button
+from app.ui_qt.design.widgets import (
+    available_geometry,
+    fit_window_to_screen,
+    page_background,
+    remove_window_close_button,
+)
 from app.ui_qt.theme import Theme
 from app.ui_qt.student.cabinet import StudentProfilePage
 from app.ui_qt.student.picker import StudentPickerDialog
@@ -350,6 +355,22 @@ class MainWindow(QMainWindow):
                 w,
                 h,
             )
+        # 10-дюймовые ноутбуки часто работают в 1024×600. Крупный логотип
+        # в сайдбаре съедает почти половину высоты, и нижний «Выход»
+        # оказывается за краем экрана. На низких экранах включаем
+        # компактное меню и уменьшаем стартовый размер.
+        available = available_geometry(self)
+        self._compact_layout = (
+            available.width() < 1100 or available.height() < 720
+        )
+        fit_window_to_screen(
+            self,
+            min_size=(
+                560 if self._compact_layout else 760,
+                400 if self._compact_layout else 520,
+            ),
+        )
+        self._auto_maximized = False
 
         self._stats_window = None
         self._admin_window = None
@@ -417,6 +438,19 @@ class MainWindow(QMainWindow):
 
         # Удалённый просмотр экрана: включается только по запросу администратора.
         self._remote_assist = RemoteAssistController(self)
+
+    def showEvent(self, event) -> None:
+        """Первый показ всегда разворачивает главное окно.
+
+        Вызов из ``main_qt`` может прийти до того, как Windows применит
+        рамку и панель задач; повторный showMaximized() после показа
+        убирает эффект «открылось на 92% экрана» на маленьких мониторах.
+        """
+        super().showEvent(event)
+        if self._auto_maximized:
+            return
+        self._auto_maximized = True
+        QTimer.singleShot(0, self, self.showMaximized)
 
     def _load_chart_panel(self) -> None:
         if self._chart_loaded or self._chart_loading:
@@ -528,9 +562,9 @@ class MainWindow(QMainWindow):
             footer_text=org_name,
             on_exit=self._exit_app,
             on_brand_click=self._show_about,
-            width=280,
-            brand="large",
-            item_height=46,
+            width=232 if self._compact_layout else 280,
+            brand="compact" if self._compact_layout else "large",
+            item_height=38 if self._compact_layout else 46,
         )
         sidebar.selected.connect(self._nav_click)
         return sidebar
@@ -746,6 +780,8 @@ class MainWindow(QMainWindow):
         self._active_test = window
         self.sidebar.hide()
         window.embed_into(self.stacked)
+        # Не ждём очередного heartbeat: админ должен сразу увидеть «Тестирование».
+        self._presence_beat()
 
     def release_test_window(self, window):
         """Убирает встроенный тест и возвращает главную страницу."""
@@ -763,6 +799,7 @@ class MainWindow(QMainWindow):
         self.sidebar.show()
         self.sidebar.set_current("home")
         self.stacked.setCurrentWidget(self.chart_panel)
+        self._presence_beat()
         if not self.isVisible():
             self.showMaximized()
         try:
@@ -803,6 +840,7 @@ class MainWindow(QMainWindow):
         self._cabinet_open = True
         self._last_activity = time.monotonic()
         self._idle_timer.start()
+        self._presence_beat()
 
     def close_cabinet(self, reason: str = "manual") -> None:
         """Закрывает кабинет и сбрасывает выбранного ученика."""
@@ -812,6 +850,7 @@ class MainWindow(QMainWindow):
         self._cabinet_open = False
         self._cabinet_student_id = None
         self.cabinet_panel.clear_profile()
+        self._presence_beat()
         self.sidebar.show()
         self.sidebar.set_current("home")
         self.stacked.setCurrentWidget(self.chart_panel)

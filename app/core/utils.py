@@ -57,12 +57,15 @@ class Utils:
         """Сохраняет путь к данным, с которым будет работать экземпляр."""
         self.filepath = filepath
 
-    def filelog(self, messagelog):
+    def filelog(self, messagelog, *, connection=None):
         """Запись события в журнал (таблица ``app_log`` в database.db).
 
         В базе сохраняется настоящее имя компьютера (``WIN-...``). Понятное
         виртуальное имя подставляется при чтении журнала, поэтому
         переименование действует и на старые записи.
+
+        ``connection`` — необязательное соединение вызывающего: тогда запись
+        входит в его транзакцию и не делает отдельный commit.
         """
         computer_name, hostname, ip_address, username = _host_info()
         log_repo.append_log(
@@ -72,6 +75,7 @@ class Utils:
             hostname=hostname,
             ip_address=ip_address,
             username=username,
+            connection=connection,
         )
 
     def oshibki(self, kartinka):
@@ -87,15 +91,16 @@ class Utils:
         for token in str(kartinka).split():
             log_repo.append_mistake(self.filepath, token)
 
-    def oshibki_many(self, tokens):
+    def oshibki_many(self, tokens, *, connection=None):
         """Регистрирует несколько ошибок одной транзакцией.
 
         Удобно при сдаче работы: на сетевой базе один commit вместо N.
+        ``connection`` позволяет записать ошибки в общую транзакцию сдачи.
         """
         paths = []
         for token in tokens or []:
             paths.extend(str(token).split())
-        log_repo.append_mistakes(self.filepath, paths)
+        log_repo.append_mistakes(self.filepath, paths, connection=connection)
 
     def open_image(self, image_path):
         """Открывает изображение с помощью стандартного приложения."""
@@ -272,65 +277,82 @@ class Utils:
         except Exception as e:
             print(f"Ошибка при обновлении уровня учеников: {e}")
 
-    def refresh_student_progress(self, student_id=None):
+    def refresh_student_progress(self, student_id=None, *, connection=None):
         """Пересчитывает средний балл и динамический уровень учеников.
 
         Если передан ``student_id``, обновляется только этот ученик — после
         сдачи теста остальные средние не меняются, а на сетевой базе полный
         пересчёт всех учеников заметно медленнее. Без аргумента поведение
         прежнее: пересчитываются все ученики.
+
+        ``connection`` — необязательное соединение вызывающего: тогда
+        обновление входит в его транзакцию (один общий commit на сдачу).
         """
         db_path = self.filepath + "/database.db"
         if not os.path.exists(db_path):
             return
+        owns_connection = connection is None
         try:
-            conn = sqlite3.connect(db_path)
-            try:
-                if student_id:
-                    row = conn.execute(
-                        "SELECT AVG(COALESCE(grade, 0)), COUNT(*) "
-                        "FROM test_history WHERE student_id = ? "
-                        "AND COALESCE(blocked, 0) = 0",
-                        (int(student_id),),
-                    ).fetchone()
-                    avg = round(float(row[0]), 2) if row and row[1] else 3.0
-                    level = 0 if avg <= 4 else (1 if avg <= 4.5 else 2)
-                    conn.execute(
-                        "UPDATE students SET avg = ?, level = ? WHERE id = ?",
-                        (avg, level, int(student_id)),
+            conn = connection if connection is not None else sqlite3.connect(db_path)
+        except Exception as ex:
+            print(f"Ошибка при обновлении среднего балла в database.db: {ex}")
+            return
+        try:
+            if student_id:
+                row = conn.execute(
+                    "SELECT AVG(COALESCE(grade, 0)), COUNT(*) "
+                    "FROM test_history WHERE student_id = ? "
+                    "AND COALESCE(blocked, 0) = 0",
+                    (int(student_id),),
+                ).fetchone()
+                avg = round(float(row[0]), 2) if row and row[1] else 3.0
+                level = 0 if avg <= 4 else (1 if avg <= 4.5 else 2)
+                conn.execute(
+                    "UPDATE students SET avg = ?, level = ? WHERE id = ?",
+                    (avg, level, int(student_id)),
+                )
+            else:
+                rows = conn.execute(
+                    "SELECT student_id, AVG(COALESCE(grade, 0)), COUNT(*) "
+                    "FROM test_history WHERE COALESCE(blocked, 0) = 0 "
+                    "GROUP BY student_id"
+                ).fetchall()
+                averages = {
+                    int(sid): round(float(avg), 2)
+                    for sid, avg, count in rows
+                    if count
+                }
+                student_ids = [
+                    int(row[0])
+                    for row in conn.execute(
+                        "SELECT id FROM students WHERE COALESCE(klass, '') <> ''"
                     )
-                else:
-                    rows = conn.execute(
-                        "SELECT student_id, AVG(COALESCE(grade, 0)), COUNT(*) "
-                        "FROM test_history WHERE COALESCE(blocked, 0) = 0 "
-                        "GROUP BY student_id"
-                    ).fetchall()
-                    averages = {
-                        int(sid): round(float(avg), 2)
-                        for sid, avg, count in rows
-                        if count
-                    }
-                    student_ids = [
-                        int(row[0])
-                        for row in conn.execute(
-                            "SELECT id FROM students WHERE COALESCE(klass, '') <> ''"
-                        )
-                    ]
-                    conn.executemany(
-                        "UPDATE students SET avg = ? WHERE id = ?",
-                        [(averages.get(sid, 3.0), sid) for sid in student_ids],
-                    )
-                    conn.execute(
-                        "UPDATE students SET level = CASE "
-                        "WHEN COALESCE(avg, 0) <= 4 THEN 0 "
-                        "WHEN COALESCE(avg, 0) <= 4.5 THEN 1 "
-                        "ELSE 2 END"
-                    )
+                ]
+                conn.executemany(
+                    "UPDATE students SET avg = ? WHERE id = ?",
+                    [(averages.get(sid, 3.0), sid) for sid in student_ids],
+                )
+                conn.execute(
+                    "UPDATE students SET level = CASE "
+                    "WHEN COALESCE(avg, 0) <= 4 THEN 0 "
+                    "WHEN COALESCE(avg, 0) <= 4.5 THEN 1 "
+                    "ELSE 2 END"
+                )
+            if owns_connection:
                 conn.commit()
-            finally:
-                conn.close()
         except Exception as e:
             print(f"Ошибка при обновлении среднего балла в database.db: {e}")
+            if owns_connection:
+                try:
+                    conn.rollback()
+                except sqlite3.Error:
+                    pass
+        finally:
+            if owns_connection:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
 
     def get_classes_from_statistic(self):
         """Получение списка классов из истории тестов."""
@@ -733,7 +755,13 @@ class Utils:
 
     @staticmethod
     def update_student_skills_after_test(
-        student_key, task_results, filepath, theory_used_tasks=None, student_id=None
+        student_key,
+        task_results,
+        filepath,
+        theory_used_tasks=None,
+        student_id=None,
+        *,
+        connection=None,
     ):
         """
         Обновление микронавыков ученика после сдачи теста.
@@ -768,9 +796,16 @@ class Utils:
         patronymic = parts[3] if len(parts) > 3 else ""
 
 
+        owns_connection = connection is None
         if not student_id and os.path.exists(db_path):
+            lookup_conn = None
+            close_lookup = False
             try:
-                lookup_conn = sqlite3.connect(db_path)
+                if connection is not None:
+                    lookup_conn = connection
+                else:
+                    lookup_conn = sqlite3.connect(db_path)
+                    close_lookup = True
                 lookup_cur = lookup_conn.cursor()
                 lookup_cur.execute(
                     "SELECT id FROM students "
@@ -779,11 +814,13 @@ class Utils:
                     (class_number, surname, name, patronymic),
                 )
                 row = lookup_cur.fetchone()
-                lookup_conn.close()
                 if row:
                     student_id = int(row[0])
             except Exception as e:
                 print(f"Ошибка поиска ID ученика {student_key}: {e}")
+            finally:
+                if close_lookup and lookup_conn is not None:
+                    lookup_conn.close()
 
         if student_id is None:
             print(f"Не удалось найти ID ученика {student_key}")
@@ -794,7 +831,11 @@ class Utils:
             return
 
         try:
-            conn = sqlite3.connect(db_path)
+            conn = connection if connection is not None else sqlite3.connect(db_path)
+        except Exception as ex:
+            print(f"Ошибка обновления навыков ученика: {ex}")
+            return
+        try:
             c = conn.cursor()
 
 
@@ -872,12 +913,10 @@ class Utils:
             c.execute(
                 "UPDATE students SET skills = ? WHERE id = ?", (skills_json, student_id)
             )
-            conn.commit()
-            conn.close()
-
+            if owns_connection:
+                conn.commit()
 
             _state.skills_updated_flag = True
-
 
             print(f"\n=== Обновление навыков ученика {student_key} ===")
             print(f"Результаты заданий: {task_results}")
@@ -885,12 +924,23 @@ class Utils:
             for skill_id, updates in updated_skills_log.items():
                 for task_num, filename, delta, old_val, new_val in updates:
                     print(
-                        f"  Навык {skill_id}: задание {task_num}/{filename} | {old_val:.2f} → {new_val:.2f} (Δ={delta:+.2f})"
+                        f"  Навык {skill_id}: задание {task_num}/{filename} | {old_val:.2f} -> {new_val:.2f} (delta={delta:+.2f})"
                     )
             print(f"Итоговые навыки: {student_skills}\n")
 
         except Exception as ex:
             print(f"Ошибка обновления навыков ученика: {ex}")
+            if owns_connection:
+                try:
+                    conn.rollback()
+                except sqlite3.Error:
+                    pass
+        finally:
+            if owns_connection:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
 
     @staticmethod
     def collect_class_averages(db_path):

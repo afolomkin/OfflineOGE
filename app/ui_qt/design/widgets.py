@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import html
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QHeaderView,
@@ -89,6 +90,119 @@ def remove_window_close_button(widget: QWidget) -> None:
     flags |= Qt.CustomizeWindowHint | Qt.WindowTitleHint
     flags &= ~(Qt.WindowCloseButtonHint | Qt.WindowSystemMenuHint)
     widget.setWindowFlags(flags)
+
+
+def available_geometry(widget: QWidget | None = None) -> QRect:
+    """Рабочая область экрана, на котором находится окно.
+
+    Для окна, ещё не показанного на конкретном мониторе, Qt возвращает
+    основной экран — этого достаточно при старте приложения.
+    """
+    screen = widget.screen() if widget is not None else None
+    if screen is None:
+        screen = QApplication.primaryScreen()
+    if screen is None:
+        return QRect(0, 0, 1280, 720)
+    return screen.availableGeometry()
+
+
+def fit_window_to_screen(
+    widget: QWidget,
+    *,
+    min_size: tuple[int, int] | None = None,
+    margin: int = 8,
+) -> None:
+    """Не даёт окну оказаться больше рабочей области экрана.
+
+    На нетбуках и 10-дюймовых ноутбуках рабочий стол бывает всего
+    1024×600. Жёсткие ``setMinimumSize``/``setFixedSize`` в этом случае
+    выталкивают нижние кнопки за пределы экрана, поэтому минимум и
+    стартовый размер аккуратно уменьшаются.
+    """
+    area = available_geometry(widget)
+    max_width = max(320, area.width() - margin * 2)
+    max_height = max(240, area.height() - margin * 2)
+
+    if min_size is not None:
+        widget.setMinimumSize(
+            min(int(min_size[0]), max_width),
+            min(int(min_size[1]), max_height),
+        )
+    else:
+        minimum = widget.minimumSize()
+        maximum = widget.maximumSize()
+        if (
+            minimum.width() > 0
+            and minimum.height() > 0
+            and minimum == maximum
+            and (
+                minimum.width() > max_width
+                or minimum.height() > max_height
+            )
+        ):
+            # Жёсткий setFixedSize() больше экрана: уменьшаем его, иначе
+            # кнопки диалога остаются за нижней или правой границей.
+            widget.setFixedSize(
+                min(minimum.width(), max_width),
+                min(minimum.height(), max_height),
+            )
+        elif minimum.width() > max_width or minimum.height() > max_height:
+            widget.setMinimumSize(
+                min(minimum.width(), max_width),
+                min(minimum.height(), max_height),
+            )
+
+    if widget.isMaximized() or widget.isFullScreen():
+        return
+
+    width = min(widget.width(), max_width)
+    height = min(widget.height(), max_height)
+    if width != widget.width() or height != widget.height():
+        widget.resize(width, height)
+
+    frame = widget.frameGeometry()
+    x = min(max(frame.x(), area.x()), area.x() + area.width() - width)
+    y = min(max(frame.y(), area.y()), area.y() + area.height() - height)
+    widget.move(x, y)
+
+
+def maximize_window(
+    widget: QWidget, *, min_size: tuple[int, int] | None = None
+) -> None:
+    """Подгоняет минимум под экран и разворачивает окно на всю область."""
+    fit_window_to_screen(widget, min_size=min_size)
+    widget.setGeometry(available_geometry(widget))
+    widget.showMaximized()
+
+
+class _WindowFitFilter(QObject):
+    """Страховка для всех окон: не выпускает их за рабочую область."""
+
+    _SKIP_TYPES = {
+        Qt.Popup,
+        Qt.ToolTip,
+        Qt.SplashScreen,
+    }
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Show and isinstance(obj, QWidget):
+            if obj.isWindow() and obj.windowType() not in self._SKIP_TYPES:
+                # После Show layout уже знает реальный размер, поэтому
+                # подгоняем в следующем цикле событий.
+                QTimer.singleShot(0, obj, lambda: fit_window_to_screen(obj))
+        return False
+
+
+_FIT_FILTER: _WindowFitFilter | None = None
+
+
+def install_window_fit_filter(app) -> None:
+    """Один раз ставит фильтр, который подгоняет каждое окно под экран."""
+    global _FIT_FILTER
+    if _FIT_FILTER is not None:
+        return
+    _FIT_FILTER = _WindowFitFilter(app)
+    app.installEventFilter(_FIT_FILTER)
 
 
 def show_message(parent: QWidget | None, icon, title: str, text: str) -> int:
@@ -715,6 +829,7 @@ __all__ = [
     "TABLE_STYLE",
     "apply_card",
     "apply_table_style",
+    "available_geometry",
     "build_filter_card",
     "build_header",
     "card_style",
@@ -722,8 +837,11 @@ __all__ = [
     "enable_column_resize",
     "filter_label",
     "fit_table_columns",
+    "fit_window_to_screen",
+    "install_window_fit_filter",
     "make_button",
     "make_table",
+    "maximize_window",
     "page_background",
     "restyle_button",
     "remove_window_close_button",

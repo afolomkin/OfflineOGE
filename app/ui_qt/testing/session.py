@@ -16,7 +16,17 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from app import _state
-from app.core import adaptive, anti_cheat, drafts_repo, pending_sessions, settings_repo, test_history_repo
+from app.core import (
+    adaptive,
+    anti_cheat,
+    db_guard,
+    db_pool,
+    drafts_repo,
+    pending_sessions,
+    presence,
+    settings_repo,
+    test_history_repo,
+)
 from app.core.subject_profile import current_profile
 from app.core.tasks_repository import get_answer_map
 from app.core.utils import Utils
@@ -64,6 +74,12 @@ class TestResult:
     theory_used: dict[int, int] = field(default_factory=dict)
     #: Короткая тренировка: результат пишется с blocked=1 и не идёт в журнал.
     practice: bool = False
+    #: Разбор проблемных заданий: ничего не пишется ни в базу, ни в черновики.
+    no_save: bool = False
+    #: Заголовок режима без сохранения: «Разбор проблемных заданий», «Полный вариант».
+    mode_title: str = ""
+    #: Заголовок страницы результата для этого режима.
+    result_title: str = ""
     #: Флаги самостоятельности: быстрые ответы, теория, уходы из окна.
     anti_cheat: dict = field(default_factory=dict)
 
@@ -118,6 +134,10 @@ class TestSession:
 
         self.offline_mode = bool(pending.get("offline_mode", False))
         self.practice = bool(pending.get("practice", False))
+        # Разбор проблемных заданий: результат не сохраняется никуда.
+        self.no_save = bool(pending.get("no_save", False))
+        self.mode_title = str(pending.get("mode_title", "") or "")
+        self.result_title = str(pending.get("result_title", "") or "")
         self.offline_answer_map: dict[str, str] = {
             str(k): str(v) for k, v in pending.get("answer_map", {}).items()
         }
@@ -158,6 +178,11 @@ class TestSession:
     # ------------------------------------------------------------------ setup
     def _restore(self) -> None:
         """Подхватывает отложенную сессию, если вариант совпадает."""
+        if self.no_save:
+            # Разбор не должен ни читать, ни затирать чужие черновики.
+            _state.task_elapsed_time = {}
+            _state.task_start_times = {}
+            return
         try:
             saved = pending_sessions.load_session(self.filepath, self.student_key)
         except Exception:
@@ -411,20 +436,16 @@ class TestSession:
         return True
 
     # ------------------------------------------------------------------ saving
-    def save_for_later(
-        self,
-        focus_lost_count: int | None = None,
-        focus_away_seconds: float | None = None,
-    ) -> None:
-        self._accumulate()
-        self.stop_timer()
-        total = self.elapsed_total()
-        if focus_lost_count is not None:
-            self.focus_lost_count = max(0, int(focus_lost_count))
-        if focus_away_seconds is not None:
-            self.focus_away_seconds = max(0.0, float(focus_away_seconds))
+    def _session_payload(
+        self, *, include_drawings: bool, total_spent: float
+    ) -> dict:
+        """Данные сессии для ``pending_sessions``.
 
-        session_data = {
+        ``include_drawings=False`` — облегчённая страховочная копия перед
+        записью результата: без рисунков она весит килобайты и не создаёт
+        лишнюю нагрузку на сетевую папку.
+        """
+        payload = {
             "variant": self.variant,
             "date": self.test_date,
             "images": list(self.images),
@@ -434,16 +455,65 @@ class TestSession:
             },
             "theory_total": self.theory_total,
             "theory_used": {str(k): int(v) for k, v in self.theory_used.items()},
-            "total_spent_before": total,
+            "total_spent_before": total_spent,
             "focus_lost_count": int(self.focus_lost_count),
             "focus_away_seconds": round(float(self.focus_away_seconds), 1),
-            "drawings": {str(k): list(v) for k, v in self.drawing_data.items() if v},
-            "backup_drafts": {
-                str(k): list(v) for k, v in self.backup_drafts.items() if v
-            },
             "canvas_size": list(self.canvas_size),
+            "drawings": {},
+            "backup_drafts": {},
         }
-        pending_sessions.save_session(self.filepath, self.student_key, session_data)
+        if include_drawings:
+            payload["drawings"] = {
+                str(k): list(v) for k, v in self.drawing_data.items() if v
+            }
+            payload["backup_drafts"] = {
+                str(k): list(v) for k, v in self.backup_drafts.items() if v
+            }
+        return payload
+
+    def _write_pending(
+        self,
+        *,
+        include_drawings: bool,
+        total_spent: float,
+        only_if_missing: bool = False,
+    ) -> bool:
+        """Пишет отложенную сессию. Ошибка записи не прерывает сдачу."""
+        if self.no_save:
+            return False
+        try:
+            if only_if_missing and os.path.exists(
+                pending_sessions.session_path(self.filepath, self.student_key)
+            ):
+                # Уже есть полная отложенная сессия (с рисунками) — не
+                # затираем её облегчённой копией.
+                return False
+            payload = self._session_payload(
+                include_drawings=include_drawings, total_spent=total_spent
+            )
+            return pending_sessions.save_session(
+                self.filepath, self.student_key, payload
+            )
+        except Exception as ex:
+            print(f"[TestSession] Ошибка сохранения отложенной сессии: {ex}")
+            return False
+
+    def save_for_later(
+        self,
+        focus_lost_count: int | None = None,
+        focus_away_seconds: float | None = None,
+    ) -> None:
+        self._accumulate()
+        self.stop_timer()
+        total = self.elapsed_total()
+        if self.no_save:
+            return
+        if focus_lost_count is not None:
+            self.focus_lost_count = max(0, int(focus_lost_count))
+        if focus_away_seconds is not None:
+            self.focus_away_seconds = max(0.0, float(focus_away_seconds))
+
+        self._write_pending(include_drawings=True, total_spent=total)
         self.total_spent_before = total
         self.start_time = 0.0
         try:
@@ -506,6 +576,17 @@ class TestSession:
         total_seconds = self.elapsed_total()
         self.time_str = f"{int(total_seconds // 60):02d}:{int(total_seconds % 60):02d}"
 
+        # Страховочная копия ответов — до первого обращения к базе.
+        # Чтение списка заданий и запись результата на сетевой базе могут
+        # ждать блокировку; если окно придётся закрыть, ответы останутся
+        # в pending_sessions.
+        if not self.offline_mode and not self.no_save:
+            self._write_pending(
+                include_drawings=False,
+                total_spent=total_seconds,
+                only_if_missing=True,
+            )
+
         image_names = [os.path.basename(path) for path in self.images]
 
         # Правильные ответы берём из локальной базы (у ученика та же копия).
@@ -513,10 +594,11 @@ class TestSession:
         try:
             correct_answers = get_answer_map(self.filepath)
         except Exception as ex:
-            try:
-                self.save_for_later()
-            except Exception:
-                pass
+            if not self.no_save:
+                try:
+                    self.save_for_later()
+                except Exception:
+                    pass
             raise RuntimeError(f"Не удалось загрузить ответы к заданиям: {ex}") from ex
 
         task_results: list[tuple[int, str, bool]] = []
@@ -533,25 +615,6 @@ class TestSession:
 
         total_score = sum(self.scores)
         grade = self.utils.calculate_grade(total_score)
-
-        # Навыки обновляем всегда: в офлайн-режиме (ученик дома) это его
-        # локальная копия базы, а при импорте результата учитель получит
-        # те же изменения у себя. Иначе у ученика навыки не менялись бы
-        # никогда — импорт идёт только в базу учителя.
-        try:
-            Utils.update_student_skills_after_test(
-                self.student_key,
-                task_results,
-                self.filepath,
-                self.theory_used,
-                student_id=self.student_id or None,
-            )
-        except Exception as ex:
-            print(f"[TestSession] Ошибка обновления навыков: {ex}")
-            try:
-                self.utils.filelog(f"Ошибка обновления навыков: {ex}")
-            except Exception:
-                pass
 
         user_ans_log = [ans.strip() if ans.strip() else "0" for ans in self.answers]
         computer_name = os.environ.get("COMPUTERNAME", socket.gethostname())
@@ -585,23 +648,25 @@ class TestSession:
         saved_test_id: int | None = None
         drafts_to_save: dict | None = None
 
-        if not self.offline_mode:
-            # Онлайн-режим (школа): пишем в общую локальную БД.
+        if not self.offline_mode and not self.no_save:
+            # Онлайн-режим (школа): пишем в общую базу одной транзакцией.
+            mistakes = [
+                f"/{task_num}/{img_name}"
+                for task_num, img_name, is_solved in task_results
+                if not is_solved
+            ]
+            solved_count = sum(1 for _, _, is_solved in task_results if is_solved)
             try:
-                saved_test_id = test_history_repo.insert_test_record(
-                    self.db_path,
-                    student_id=self.student_id or 0,
-                    test_date=str(self.test_date).strip(),
-                    duration=self.time_str,
+                saved_test_id = self._save_result(
+                    task_results=task_results,
+                    tasks_payload=tasks_payload,
                     total_score=total_score,
                     grade=grade,
-                    theory_total=self.theory_total,
+                    solved_count=solved_count,
+                    current_ay=current_ay,
                     computer_name=computer_name,
-                    tasks=tasks_payload,
-                    explicit_id=int(self.variant) if str(self.variant).isdigit() else None,
-                    academic_year=current_ay,
-                    blocked=self.practice,
-                    anti_cheat=anti_cheat.to_json(flags),
+                    anti_cheat_json=anti_cheat.to_json(flags),
+                    mistakes=mistakes,
                 )
             except Exception as ex:
                 try:
@@ -610,19 +675,8 @@ class TestSession:
                     pass
                 raise RuntimeError(f"Не удалось сохранить результат теста: {ex}") from ex
 
-            # Ошибки пишем после успешной записи результата — одной транзакцией.
-            mistakes = [
-                f"/{task_num}/{img_name}"
-                for task_num, img_name, is_solved in task_results
-                if not is_solved
-            ]
-            if mistakes:
-                try:
-                    self.utils.oshibki_many(mistakes)
-                except Exception as ex:
-                    print(f"[TestSession] Ошибка записи ошибок: {ex}")
-
-            # Результат уже в БД — удаляем отложенную сессию.
+            # Результат уже в БД — сразу удаляем отложенную сессию, чтобы
+            # после сбоя её нельзя было сдать повторно.
             try:
                 self.utils.delete_student_session(self.student_key)
             except Exception as ex:
@@ -648,25 +702,34 @@ class TestSession:
                     except Exception:
                         pass
 
-            self._refresh_progress(self.student_id or 0)
-            solved_count = sum(1 for _, _, is_solved in task_results if is_solved)
-            self._update_plant_stage(
-                grade, solved=solved_count, total=self.total_tasks
-            )
             self._pending_analytics = (task_results, current_ay, saved_test_id)
         else:
-            # Офлайн-режим (ученик дома): не пишем в общую БД.
-            # Результат будет собран в TestResult и экспортирован в файл.
+            # Офлайн-режим (ученик дома) или разбор: не пишем в общую БД.
+            # Результат будет собран в TestResult.
+            if not self.no_save:
+                # Навыки обновляем и в локальной копии базы: при импорте
+                # результата учитель получит те же изменения.
+                try:
+                    Utils.update_student_skills_after_test(
+                        self.student_key,
+                        task_results,
+                        self.filepath,
+                        self.theory_used,
+                        student_id=self.student_id or None,
+                    )
+                except Exception as ex:
+                    print(f"[TestSession] Ошибка обновления навыков: {ex}")
+                    try:
+                        self.utils.filelog(f"Ошибка обновления навыков: {ex}")
+                    except Exception:
+                        pass
             drafts_to_save = self._collect_drafts(image_names, user_ans_log)
 
-        try:
-            self.utils.filelog(
-                f"Тест завершён: {self.lname} {self.fname} ({self.klass}), "
-                f"вариант №{self.variant}, "
-                f"балл {total_score}/{self.total_tasks}, оценка {grade}"
-            )
-        except Exception:
-            pass
+        if not self.no_save and self.offline_mode:
+            try:
+                self.utils.filelog(self._finish_log_text(total_score, grade))
+            except Exception:
+                pass
 
         _state.total_score = total_score
         _state.grade = grade
@@ -710,8 +773,151 @@ class TestSession:
             drawing_data=self.drawing_data,
             per_task_seconds=self.per_task_seconds,
             practice=self.practice,
+            no_save=self.no_save,
+            mode_title=self.mode_title,
+            result_title=self.result_title,
             anti_cheat=flags,
         )
+
+    def _finish_log_text(self, total_score: int, grade: int) -> str:
+        focus = (
+            f", уходов из окна: {self.focus_lost_count}"
+            if self.focus_lost_count
+            else ""
+        )
+        return (
+            f"Тест завершён: {self.lname} {self.fname} ({self.klass}), "
+            f"вариант №{self.variant}, "
+            f"балл {total_score}/{self.total_tasks}, оценка {grade}{focus}"
+        )
+
+    @staticmethod
+    def _best_effort(conn: sqlite3.Connection, label: str, action) -> None:
+        """Выполняет необязательный шаг внутри общей транзакции.
+
+        Ошибка шага откатывается до savepoint и не отменяет уже записанный
+        результат теста. Без savepoint в SQLite после ошибки транзакция
+        остаётся рабочей, но так надёжнее и понятнее.
+        """
+        try:
+            conn.execute("SAVEPOINT optional_step")
+            action()
+            conn.execute("RELEASE optional_step")
+        except Exception as ex:
+            print(f"[TestSession] {label}: {ex}")
+            try:
+                conn.execute("ROLLBACK TO optional_step")
+                conn.execute("RELEASE optional_step")
+            except sqlite3.Error:
+                pass
+
+    def _save_result(
+        self,
+        *,
+        task_results: list[tuple[int, str, bool]],
+        tasks_payload: dict,
+        total_score: int,
+        grade: int,
+        solved_count: int,
+        current_ay: str,
+        computer_name: str,
+        anti_cheat_json: str,
+        mistakes: list[str],
+    ) -> int:
+        """Пишет результат теста, навыки, ошибки и прогресс одной транзакцией.
+
+        Раньше сдача работы делала 5–7 отдельных commit'ов, и каждый из них
+        мог столкнуться с блокировкой сетевой базы. Теперь блокировка
+        берётся один раз (``BEGIN IMMEDIATE``), а все изменения фиксируются
+        вместе. Если что-то пойдёт не так, вызывающий сохранит сессию в
+        ``pending_sessions``.
+        """
+        conn = db_pool.get_connection(self.db_path)
+        saved_test_id = 0
+        try:
+            # Убираем возможную «повисшую» транзакцию этого потока, затем
+            # один раз ждём освобождения базы.
+            if conn.in_transaction:
+                conn.rollback()
+            with db_guard.track_write(conn, "Сохранение результата теста"):
+                conn.execute("BEGIN IMMEDIATE")
+
+                # Навыки — не критично для сохранения результата.
+                self._best_effort(
+                    conn,
+                    "навыки",
+                    lambda: self.utils.update_student_skills_after_test(
+                        self.student_key,
+                        task_results,
+                        self.filepath,
+                        self.theory_used,
+                        student_id=self.student_id or None,
+                        connection=conn,
+                    ),
+                )
+
+                saved_test_id = test_history_repo.insert_test_record(
+                    self.db_path,
+                    student_id=self.student_id or 0,
+                    test_date=str(self.test_date).strip(),
+                    duration=self.time_str,
+                    total_score=total_score,
+                    grade=grade,
+                    theory_total=self.theory_total,
+                    computer_name=computer_name,
+                    tasks=tasks_payload,
+                    explicit_id=(
+                        int(self.variant) if str(self.variant).isdigit() else None
+                    ),
+                    academic_year=current_ay,
+                    blocked=self.practice,
+                    anti_cheat=anti_cheat_json,
+                    connection=conn,
+                )
+
+                if mistakes:
+                    self._best_effort(
+                        conn,
+                        "ошибки",
+                        lambda: self.utils.oshibki_many(
+                            mistakes, connection=conn
+                        ),
+                    )
+                self._best_effort(
+                    conn,
+                    "средний балл",
+                    lambda: self.utils.refresh_student_progress(
+                        self.student_id or 0, connection=conn
+                    ),
+                )
+                self._best_effort(
+                    conn,
+                    "стадия растения",
+                    lambda: self._update_plant_stage(
+                        grade,
+                        solved=solved_count,
+                        total=self.total_tasks,
+                        connection=conn,
+                    ),
+                )
+                self._best_effort(
+                    conn,
+                    "журнал",
+                    lambda: self.utils.filelog(
+                        self._finish_log_text(total_score, grade),
+                        connection=conn,
+                    ),
+                )
+                conn.commit()
+        except Exception:
+            try:
+                conn.rollback()
+            except sqlite3.Error:
+                pass
+            # Разрешаем повторное обновление навыков при следующей попытке.
+            _state.skills_updated_flag = False
+            raise
+        return saved_test_id
 
     def _collect_drafts(self, image_names: list[str], user_ans_log: list[str]) -> dict:
         """Собирает текущий рисунок и архив стёртого для каждого задания.
@@ -742,22 +948,14 @@ class TestSession:
             }
         return drafts
 
-    def _refresh_progress(self, student_id: int) -> None:
-        try:
-            self.utils.refresh_student_progress(student_id)
-        except Exception as ex:
-            print(f"[TestSession] Ошибка пересчёта среднего балла: {ex}")
-            try:
-                self.utils.filelog(f"Ошибка пересчёта среднего балла: {ex}")
-            except Exception:
-                pass
-
     def run_deferred_analytics(self) -> None:
         """Тяжёлый пересчёт уровней заданий — уже после показа результата.
 
         Полный проход по истории на сетевой базе занимает секунды; результат
         теста к этому моменту уже сохранён, поэтому ждать его в кнопке
-        «Сдать работу» не нужно.
+        «Сдать работу» не нужно. Пока в сети работают другие копии (идёт
+        урок), пересчёт пропускается: он читает всю историю и мешает
+        остальным сдавать работы.
         """
         data = self._pending_analytics
         if not data:
@@ -766,6 +964,15 @@ class TestSession:
         task_results, academic_year, test_id = data
         if not test_id:
             return
+        try:
+            if len(presence.read_entries(self.filepath)) > 1:
+                print(
+                    "[TestSession] автокорректировка уровней пропущена: "
+                    "работают другие копии программы"
+                )
+                return
+        except Exception:
+            pass
         try:
             changes = adaptive.recalculate_task_levels_after_test(
                 self.filepath,
@@ -785,7 +992,11 @@ class TestSession:
             print(f"[TestSession] Ошибка автокорректировки уровней: {ex}")
 
     def _update_plant_stage(
-        self, grade: int, solved: int | None = None, total: int | None = None
+        self,
+        grade: int,
+        solved: int | None = None,
+        total: int | None = None,
+        connection=None,
     ) -> None:
         """Растёт за усилие: решена хотя бы половина заданий (минимум 3).
 
@@ -795,8 +1006,13 @@ class TestSession:
         """
         if not self.student_id:
             return
+        owns_connection = connection is None
         try:
-            conn = sqlite3.connect(self.db_path)
+            conn = connection if connection is not None else sqlite3.connect(self.db_path)
+        except Exception as ex:
+            print(f"[TestSession] Ошибка обновления plant_stage: {ex}")
+            return
+        try:
             c = conn.cursor()
             c.execute("SELECT plant_stage FROM students WHERE id = ?", (self.student_id,))
             row = c.fetchone()
@@ -812,12 +1028,23 @@ class TestSession:
                     "UPDATE students SET plant_stage = ? WHERE id = ?",
                     (stage, self.student_id),
                 )
-                conn.commit()
+                if owns_connection:
+                    conn.commit()
             self.plant_stage = stage
             _state.plant_stage = stage
-            conn.close()
         except Exception as ex:
             print(f"[TestSession] Ошибка обновления plant_stage: {ex}")
+            if owns_connection:
+                try:
+                    conn.rollback()
+                except sqlite3.Error:
+                    pass
+        finally:
+            if owns_connection:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
 
     def _build_compliment(self) -> str:
         try:

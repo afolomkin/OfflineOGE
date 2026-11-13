@@ -40,6 +40,9 @@ class PresenceEntry:
     version: str = ""
     #: Состояние удалённого просмотра: папка данных, видит ли запрос, ошибки.
     remote_state: str = ""
+    #: Время последнего heartbeat по часам файлового сервера. Заполняется
+    #: при чтении; в JSON не пишется и нужно для колонки «Активность».
+    heartbeat_at: float = 0.0
 
 
 def presence_dir(base_path: str) -> str:
@@ -76,8 +79,11 @@ def write_entry(base_path: str, entry: PresenceEntry) -> bool:
         os.makedirs(directory, exist_ok=True)
         path = os.path.join(directory, f"{entry.instance_id}.json")
         temporary = path + ".tmp"
+        payload = asdict(entry)
+        # Служебное поле чтения не должно попадать в общий JSON.
+        payload.pop("heartbeat_at", None)
         with open(temporary, "w", encoding="utf-8") as stream:
-            json.dump(asdict(entry), stream, ensure_ascii=False)
+            json.dump(payload, stream, ensure_ascii=False)
         os.replace(temporary, path)
         return True
     except OSError as exc:
@@ -136,20 +142,70 @@ def read_entries(
         entry = _entry_from_data(data)
         if entry is None:
             continue
+        try:
+            heartbeat_at = os.path.getmtime(path)
+        except OSError:
+            heartbeat_at = 0.0
+        if heartbeat_at:
+            entry.heartbeat_at = heartbeat_at
         if not include_stale:
-            age = moment - entry.updated_at
-            try:
-                # Часы на компьютерах расходятся на минуты: если файл heartbeat
-                # свежий по времени сервера, запись считаем живой.
-                age_file = moment - os.path.getmtime(path)
-            except OSError:
-                age_file = age
-            if min(age, age_file) > STALE_AFTER_SECONDS:
+            # Время изменения файла ставит сервер/сетевая папка, поэтому оно
+            # не зависит от часов клиента. По нему и проверяем свежесть:
+            # ``min(updated_at, mtime)`` оставлял «призраков» навсегда, если
+            # часы компьютера уходили вперёд.
+            age = moment - (heartbeat_at or entry.updated_at)
+            if age > STALE_AFTER_SECONDS:
                 continue
         entries.append(entry)
 
     entries.sort(key=lambda item: (item.computer_name.lower(), item.username.lower()))
     return entries
+
+
+def _entry_score(entry: PresenceEntry) -> tuple[int, int, float]:
+    """Насколько запись важна для одной и той же копии на компьютере.
+
+    Если на ПК запущено несколько экземпляров, в списке нужен один —
+    с активным тестом или, если теста нет, с последней активностью.
+    """
+    section = (entry.section or "").strip().lower()
+    if section == "testing":
+        rank = 4
+    elif section == "profile":
+        rank = 3
+    elif section in ("admin", "stats"):
+        rank = 2
+    elif section == "home":
+        rank = 1
+    else:
+        rank = 0
+    return (
+        rank,
+        1 if entry.student else 0,
+        entry.heartbeat_at or entry.updated_at,
+    )
+
+
+def collapse_by_computer(entries: list[PresenceEntry]) -> list[PresenceEntry]:
+    """Оставляет одну запись на компьютер и пользователя Windows.
+
+    Разные ученики за одним компьютером под разными учётными записями
+    остаются отдельными строками. Дубли одного пользователя (несколько
+    запущенных копий программы) схлопываются в самую содержательную:
+    тест > кабинет > админка/статистика > главная.
+    """
+    best: dict[tuple[str, str], PresenceEntry] = {}
+    for entry in entries:
+        key = (
+            (entry.computer_name or "").strip().lower(),
+            (entry.username or "").strip().lower(),
+        )
+        current = best.get(key)
+        if current is None or _entry_score(entry) > _entry_score(current):
+            best[key] = entry
+    result = list(best.values())
+    result.sort(key=lambda item: (item.computer_name.lower(), item.username.lower()))
+    return result
 
 
 def cleanup_old(base_path: str, *, now: float | None = None) -> int:
@@ -183,6 +239,7 @@ __all__ = [
     "STALE_AFTER_SECONDS",
     "PresenceEntry",
     "cleanup_old",
+    "collapse_by_computer",
     "computer_name",
     "current_user",
     "new_instance_id",

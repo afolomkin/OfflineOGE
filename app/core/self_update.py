@@ -425,6 +425,7 @@ def _launch(exe: str) -> bool:
             cwd=os.getcwd(),
             stdin=subprocess.DEVNULL,
             close_fds=True,
+            env={**os.environ, "OFFLINEOGE_UPDATE_RESTART": "1"},
         )
         return True
     except OSError as exc:

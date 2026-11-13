@@ -175,7 +175,9 @@ class PresencePage(QWidget):
             f"не подавал признаков жизни "
             f"{presence.STALE_AFTER_SECONDS} секунд, он пропадает из списка. "
             "Для работы счётчика папка данных должна быть доступна всем "
-            "компьютерам по сети. Кнопка «Смотреть экран» запрашивает "
+            "компьютерам по сети. Если на одном компьютере запущено несколько "
+            "копий программы, показывается одна — с активным тестом или "
+            "последней активностью. Кнопка «Смотреть экран» запрашивает "
             "уменьшенный кадр выбранного компьютера примерно раз в секунду; "
             "рисунок поверх кадра ученик видит прямо на окне теста. "
             f"Кадры умеют присылать только версии {remote_assist.MIN_CLIENT_VERSION} и новее — "
@@ -210,7 +212,8 @@ class PresencePage(QWidget):
         selected = self._selected_entry()
         selected_id = selected.instance_id if selected is not None else ""
         try:
-            entries = presence.read_entries(filepath) if filepath else []
+            raw_entries = presence.read_entries(filepath) if filepath else []
+            entries = presence.collapse_by_computer(raw_entries)
         except Exception as exc:
             print(f"[presence] не удалось прочитать активные записи: {exc}")
             entries = []
@@ -232,7 +235,7 @@ class PresencePage(QWidget):
                 entry.student or "—",
                 _section_name(entry.section),
                 _format_time(entry.started_at),
-                _format_time(entry.updated_at),
+                _format_time(entry.heartbeat_at or entry.updated_at),
             ]
             for column, text in enumerate(values):
                 item = self.table.item(row, column)

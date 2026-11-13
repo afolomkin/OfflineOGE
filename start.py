@@ -40,6 +40,16 @@ def _startup_update():
     if not getattr(sys, "frozen", False):
         return None
     try:
+        # Не обновляем файлы под работающей копией: второй запуск сначала
+        # предложит закрыть старые окна, а потом уже можно обновляться.
+        from app.core.single_instance import update_would_conflict
+
+        if update_would_conflict():
+            print("[update] пропущено: программа уже запущена")
+            return None
+    except Exception as exc:  # noqa: BLE001 — проверка не должна ломать запуск
+        print(f"[update] проверка запущенных копий: {exc}")
+    try:
         from app.core.self_update import run_startup_update
 
         return run_startup_update()
@@ -48,12 +58,37 @@ def _startup_update():
         return None
 
 
+def _install_db_watchdog() -> None:
+    """Ставит сторож базы до первого соединения с SQLite.
+
+    На сетевой папке зависший ``commit()`` иначе держит блокировку до
+    перезагрузки компьютера. Сторож завершает только зависшую копию.
+    """
+    try:
+        from app.core import db_guard
+
+        db_guard.install()
+    except Exception as exc:  # noqa: BLE001 — сторож не должен мешать запуску
+        print(f"[db_watchdog] не установлен: {exc}")
+
+
 _fix_ssl_for_pyinstaller()
 
 if __name__ == "__main__":
     code = _run_self_check(sys.argv)
     if code is not None:
         sys.exit(code)
+
+    _install_db_watchdog()
+
+    try:
+        # Занимает стартовый слот до проверки обновления: два одновременных
+        # запуска не должны обновлять файлы и регистрироваться наперегонки.
+        from app.core.single_instance import begin_startup
+
+        begin_startup()
+    except Exception as exc:  # noqa: BLE001 — не мешаем запуску
+        print(f"[single_instance] стартовая блокировка: {exc}")
 
     result = _startup_update()
     if result is not None and result.restarted:

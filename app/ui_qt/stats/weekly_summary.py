@@ -1,7 +1,8 @@
 """Qt-страница «Сводка класса за неделю».
 
 Календарная неделя (пн–вс): работы по дням, средний балл, задания,
-кто писал и кто пропустил. Для сравнения — предыдущая неделя.
+кто писал и кто пропустил. Для сравнения задаются два произвольных
+периода с датами «от» и «до».
 """
 
 from __future__ import annotations
@@ -15,17 +16,27 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QMessageBox,
+    QScrollArea,
+    QTabWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from app.stats import scope
-from app.stats.data.weekly_summary import WeeklySummary, load_weekly_summary
+from app.stats.data.weekly_summary import (
+    ScoreComparison,
+    ScoreComparisonRow,
+    WeeklySummary,
+    load_score_comparison,
+    load_weekly_summary,
+    week_bounds,
+)
 from app.stats.data.report_utils import plural_ru
 from app.ui_qt.design.charts import ChartCard, make_figure, polish_axes, show_empty
 from app.ui_qt.design.widgets import Card, make_button
@@ -52,6 +63,40 @@ from app.ui_qt.theme import Theme
 WEEKDAYS = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 
 
+def _format_score(value: float) -> str:
+    return f"{value:.1f}".replace(".", ",")
+
+
+def _score_color(value: float, tests: int) -> str:
+    if not tests:
+        return Theme.TEXT_TERTIARY
+    if value <= 0:
+        return Theme.DANGER
+    return Theme.TEXT_PRIMARY
+
+
+def _trend_text(row: ScoreComparisonRow) -> str:
+    if row.trend == "up":
+        return "↑ повысился"
+    if row.trend == "down":
+        return "↓ понизился"
+    if row.trend == "same":
+        return "→ без изменений"
+    return "— нет работ"
+
+
+def _trend_tooltip(row: ScoreComparisonRow) -> str:
+    if row.trend == "none":
+        return "Нет работ ни в одном из периодов — средний балл 0,0."
+    first = _format_score(row.first_score)
+    second = _format_score(row.second_score)
+    delta = f"{row.delta:+.1f}".replace(".", ",").replace("-", "−")
+    return (
+        f"Средний балл: {first} → {second} ({delta}). "
+        f"Работ: {row.first_tests} и {row.second_tests}."
+    )
+
+
 class WeeklySummaryPage(QWidget):
     """Недельная сводка класса."""
 
@@ -59,6 +104,7 @@ class WeeklySummaryPage(QWidget):
         super().__init__(parent)
         page_background(self)
         self._summary: WeeklySummary | None = None
+        self._comparison: ScoreComparison | None = None
         self._loading = True
         self._build_ui()
         self._load_classes()
@@ -66,20 +112,129 @@ class WeeklySummaryPage(QWidget):
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+        )
+        content = QWidget()
+        page_background(content)
+        scroll.setWidget(content)
+        root.addWidget(scroll)
+
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(16, 16, 16, 12)
         layout.setSpacing(10)
 
         header = build_header(
             "Сводка класса за неделю",
-            "Работы по дням, средний балл, задания и те, кто не писал "
-            "на этой неделе.",
+            "Сравнение средних баллов класса за два периода.",
             "fa5s.calendar-week",
         )
         refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt")
         refresh_btn.clicked.connect(self.refresh)
         header.layout().addWidget(refresh_btn)
+        csv_btn = make_button("Экспорт CSV", "secondary", "fa5s.file-export")
+        csv_btn.clicked.connect(self._export_csv)
+        header.layout().addWidget(csv_btn)
         layout.addWidget(header)
+
+        filter_card, filters = build_filter_card()
+        filters.addWidget(filter_label("Класс:"))
+        self.class_combo = QComboBox()
+        self.class_combo.setMinimumWidth(110)
+        self.class_combo.setFixedHeight(34)
+        self.class_combo.setStyleSheet(combo_style())
+        self.class_combo.currentIndexChanged.connect(self.refresh)
+        filters.addWidget(self.class_combo)
+        filters.addSpacing(10)
+        hint = note_label("В таблице — все ученики класса, включая тех, кто не писал.")
+        hint.setWordWrap(False)
+        filters.addWidget(hint)
+        layout.addWidget(filter_card)
+
+        self.table_tabs = QTabWidget()
+        self.table_tabs.setStyleSheet("QTabWidget { background: transparent; }")
+
+        compare_tab = QWidget()
+        compare_tab.setStyleSheet("background: transparent;")
+        compare_layout = QVBoxLayout(compare_tab)
+        compare_layout.setContentsMargins(8, 8, 8, 8)
+        compare_layout.setSpacing(6)
+
+        period_row = QHBoxLayout()
+        period_row.setSpacing(6)
+        period_row.addWidget(filter_label("Период 1:"))
+        self.first_start_edit = self._make_date_edit("Начало 1-го периода")
+        self.first_end_edit = self._make_date_edit("Конец 1-го периода")
+        period_row.addWidget(self.first_start_edit)
+        period_row.addWidget(filter_label("по"))
+        period_row.addWidget(self.first_end_edit)
+        period_row.addSpacing(14)
+        period_row.addWidget(filter_label("Период 2:"))
+        self.second_start_edit = self._make_date_edit("Начало 2-го периода")
+        self.second_end_edit = self._make_date_edit("Конец 2-го периода")
+        period_row.addWidget(self.second_start_edit)
+        period_row.addWidget(filter_label("по"))
+        period_row.addWidget(self.second_end_edit)
+        period_row.addStretch(1)
+        compare_layout.addLayout(period_row)
+
+        self._bind_period(self.first_start_edit, self.first_end_edit)
+        self._bind_period(self.second_start_edit, self.second_end_edit)
+
+        self.compare_note = note_label("")
+        compare_layout.addWidget(self.compare_note)
+        self.compare_table = stats_table(
+            [
+                "ФИО",
+                "Средний балл\nза 1-й период",
+                "Средний балл\nза 2-й период",
+                "Состояние",
+            ]
+        )
+        self.compare_table.setMinimumHeight(420)
+        self.compare_table.verticalHeader().setDefaultSectionSize(24)
+        compare_layout.addWidget(self.compare_table, 1)
+        self.table_tabs.addTab(compare_tab, "Сравнение периодов")
+
+        weekly_tab = QWidget()
+        weekly_tab.setStyleSheet("background: transparent;")
+        weekly_layout = QVBoxLayout(weekly_tab)
+        weekly_layout.setContentsMargins(8, 8, 8, 8)
+        weekly_layout.setSpacing(8)
+
+        week_card, week_filters = build_filter_card()
+        week_filters.addWidget(filter_label("Неделя:"))
+        self.week_edit = QDateEdit()
+        self.week_edit.setCalendarPopup(True)
+        self.week_edit.setDisplayFormat("dd.MM.yyyy")
+        self.week_edit.setFixedHeight(34)
+        self.week_edit.setStyleSheet(combo_style())
+        self.week_edit.dateChanged.connect(self.refresh)
+        week_filters.addWidget(self.week_edit)
+
+        this_week = make_button("Текущая", "ghost", "fa5s.calendar-day", 34)
+        this_week.clicked.connect(lambda: self._set_week(0))
+        week_filters.addWidget(this_week)
+        last_week = make_button("Прошлая", "ghost", "fa5s.calendar-minus", 34)
+        last_week.clicked.connect(lambda: self._set_week(-1))
+        week_filters.addWidget(last_week)
+
+        show_btn = make_button("Показать", "success", "fa5s.filter", 34)
+        show_btn.clicked.connect(self.refresh)
+        week_filters.addWidget(show_btn)
+
+        self.status = note_label("")
+        self.status.setWordWrap(False)
+        self.status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        week_filters.addWidget(self.status)
+        weekly_layout.addWidget(week_card)
 
         chips = QHBoxLayout()
         chips.setSpacing(8)
@@ -99,45 +254,7 @@ class WeeklySummaryPage(QWidget):
         ):
             chips.addWidget(chip)
         chips.addStretch()
-        csv_btn = make_button("Экспорт CSV", "secondary", "fa5s.file-export")
-        csv_btn.clicked.connect(self._export_csv)
-        chips.addWidget(csv_btn)
-        layout.addLayout(chips)
-
-        filter_card, filters = build_filter_card()
-        filters.addWidget(filter_label("Класс:"))
-        self.class_combo = QComboBox()
-        self.class_combo.setMinimumWidth(110)
-        self.class_combo.setFixedHeight(34)
-        self.class_combo.setStyleSheet(combo_style())
-        self.class_combo.currentIndexChanged.connect(self.refresh)
-        filters.addWidget(self.class_combo)
-
-        filters.addWidget(filter_label("Неделя:"))
-        self.week_edit = QDateEdit()
-        self.week_edit.setCalendarPopup(True)
-        self.week_edit.setDisplayFormat("dd.MM.yyyy")
-        self.week_edit.setFixedHeight(34)
-        self.week_edit.setStyleSheet(combo_style())
-        self.week_edit.dateChanged.connect(self.refresh)
-        filters.addWidget(self.week_edit)
-
-        this_week = make_button("Текущая", "ghost", "fa5s.calendar-day", 34)
-        this_week.clicked.connect(lambda: self._set_week(0))
-        filters.addWidget(this_week)
-        last_week = make_button("Прошлая", "ghost", "fa5s.calendar-minus", 34)
-        last_week.clicked.connect(lambda: self._set_week(-1))
-        filters.addWidget(last_week)
-
-        show_btn = make_button("Показать", "success", "fa5s.filter", 34)
-        show_btn.clicked.connect(self.refresh)
-        filters.addWidget(show_btn)
-
-        self.status = note_label("")
-        self.status.setWordWrap(False)
-        self.status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        filters.addWidget(self.status)
-        layout.addWidget(filter_card)
+        weekly_layout.addLayout(chips)
 
         cards = QHBoxLayout()
         cards.setSpacing(10)
@@ -146,7 +263,7 @@ class WeeklySummaryPage(QWidget):
             "fa5s.chart-bar",
             "Только дни, когда были работы",
         )
-        self.chart_card.setMinimumHeight(210)
+        self.chart_card.setMinimumHeight(220)
         self.chart_figure, self.chart_canvas = make_figure()
         self.chart_canvas.setFixedHeight(205)
         self.chart_card.addWidget(self.chart_canvas)
@@ -186,27 +303,54 @@ class WeeklySummaryPage(QWidget):
         self.missing_card.body.addStretch(1)
         side.addWidget(self.missing_card, 1)
         cards.addLayout(side, 1)
-        layout.addLayout(cards)
+        weekly_layout.addLayout(cards)
 
-        table_title = QHBoxLayout()
-        self.table_caption = QLabel("Кто писал на неделе")
-        self.table_caption.setStyleSheet(
-            f"font-size: 13px; font-weight: 600; color: {Theme.TEXT_PRIMARY};"
-            "background: transparent;"
-        )
-        table_title.addWidget(self.table_caption)
-        table_title.addStretch()
-        self.table_note = note_label("")
-        table_title.addWidget(self.table_note)
-        layout.addLayout(table_title)
-
+        self.weekly_note = note_label("")
+        weekly_layout.addWidget(self.weekly_note)
         self.table = stats_table(
             ["ФИО", "Тестов", "Ср. балл", "Ср. оценка", "Доля решённого"]
         )
-        self.table.setMinimumHeight(180)
-        layout.addWidget(self.table, 1)
+        self.table.setMinimumHeight(220)
+        weekly_layout.addWidget(self.table, 1)
+        self.table_tabs.addTab(weekly_tab, "Детали недели")
+
+        layout.addWidget(self.table_tabs, 1)
 
     # ------------------------------------------------------------- данные
+    def _make_date_edit(self, tooltip: str) -> QDateEdit:
+        edit = QDateEdit()
+        edit.setCalendarPopup(True)
+        edit.setDisplayFormat("dd.MM.yyyy")
+        edit.setFixedHeight(34)
+        edit.setMinimumWidth(110)
+        edit.setStyleSheet(combo_style())
+        edit.setToolTip(tooltip)
+        return edit
+
+    def _bind_period(
+        self, start: QDateEdit, end: QDateEdit
+    ) -> None:
+        start.dateChanged.connect(
+            lambda _value: self._period_changed(start, end, "start")
+        )
+        end.dateChanged.connect(
+            lambda _value: self._period_changed(start, end, "end")
+        )
+
+    def _period_changed(
+        self, start: QDateEdit, end: QDateEdit, changed: str
+    ) -> None:
+        if self._to_date(start.date()) > self._to_date(end.date()):
+            for control in (start, end):
+                control.blockSignals(True)
+            if changed == "start":
+                end.setDate(start.date())
+            else:
+                start.setDate(end.date())
+            for control in (start, end):
+                control.blockSignals(False)
+        self.refresh()
+
     def _load_classes(self) -> None:
         values = load_class_list()
         self.class_combo.blockSignals(True)
@@ -222,14 +366,34 @@ class WeeklySummaryPage(QWidget):
 
     def _set_week(self, offset: int) -> None:
         target = date.today() + timedelta(days=7 * offset)
-        self.week_edit.blockSignals(True)
-        self.week_edit.setDate(QDate(target.year, target.month, target.day))
-        self.week_edit.blockSignals(False)
+        second_start, second_end = week_bounds(target)
+        first_start = second_start - timedelta(days=7)
+        first_end = second_start - timedelta(days=1)
+        controls = (
+            self.week_edit,
+            self.first_start_edit,
+            self.first_end_edit,
+            self.second_start_edit,
+            self.second_end_edit,
+        )
+        for control in controls:
+            control.blockSignals(True)
+        self.week_edit.setDate(self._to_qdate(target))
+        self.first_start_edit.setDate(self._to_qdate(first_start))
+        self.first_end_edit.setDate(self._to_qdate(first_end))
+        self.second_start_edit.setDate(self._to_qdate(second_start))
+        self.second_end_edit.setDate(self._to_qdate(second_end))
+        for control in controls:
+            control.blockSignals(False)
         self.refresh()
 
     @staticmethod
     def _to_date(value: QDate) -> date:
         return date(value.year(), value.month(), value.day())
+
+    @staticmethod
+    def _to_qdate(value: date) -> QDate:
+        return QDate(value.year, value.month, value.day)
 
     def refresh(self) -> None:
         if self._loading:
@@ -237,12 +401,23 @@ class WeeklySummaryPage(QWidget):
         klass = self.class_combo.currentText().strip()
         if not klass or klass == "Нет данных":
             self._summary = None
+            self._comparison = None
             self._render()
             return
+        week_day = self._to_date(self.week_edit.date())
         self._summary = load_weekly_summary(
             db_path(),
             klass,
-            self._to_date(self.week_edit.date()),
+            week_day,
+            academic_year=scope.current_academic_year() or None,
+        )
+        self._comparison = load_score_comparison(
+            db_path(),
+            klass,
+            self._to_date(self.first_start_edit.date()),
+            self._to_date(self.first_end_edit.date()),
+            self._to_date(self.second_start_edit.date()),
+            self._to_date(self.second_end_edit.date()),
             academic_year=scope.current_academic_year() or None,
         )
         self._render()
@@ -259,7 +434,10 @@ class WeeklySummaryPage(QWidget):
             self.tasks_label.setText("")
             self.missing_label.setText("")
             self.table.setRowCount(0)
-            self.table_note.setText("")
+            self.compare_table.setRowCount(0)
+            self.compare_table.setMinimumHeight(420)
+            self.weekly_note.setText("")
+            self.compare_note.setText("")
             self._draw_chart(None)
             return
 
@@ -283,6 +461,7 @@ class WeeklySummaryPage(QWidget):
         )
         self._render_tasks(summary)
         self._render_missing(summary)
+        self._render_comparison(self._comparison)
         self._render_table(summary)
         self._draw_chart(summary)
 
@@ -386,6 +565,100 @@ class WeeklySummaryPage(QWidget):
         )
         self.missing_label.setText(f"{head}{shown}{tail}")
 
+    def _render_comparison(self, comparison: ScoreComparison | None) -> None:
+        if comparison is None:
+            self.compare_table.setRowCount(0)
+            self.compare_table.setMinimumHeight(420)
+            self.compare_note.setText("")
+            return
+
+        rows = comparison.rows
+        if not rows:
+            self.compare_table.setRowCount(0)
+            self.compare_table.setMinimumHeight(420)
+            self.compare_note.setText("В выбранном классе нет учеников.")
+            return
+
+        first_period = (
+            f"{format_short_day(comparison.first_start)}–"
+            f"{format_short_day(comparison.first_end)}"
+        )
+        second_period = (
+            f"{format_short_day(comparison.second_start)}–"
+            f"{format_short_day(comparison.second_end)}"
+        )
+        note = (
+            f"1-й период: {first_period}; 2-й: {second_period}. "
+            f"Все ученики; без работ — 0,0. "
+            f"↑ повысился: {comparison.improved}, "
+            f"↓ понизился: {comparison.declined}, "
+            f"→ без изменений: {comparison.unchanged}"
+        )
+        if comparison.without_works:
+            note += f", нет работ: {comparison.without_works}"
+        self.compare_note.setText(note + ".")
+
+        self.compare_table.setRowCount(len(rows))
+        for index, row in enumerate(rows):
+            values = (
+                row.fio + (" · ОГЭ" if row.is_exam else ""),
+                _format_score(row.first_score),
+                _format_score(row.second_score),
+                _trend_text(row),
+            )
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setTextAlignment(
+                    Qt.AlignLeft | Qt.AlignVCenter
+                    if column == 0
+                    else Qt.AlignCenter
+                )
+                if column == 0:
+                    item.setToolTip(row.fio)
+                elif column == 1:
+                    item.setForeground(
+                        QColor(_score_color(row.first_score, row.first_tests))
+                    )
+                    item.setToolTip(
+                        f"Средний балл за 1-й период: "
+                        f"{_format_score(row.first_score)}. "
+                        f"Работ: {row.first_tests}."
+                        if row.first_tests
+                        else "За 1-й период работ не было — 0,0."
+                    )
+                elif column == 2:
+                    item.setForeground(
+                        QColor(_score_color(row.second_score, row.second_tests))
+                    )
+                    item.setToolTip(
+                        f"Средний балл за 2-й период: "
+                        f"{_format_score(row.second_score)}. "
+                        f"Работ: {row.second_tests}."
+                        if row.second_tests
+                        else "За 2-й период работ не было — 0,0."
+                    )
+                elif column == 3:
+                    color = {
+                        "up": Theme.SUCCESS,
+                        "down": Theme.DANGER,
+                        "same": Theme.TEXT_SECONDARY,
+                    }.get(row.trend, Theme.TEXT_TERTIARY)
+                    item.setForeground(QColor(color))
+                    item.setToolTip(_trend_tooltip(row))
+                self.compare_table.setItem(index, column, item)
+
+        header = self.compare_table.horizontalHeader()
+        for column in range(self.compare_table.columnCount()):
+            header.setSectionResizeMode(column, QHeaderView.Interactive)
+        self.compare_table.setColumnWidth(1, 180)
+        self.compare_table.setColumnWidth(2, 180)
+        self.compare_table.setColumnWidth(3, 160)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header_height = max(44, self.compare_table.horizontalHeader().height())
+        self.compare_table.setMinimumHeight(
+            max(420, header_height + len(rows) * 24 + 4)
+        )
+
     def _render_table(self, summary: WeeklySummary) -> None:
         rows = summary.rows
         self.table.setRowCount(len(rows))
@@ -418,21 +691,22 @@ class WeeklySummaryPage(QWidget):
             )
         header.setSectionResizeMode(0, QHeaderView.Stretch)
 
-        self.table_caption.setText(
-            f"Кто писал на неделе — {len(rows)}"
+        self.weekly_note.setText(
+            f"Писавших: {len(rows)}. Средняя оценка — по работам недели."
         )
         delta = summary.delta_points
-        if delta is None:
-            self.table_note.setText("Прошлая неделя: нет работ")
-        else:
-            self.table_note.setText(
-                f"К прошлой неделе: {delta_text(delta)} п.п."
+        if delta is not None:
+            self.weekly_note.setText(
+                self.weekly_note.text()
+                + f" К прошлой неделе: {delta_text(delta)} п.п."
             )
 
     # ------------------------------------------------------------ действия
     def _export_csv(self) -> None:
         summary = self._summary
-        if summary is None or not summary.rows:
+        comparison = self._comparison
+        comparison_rows = comparison.rows if comparison is not None else ()
+        if summary is None or (not summary.rows and not comparison_rows):
             QMessageBox.information(
                 self, "Экспорт", "Нет данных для экспорта."
             )
@@ -488,6 +762,37 @@ class WeeklySummaryPage(QWidget):
                         ]
                     )
                 writer.writerow([])
+                comparison = self._comparison
+                if comparison is not None and comparison.rows:
+                    writer.writerow(["Сравнение средних баллов"])
+                    writer.writerow(
+                        [
+                            "1 период",
+                            f"{format_day(comparison.first_start)}–"
+                            f"{format_day(comparison.first_end)}",
+                            "2 период",
+                            f"{format_day(comparison.second_start)}–"
+                            f"{format_day(comparison.second_end)}",
+                        ]
+                    )
+                    writer.writerow(
+                        [
+                            "ФИО",
+                            "Средний балл за 1-й период",
+                            "Средний балл за 2-й период",
+                            "Состояние",
+                        ]
+                    )
+                    for row in comparison.rows:
+                        writer.writerow(
+                            [
+                                row.fio,
+                                _format_score(row.first_score),
+                                _format_score(row.second_score),
+                                _trend_text(row),
+                            ]
+                        )
+                writer.writerow([])
                 writer.writerow(["Не писали"])
                 for row in summary.missing:
                     writer.writerow([row.fio])
@@ -498,8 +803,9 @@ class WeeklySummaryPage(QWidget):
         except OSError as exc:
             QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить файл:\n{exc}")
             return
+        saved = max(len(summary.rows), len(comparison_rows))
         QMessageBox.information(
-            self, "Экспорт", f"Сохранено учеников: {len(summary.rows)}\n{path}"
+            self, "Экспорт", f"Сохранено учеников: {saved}\n{path}"
         )
 
 

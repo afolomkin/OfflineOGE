@@ -1,6 +1,8 @@
 import os
 import json
 import sqlite3
+import tempfile
+import threading
 from datetime import datetime, timedelta
 from collections import Counter, defaultdict
 
@@ -18,6 +20,7 @@ from PySide6.QtCore import QTimer, Signal
 
 from app import _state
 from app.core.data_manager import read_students_from_db
+from app.core.db_pool import SCREEN_TIMEOUT, get_connection
 from app.core.subject_profile import current_profile
 from app.core.tasks_repository import count_tasks
 from app.core.test_history_repo import count_records
@@ -55,7 +58,37 @@ def _create_canvas():
     return fig, _ChartCanvas(fig)
 
 
+def _cache_path() -> str:
+    """Локальный кэш графиков (на диске этого компьютера, не на шаре)."""
+    base = (
+        os.environ.get("LOCALAPPDATA")
+        or os.environ.get("APPDATA")
+        or tempfile.gettempdir()
+    )
+    return os.path.join(base, "OfflineOGE", "cache", "charts_cache.json")
+
+
 class _ChartData:
+    #: Поля, которые нужны панели графиков. Ими же заполняется локальный кэш.
+    CACHE_FIELDS = (
+        "sol_left", "pct_left", "pct_right", "students",
+        "class_names", "class_avgs", "class_test_names", "class_test_counts",
+        "skill_names", "skill_values", "dyn_dates", "dyn_counts",
+        "theory_names", "theory_counts",
+        "total_tasks", "top_student", "top_tests", "total_tests",
+    )
+    #: Значения, если поле не удалось собрать (сбой базы) — в кэш и из кэша
+    #: они попадают как безопасные пустые, а не как ``None``.
+    CACHE_DEFAULTS = {
+        "sol_left": [], "pct_left": [], "pct_right": [], "students": [],
+        "class_names": [], "class_avgs": [], "class_test_names": [],
+        "class_test_counts": [], "skill_names": [], "skill_values": [],
+        "dyn_dates": [], "dyn_counts": [], "theory_names": [],
+        "theory_counts": [], "total_tasks": 0, "top_student": "Нет данных",
+        "top_tests": 0, "total_tests": 0,
+    }
+    CACHE_VERSION = 1
+
     def collect(self):
         self.stats_db = os.path.join(_state.filepath, "database.db") if _state.filepath else ""
         # Период из настроек — единственный фильтр по датам. Учебный год
@@ -86,10 +119,18 @@ class _ChartData:
         self.period_30 = mid
         self.period_end = range_end
 
-        # Записи читаются один раз в диапазоне, покрывающем фильтры графиков;
-        # дальше графики фильтруют их в памяти.
+        # Кэш на локальном диске: данные графиков пересчитываются только когда
+        # меняется файл базы. На сетевой папке чтение истории (1,3 МБ JSON)
+        # занимает почти две секунды — при повторном открытии главного экрана
+        # этих секунд не будет.
         self._records = []
         self._student_rows = []
+        self._active_student_ids = set()
+        if self._restore_from_cache():
+            return
+
+        # Записи читаются один раз в диапазоне, покрывающем фильтры графиков;
+        # дальше графики фильтруют их в памяти.
         if self.stats_db and os.path.exists(self.stats_db):
             # В SQL отдаём диапазон, покрывающий все фильтры графиков,
             # чтобы не разбирать JSON задач для записей вне периода.
@@ -123,6 +164,74 @@ class _ChartData:
         self._class_skills()
         self._dynamics()
         self._top_bar_stats()
+        self._save_to_cache()
+
+    # ------------------------------------------------------- локальный кэш
+
+    def _cache_key(self):
+        try:
+            stat = os.stat(self.stats_db)
+            stamp = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            stamp = (None, None)
+        return [
+            os.path.normcase(self.stats_db),
+            stamp[0],
+            stamp[1],
+            str(_state.GRAPH_START_DATE or ""),
+            str(_state.GRAPH_END_DATE or ""),
+        ]
+
+    def _restore_from_cache(self) -> bool:
+        try:
+            with open(_cache_path(), "r", encoding="utf-8") as stream:
+                payload = json.load(stream)
+        except (OSError, ValueError):
+            return False
+        if not isinstance(payload, dict):
+            return False
+        if payload.get("version") != self.CACHE_VERSION:
+            return False
+        if payload.get("key") != self._cache_key():
+            return False
+        values = payload.get("values")
+        if not isinstance(values, dict):
+            return False
+        if any(name not in values for name in self.CACHE_FIELDS):
+            return False
+        for name in self.CACHE_FIELDS:
+            value = values.get(name)
+            if value is None:
+                value = self.CACHE_DEFAULTS[name]
+            setattr(self, name, value)
+        return True
+
+    def _save_to_cache(self) -> None:
+        path = _cache_path()
+        payload = {
+            "version": self.CACHE_VERSION,
+            "key": self._cache_key(),
+            "values": {
+                name: (
+                    self.CACHE_DEFAULTS[name]
+                    if getattr(self, name, None) is None
+                    else getattr(self, name)
+                )
+                for name in self.CACHE_FIELDS
+            },
+        }
+        temporary = f"{path}.{os.getpid()}.tmp"
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(temporary, "w", encoding="utf-8") as stream:
+                json.dump(payload, stream, ensure_ascii=False)
+            os.replace(temporary, path)
+        except (OSError, TypeError, ValueError):
+            try:
+                os.remove(temporary)
+            except OSError:
+                pass
+
 
     def _records_in_period(self, date_from, date_to):
         if not (date_from or date_to):
@@ -246,17 +355,13 @@ class _ChartData:
 
         skills_by_id: dict[int, str] = {}
         try:
-            conn = sqlite3.connect(self.stats_db)
-            try:
-                skills_by_id = {
-                    int(sid): raw
-                    for sid, raw in conn.execute("SELECT id, skills FROM students")
-                }
-            finally:
-                conn.close()
+            conn = get_connection(self.stats_db, timeout=SCREEN_TIMEOUT)
+            skills_by_id = {
+                int(sid): raw
+                for sid, raw in conn.execute("SELECT id, skills FROM students")
+            }
         except sqlite3.Error:
             return
-
         by_class: dict[str, float] = {}
         for klass, ids in classes.items():
             progress = 0.0
@@ -345,6 +450,8 @@ class _ChartData:
 
 class ChartPanel(QWidget):
     profile_requested = Signal()
+    #: Данные графиков пересчитаны в фоновом потоке — можно обновить карточки.
+    _data_collected = Signal()
 
     def __init__(self, parent=None, *, data=None, incremental: bool = False):
         super().__init__(parent)
@@ -356,6 +463,9 @@ class ChartPanel(QWidget):
         self._incremental = incremental
         self._card_builders: list = []
         self._build_pending = False
+        self._refresh_thread = None
+        self._pending_data = None
+        self._data_collected.connect(self._apply_pending_data)
         self._setup_ui()
 
     @staticmethod
@@ -373,12 +483,41 @@ class ChartPanel(QWidget):
         signature = self._signature()
         if hasattr(self, "grid") and signature == self._data_signature:
             return
+        # Пересчёт читает всю историю тестов (на сетевой папке — секунды),
+        # поэтому выполняется в фоновом потоке: окно не замирает.
+        thread = self._refresh_thread
+        if thread is not None and thread.is_alive():
+            return
+        self._refresh_thread = threading.Thread(
+            target=self._collect_in_background,
+            args=(signature,),
+            name="chart-refresh",
+            daemon=True,
+        )
+        self._refresh_thread.start()
+
+    def _collect_in_background(self, signature) -> None:
+        try:
+            data = _ChartData()
+            data.collect()
+        except Exception:
+            return
+        self._pending_data = (data, signature)
+        try:
+            self._data_collected.emit()
+        except RuntimeError:
+            pass
+
+    def _apply_pending_data(self) -> None:
+        pending, self._pending_data = self._pending_data, None
+        if pending is None:
+            return
+        data, signature = pending
         # Если карточки ещё строились по одной, прекращаем эту очередь:
-        # ниже панель перестроится целиком по свежим данным.
+        # панель перестроится целиком по свежим данным.
         self._card_builders = []
         self._build_pending = False
-        self.data = _ChartData()
-        self.data.collect()
+        self.data = data
         self._data_signature = signature
         if not hasattr(self, "grid"):
             self._setup_ui()

@@ -969,7 +969,7 @@ class StudentProfilePage(QWidget):
         earned = sum(1 for badge in profile.badges if badge.earned)
         card.body.addWidget(
             _card_heading(
-                "Бейджи",
+                "Достижения",
                 "fa5s.medal",
                 f"Получено {earned} из {len(profile.badges)}",
             )

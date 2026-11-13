@@ -4,7 +4,12 @@ from __future__ import annotations
 import os
 import sqlite3
 
-from app.core.db_pool import close_connection, get_connection
+from app.core.db_pool import (
+    DEFAULT_TIMEOUT,
+    SCREEN_TIMEOUT,
+    close_connection,
+    get_connection,
+)
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage, normalize_task_rel_path
 
@@ -49,14 +54,14 @@ def _tasks_schema_ready(conn: sqlite3.Connection) -> bool:
     return index is not None
 
 
-def ensure_tasks_table(db_path):
+def ensure_tasks_table(db_path, *, timeout=DEFAULT_TIMEOUT):
     """Создаёт таблицу tasks, если её ещё нет.
 
     На сетевой папке важен каждый commit, поэтому при готовой схеме функция
     ничего не пишет в базу — только читает метаданные.
     """
     try:
-        conn = get_connection(db_path)
+        conn = get_connection(db_path, timeout=timeout)
         if _tasks_schema_ready(conn):
             return
         conn.execute(TASKS_TABLE_SQL)
@@ -337,12 +342,12 @@ def list_tasks(base_path):
     ]
 
 
-def count_tasks(base_path):
+def count_tasks(base_path, *, timeout=SCREEN_TIMEOUT):
     """Считает задания в таблице tasks."""
     db_path = get_database_path(base_path)
-    ensure_tasks_table(db_path)
+    ensure_tasks_table(db_path, timeout=timeout)
     try:
-        conn = get_connection(db_path)
+        conn = get_connection(db_path, timeout=timeout)
         return int(conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0])
     except sqlite3.Error:
         close_connection(db_path)
@@ -360,19 +365,32 @@ def get_answer_map(base_path):
     return answers
 
 
-def get_task_filenames_by_level(base_path, level):
+def get_task_filenames_by_level(base_path, level, *, connection=None):
     """Имена файлов по номерам заданий для одного уровня.
 
     Один запрос к таблице ``tasks`` на весь вариант вместо отдельного
     запроса на каждый номер задания — на сетевой базе это заметная
     экономия времени при старте теста.
+
+    ``connection`` — готовое соединение вызывающего (только чтение): тогда
+    второе подключение к файлу базы не открывается. Без него используется
+    общий путь через :func:`list_tasks`.
     """
     task_level = int(level)
     grouped: dict[int, list[str]] = {}
-    for task in list_tasks(base_path):
-        if task["level"] != task_level:
+    if connection is not None:
+        rows = connection.execute("SELECT image_path, level FROM tasks").fetchall()
+        pairs = (
+            (normalize_image_path(image_path), int(task_level_value or 0))
+            for image_path, task_level_value in rows
+        )
+    else:
+        pairs = (
+            (task["image_path"], task["level"]) for task in list_tasks(base_path)
+        )
+    for image_path, level_value in pairs:
+        if level_value != task_level:
             continue
-        image_path = task["image_path"]
         number_text, _sep, name = image_path.partition("/")
         if not name or not number_text.isdigit():
             continue

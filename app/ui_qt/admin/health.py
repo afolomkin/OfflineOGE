@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import time
 from datetime import datetime
 
 from PySide6.QtCore import Qt
@@ -24,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import backup
+from app.core import backup, db_guard, presence
 from app.core.db_health import build_report, delete_orphan_tests
 from app.ui_qt.common import ask_yes_no
 from app.ui_qt.design.widgets import Card, fit_table_columns, make_button
@@ -64,6 +65,20 @@ def _format_iso(value: str) -> str:
         return datetime.fromisoformat(text).strftime("%d.%m.%Y %H:%M")
     except ValueError:
         return text
+
+
+def _format_age(seconds: float) -> str:
+    """«3 мин назад», «2 ч назад»."""
+    seconds = max(0.0, float(seconds))
+    if seconds < 90:
+        return "меньше минуты назад"
+    minutes = int(seconds // 60)
+    if minutes < 60:
+        return f"{minutes} мин назад"
+    hours = minutes // 60
+    if hours < 48:
+        return f"{hours} ч назад"
+    return f"{hours // 24} дн назад"
 
 
 def _section_title(text: str) -> QLabel:
@@ -144,9 +159,38 @@ class HealthPage(QWidget):
         chips.addStretch()
         layout.addLayout(chips)
 
+        layout.addWidget(self._build_lock_card())
         layout.addWidget(self._build_integrity_card())
         layout.addWidget(self._build_backups_card(), 3)
         layout.addWidget(self._build_problems_card(), 2)
+
+    def _build_lock_card(self) -> Card:
+        card = Card(margins=(18, 14, 18, 14), spacing=8)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        top.addWidget(_section_title("Блокировка базы"))
+        self.lock_status = QLabel("—")
+        self.lock_status.setStyleSheet(
+            f"font-size: 13px; font-weight: 600; color: {Theme.TEXT_SECONDARY};"
+            "background: transparent;"
+        )
+        top.addWidget(self.lock_status)
+        top.addStretch()
+        probe_btn = make_button("Проверить блокировку", "secondary", "fa5s.lock", 32)
+        probe_btn.clicked.connect(self._probe_lock)
+        top.addWidget(probe_btn)
+        help_btn = make_button("Что делать", "ghost", "fa5s.question-circle", 32)
+        help_btn.clicked.connect(self._show_lock_help)
+        top.addWidget(help_btn)
+        log_btn = make_button("Журнал сторожа", "ghost", "fa5s.file-alt", 32)
+        log_btn.clicked.connect(self._open_watchdog_log)
+        top.addWidget(log_btn)
+        card.body.addLayout(top)
+        self.lock_detail = _hint("")
+        card.body.addWidget(self.lock_detail)
+        self.lock_clients = _hint("")
+        card.body.addWidget(self.lock_clients)
+        return card
 
     def _build_integrity_card(self) -> Card:
         card = Card(margins=(18, 14, 18, 14), spacing=8)
@@ -256,6 +300,7 @@ class HealthPage(QWidget):
         self._render_integrity(report)
         self._render_backups(base, report)
         self._render_problems(report)
+        self._render_lock(None)
 
     def _render_integrity(self, report) -> None:
         if report.error:
@@ -334,6 +379,161 @@ class HealthPage(QWidget):
         _fit_table(self.orphan_table, min_width=90, max_width=320, fill_column=2)
 
         self.delete_btn.setEnabled(report.orphan_count > 0)
+
+    # ------------------------------------------------------------ блокировка
+    @staticmethod
+    def _stale_clients(base: str) -> list[str]:
+        """Копии программы, которые давно не подавали признаков жизни."""
+        now = time.time()
+        try:
+            entries = presence.collapse_by_computer(
+                presence.read_entries(base, include_stale=True)
+            )
+        except Exception:
+            return []
+        stale: list[tuple[float, str]] = []
+        for entry in entries:
+            moment = entry.heartbeat_at or entry.updated_at
+            if not moment:
+                continue
+            age = now - moment
+            if age <= presence.STALE_AFTER_SECONDS:
+                continue
+            if age > presence.CLEANUP_AFTER_SECONDS:
+                continue
+            label = entry.computer_name or "без имени"
+            if entry.username:
+                label += f" / {entry.username}"
+            section = (entry.section or "").strip()
+            if section:
+                label += f" ({section})"
+            stale.append((moment, f"{label} — {_format_age(age)}"))
+        stale.sort(key=lambda item: item[0], reverse=True)
+        return [text for _, text in stale[:5]]
+
+    def _render_lock(self, status) -> None:
+        if status is None:
+            # Автоматическая проба на сетевой базе может ждать несколько
+            # секунд, поэтому состояние проверяется только по кнопке:
+            # при открытии страницы показываем данные файлов.
+            modified, size = 0.0, 0
+            database = os.path.join(_state.filepath or "", "database.db")
+            try:
+                stat = os.stat(database)
+                modified, size = stat.st_mtime, stat.st_size
+            except OSError:
+                pass
+            journal = os.path.join(_state.filepath or "", "database.db-journal")
+            text, color = "Не проверялась", Theme.TEXT_SECONDARY
+            detail = (
+                f"Нажмите «Проверить блокировку». База {human_size(size)}, "
+                f"изменена {_format_time(modified)}"
+                + (
+                    f", есть остаток журнала от {_format_time(os.path.getmtime(journal))}"
+                    if os.path.exists(journal)
+                    else ""
+                )
+                + "."
+            )
+        elif status.locked:
+            text, color = "Заблокирована", Theme.DANGER
+            detail = (
+                f"Запись сейчас недоступна: {status.error or 'database is locked'}. "
+                f"Проба ждала {status.waited:.1f} с. "
+                f"Файл базы изменён {_format_time(status.database_modified)}."
+            )
+        elif status.error:
+            text, color = "Не удалось проверить", "#D97706"
+            detail = status.error
+        else:
+            text, color = "Свободна", Theme.SUCCESS
+            detail = (
+                f"Запись возможна · база {human_size(status.database_size)} · "
+                f"изменена {_format_time(status.database_modified)} · "
+                f"режим журнала: {status.journal_mode or '—'}"
+            )
+        self.lock_status.setText(text)
+        self.lock_status.setStyleSheet(
+            f"font-size: 13px; font-weight: 600; color: {color};"
+            "background: transparent;"
+        )
+        self.lock_detail.setText(detail)
+
+        stale = self._stale_clients(_state.filepath or "")
+        if status is None or not status.locked:
+            self.lock_clients.setText(
+                ("Давно не отвечали: " + "; ".join(stale) + ".") if stale else ""
+            )
+            self.lock_clients.setVisible(bool(stale))
+            return
+        if stale:
+            self.lock_clients.setText(
+                "Вероятно, базу держат зависшие копии: "
+                + "; ".join(stale)
+                + ". Закройте программу на этих компьютерах или перезагрузите их."
+            )
+        else:
+            self.lock_clients.setText(
+                "Зависших копий в списке работающих нет: блокировку может "
+                "держать другой процесс (антивирус, копирование, служба "
+                "сервера) или копия, которая не успела записать heartbeat. "
+                "Нажмите «Что делать»."
+            )
+        self.lock_clients.setVisible(True)
+
+    def _probe_lock(self) -> None:
+        status = db_guard.probe_lock(_state.filepath, timeout=1.0)
+        self._render_lock(status)
+        if status.locked:
+            QMessageBox.warning(
+                self,
+                "База заблокирована",
+                "Запись в базу сейчас невозможна: её держит другой процесс.\n\n"
+                f"{self.lock_clients.text()}\n\n"
+                "Кнопка «Что делать» подскажет порядок действий.",
+            )
+        elif status.error:
+            QMessageBox.warning(
+                self,
+                "Проверка не удалась",
+                f"Не удалось проверить блокировку:\n{status.error}",
+            )
+        else:
+            QMessageBox.information(
+                self,
+                "База свободна",
+                "Запись в базу сейчас возможна: проба взяла и сразу отпустила "
+                "блокировку.",
+            )
+
+    def _show_lock_help(self) -> None:
+        state = "включён" if db_guard.is_installed() else "выключен"
+        QMessageBox.information(
+            self,
+            "Если база заблокирована",
+            "1. Нажмите «Проверить блокировку»: внизу появится список копий, "
+            "которые давно не отвечали.\n"
+            "2. Закройте программу на этих компьютерах или перезагрузите их — "
+            "именно запущенная копия держит database.db.\n"
+            "3. Если не помогло, перезапустите службу «Сервер» (LanmanServer) "
+            "на компьютере, где лежит папка данных.\n\n"
+            f"Сторож базы: {state}, порог {db_guard.stuck_seconds():.0f} с. "
+            "Если запись зависла дольше, программа сама завершит только эту "
+            "копию и освободит базу. Перед сдачей ответы ученика сохраняются "
+            "в отложенную сессию, поэтому их можно будет продолжить.\n\n"
+            f"Журнал сторожа: {db_guard.log_path()}",
+        )
+
+    def _open_watchdog_log(self) -> None:
+        path = db_guard.log_path()
+        if not os.path.isfile(path):
+            QMessageBox.information(
+                self,
+                "Журнал сторожа",
+                "Событий пока нет: ни одна запись не зависала.",
+            )
+            return
+        open_file(path)
 
     # ------------------------------------------------------------ действия
     def _check_integrity(self) -> None:

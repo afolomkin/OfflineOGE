@@ -59,19 +59,25 @@ def _priority_coefficient(priority) -> float:
 
 
 def load_task_skills(
-    db_path: str, task_ids: list[str] | tuple[str, ...]
+    db_path: str,
+    task_ids: list[str] | tuple[str, ...],
+    *,
+    connection=None,
 ) -> dict[str, list[tuple[int, float, str]]]:
     """Загружает навыки заданий одним или несколькими SQL-запросами.
 
     Ключом результата является полный ``task_id`` вида ``"4/4_12.jpg"``.
+    ``connection`` — готовое соединение вызывающего: тогда новое соединение
+    с файлом базы не открывается (на сетевой папке это заметно дороже).
     """
     unique_ids = list(dict.fromkeys(task_ids))
     if not os.path.exists(db_path) or not unique_ids:
         return {}
 
     result: dict[str, list[tuple[int, float, str]]] = {}
+    own_connection = connection is None
     try:
-        conn = sqlite3.connect(db_path)
+        conn = connection if connection is not None else sqlite3.connect(db_path)
         try:
             cursor = conn.cursor()
             for start in range(0, len(unique_ids), SQL_CHUNK_SIZE):
@@ -95,7 +101,8 @@ def load_task_skills(
                         )
                     )
         finally:
-            conn.close()
+            if own_connection:
+                conn.close()
     except sqlite3.Error as ex:
         print(f"Ошибка загрузки навыков заданий: {ex}")
         return {}
@@ -137,12 +144,15 @@ def _load_positions(
     db_path: str,
     student_skills: dict,
     task_count: int,
+    connection=None,
 ) -> dict[int, tuple[str, list[_Candidate], list[str]]]:
     """Готовит кандидатов по каждой позиции варианта."""
     raw_positions: list[tuple[int, str, list[str], list[str], dict[str, str]]] = []
     task_ids: list[str] = []
     storage = TaskStorage(base_path, task_numbers=range(1, task_count + 1))
-    level_files_by_number = get_task_filenames_by_level(base_path, level)
+    level_files_by_number = get_task_filenames_by_level(
+        base_path, level, connection=connection
+    )
 
     for task_num in range(1, task_count + 1):
         entries = storage.task_files(task_num)
@@ -156,7 +166,7 @@ def _load_positions(
         )
         task_ids.extend(f"{task_num}/{name}" for name in filenames)
 
-    skills_by_task = load_task_skills(db_path, task_ids)
+    skills_by_task = load_task_skills(db_path, task_ids, connection=connection)
     positions: dict[int, tuple[str, list[_Candidate], list[str]]] = {}
 
     for task_num, directory, filenames, all_files, files_by_name in raw_positions:
@@ -270,6 +280,8 @@ def build_adaptive_variant(
     student_skills: dict,
     db_path: str | None = None,
     task_count: int | None = None,
+    *,
+    connection=None,
 ) -> list[str]:
     """Собирает список изображений варианта под уровень и слабые навыки.
 
@@ -285,7 +297,9 @@ def build_adaptive_variant(
 
     db_path = db_path or os.path.join(base_path, "database.db")
     storage = TaskStorage(base_path, task_numbers=range(1, task_count + 1))
-    positions = _load_positions(base_path, level, db_path, student_skills, task_count)
+    positions = _load_positions(
+        base_path, level, db_path, student_skills, task_count, connection=connection
+    )
 
     selected: dict[int, _Candidate] = {}
     covered: set[int] = set()

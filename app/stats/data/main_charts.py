@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime
+import json
 
 from app.core import test_history_repo
-from app.stats.data.task_slots import task_count_for_records
+from app.stats.data.task_slots import default_task_count
 
 
 @dataclass(frozen=True)
@@ -42,24 +43,46 @@ def load_chart_records(
     date_to: date | None = None,
 ) -> list[ChartRecord]:
     """Записи тестов для панелей графиков (фильтр по датам опционален)."""
-    raw_records = list(
-        test_history_repo.iter_records(
-            db_path,
-            date_from=date_from.isoformat() if date_from else None,
-            date_to=date_to.isoformat() if date_to else None,
-        )
+    raw_rows = test_history_repo.iter_chart_rows(
+        db_path,
+        date_from=date_from.isoformat() if date_from else None,
+        date_to=date_to.isoformat() if date_to else None,
     )
-    num_tasks = task_count_for_records(raw_records)
-    result: list[ChartRecord] = []
-    for record in raw_records:
+    num_tasks = default_task_count()
+    prepared = []
+    for test_date, tasks_json, theory_total, klass, lname, fname, och in raw_rows:
         try:
             record_date = datetime.strptime(
-                str(record.get("test_date", "")).strip(), "%Y-%m-%d"
+                str(test_date or "").strip(), "%Y-%m-%d"
             ).date()
         except ValueError:
             record_date = None
 
-        tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
+        try:
+            tasks = json.loads(tasks_json) if tasks_json else {}
+        except (TypeError, ValueError):
+            tasks = {}
+        if not isinstance(tasks, dict):
+            tasks = {}
+        for key in tasks:
+            try:
+                num_tasks = max(num_tasks, int(key))
+            except (TypeError, ValueError):
+                continue
+        prepared.append(
+            (
+                record_date,
+                tasks,
+                str(klass or "").strip(),
+                str(lname or "").strip(),
+                str(fname or "").strip(),
+                str(och or "").strip(),
+                int(theory_total or 0),
+            )
+        )
+
+    result: list[ChartRecord] = []
+    for record_date, tasks, klass, lname, fname, och, theory_total in prepared:
         scores: list[int | None] = []
         for index in range(num_tasks):
             slot = tasks.get(str(index + 1))
@@ -71,17 +94,14 @@ def load_chart_records(
             except (TypeError, ValueError):
                 scores.append(0)
 
-        lname = str(record.get("lname", "")).strip()
-        fname = str(record.get("fname", "")).strip()
-        och = str(record.get("och", "")).strip()
         result.append(
             ChartRecord(
                 record_date=record_date,
-                klass=str(record.get("klass", "")).strip(),
+                klass=klass,
                 fio_full=" ".join(p for p in (lname, fname, och) if p).strip(),
                 fio_short=f"{lname} {fname}".strip(),
                 scores=tuple(scores),
-                theory_total=int(record.get("theory_total") or 0),
+                theory_total=theory_total,
             )
         )
     return result

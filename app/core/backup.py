@@ -4,12 +4,12 @@
 открытой базы (в отличие от копирования файла) и корректно переносит
 страницы WAL. Хранятся рядом с данными, в ``<папка данных>/backup``.
 
-Запуск приложения вызывает :func:`run_startup_maintenance`: не чаще раза
-в сутки создаёт копию ``database.db`` и ``drafts.db``, удаляет старые
-копии сверх ``KEEP_BACKUPS`` и проверяет базу через ``PRAGMA
-quick_check``. Если предстоит миграция схемы, копия делается принудительно
-(``force=True``). Ошибки никогда не пробрасываются наружу — приложение
-должно запускаться даже при занятом или недоступном файле.
+Запуск приложения больше не обслуживает базу автоматически: суточная копия
+и ``PRAGMA quick_check`` читали весь файл при каждом старте (на сетевой
+папке — секунды у каждого компьютера). Копии создаются вручную из
+«Админка → Здоровье базы» или автоматически перед миграцией схемы,
+которая реально меняет базу. Ошибки никогда не пробрасываются наружу —
+приложение должно запускаться даже при занятом или недоступном файле.
 """
 
 from __future__ import annotations
@@ -92,7 +92,7 @@ def _unique_target(directory: str, stem: str, stamp: str) -> str:
 def _copy_sqlite(source: str, target: str) -> None:
     """Копирует базу через backup API; недописанный файл удаляется."""
     os.makedirs(os.path.dirname(target), exist_ok=True)
-    src = sqlite3.connect(source, timeout=30)
+    src = sqlite3.connect(source, timeout=3)
     try:
         dst = sqlite3.connect(target)
         try:
@@ -211,7 +211,7 @@ def check_integrity(base_path: str) -> tuple[bool, str]:
     if not os.path.isfile(path):
         return False, "файл базы не найден"
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1.0)
         try:
             row = conn.execute("PRAGMA quick_check").fetchone()
         finally:

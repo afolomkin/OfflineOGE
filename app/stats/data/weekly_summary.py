@@ -3,7 +3,8 @@
 Неделя — календарная, с понедельника по воскресенье. Сводка отвечает
 на вопросы «что было на этой неделе»: сколько работ, кто писал, как
 распределились результаты, какие задания западают и кто не писал
-вообще. Для сравнения берётся предыдущая неделя.
+вообще. Для сравнения средних баллов задаются два произвольных периода
+с датами «от» и «до».
 """
 
 from __future__ import annotations
@@ -54,6 +55,70 @@ class WeekStudent:
     average_grade: float
     percent: int
     is_exam: bool
+
+
+@dataclass(frozen=True)
+class ScoreComparisonRow:
+    """Средний балл ученика в двух периодах."""
+
+    student_id: int
+    fio: str
+    is_exam: bool
+    first_score: float
+    second_score: float
+    first_tests: int
+    second_tests: int
+
+    @property
+    def delta(self) -> float:
+        return self.second_score - self.first_score
+
+    @property
+    def trend(self) -> str:
+        """``up`` / ``down`` / ``same`` / ``none`` — по среднему баллу.
+
+        ``none`` означает, что ученик не писал работы ни в одном периоде:
+        в таблице у него остаются нули, но сравнивать нечего.
+        """
+        if self.first_tests == 0 and self.second_tests == 0:
+            return "none"
+        if self.delta > 0.049:
+            return "up"
+        if self.delta < -0.049:
+            return "down"
+        return "same"
+
+
+@dataclass(frozen=True)
+class ScoreComparison:
+    """Сравнение средних баллов класса за два произвольных периода."""
+
+    klass: str
+    first_start: date
+    first_end: date
+    second_start: date
+    second_end: date
+    rows: tuple[ScoreComparisonRow, ...]
+
+    @property
+    def students_total(self) -> int:
+        return len(self.rows)
+
+    @property
+    def improved(self) -> int:
+        return sum(1 for row in self.rows if row.trend == "up")
+
+    @property
+    def declined(self) -> int:
+        return sum(1 for row in self.rows if row.trend == "down")
+
+    @property
+    def unchanged(self) -> int:
+        return sum(1 for row in self.rows if row.trend == "same")
+
+    @property
+    def without_works(self) -> int:
+        return sum(1 for row in self.rows if row.trend == "none")
 
 
 @dataclass(frozen=True)
@@ -306,6 +371,87 @@ def load_weekly_summary(
     return replace(summary, conclusions=_conclusions(summary))
 
 
+def load_score_comparison(
+    db_path: str,
+    klass: str,
+    first_start: date,
+    first_end: date,
+    second_start: date,
+    second_end: date,
+    *,
+    academic_year: str | None = None,
+) -> ScoreComparison:
+    """Сравнивает средние баллы учеников класса за два периода.
+
+    Границы периодов задаются явно и включаются в диапазон. Если границы
+    перепутаны, они меняются местами. Ученики без работ за период остаются
+    в таблице со средним баллом ``0.0``.
+    """
+    if first_start > first_end:
+        first_start, first_end = first_end, first_start
+    if second_start > second_end:
+        second_start, second_end = second_end, second_start
+
+    empty = ScoreComparison(
+        klass=klass,
+        first_start=first_start,
+        first_end=first_end,
+        second_start=second_start,
+        second_end=second_end,
+        rows=(),
+    )
+    if not klass:
+        return empty
+
+    students = load_class_students(db_path, klass, academic_year)
+    by_id = {
+        int(student.get("id") or 0): student
+        for student in students
+        if int(student.get("id") or 0) > 0
+    }
+    if not by_id:
+        return empty
+
+    first_tests = {student_id: 0 for student_id in by_id}
+    second_tests = {student_id: 0 for student_id in by_id}
+    first_scores: dict[int, list[int]] = {student_id: [] for student_id in by_id}
+    second_scores: dict[int, list[int]] = {student_id: [] for student_id in by_id}
+    for record in class_records(
+        db_path, klass, academic_year=academic_year
+    ):
+        student_id = int(record.get("student_id") or 0)
+        if student_id not in by_id:
+            continue
+        record_day = parse_day(record.get("test_date"))
+        if record_day is None:
+            continue
+        score = int(record.get("total_score") or 0)
+        if first_start <= record_day <= first_end:
+            first_tests[student_id] += 1
+            first_scores[student_id].append(score)
+        if second_start <= record_day <= second_end:
+            second_tests[student_id] += 1
+            second_scores[student_id].append(score)
+
+    rows: list[ScoreComparisonRow] = []
+    for student_id, student in by_id.items():
+        first_values = first_scores[student_id]
+        second_values = second_scores[student_id]
+        rows.append(
+            ScoreComparisonRow(
+                student_id=student_id,
+                fio=fio_from_mapping(student),
+                is_exam=bool(int(student.get("is_exam", 0) or 0)),
+                first_score=mean(first_values) if first_values else 0.0,
+                second_score=mean(second_values) if second_values else 0.0,
+                first_tests=first_tests[student_id],
+                second_tests=second_tests[student_id],
+            )
+        )
+    rows.sort(key=lambda row: (row.fio, row.student_id))
+    return replace(empty, rows=tuple(rows))
+
+
 def _conclusions(summary: WeeklySummary) -> tuple[str, ...]:
     """Короткие тезисы для учителя."""
     lines: list[str] = []
@@ -375,10 +521,13 @@ def _conclusions(summary: WeeklySummary) -> tuple[str, ...]:
 
 
 __all__ = [
+    "ScoreComparison",
+    "ScoreComparisonRow",
     "WeekDay",
     "WeekStudent",
     "WeekTask",
     "WeeklySummary",
+    "load_score_comparison",
     "load_weekly_summary",
     "week_bounds",
 ]
