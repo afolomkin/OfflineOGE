@@ -19,13 +19,10 @@ from app import _state
 from app.core import (
     adaptive,
     anti_cheat,
-    db_guard,
-    db_pool,
-    drafts_repo,
     pending_sessions,
     presence,
+    result_queue,
     settings_repo,
-    test_history_repo,
 )
 from app.core.subject_profile import current_profile
 from app.core.tasks_repository import get_answer_map
@@ -82,6 +79,8 @@ class TestResult:
     result_title: str = ""
     #: Флаги самостоятельности: быстрые ответы, теория, уходы из окна.
     anti_cheat: dict = field(default_factory=dict)
+    #: Результат не записался сразу: лежит в очереди и доедет в базу фоном.
+    queued: bool = False
 
     def draft_review_payload(self) -> dict:
         return {
@@ -158,6 +157,8 @@ class TestSession:
         self.start_time = time.perf_counter()
         self.restored = False
         self.finished = False
+        #: Результат не удалось записать сразу — он лежит в очереди и доедет фоном.
+        self.queued_result = False
         self._pending_analytics = None
 
         self.student_id = 0
@@ -650,24 +651,29 @@ class TestSession:
 
         if not self.offline_mode and not self.no_save:
             # Онлайн-режим (школа): пишем в общую базу одной транзакцией.
+            # Черновики собираем до записи: если база занята и результат уйдёт
+            # в очередь, они поедут вместе с ним.
+            drafts_to_save = self._collect_drafts(image_names, user_ans_log)
             mistakes = [
                 f"/{task_num}/{img_name}"
                 for task_num, img_name, is_solved in task_results
                 if not is_solved
             ]
             solved_count = sum(1 for _, _, is_solved in task_results if is_solved)
+            job = self._build_result_job(
+                task_results=task_results,
+                tasks_payload=tasks_payload,
+                total_score=total_score,
+                grade=grade,
+                solved_count=solved_count,
+                current_ay=current_ay,
+                computer_name=computer_name,
+                anti_cheat_json=anti_cheat.to_json(flags),
+                mistakes=mistakes,
+                drafts=drafts_to_save,
+            )
             try:
-                saved_test_id = self._save_result(
-                    task_results=task_results,
-                    tasks_payload=tasks_payload,
-                    total_score=total_score,
-                    grade=grade,
-                    solved_count=solved_count,
-                    current_ay=current_ay,
-                    computer_name=computer_name,
-                    anti_cheat_json=anti_cheat.to_json(flags),
-                    mistakes=mistakes,
-                )
+                saved_test_id = self._save_result(job)
             except Exception as ex:
                 try:
                     self.save_for_later()
@@ -675,32 +681,16 @@ class TestSession:
                     pass
                 raise RuntimeError(f"Не удалось сохранить результат теста: {ex}") from ex
 
-            # Результат уже в БД — сразу удаляем отложенную сессию, чтобы
-            # после сбоя её нельзя было сдать повторно.
+            if not self.queued_result:
+                # База свободна — самое время дослать то, что накопилось.
+                result_queue.notify()
+
+            # Результат сохранён (в базе или в очереди) — сразу удаляем
+            # отложенную сессию, чтобы после сбоя её нельзя было сдать повторно.
             try:
                 self.utils.delete_student_session(self.student_key)
             except Exception as ex:
                 print(f"[TestSession] Ошибка удаления сессии: {ex}")
-
-            drafts_to_save = self._collect_drafts(image_names, user_ans_log)
-            if drafts_to_save and saved_test_id is not None:
-                try:
-                    drafts_repo.save_test_drafts(
-                        filepath=self.filepath,
-                        test_id=saved_test_id,
-                        student_id=self.student_id or 0,
-                        student_name=self.student_fio,
-                        klass=self.klass,
-                        variant_num=str(self.variant),
-                        test_date=str(self.test_date).strip(),
-                        drafts_by_task=drafts_to_save,
-                    )
-                except Exception as ex:
-                    print(f"[TestSession] Ошибка сохранения черновиков: {ex}")
-                    try:
-                        self.utils.filelog(f"Ошибка сохранения черновиков: {ex}")
-                    except Exception:
-                        pass
 
             self._pending_analytics = (task_results, current_ay, saved_test_id)
         else:
@@ -777,6 +767,7 @@ class TestSession:
             mode_title=self.mode_title,
             result_title=self.result_title,
             anti_cheat=flags,
+            queued=self.queued_result,
         )
 
     def _finish_log_text(self, total_score: int, grade: int) -> str:
@@ -791,27 +782,7 @@ class TestSession:
             f"балл {total_score}/{self.total_tasks}, оценка {grade}{focus}"
         )
 
-    @staticmethod
-    def _best_effort(conn: sqlite3.Connection, label: str, action) -> None:
-        """Выполняет необязательный шаг внутри общей транзакции.
-
-        Ошибка шага откатывается до savepoint и не отменяет уже записанный
-        результат теста. Без savepoint в SQLite после ошибки транзакция
-        остаётся рабочей, но так надёжнее и понятнее.
-        """
-        try:
-            conn.execute("SAVEPOINT optional_step")
-            action()
-            conn.execute("RELEASE optional_step")
-        except Exception as ex:
-            print(f"[TestSession] {label}: {ex}")
-            try:
-                conn.execute("ROLLBACK TO optional_step")
-                conn.execute("RELEASE optional_step")
-            except sqlite3.Error:
-                pass
-
-    def _save_result(
+    def _build_result_job(
         self,
         *,
         task_results: list[tuple[int, str, bool]],
@@ -823,101 +794,82 @@ class TestSession:
         computer_name: str,
         anti_cheat_json: str,
         mistakes: list[str],
-    ) -> int:
-        """Пишет результат теста, навыки, ошибки и прогресс одной транзакцией.
+        drafts: dict | None,
+    ) -> dict:
+        """Описывает запись о результате так, чтобы её можно было отложить.
 
-        Раньше сдача работы делала 5–7 отдельных commit'ов, и каждый из них
-        мог столкнуться с блокировкой сетевой базы. Теперь блокировка
-        берётся один раз (``BEGIN IMMEDIATE``), а все изменения фиксируются
-        вместе. Если что-то пойдёт не так, вызывающий сохранит сессию в
-        ``pending_sessions``.
+        Запись самодостаточна: по ней :mod:`app.core.result_queue` повторит
+        вставку и все шаги (навыки, ошибки, прогресс, растение, журнал,
+        черновики), даже если база была занята при сдаче.
         """
-        conn = db_pool.get_connection(self.db_path)
-        saved_test_id = 0
+        job = result_queue.make_job(self.filepath)
+        job["record"] = {
+            "student_id": self.student_id or 0,
+            "test_date": str(self.test_date).strip(),
+            "duration": self.time_str,
+            "total_score": total_score,
+            "grade": grade,
+            "theory_total": self.theory_total,
+            "computer_name": computer_name,
+            "tasks": tasks_payload,
+            "explicit_id": (
+                int(self.variant) if str(self.variant).isdigit() else None
+            ),
+            "academic_year": current_ay,
+            "blocked": self.practice,
+            "anti_cheat": anti_cheat_json,
+            "mistakes": list(mistakes),
+        }
+        job["skills"] = {
+            "student_key": self.student_key,
+            "student_id": self.student_id or 0,
+            "task_results": [list(item) for item in task_results],
+            "theory_used": {str(k): int(v) for k, v in self.theory_used.items()},
+        }
+        job["plant"] = {
+            "student_id": self.student_id or 0,
+            "grade": grade,
+            "solved": solved_count,
+            "total": self.total_tasks,
+        }
+        job["log"] = self._finish_log_text(total_score, grade)
+        if drafts:
+            job["drafts"] = {str(k): v for k, v in drafts.items()}
+            job["drafts_meta"] = {
+                "student_id": self.student_id or 0,
+                "student_name": self.student_fio,
+                "klass": self.klass,
+                "variant_num": str(self.variant),
+                "test_date": str(self.test_date).strip(),
+            }
+        return job
+
+    def _save_result(self, job: dict) -> int | None:
+        """Пишет результат в общую базу, а при занятой базе — в очередь.
+
+        Раньше при блокировке сдача работы падала с ошибкой, и результат
+        выпадал из журнала. Теперь он либо сразу ложится в базу (одна
+        транзакция), либо уезжает в локальную очередь и доезжает фоном.
+        Возвращает id записи или ``None``, если результат отложен.
+        """
         try:
-            # Убираем возможную «повисшую» транзакцию этого потока, затем
-            # один раз ждём освобождения базы.
-            if conn.in_transaction:
-                conn.rollback()
-            with db_guard.track_write(conn, "Сохранение результата теста"):
-                conn.execute("BEGIN IMMEDIATE")
-
-                # Навыки — не критично для сохранения результата.
-                self._best_effort(
-                    conn,
-                    "навыки",
-                    lambda: self.utils.update_student_skills_after_test(
-                        self.student_key,
-                        task_results,
-                        self.filepath,
-                        self.theory_used,
-                        student_id=self.student_id or None,
-                        connection=conn,
-                    ),
-                )
-
-                saved_test_id = test_history_repo.insert_test_record(
-                    self.db_path,
-                    student_id=self.student_id or 0,
-                    test_date=str(self.test_date).strip(),
-                    duration=self.time_str,
-                    total_score=total_score,
-                    grade=grade,
-                    theory_total=self.theory_total,
-                    computer_name=computer_name,
-                    tasks=tasks_payload,
-                    explicit_id=(
-                        int(self.variant) if str(self.variant).isdigit() else None
-                    ),
-                    academic_year=current_ay,
-                    blocked=self.practice,
-                    anti_cheat=anti_cheat_json,
-                    connection=conn,
-                )
-
-                if mistakes:
-                    self._best_effort(
-                        conn,
-                        "ошибки",
-                        lambda: self.utils.oshibki_many(
-                            mistakes, connection=conn
-                        ),
-                    )
-                self._best_effort(
-                    conn,
-                    "средний балл",
-                    lambda: self.utils.refresh_student_progress(
-                        self.student_id or 0, connection=conn
-                    ),
-                )
-                self._best_effort(
-                    conn,
-                    "стадия растения",
-                    lambda: self._update_plant_stage(
-                        grade,
-                        solved=solved_count,
-                        total=self.total_tasks,
-                        connection=conn,
-                    ),
-                )
-                self._best_effort(
-                    conn,
-                    "журнал",
-                    lambda: self.utils.filelog(
-                        self._finish_log_text(total_score, grade),
-                        connection=conn,
-                    ),
-                )
-                conn.commit()
-        except Exception:
-            try:
-                conn.rollback()
-            except sqlite3.Error:
-                pass
-            # Разрешаем повторное обновление навыков при следующей попытке.
+            test_id, plant_stage = result_queue.apply_job(
+                self.db_path, job, timeout=result_queue.FAST_TIMEOUT
+            )
+        except sqlite3.OperationalError as exc:
+            path = result_queue.enqueue(job)
+            self.queued_result = True
+            # Навыки ещё не применены: пусть их применит очередь.
             _state.skills_updated_flag = False
-            raise
-        return saved_test_id
+            # Будим фон: как только база освободится, запись уедет в неё.
+            result_queue.notify()
+            print(f"[TestSession] база занята ({exc}); результат в очереди: {path}")
+            return None
+
+        if plant_stage is not None:
+            self.plant_stage = plant_stage
+            _state.plant_stage = plant_stage
+        return test_id
 
     def _collect_drafts(self, image_names: list[str], user_ans_log: list[str]) -> dict:
         """Собирает текущий рисунок и архив стёртого для каждого задания.
@@ -990,61 +942,6 @@ class TestSession:
                     pass
         except Exception as ex:
             print(f"[TestSession] Ошибка автокорректировки уровней: {ex}")
-
-    def _update_plant_stage(
-        self,
-        grade: int,
-        solved: int | None = None,
-        total: int | None = None,
-        connection=None,
-    ) -> None:
-        """Растёт за усилие: решена хотя бы половина заданий (минимум 3).
-
-        Раньше стадия зависела только от оценки > 2, и слабый ученик с
-        четырьмя решёнными заданиями не видел роста. Теперь ростят именно
-        решённые задания, а стадия никогда не уменьшается.
-        """
-        if not self.student_id:
-            return
-        owns_connection = connection is None
-        try:
-            conn = connection if connection is not None else sqlite3.connect(self.db_path)
-        except Exception as ex:
-            print(f"[TestSession] Ошибка обновления plant_stage: {ex}")
-            return
-        try:
-            c = conn.cursor()
-            c.execute("SELECT plant_stage FROM students WHERE id = ?", (self.student_id,))
-            row = c.fetchone()
-            stage = int(row[0]) if row and row[0] is not None else 0
-            if solved is None or total is None:
-                effort_ok = grade > 2
-            else:
-                need = max(3, (int(total) + 1) // 2)
-                effort_ok = int(solved) >= need
-            if effort_ok and stage < 7:
-                stage += 1
-                c.execute(
-                    "UPDATE students SET plant_stage = ? WHERE id = ?",
-                    (stage, self.student_id),
-                )
-                if owns_connection:
-                    conn.commit()
-            self.plant_stage = stage
-            _state.plant_stage = stage
-        except Exception as ex:
-            print(f"[TestSession] Ошибка обновления plant_stage: {ex}")
-            if owns_connection:
-                try:
-                    conn.rollback()
-                except sqlite3.Error:
-                    pass
-        finally:
-            if owns_connection:
-                try:
-                    conn.close()
-                except sqlite3.Error:
-                    pass
 
     def _build_compliment(self) -> str:
         try:

@@ -301,6 +301,19 @@ class ResultPage(QWidget):
             "background: transparent;"
         )
         text.addWidget(subtitle)
+        if getattr(self.result, "queued", False):
+            # База была занята: результат уже сохранён, но в журнал попадёт
+            # из очереди. Без подсказки это выглядит как «результата нет».
+            queued_hint = QLabel(
+                "Результат сохранён и попадёт в журнал автоматически, "
+                "как только освободится база."
+            )
+            queued_hint.setWordWrap(True)
+            queued_hint.setStyleSheet(
+                f"font-size: {Theme.FONT_SIZE_SMALL}px; color: {Theme.TEXT_TERTIARY};"
+                "background: transparent;"
+            )
+            text.addWidget(queued_hint)
         hl.addLayout(text)
 
         hl.addStretch()

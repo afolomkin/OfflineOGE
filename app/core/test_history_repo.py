@@ -110,6 +110,19 @@ def _table_exists(conn: sqlite3.Connection, db_path: str | None = None) -> bool:
                     "ALTER TABLE test_history ADD COLUMN anti_cheat TEXT NOT NULL DEFAULT ''"
                 )
                 changed = True
+            if "client_uid" not in cols:
+                # Ключ записи, созданной на компьютере: по нему очередь
+                # сохранения понимает, что результат уже вставлен, и не
+                # делает дубль после сетевого сбоя.
+                c.execute(
+                    "ALTER TABLE test_history ADD COLUMN client_uid TEXT NOT NULL DEFAULT ''"
+                )
+                c.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS "
+                    "idx_test_history_client_uid ON test_history(client_uid) "
+                    "WHERE client_uid <> ''"
+                )
+                changed = True
             if changed:
                 conn.commit()
         except sqlite3.Error:
@@ -196,6 +209,7 @@ def insert_test_record(
     academic_year: str = "",
     blocked: bool = False,
     anti_cheat: str = "",
+    client_uid: str = "",
     connection: sqlite3.Connection | None = None,
 ) -> int:
     """Вставляет запись о тесте.
@@ -239,8 +253,9 @@ def insert_test_record(
                 c.execute(
                     "INSERT INTO test_history (id, student_id, test_date, "
                     "duration, total_score, grade, theory_total, "
-                    "computer_name, tasks, academic_year, blocked, anti_cheat) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "computer_name, tasks, academic_year, blocked, anti_cheat, "
+                    "client_uid) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         candidate,
                         int(student_id or 0),
@@ -254,6 +269,7 @@ def insert_test_record(
                         str(academic_year or ""),
                         1 if blocked else 0,
                         anti_cheat or "",
+                        client_uid or "",
                     ),
                 )
                 if should_commit:
@@ -266,6 +282,24 @@ def insert_test_record(
         if should_commit:
             _reset_connection(db_path)
         raise
+
+
+def find_by_client_uid(db_path: str, client_uid: str) -> int | None:
+    """id записи, созданной на этом компьютере (ключ из очереди сохранения)."""
+    if not client_uid:
+        return None
+    if not os.path.exists(db_path):
+        return None
+    conn = _connect(db_path)
+    if not _table_exists(conn, db_path):
+        return None
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT id FROM test_history WHERE client_uid = ? LIMIT 1",
+        (client_uid,),
+    )
+    row = cursor.fetchone()
+    return int(row[0]) if row else None
 
 
 def _row_to_record(row: tuple) -> dict:
