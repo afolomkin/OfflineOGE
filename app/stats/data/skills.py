@@ -12,10 +12,13 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import sys
 from dataclasses import dataclass
 
 from app.core.data_manager import read_students_from_db
+from app.core.db_pool import SCREEN_TIMEOUT, open_read_connection
 
 STATUS_MASTERED = "Освоен"
 STATUS_IN_PROGRESS = "В процессе"
@@ -75,9 +78,17 @@ def read_classes(db_path: str, academic_year: str | None = None) -> dict:
 
 
 def load_student_skills(db_path: str, student_id: int) -> StudentSkillsReport | None:
-    """Отчёт по навыкам ученика: его JSON + метаданные всех навыков."""
-    conn = sqlite3.connect(db_path)
+    """Отчёт по навыкам ученика: его JSON + метаданные всех навыков.
+
+    Чтение идёт только на чтение и с таймаутом экрана: прямой
+    ``sqlite3.connect`` на сетевой папке создавал пустую базу при
+    отсутствии файла и вешал страницу на пять секунд.
+    """
+    if not os.path.isfile(db_path):
+        return None
+    conn = None
     try:
+        conn = open_read_connection(db_path, timeout=SCREEN_TIMEOUT)
         row = conn.execute(
             "SELECT id, lname, fname, och, avg, level, skills FROM students WHERE id=?",
             (student_id,),
@@ -93,8 +104,15 @@ def load_student_skills(db_path: str, student_id: int) -> StudentSkillsReport | 
         meta_rows = conn.execute(
             "SELECT skill_id, skill_name, task_type, priority FROM skills"
         ).fetchall()
+    except sqlite3.Error as exc:
+        print(
+            f"[skills] не удалось прочитать навыки ученика: {exc}",
+            file=sys.stderr,
+        )
+        return None
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
 
     meta = {
         str(r[0]): {"skill_name": r[1], "task_type": r[2], "priority": r[3]}
@@ -166,8 +184,11 @@ def load_class_skills(
     админ-настроек — иначе в один класс («9а») попадают и прошлогодние
     ученики с их навыками.
     """
-    conn = sqlite3.connect(db_path)
+    if not os.path.isfile(db_path):
+        return []
+    conn = None
     try:
+        conn = open_read_connection(db_path, timeout=SCREEN_TIMEOUT)
         sql = (
             "SELECT lname, fname, skills, level, avg FROM students "
             "WHERE klass = ?"
@@ -178,8 +199,15 @@ def load_class_skills(
             params.append(academic_year)
         sql += " ORDER BY lname, fname"
         rows = conn.execute(sql, params).fetchall()
+    except sqlite3.Error as exc:
+        print(
+            f"[skills] не удалось прочитать навыки класса: {exc}",
+            file=sys.stderr,
+        )
+        return []
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
 
     result: list[ClassSkillsRow] = []
     for lname, fname, skills_json, level, avg in rows:
@@ -210,13 +238,23 @@ def load_class_skills(
 
 def load_skill_names(db_path: str) -> dict[str, str]:
     """Имена всех навыков: skill_id → skill_name."""
-    conn = sqlite3.connect(db_path)
+    if not os.path.isfile(db_path):
+        return {}
+    conn = None
     try:
+        conn = open_read_connection(db_path, timeout=SCREEN_TIMEOUT)
         rows = conn.execute(
             "SELECT skill_id, skill_name FROM skills"
         ).fetchall()
+    except sqlite3.Error as exc:
+        print(
+            f"[skills] не удалось прочитать справочник навыков: {exc}",
+            file=sys.stderr,
+        )
+        return {}
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
     return {str(r[0]): str(r[1] or f"Навык {r[0]}") for r in rows}
 
 
@@ -260,8 +298,11 @@ def load_class_skills_matrix(
     класса (даже без начатых навыков) — так видно картину по всему
     классу, а не только по активным ученикам.
     """
-    conn = sqlite3.connect(db_path)
+    if not os.path.isfile(db_path):
+        return ClassSkillsMatrix((), ())
+    conn = None
     try:
+        conn = open_read_connection(db_path, timeout=SCREEN_TIMEOUT)
         sql = "SELECT lname, fname, skills FROM students WHERE klass = ?"
         params: list = [klass]
         if academic_year:
@@ -272,8 +313,15 @@ def load_class_skills_matrix(
         catalog = conn.execute(
             "SELECT skill_id, skill_name, task_type FROM skills"
         ).fetchall()
+    except sqlite3.Error as exc:
+        print(
+            f"[skills] не удалось прочитать матрицу навыков: {exc}",
+            file=sys.stderr,
+        )
+        return ClassSkillsMatrix((), ())
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
 
     students: list[str] = []
     per_student: list[dict[str, float]] = []

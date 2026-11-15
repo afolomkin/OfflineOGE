@@ -42,6 +42,7 @@ import json
 import os
 import random
 import sqlite3
+from datetime import datetime
 from typing import Iterable, Iterator
 
 from app.core.db_pool import (
@@ -210,6 +211,7 @@ def insert_test_record(
     blocked: bool = False,
     anti_cheat: str = "",
     client_uid: str = "",
+    finished_at: str = "",
     connection: sqlite3.Connection | None = None,
 ) -> int:
     """Вставляет запись о тесте.
@@ -236,6 +238,11 @@ def insert_test_record(
             )
         c = conn.cursor()
 
+        # Момент сдачи: без него записи нельзя выстроить по порядку решения
+        # (id варианта случайный, test_date — только дата).
+        if not finished_at:
+            finished_at = datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+
         if not academic_year and student_id:
             try:
                 c.execute("SELECT academic_year FROM students WHERE id = ?", (int(student_id),))
@@ -254,8 +261,8 @@ def insert_test_record(
                     "INSERT INTO test_history (id, student_id, test_date, "
                     "duration, total_score, grade, theory_total, "
                     "computer_name, tasks, academic_year, blocked, anti_cheat, "
-                    "client_uid) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "client_uid, finished_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         candidate,
                         int(student_id or 0),
@@ -270,6 +277,7 @@ def insert_test_record(
                         1 if blocked else 0,
                         anti_cheat or "",
                         client_uid or "",
+                        finished_at,
                     ),
                 )
                 if should_commit:
@@ -320,6 +328,7 @@ def _row_to_record(row: tuple) -> dict:
         academic_year,
         blocked,
         flags_json,
+        finished_at,
     ) = row
     try:
         tasks = json.loads(tasks_json) if tasks_json else {}
@@ -342,6 +351,7 @@ def _row_to_record(row: tuple) -> dict:
         "academic_year": academic_year or "",
         "blocked": bool(blocked),
         "anti_cheat": flags_json or "",
+        "finished_at": finished_at or "",
     }
 
 
@@ -380,7 +390,8 @@ def iter_records(
             "th.tasks, COALESCE(s.klass,''), COALESCE(s.lname,''), "
             "COALESCE(s.fname,''), COALESCE(s.och,''), "
             "COALESCE(NULLIF(th.academic_year, ''), s.academic_year, ''), "
-            "COALESCE(th.blocked, 0), COALESCE(th.anti_cheat, '') "
+            "COALESCE(th.blocked, 0), COALESCE(th.anti_cheat, ''), "
+            "COALESCE(th.finished_at, '') "
             "FROM test_history th "
             "LEFT JOIN students s ON s.id = th.student_id"
         )
@@ -414,6 +425,81 @@ def iter_records(
         raise
 
     return (_row_to_record(row) for row in rows)
+
+
+def recent_task_filenames(
+    db_path: str, student_id: int, limit: int = 3, *, connection=None
+) -> set[str]:
+    """Имена файлов заданий из последних попыток ученика.
+
+    Нужны для антиповтора: подбор варианта исключает недавние задания.
+    ``tasks`` в ``test_history`` — JSON вида ``{"1": {"image": "1_1.jpg"}}``,
+    поэтому значение может быть полным путём; возвращаются только имена.
+
+    ``connection`` — готовое соединение вызывающего. Своё соединение
+    открывается в режиме only-read и не выполняет миграций схемы.
+    """
+    if not db_path or not os.path.isfile(db_path) or not student_id:
+        return set()
+    try:
+        limit = max(0, int(limit))
+    except (TypeError, ValueError):
+        limit = 3
+    if limit == 0:
+        return set()
+
+    own_connection = connection is None
+    try:
+        if own_connection:
+            uri = f"file:{os.path.abspath(db_path).replace(os.sep, '/')}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True, timeout=READ_TIMEOUT)
+        else:
+            conn = connection
+        try:
+            found = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' "
+                "AND name='test_history'"
+            ).fetchone()
+            if not found:
+                return set()
+            columns = {
+                row[1] for row in conn.execute("PRAGMA table_info(test_history)")
+            }
+            order = []
+            if "finished_at" in columns:
+                order.append("COALESCE(finished_at, '') DESC")
+            if "test_date" in columns:
+                order.append("COALESCE(test_date, '') DESC")
+            order.append("id DESC")
+            rows = conn.execute(
+                "SELECT tasks FROM test_history WHERE student_id = ? ORDER BY "
+                + ", ".join(order)
+                + " LIMIT ?",
+                (int(student_id), limit),
+            ).fetchall()
+        finally:
+            if own_connection:
+                conn.close()
+    except sqlite3.Error:
+        return set()
+
+    filenames: set[str] = set()
+    for (payload,) in rows:
+        try:
+            tasks = json.loads(payload) if payload else {}
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(tasks, dict):
+            continue
+        for task in tasks.values():
+            if not isinstance(task, dict):
+                continue
+            image = task.get("image")
+            if isinstance(image, str) and image.strip():
+                filename = os.path.basename(image.strip().replace("\\", "/"))
+                if filename:
+                    filenames.add(filename)
+    return filenames
 
 
 def get_anti_cheat(db_path: str, test_id: int) -> dict:
@@ -606,6 +692,21 @@ def iter_legacy_lines(
         db_path, academic_year=academic_year, include_blocked=include_blocked
     ):
         yield _format_legacy_line(record)
+
+
+def iter_editor_rows(
+    db_path: str,
+    *,
+    include_blocked: bool = False,
+) -> Iterator[tuple[list[str], str]]:
+    """Поля записи и момент сдачи — для списка в админке.
+
+    Редактору записей нужен порядок решения вариантов, а он живёт в
+    ``finished_at``; в legacy-поля это значение не попадает, чтобы не
+    ломать разбор строк по индексам.
+    """
+    for record in iter_records(db_path, include_blocked=include_blocked):
+        yield _legacy_fields(record), str(record.get("finished_at") or "")
 
 
 def iter_legacy_rows(
@@ -1095,6 +1196,7 @@ __all__ = [
     "iter_records",
     "iter_legacy_lines",
     "read_legacy_lines",
+    "recent_task_filenames",
     "save_legacy_lines",
     "replace_all_from_legacy_lines",
     "used_variant_ids",

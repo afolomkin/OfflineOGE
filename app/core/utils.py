@@ -20,6 +20,7 @@ from app.core import pending_sessions
 from app.core import test_history_repo
 from app.core import log_repo
 from app.core.task_storage import TaskStorage
+from app.core.tasks_repository import active_task_filenames
 
 
 _HOST_INFO: tuple[str, str, str, str] | None = None
@@ -581,15 +582,18 @@ class Utils:
         dlg.update()
 
         storage = TaskStorage(_state.filepath)
+        active_names = active_task_filenames(_state.filepath)
         for task_num in range(1, num_tasks + 1):
             need_per_variant = counts[task_num - 1]
             if need_per_variant == 0:
                 continue
 
+            # Выключенные задания в пакет вариантов не попадают.
             images = [
                 full
-                for _logical, full in storage.task_files(task_num)
-                if full.lower().endswith((".png", ".jpg", ".jpeg"))
+                for name, full in storage.task_files(task_num)
+                if (active_names is None or name in active_names)
+                and full.lower().endswith((".png", ".jpg", ".jpeg"))
             ]
 
             if images:

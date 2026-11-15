@@ -79,12 +79,16 @@ def ensure_reference_priority_column(conn: sqlite3.Connection) -> None:
 
 
 def load_skills(conn: sqlite3.Connection) -> list[dict]:
+    """Читает навыки вместе с числом привязанных активных заданий."""
     rows = conn.execute(
         """
         SELECT s.skill_id, s.task_type, s.skill_name,
                COALESCE(s.priority, 'средний') AS priority,
                COALESCE(s.reference_priority, s.priority, 'средний') AS ref_priority,
-               (SELECT COUNT(*) FROM task_skills ts WHERE ts.skill_id = s.skill_id) AS usage
+               (SELECT COUNT(*) FROM task_skills ts
+                  JOIN tasks t ON t.image_path = ts.task_id
+                 WHERE ts.skill_id = s.skill_id
+                   AND COALESCE(t.active, 1) = 1) AS usage
         FROM skills s ORDER BY s.task_type, s.skill_name
         """
     ).fetchall()

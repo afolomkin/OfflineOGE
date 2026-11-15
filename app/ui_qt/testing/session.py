@@ -81,6 +81,8 @@ class TestResult:
     anti_cheat: dict = field(default_factory=dict)
     #: Результат не записался сразу: лежит в очереди и доедет в базу фоном.
     queued: bool = False
+    #: Очередь тоже недоступна: результат лежит в отложенной сессии ученика.
+    queued_local: bool = False
 
     def draft_review_payload(self) -> dict:
         return {
@@ -159,6 +161,11 @@ class TestSession:
         self.finished = False
         #: Результат не удалось записать сразу — он лежит в очереди и доедет фоном.
         self.queued_result = False
+        #: Очередь недоступна: результат лёг в отложенную сессию ученика.
+        self.queued_local = False
+        # Момент последней удачной записи общей или локальной сессии
+        # (``time.time()``), чтобы страховочная копия не затирала более новую.
+        self._last_saved_at = 0.0
         self._pending_analytics = None
 
         self.student_id = 0
@@ -178,16 +185,18 @@ class TestSession:
 
     # ------------------------------------------------------------------ setup
     def _restore(self) -> None:
-        """Подхватывает отложенную сессию, если вариант совпадает."""
+        """Подхватывает отложенную сессию, если вариант совпадает.
+
+        Источника два: сетевая отложенная сессия и локальное автосохранение
+        этого компьютера. Берём более свежую копию — после обрыва связи или
+        выключения питания последние ответы есть только локально.
+        """
         if self.no_save:
             # Разбор не должен ни читать, ни затирать чужие черновики.
             _state.task_elapsed_time = {}
             _state.task_start_times = {}
             return
-        try:
-            saved = pending_sessions.load_session(self.filepath, self.student_key)
-        except Exception:
-            saved = None
+        saved, saved_at = self._load_newest_state()
 
         if not saved or str(saved.get("variant", "")) != str(self.variant):
             # Свежий тест: не тащим времена из предыдущего прохождения.
@@ -196,6 +205,9 @@ class TestSession:
             return
 
         self.restored = True
+        # Версия на диске соответствует нашему состоянию: страховочная копия
+        # при сдаче перезапишет её только если её никто не обновил позже.
+        self._last_saved_at = saved_at
         images = list(saved.get("images") or self.images)
         if images:
             self.images = [str(x) for x in images[: self.task_count]]
@@ -477,27 +489,77 @@ class TestSession:
         *,
         include_drawings: bool,
         total_spent: float,
-        only_if_missing: bool = False,
+        prefer_newest: bool = False,
     ) -> bool:
-        """Пишет отложенную сессию. Ошибка записи не прерывает сдачу."""
-        if self.no_save:
+        """Пишет отложенную сессию. Ошибка записи не прерывает сдачу.
+
+        ``prefer_newest=True`` — страховочная копия перед записью результата:
+        файл обновляется (в том числе свежими рисунками), но только если его
+        никто не сохранил позже нас. Так сдача с другого компьютера не
+        затирается устаревшей копией.
+        """
+        if self.no_save or self.practice:
+            # Разбор и тренировка не трогают отложенную сессию ученика:
+            # там может лежать недоделанный полный вариант.
             return False
         try:
-            if only_if_missing and os.path.exists(
-                pending_sessions.session_path(self.filepath, self.student_key)
-            ):
-                # Уже есть полная отложенная сессия (с рисунками) — не
-                # затираем её облегчённой копией.
+            if prefer_newest and max(
+                self._pending_saved_at(), self._local_saved_at()
+            ) > self._last_saved_at:
                 return False
             payload = self._session_payload(
                 include_drawings=include_drawings, total_spent=total_spent
             )
-            return pending_sessions.save_session(
+            saved = pending_sessions.save_session(
                 self.filepath, self.student_key, payload
             )
+            if saved:
+                self._last_saved_at = time.time()
+            return saved
         except Exception as ex:
             print(f"[TestSession] Ошибка сохранения отложенной сессии: {ex}")
             return False
+
+    def _load_newest_state(self) -> tuple[dict | None, float]:
+        """Самая свежая копия хода теста и её ``saved_at``.
+
+        Локальное автосохранение новее сетевого — значит, в общую папку
+        писали раньше, чем ученик закончил (обрыв, «Отложить» не нажимали).
+        Тогда восстановление берёт локальную копию: рисунки и последние
+        ответы есть только там.
+        """
+        try:
+            shared_at = self._pending_saved_at()
+        except Exception:
+            shared_at = 0.0
+        try:
+            local_at = self._local_saved_at()
+        except Exception:
+            local_at = 0.0
+
+        if local_at and (not shared_at or local_at > shared_at):
+            try:
+                local = pending_sessions.load_autosave(self.student_key)
+            except Exception:
+                local = None
+            if local:
+                return local, local_at
+
+        try:
+            shared = pending_sessions.load_session(self.filepath, self.student_key)
+        except Exception:
+            shared = None
+        if shared:
+            return shared, shared_at
+        return None, 0.0
+
+    def _pending_saved_at(self) -> float:
+        """``saved_at`` файла отложенной сессии или 0, если его нет."""
+        return pending_sessions.session_saved_at(self.filepath, self.student_key)
+
+    def _local_saved_at(self) -> float:
+        """``saved_at`` локального автосохранения или 0, если его нет."""
+        return pending_sessions.autosave_saved_at(self.student_key)
 
     def save_for_later(
         self,
@@ -507,14 +569,17 @@ class TestSession:
         self._accumulate()
         self.stop_timer()
         total = self.elapsed_total()
-        if self.no_save:
+        if self.no_save or self.practice:
+            # Тренировка не имеет права затереть полный вариант в черновиках.
             return
         if focus_lost_count is not None:
             self.focus_lost_count = max(0, int(focus_lost_count))
         if focus_away_seconds is not None:
             self.focus_away_seconds = max(0.0, float(focus_away_seconds))
 
-        self._write_pending(include_drawings=True, total_spent=total)
+        saved = self._write_pending(include_drawings=True, total_spent=total)
+        if saved:
+            pending_sessions.delete_autosave(self.student_key)
         self.total_spent_before = total
         self.start_time = 0.0
         try:
@@ -524,6 +589,54 @@ class TestSession:
             )
         except Exception:
             pass
+
+    def _write_autosave(self, total_spent: float) -> bool:
+        """Пишет ход теста на диск этого компьютера, не трогая сеть.
+
+        Общая папка на SMB-шаре получает файл с рисунками только при явном
+        «Отложить» или при сдаче: автосохранение раз в несколько секунд —
+        лишний трафик и нагрузка на каталог.
+        """
+        if self.no_save or self.practice:
+            return False
+        try:
+            payload = self._session_payload(
+                include_drawings=True, total_spent=total_spent
+            )
+            return pending_sessions.save_autosave(self.student_key, payload)
+        except Exception as ex:
+            print(f"[TestSession] Ошибка автосохранения: {ex}")
+            return False
+
+    def autosave(
+        self,
+        focus_lost_count: int | None = None,
+        focus_away_seconds: float | None = None,
+    ) -> bool:
+        """Тихо сохраняет ход теста, не останавливая таймер задания.
+
+        В отличие от :meth:`save_for_later` тест продолжается: свежая копия
+        ответов и рисунков уходит на локальный диск (``pending_sessions.
+        save_autosave``), а отсчёт времени задания не сбрасывается. Возвращает
+        ``True``, если запись удалась.
+        """
+        if self.finished or self.no_save or self.practice:
+            return False
+        self._accumulate()
+        total = self.elapsed_total()
+        if focus_lost_count is not None:
+            self.focus_lost_count = max(0, int(focus_lost_count))
+        if focus_away_seconds is not None:
+            self.focus_away_seconds = max(0.0, float(focus_away_seconds))
+        saved = self._write_autosave(total_spent=total)
+        if saved:
+            # Продолжаем считать время с накопленного значения.
+            self.total_spent_before = total
+            self.start_time = time.perf_counter()
+            _state.task_elapsed_time = {
+                i: self.per_task_seconds[i] for i in range(self.total_tasks)
+            }
+        return saved
 
     # ------------------------------------------------------------------ finish
     def _lookup_student_id(self) -> int:
@@ -579,13 +692,14 @@ class TestSession:
 
         # Страховочная копия ответов — до первого обращения к базе.
         # Чтение списка заданий и запись результата на сетевой базе могут
-        # ждать блокировку; если окно придётся закрыть, ответы останутся
-        # в pending_sessions.
+        # ждать блокировку; если окно придётся закрыть, ответы и рисунки
+        # останутся в pending_sessions. Это последний шанс сохранить рисунки,
+        # поэтому копия пишется с ними и обновляет существующий файл.
         if not self.offline_mode and not self.no_save:
             self._write_pending(
-                include_drawings=False,
+                include_drawings=True,
                 total_spent=total_seconds,
-                only_if_missing=True,
+                prefer_newest=True,
             )
 
         image_names = [os.path.basename(path) for path in self.images]
@@ -615,7 +729,15 @@ class TestSession:
             )
 
         total_score = sum(self.scores)
-        grade = self.utils.calculate_grade(total_score)
+        # Вариант мог собраться с меньшим числом заданий, чем в профиле
+        # предмета. Тогда балл нормируется на полную шкалу, иначе оценка
+        # занижается: 3 из 3 — это столько же, сколько 9 из 9.
+        grade_score = total_score
+        expected_tasks = max(1, int(self.task_count))
+        actual_tasks = max(1, len(self.images))
+        if actual_tasks < expected_tasks:
+            grade_score = int(round(total_score * expected_tasks / actual_tasks))
+        grade = self.utils.calculate_grade(grade_score)
 
         user_ans_log = [ans.strip() if ans.strip() else "0" for ans in self.answers]
         computer_name = os.environ.get("COMPUTERNAME", socket.gethostname())
@@ -685,12 +807,16 @@ class TestSession:
                 # База свободна — самое время дослать то, что накопилось.
                 result_queue.notify()
 
-            # Результат сохранён (в базе или в очереди) — сразу удаляем
-            # отложенную сессию, чтобы после сбоя её нельзя было сдать повторно.
-            try:
-                self.utils.delete_student_session(self.student_key)
-            except Exception as ex:
-                print(f"[TestSession] Ошибка удаления сессии: {ex}")
+            # Результат сохранён (в базе или в очереди) — удаляем отложенную
+            # сессию, чтобы после сбоя её нельзя было сдать повторно.
+            # Тренировка и результат, лежащий в очереди, сессию не трогают:
+            # в ней может быть недоделанный полный вариант, который ещё
+            # пригодится ученику.
+            if not self.practice and not self.queued_result:
+                try:
+                    self.utils.delete_student_session(self.student_key)
+                except Exception as ex:
+                    print(f"[TestSession] Ошибка удаления сессии: {ex}")
 
             self._pending_analytics = (task_results, current_ay, saved_test_id)
         else:
@@ -720,6 +846,12 @@ class TestSession:
                 self.utils.filelog(self._finish_log_text(total_score, grade))
             except Exception:
                 pass
+
+        # Результат ушёл в базу, в очередь или в отложенную сессию — локальная
+        # копия хода больше не нужна. Исключение: queued_local, когда результат
+        # лежит только в отложенной сессии и восстанавливать его будут из неё.
+        if not self.queued_local:
+            pending_sessions.delete_autosave(self.student_key)
 
         _state.total_score = total_score
         _state.grade = grade
@@ -768,6 +900,7 @@ class TestSession:
             result_title=self.result_title,
             anti_cheat=flags,
             queued=self.queued_result,
+            queued_local=self.queued_local,
         )
 
     def _finish_log_text(self, total_score: int, grade: int) -> str:
@@ -818,6 +951,9 @@ class TestSession:
             "academic_year": current_ay,
             "blocked": self.practice,
             "anti_cheat": anti_cheat_json,
+            # Момент сдачи с точностью до секунды: по нему записи
+            # выстраиваются в порядке решения вариантов.
+            "finished_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
             "mistakes": list(mistakes),
         }
         job["skills"] = {
@@ -850,20 +986,38 @@ class TestSession:
         Раньше при блокировке сдача работы падала с ошибкой, и результат
         выпадал из журнала. Теперь он либо сразу ложится в базу (одна
         транзакция), либо уезжает в локальную очередь и доезжает фоном.
-        Возвращает id записи или ``None``, если результат отложен.
+        Если недоступна и очередь, результат остаётся в отложенной сессии
+        ученика. Возвращает id записи или ``None``, если результат отложен.
         """
         try:
             test_id, plant_stage = result_queue.apply_job(
                 self.db_path, job, timeout=result_queue.FAST_TIMEOUT
             )
-        except sqlite3.OperationalError as exc:
-            path = result_queue.enqueue(job)
+        except (sqlite3.Error, OSError, RuntimeError) as exc:
+            # Любая ошибка записи — не повод терять работу ученика.
             self.queued_result = True
             # Навыки ещё не применены: пусть их применит очередь.
             _state.skills_updated_flag = False
+            try:
+                path = result_queue.enqueue(job)
+                print(f"[TestSession] база занята ({exc}); результат в очереди: {path}")
+            except (OSError, sqlite3.Error, RuntimeError) as queue_exc:
+                # Очередь тоже недоступна: держим результат в отложенной
+                # сессии — она уйдёт в базу при следующем старте.
+                self.queued_local = True
+                self._write_pending(
+                    include_drawings=True,
+                    total_spent=self.elapsed_total(),
+                )
+                print(
+                    f"[TestSession] очередь недоступна ({queue_exc}); "
+                    "результат в отложенной сессии"
+                )
             # Будим фон: как только база освободится, запись уедет в неё.
-            result_queue.notify()
-            print(f"[TestSession] база занята ({exc}); результат в очереди: {path}")
+            try:
+                result_queue.notify()
+            except (OSError, RuntimeError) as notify_exc:
+                print(f"[TestSession] не удалось разбудить очередь: {notify_exc}")
             return None
 
         if plant_stage is not None:

@@ -1,8 +1,10 @@
 import os
 import json
+import hashlib
 import sqlite3
 import tempfile
 import threading
+import time
 from datetime import datetime, timedelta
 from collections import Counter, defaultdict
 
@@ -17,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from PySide6.QtCore import QTimer, Signal
+from PySide6.QtGui import QPainter, QPixmap
 
 from app import _state
 from app.core.data_manager import read_students_from_db
@@ -42,6 +45,16 @@ class _ChartCanvas(FigureCanvasQTAgg):
     def __init__(self, fig):
         super().__init__(fig)
         self._last_draw_size = None
+        # Пока панель собирает карточки, промежуточные размеры не рисуются:
+        # каждая отрисовка Agg стоит десятки миллисекунд, а при добавлении
+        # карточки сетка пересчитывает геометрию у всех соседей.
+        self._suspended = False
+        # Готовый кадр графика с прошлого запуска: пока данные и размер не
+        # менялись, Agg не пересчитывает график — рисуется картинка.
+        self._cache_pixmap = None
+        self._cache_size = None
+        self._cache_file = None
+        self._slot = ""
         # Минимумы намеренно маленькие: график должен ужиматься под экран,
         # а не включать прокрутку страницы.
         self.setMinimumSize(120, 60)
@@ -49,8 +62,54 @@ class _ChartCanvas(FigureCanvasQTAgg):
         self.setStyleSheet("background: transparent;")
 
     def draw(self):
+        if self._suspended:
+            self._last_draw_size = None
+            return
         self._last_draw_size = self.size()
+        if self._cache_pixmap is not None:
+            # Готовый кадр того же порядка по размеру — Agg не нужен.
+            return
         super().draw()
+
+    def paintEvent(self, event):  # noqa: N802
+        pixmap = self._cache_pixmap
+        if pixmap is not None:
+            painter = QPainter(self)
+            painter.drawPixmap(self.rect(), pixmap)
+            return
+        super().paintEvent(event)
+
+    def resizeEvent(self, event):  # noqa: N802
+        # Кадр снят под прежний размер: небольшое расхождение растягиваем,
+        # заметное — выбрасываем и пересчитываем график.
+        pixmap = self._cache_pixmap
+        if pixmap is not None and self._cache_size is not None:
+            old = self._cache_size
+            new = event.size()
+            if old.width() > 0 and old.height() > 0:
+                delta = abs(new.width() - old.width()) / old.width() + abs(
+                    new.height() - old.height()
+                ) / old.height()
+                if delta > CHART_CACHE_TOLERANCE * 2:
+                    self._cache_pixmap = None
+                    self._cache_file = None
+        super().resizeEvent(event)
+
+    def show_cached(self, pixmap, path) -> None:
+        """Показать готовый кадр без отрисовки Agg."""
+        self._cache_pixmap = pixmap
+        self._cache_size = self.size()
+        self._cache_file = path
+        self._last_draw_size = self.size()
+        self.update()
+
+    def store_cache(self, path) -> None:
+        """Сохранить текущий кадр для следующего запуска."""
+        pixmap = self.grab()
+        if _save_pixmap(pixmap, path):
+            self._cache_file = path
+            self._cache_pixmap = pixmap
+            self._cache_size = self.size()
 
 
 def _create_canvas():
@@ -66,6 +125,137 @@ def _cache_path() -> str:
         or tempfile.gettempdir()
     )
     return os.path.join(base, "OfflineOGE", "cache", "charts_cache.json")
+
+
+def _charts_dir() -> str:
+    return os.path.join(os.path.dirname(_cache_path()), "charts")
+
+
+#: Версия вида графиков. Меняется вместе с оформлением карточек, чтобы
+#: после обновления программы не показывать кадры прошлого дизайна.
+CHART_FRAME_VERSION = 2
+
+
+#: Сколько готовых кадров держим на диске. Кадр весит 40–100 КБ, старые
+#: (после изменения базы или размера окна) удаляются по возрасту.
+CHART_CACHE_LIMIT = 120
+CHART_CACHE_MAX_AGE = 30 * 24 * 3600
+
+
+def _chart_signature_tag(signature) -> str:
+    # Версия отрисовки: при изменении вида графиков увеличить, иначе после
+    # обновления программы показывался бы кадр старого дизайна.
+    payload = [CHART_FRAME_VERSION, list(signature)]
+    return hashlib.sha1(
+        json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()[:10]
+
+
+def _chart_cache_file(signature, slot: str, width: int, height: int, ratio: float) -> str:
+    tag = _chart_signature_tag(signature)
+    name = f"{slot or 'chart'}-{tag}-{int(width)}x{int(height)}-{float(ratio):.2f}.png"
+    return os.path.join(_charts_dir(), name)
+
+
+#: Допустимое расхождение размера готового кадра. В пределах этих процентов
+#: кадр растягивается на canvas: разница в пиксель-два не видна, а повторная
+#: отрисовка Agg стоит десятки миллисекунд на график.
+CHART_CACHE_TOLERANCE = 0.06
+
+
+def _find_chart_frame(
+    signature, slot: str, width: int, height: int, ratio: float
+) -> str:
+    """Готовый кадр для этих данных: точный или близкий по размеру.
+
+    Кадр снят под конкретный ``devicePixelRatio``: файл 1x, растянутый на
+    экране 2x, выглядит мылом, поэтому ratio обязан совпасть. Кадры без
+    ratio в имени (старый формат) совпадением не считаются — они просто
+    перерисуются.
+    """
+    if width <= 0 or height <= 0:
+        return ""
+    folder = _charts_dir()
+    prefix = f"{slot or 'chart'}-{_chart_signature_tag(signature)}-"
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return ""
+    best, best_delta = "", None
+    for name in names:
+        if not name.startswith(prefix) or not name.endswith(".png"):
+            continue
+        parts = name[len(prefix):-4].split("-")
+        if len(parts) < 2:
+            continue
+        try:
+            frame_w, frame_h = (int(part) for part in parts[0].split("x"))
+            frame_ratio = float(parts[1])
+        except (ValueError, IndexError):
+            continue
+        if abs(frame_ratio - float(ratio)) > 0.02:
+            continue
+        delta = abs(frame_w - width) / width + abs(frame_h - height) / height
+        if delta > CHART_CACHE_TOLERANCE * 2:
+            continue
+        if best_delta is None or delta < best_delta:
+            best, best_delta = os.path.join(folder, name), delta
+    return best
+
+
+def _load_pixmap(path: str, ratio: float) -> QPixmap | None:
+    if not path or not os.path.isfile(path):
+        return None
+    pixmap = QPixmap(path)
+    if pixmap.isNull():
+        return None
+    pixmap.setDevicePixelRatio(max(1.0, float(ratio)))
+    return pixmap
+
+
+def _save_pixmap(pixmap: QPixmap, path: str) -> bool:
+    temporary = f"{path}.{os.getpid()}.tmp"
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if not pixmap.save(temporary, "PNG"):
+            raise OSError("PNG не сохранён")
+        os.replace(temporary, path)
+    except OSError:
+        try:
+            os.remove(temporary)
+        except OSError:
+            pass
+        return False
+    _prune_chart_cache()
+    return True
+
+
+def _prune_chart_cache() -> None:
+    """Удаляет старые кадры: кэш не должен расти бесконечно."""
+    folder = _charts_dir()
+    try:
+        entries = [
+            entry
+            for entry in os.scandir(folder)
+            if entry.is_file() and entry.name.endswith(".png")
+        ]
+    except OSError:
+        return
+    if len(entries) <= CHART_CACHE_LIMIT:
+        deadline = time.time() - CHART_CACHE_MAX_AGE
+        for entry in entries:
+            try:
+                if entry.stat().st_mtime < deadline:
+                    os.remove(entry.path)
+            except OSError:
+                pass
+        return
+    entries.sort(key=lambda entry: entry.stat().st_mtime)
+    for entry in entries[: len(entries) - CHART_CACHE_LIMIT]:
+        try:
+            os.remove(entry.path)
+        except OSError:
+            pass
 
 
 class _ChartData:
@@ -126,6 +316,9 @@ class _ChartData:
         self._records = []
         self._student_rows = []
         self._active_student_ids = set()
+        # Признак сбоя чтения базы: такие данные остаются в памяти, но в
+        # локальный кэш не пишутся.
+        self._load_failed = False
         if self._restore_from_cache():
             return
 
@@ -140,13 +333,18 @@ class _ChartData:
                     self.stats_db, self.filter_start, sql_to
                 )
             except Exception:
+                # Сбой чтения базы: пустые данные нельзя записывать в кэш,
+                # иначе главный экран будет показывать «Нет данных», пока
+                # не изменится сам файл базы (ключ кэша — его mtime).
                 self._records = []
+                self._load_failed = True
             try:
                 self._student_rows = read_students_from_db(
                     self.stats_db, academic_year=self.academic_year or None
                 )
             except Exception:
                 self._student_rows = []
+                self._load_failed = True
 
         self._active_student_ids = self._gather_active_ids()
 
@@ -164,7 +362,11 @@ class _ChartData:
         self._class_skills()
         self._dynamics()
         self._top_bar_stats()
-        self._save_to_cache()
+        # Кэш обновляется только по полной выборке: неполные данные со сбоя
+        # чтения закэшировались бы под текущим mtime базы и пережили бы её
+        # исправление.
+        if not self._load_failed:
+            self._save_to_cache()
 
     # ------------------------------------------------------- локальный кэш
 
@@ -412,10 +614,19 @@ class _ChartData:
             total_days = (dyn_end - dyn_start).days + 1
             step = max(1, total_days // 10)
             dates, cnts = [], []
-            for i in range(0, total_days, step):
-                d = dyn_start + timedelta(days=i)
-                dates.append(d.strftime("%d.%m"))
-                cnts.append(daily.get(d.strftime("%d.%m"), 0))
+            # Бакет — интервал из ``step`` дней: суммируем все дни внутри,
+            # иначе теряются все дни кроме первого в каждом интервале.
+            for start in range(0, total_days, step):
+                day = dyn_start + timedelta(days=start)
+                total = 0
+                for offset in range(step):
+                    moment = day + timedelta(days=offset)
+                    if moment > dyn_end:
+                        break
+                    total += daily.get(moment.strftime("%d.%m"), 0)
+                # Подпись — начало интервала: по ней видно, откуда бакет.
+                dates.append(day.strftime("%d.%m"))
+                cnts.append(total)
             self.dyn_dates, self.dyn_counts = dates, cnts
             if theory:
                 pairs = sorted(theory.items())
@@ -430,7 +641,8 @@ class _ChartData:
         self.top_tests = 0
         self.total_tests = 0
         try:
-            self.total_tasks = max(0, count_tasks(_state.filepath))
+            # Тренажёр считает только задания, которые реально выпадают в тестах.
+            self.total_tasks = max(0, count_tasks(_state.filepath, active_only=True))
         except Exception:
             pass
         if not self.stats_db:
@@ -463,6 +675,7 @@ class ChartPanel(QWidget):
         self._incremental = incremental
         self._card_builders: list = []
         self._build_pending = False
+        self._building = False
         self._refresh_thread = None
         self._pending_data = None
         self._data_collected.connect(self._apply_pending_data)
@@ -552,12 +765,15 @@ class ChartPanel(QWidget):
         timer.start()
 
     def _redraw_canvases(self) -> None:
+        if self._building:
+            return
         for canvas in self.grid.findChildren(_ChartCanvas):
             # resizeEvent matplotlib уже перерисовывает canvas; повторный
-            # draw_idle нужен только если размер изменился после последней
-            # отрисовки (окно получило финальную геометрию).
+            # проход нужен только если размер изменился после последней
+            # отрисовки (окно получило финальную геометрию). Готовый кадр
+            # подходящего размера берётся с диска — Agg не пересчитывается.
             if canvas._last_draw_size != canvas.size():
-                canvas.draw_idle()
+                self._paint_canvas(canvas)
 
     def _setup_ui(self):
         root = QVBoxLayout(self)
@@ -589,15 +805,71 @@ class ChartPanel(QWidget):
             self._rebuild_cards()
 
     def _rebuild_cards(self):
-        for card in (
-            self._build_solutions(),
-            self._build_top_rating(),
-            self._build_class_averages(),
-            self._build_skills(),
-            self._build_top_avg(),
-            self._build_dynamics(),
-        ):
-            self.grid.addWidget(card)
+        self._begin_build()
+        try:
+            for card in (
+                self._build_solutions(),
+                self._build_top_rating(),
+                self._build_class_averages(),
+                self._build_skills(),
+                self._build_top_avg(),
+                self._build_dynamics(),
+            ):
+                self.grid.addWidget(card)
+        finally:
+            self._end_build()
+
+    def _begin_build(self) -> None:
+        """Собираем карточки без промежуточных отрисовок.
+
+        Каждая отрисовка Agg занимает десятки миллисекунд, а добавление
+        карточки в сетку меняет геометрию у соседей — без этой паузы
+        один экран рисуется по три-четыре раза на график.
+        """
+        self._building = True
+        self.setUpdatesEnabled(False)
+
+    def _end_build(self) -> None:
+        self._building = False
+        self.setUpdatesEnabled(True)
+        visible = self.isVisible()
+        for canvas in self.grid.findChildren(_ChartCanvas):
+            canvas._suspended = False
+            if not visible:
+                continue
+            self._paint_canvas(canvas)
+        if not visible:
+            self._schedule_redraw()
+
+    def _paint_canvas(self, canvas: _ChartCanvas, *, allow_near: bool = True) -> None:
+        """Готовый кадр с диска или одна отрисовка Agg с сохранением кадра."""
+        if canvas.width() <= 0 or canvas.height() <= 0:
+            canvas.draw()
+            return
+        ratio = canvas.devicePixelRatioF() or 1.0
+        frame = ""
+        if allow_near:
+            frame = _find_chart_frame(
+                self._data_signature,
+                canvas._slot,
+                canvas.width(),
+                canvas.height(),
+                ratio,
+            )
+        cached = _load_pixmap(frame, ratio) if frame else None
+        if cached is not None:
+            canvas.show_cached(cached, frame)
+            return
+        canvas.draw()
+        canvas.store_cache(
+            _chart_cache_file(
+                self._data_signature,
+                canvas._slot,
+                canvas.width(),
+                canvas.height(),
+                ratio,
+            )
+        )
 
     def _start_incremental_cards(self) -> None:
         """Строить графики по одному, возвращая управление циклу событий.
@@ -613,11 +885,13 @@ class ChartPanel(QWidget):
             self._build_top_avg,
             self._build_dynamics,
         ]
+        self._begin_build()
         QTimer.singleShot(0, self._build_next_card)
 
     def _build_next_card(self) -> None:
         if not self._card_builders:
             self._build_pending = False
+            self._end_build()
             return
         if not self.isVisible():
             self._build_pending = True
@@ -632,18 +906,20 @@ class ChartPanel(QWidget):
             self.grid.addWidget(card)
         QTimer.singleShot(0, self._build_next_card)
 
-    def _card(self, title, icon):
+    def _card(self, title, icon, slot=""):
         card = ChartCard(title, icon, elevated=True)
         card.setMinimumHeight(0)
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         fig, canvas = _create_canvas()
+        canvas._suspended = self._building
+        canvas._slot = slot
         card.addWidget(canvas, 1)
         return card, fig, canvas
 
     # ------------------------------------------------------------------ #
     def _build_solutions(self):
         d = self.data
-        card, fig, _ = self._card("Решаемость заданий", "fa5s.chart-bar")
+        card, fig, _ = self._card("Решаемость заданий", "fa5s.chart-bar", "solutions")
         ax = fig.add_subplot(111)
         if not d.sol_left or (not any(d.pct_left) and not any(d.pct_right)):
             show_empty(ax, "Нет данных за выбранный период")
@@ -672,7 +948,7 @@ class ChartPanel(QWidget):
 
     def _build_top_rating(self):
         d = self.data
-        card, fig, _ = self._card("Топ учеников (рейтинг)", "fa5s.trophy")
+        card, fig, _ = self._card("Топ учеников (рейтинг)", "fa5s.trophy", "rating")
         ax = fig.add_subplot(111)
         students = d.students[:5]
         if not students:
@@ -712,7 +988,7 @@ class ChartPanel(QWidget):
 
     def _build_class_averages(self):
         d = self.data
-        card, fig, _ = self._card("Классы: средний балл и тесты", "fa5s.layer-group")
+        card, fig, _ = self._card("Классы: средний балл и тесты", "fa5s.layer-group", "classes")
         has_avg = bool(d.class_names)
         has_tests = bool(d.class_test_names)
 
@@ -770,7 +1046,7 @@ class ChartPanel(QWidget):
 
     def _build_skills(self):
         d = self.data
-        card, fig, _ = self._card("Навыки (успеваемость)", "fa5s.chart-pie")
+        card, fig, _ = self._card("Навыки (успеваемость)", "fa5s.chart-pie", "skills")
         ax = fig.add_subplot(111)
         if not d.skill_names:
             show_empty(ax, "Нет данных о навыках")
@@ -799,7 +1075,7 @@ class ChartPanel(QWidget):
 
     def _build_top_avg(self):
         d = self.data
-        card, fig, _ = self._card("Топ учеников (ср. балл)", "fa5s.star")
+        card, fig, _ = self._card("Топ учеников (ср. балл)", "fa5s.star", "top_avg")
         ax = fig.add_subplot(111)
         students = sorted(d.students, key=lambda x: x["avg"], reverse=True)[:5]
         if not students:
@@ -839,7 +1115,7 @@ class ChartPanel(QWidget):
 
     def _build_dynamics(self):
         d = self.data
-        card, fig, _ = self._card("Динамика: тесты по дням, теория по классам", "fa5s.chart-line")
+        card, fig, _ = self._card("Динамика: тесты по дням, теория по классам", "fa5s.chart-line", "dynamics")
         has_dyn = any(c > 0 for c in d.dyn_counts)
         has_theory = bool(d.theory_names)
 

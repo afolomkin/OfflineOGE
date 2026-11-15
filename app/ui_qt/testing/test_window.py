@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 from functools import partial
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core import anti_cheat
+from app.core import pending_sessions
 from app.ui_qt.design.widgets import (
     Card,
     apply_card,
@@ -304,10 +306,17 @@ class ResultPage(QWidget):
         if getattr(self.result, "queued", False):
             # База была занята: результат уже сохранён, но в журнал попадёт
             # из очереди. Без подсказки это выглядит как «результата нет».
-            queued_hint = QLabel(
-                "Результат сохранён и попадёт в журнал автоматически, "
-                "как только освободится база."
-            )
+            if getattr(self.result, "queued_local", False):
+                queue_text = (
+                    "Результат сохранён локально и дойдёт до журнала позже — "
+                    "как только освободится база."
+                )
+            else:
+                queue_text = (
+                    "Результат сохранён и попадёт в журнал автоматически, "
+                    "как только освободится база."
+                )
+            queued_hint = QLabel(queue_text)
             queued_hint.setWordWrap(True)
             queued_hint.setStyleSheet(
                 f"font-size: {Theme.FONT_SIZE_SMALL}px; color: {Theme.TEXT_TERTIARY};"
@@ -561,6 +570,14 @@ class TestWindow(QMainWindow):
 
     closed = Signal()
 
+    #: Период фонового автосохранения и пауза после последней правки.
+    #: Автосохранение пишет на локальный диск, поэтому частые записи дешевы,
+    #: но и они не должны идти чаще минимального интервала.
+    AUTOSAVE_INTERVAL_MS = 45_000
+    AUTOSAVE_DEBOUNCE_MS = 6_000
+    #: Минимальный интервал между записями автосохранения, секунды.
+    AUTOSAVE_MIN_INTERVAL_S = 15.0
+
     def __init__(self, pending: dict | None = None) -> None:
         super().__init__()
         self.session = TestSession(pending)
@@ -576,11 +593,23 @@ class TestWindow(QMainWindow):
         self._result: TestResult | None = None
         self._review_win: DraftReviewWindow | None = None
         self._chat_win = None
-        self._focus_lost_count = 0
-        self._focus_away_seconds = 0.0
+        # Счётчики уходов из окна продолжают восстановленные значения:
+        # иначе после «Продолжить» они обнулялись и затирали старые при сдаче.
+        self._focus_lost_count = int(
+            getattr(self.session, "focus_lost_count", 0) or 0
+        )
+        self._focus_away_seconds = float(
+            getattr(self.session, "focus_away_seconds", 0.0) or 0.0
+        )
         self._focus_away_since: float | None = None
         self._suppress_focus = False
         self._app = QApplication.instance()
+        #: Есть несохранённые изменения ответов или рисунков.
+        self._dirty = False
+        #: ``time.monotonic()`` последней записи автосохранения.
+        self._last_autosave_at = 0.0
+        #: Отложенный повтор автосохранения, если запись шла слишком часто.
+        self._autosave_pending = False
 
         title = _state.oge_title or "Тестирование"
         if self.session.practice:
@@ -612,6 +641,7 @@ class TestWindow(QMainWindow):
                 if button is not None:
                     button.hide()
         self._start_timer()
+        self._start_autosave()
 
         self._focus_banner_timer = QTimer(self)
         self._focus_banner_timer.setSingleShot(True)
@@ -1164,6 +1194,7 @@ class TestWindow(QMainWindow):
         self.session.note_strokes(index, new)
         self.session.drawing_data[index] = new
         self.session.set_canvas_size(*self.canvas.coord_size)
+        self._mark_dirty()
 
     def _update_task_buttons(self) -> None:
         for i, btn in enumerate(self.task_buttons):
@@ -1203,6 +1234,7 @@ class TestWindow(QMainWindow):
     def _on_answer_changed(self, index: int, text: str) -> None:
         self.session.set_answer(index, text)
         self._update_task_buttons()
+        self._mark_dirty()
 
     def _focus_next(self, index: int) -> None:
         if index + 1 < len(self.entries):
@@ -1294,6 +1326,7 @@ class TestWindow(QMainWindow):
             self.session.note_strokes(self._current_index, current)
         self.canvas.clear_strokes()
         self.session.drawing_data[self._current_index] = []
+        self._mark_dirty()
 
     def _toggle_compact(self) -> None:
         if self._current_index is None:
@@ -1327,6 +1360,87 @@ class TestWindow(QMainWindow):
             color = Theme.TEXT_PRIMARY
         self.timer_label.setStyleSheet(self._timer_qss(color))
 
+    # -------------------------------------------------------------- autosave
+    def _start_autosave(self) -> None:
+        """Запускает автосохранение: раз в 45 с и через 6 с после правки.
+
+        Без него ответы и рисунки жили только в памяти до «Сдать работу»:
+        закрытие окна или обрыв питания терял всю попытку. Файл пишется на
+        локальный диск, общая папка получает его только при «Отложить»
+        и при сдаче.
+        """
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setInterval(self.AUTOSAVE_INTERVAL_MS)
+        self._autosave_timer.timeout.connect(self._autosave)
+        if self._can_autosave():
+            self._autosave_timer.start()
+
+        self._autosave_debounce = QTimer(self)
+        self._autosave_debounce.setSingleShot(True)
+        self._autosave_debounce.setInterval(self.AUTOSAVE_DEBOUNCE_MS)
+        self._autosave_debounce.timeout.connect(self._autosave)
+
+    def _can_autosave(self) -> bool:
+        """Тренировка и разбор ничего не пишут в черновики ученика."""
+        return not (self.session.no_save or self.session.practice)
+
+    def _mark_dirty(self) -> None:
+        """Помечает попытку изменённой и взводит отложенное автосохранение."""
+        if self._finished:
+            return
+        self._dirty = True
+        debounce = getattr(self, "_autosave_debounce", None)
+        if debounce is not None and self._can_autosave():
+            debounce.start()
+
+    def _autosave(self) -> None:
+        """Тихо пишет ответы и рисунки в локальное автосохранение ученика."""
+        if self._finished or self._closing or not self._dirty:
+            return
+        if not self._can_autosave():
+            return
+
+        # Не чаще одного раза в AUTOSAVE_MIN_INTERVAL_S: правка каждого поля
+        # взводит debounce, и без ограничения запись шла бы пачками.
+        elapsed = time.monotonic() - self._last_autosave_at
+        remaining = self.AUTOSAVE_MIN_INTERVAL_S - elapsed
+        if self._last_autosave_at and remaining > 0:
+            if not self._autosave_pending:
+                self._autosave_pending = True
+                QTimer.singleShot(
+                    int(remaining * 1000) + 50, self._autosave_deferred
+                )
+            return
+
+        self._persist_canvas()
+        lost, away = self._focus_stats()
+        try:
+            saved = self.session.autosave(
+                focus_lost_count=lost, focus_away_seconds=away
+            )
+        except Exception as ex:  # noqa: BLE001 — автосейв не прерывает тест
+            print(f"[TestWindow] Автосохранение не удалось: {ex}", file=sys.stderr)
+            return
+        if saved:
+            self._last_autosave_at = time.monotonic()
+            self._dirty = False
+
+    def _autosave_deferred(self) -> None:
+        """Повтор автосохранения, отложенный из-за минимального интервала."""
+        self._autosave_pending = False
+        try:
+            self._autosave()
+        except RuntimeError:
+            # Окно уже закрыто и уничтожено — отложенная запись не нужна.
+            pass
+
+    def _stop_autosave(self) -> None:
+        self._autosave_pending = False
+        for name in ("_autosave_timer", "_autosave_debounce"):
+            timer = getattr(self, name, None)
+            if timer is not None:
+                timer.stop()
+
     # ------------------------------------------------------------------ theory
     def _open_theory(self) -> None:
         if self._current_index is None:
@@ -1341,6 +1455,7 @@ class TestWindow(QMainWindow):
             )
             return
         self.session.count_theory_open(index)
+        self._mark_dirty()
         dialog = TheoryDialog(path, index + 1, self)
         dialog.show()
         dialog.raise_()
@@ -1439,15 +1554,24 @@ class TestWindow(QMainWindow):
         self._focus_banner_timer.start()
 
     # ------------------------------------------------------------------ finish
-    def _save_for_later(self) -> None:
+    def _store_for_later(self) -> bool:
+        """Сохраняет попытку в черновики. Возвращает ``False`` при ошибке."""
         self._persist_canvas()
         lost, away = self._focus_stats()
         try:
             self.session.save_for_later(
                 focus_lost_count=lost, focus_away_seconds=away
             )
-        except Exception as ex:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить тест:\n{ex}")
+        except Exception as ex:  # noqa: BLE001 — показываем ученику
+            QMessageBox.critical(
+                self, "Ошибка", f"Не удалось сохранить тест:\n{ex}"
+            )
+            return False
+        self._dirty = False
+        return True
+
+    def _save_for_later(self) -> None:
+        if not self._store_for_later():
             return
         QMessageBox.information(
             self,
@@ -1478,6 +1602,8 @@ class TestWindow(QMainWindow):
             return
 
         self._persist_canvas()
+        # С этого момента автосохранение не нужно: результат уходит в базу.
+        self._stop_autosave()
         self._set_busy(True)
         QApplication.setOverrideCursor(Qt.WaitCursor)
         lost, away = self._focus_stats()
@@ -1488,6 +1614,9 @@ class TestWindow(QMainWindow):
         except Exception as ex:
             QApplication.restoreOverrideCursor()
             self._set_busy(False)
+            # Сдача не удалась — продолжаем страховать ответы автосохранением.
+            if self._can_autosave():
+                self._autosave_timer.start()
             if self.session.no_save:
                 title_text = "Не удалось завершить тест"
             else:
@@ -1571,9 +1700,68 @@ class TestWindow(QMainWindow):
         self._review_win.activateWindow()
 
     # ------------------------------------------------------------------ window
+    def _ask_close_choice(self) -> str:
+        """Что делать с незавершённым тестом: later / exit / cancel.
+
+        Первым идёт безопасный вариант — «Отложить и выйти»: он единственный,
+        при котором ответы ученика сохранятся.
+        """
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Question)
+        box.setWindowTitle("Выход")
+        box.setText("Тест не завершён. Что сделать с ответами?")
+        box.setStandardButtons(
+            QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel
+        )
+        yes = box.button(QMessageBox.Yes)
+        no = box.button(QMessageBox.No)
+        cancel = box.button(QMessageBox.Cancel)
+        if yes is not None:
+            yes.setText("Отложить и выйти")
+        if no is not None:
+            no.setText("Выйти без сохранения")
+        if cancel is not None:
+            cancel.setText("Отмена")
+        box.setDefaultButton(QMessageBox.Yes)
+        box.setEscapeButton(QMessageBox.Cancel)
+        answer = box.exec()
+        if answer == QMessageBox.Yes:
+            return "later"
+        if answer == QMessageBox.No:
+            return "exit"
+        return "cancel"
+
+    def _discard_saved_session(self) -> None:
+        """Убирает черновик и автосохранение попытки (выход без сохранения).
+
+        Иначе следующий запуск теста снова нашёл бы автосейв и предложил
+        продолжить вариант, от которого ученик отказался.
+        """
+        try:
+            pending_sessions.delete_session_anywhere(
+                self.session.filepath, self.session.student_key
+            )
+        except Exception as ex:  # noqa: BLE001 — выход важнее уборки
+            print(f"[TestWindow] Не удалось удалить черновик: {ex}",
+                  file=sys.stderr)
+
     def closeEvent(self, event) -> None:  # noqa: N802
         if not self._finished and not self._closing:
-            if not _ask_yes_no(
+            if self._can_autosave():
+                choice = self._ask_close_choice()
+                if choice == "cancel":
+                    event.ignore()
+                    return
+                if choice == "later" and not self._store_for_later():
+                    # Сохранить не удалось — окно остаётся открытым.
+                    event.ignore()
+                    return
+                if choice == "exit":
+                    # «Выйти без сохранения» — ответы не нужны, значит и
+                    # автосохранение с отложенной сессией тоже.
+                    self._stop_autosave()
+                    self._discard_saved_session()
+            elif not _ask_yes_no(
                 self,
                 "Выход",
                 "Завершить тестирование без сохранения?",
@@ -1582,7 +1770,9 @@ class TestWindow(QMainWindow):
             ):
                 event.ignore()
                 return
+            self._closing = True
 
+        self._stop_autosave()
         self._timer.stop()
         self._persist_canvas()
         if getattr(self, "_focus_banner_timer", None) is not None:

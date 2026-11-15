@@ -16,6 +16,11 @@ JSON — буфер на секунды, а не хранилище: как то
 Хранится очередь в ``%LOCALAPPDATA%\\OfflineOGE\\pending_results``, а не в
 папке данных: если сеть пропала, папки данных тоже нет, а запись нужно
 сохранить. Чужие компьютеры очередь не видят и не трогают.
+
+Записи, которые не удалось дослать за ``DROP_AFTER_SECONDS``, не удаляются,
+а переносятся в подпапку ``quarantine`` рядом с очередью: рисунки и ответы
+ученика остаются на диске, пока их не разберут вручную. Карантин в счётчике
+``pending()`` не учитывается.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import sys
 import threading
 import time
 import uuid
@@ -54,7 +60,7 @@ FAIL_LOG_SECONDS = 300.0
 #: Захваченный файл, который никто не отпустил дольше этого, считаем брошенным.
 CLAIM_STALE_SECONDS = 600.0
 
-#: Совсем старые записи удаляем: за это время их должны были применить.
+#: Совсем старые записи убираем из очереди (но не удаляем: см. quarantine).
 DROP_AFTER_SECONDS = 30 * 24 * 60 * 60
 
 #: Сколько файлов за один проход, чтобы не занимать базу надолго.
@@ -62,16 +68,35 @@ BATCH = 20
 
 _SUFFIX = ".json"
 _CLAIM_SUFFIX = ".claim"
+_QUARANTINE_DIR = "quarantine"
 
-_worker: dict | None = None
-_worker_lock = threading.Lock()
-_last_fail_log = 0.0
+
+class DraftsNotSaved(RuntimeError):
+    """Результат записан в базу, а черновики — нет.
+
+    Файл очереди в этом случае нельзя удалять: на следующем проходе он
+    досылает только черновики, и рисунки ученика не теряются.
+    """
+
+    def __init__(self, test_id: int, cause: str) -> None:
+        super().__init__(f"черновики не сохранены: {cause}")
+        self.test_id = test_id
 
 
 def local_dir() -> str:
     """Папка очереди на этом компьютере."""
     base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
     return os.path.join(base, "OfflineOGE", "pending_results")
+
+
+def quarantine_dir() -> str:
+    """Подпапка для записей, которые так и не удалось дослать."""
+    return os.path.join(local_dir(), _QUARANTINE_DIR)
+
+
+_worker: dict | None = None
+_worker_lock = threading.Lock()
+_last_fail_log = 0.0
 
 
 def _log(message: str) -> None:
@@ -129,12 +154,23 @@ def enqueue(job: dict) -> str:
 
 
 def pending() -> int:
-    """Сколько записей ждёт отправки в базу."""
+    """Сколько записей ждёт отправки в базу.
+
+    Карантин — отдельная подпапка, поэтому в счётчик не попадает.
+    """
+    folder = local_dir()
     try:
-        names = os.listdir(local_dir())
+        names = os.listdir(folder)
     except OSError:
         return 0
-    return sum(1 for name in names if name.endswith(_SUFFIX))
+    total = 0
+    for name in names:
+        if not name.endswith(_SUFFIX):
+            continue
+        # Подпапка с именем на ``.json`` не должна считаться записью.
+        if os.path.isfile(os.path.join(folder, name)):
+            total += 1
+    return total
 
 
 def _read(path: str) -> dict:
@@ -150,6 +186,50 @@ def _drop(path: str) -> None:
         os.remove(path)
     except OSError:
         pass
+
+
+def _quarantine(path: str, reason: str) -> str | None:
+    """Переносит запись в ``quarantine`` вместо удаления.
+
+    Удалять просроченный результат нельзя: в нём ответы и рисунки ученика,
+    которые уже не восстановить. Возвращает путь в карантине.
+    """
+    folder = quarantine_dir()
+    name = os.path.basename(path)
+    if name.endswith(_CLAIM_SUFFIX):
+        name = name[: -len(_CLAIM_SUFFIX)]
+    target = os.path.join(folder, name)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        if os.path.exists(target):
+            # Имя занято (повторный перенос) — добавляем метку времени.
+            stem = name[: -len(_SUFFIX)] if name.endswith(_SUFFIX) else name
+            target = os.path.join(folder, f"{stem}-{time.time_ns()}{_SUFFIX}")
+        os.replace(path, target)
+    except OSError as exc:
+        print(
+            f"[result_queue] карантин недоступен ({exc}); файл оставлен: {path}",
+            file=sys.stderr,
+        )
+        return None
+    print(
+        f"[result_queue] {reason}; запись перенесена в карантин: {target}",
+        file=sys.stderr,
+    )
+    return target
+
+
+def _return_to_queue(path: str, claim: str, job: dict) -> None:
+    """Возвращает захваченную запись обратно в очередь."""
+    try:
+        atomic_write_text(path, json.dumps(job, ensure_ascii=False, indent=1))
+    except OSError as exc:
+        # Захват всё равно отпускаем: _free_jobs восстановит его по таймауту.
+        print(
+            f"[result_queue] запись не возвращена в очередь: {exc}",
+            file=sys.stderr,
+        )
+    _drop(claim)
 
 
 def _plant_step(
@@ -198,13 +278,51 @@ def _best_effort(conn: sqlite3.Connection, label: str, action) -> None:
             pass
 
 
+def save_job_drafts(
+    job: dict, test_id: int, *, data_dir: str = ""
+) -> str:
+    """Пишет черновики записи в ``drafts.db``.
+
+    Возвращает пустую строку при успехе и текст ошибки, если сохранить не
+    удалось. Вынесено отдельно: при повторной досылке результат уже лежит в
+    базе, и досылать нужно только рисунки.
+    """
+    drafts = dict(job.get("drafts") or {})
+    if not drafts or not test_id:
+        return ""
+    meta = dict(job.get("drafts_meta") or {})
+    folder = data_dir or str(job.get("data_dir") or "")
+    try:
+        drafts_repo.save_test_drafts(
+            filepath=folder,
+            test_id=test_id,
+            student_id=int(meta.get("student_id") or 0),
+            student_name=str(meta.get("student_name") or ""),
+            klass=str(meta.get("klass") or ""),
+            variant_num=str(meta.get("variant_num") or ""),
+            test_date=str(meta.get("test_date") or ""),
+            drafts_by_task={int(key): value for key, value in drafts.items()},
+        )
+    except Exception as exc:  # noqa: BLE001 — текст ошибки уходит вызывающему
+        return str(exc) or exc.__class__.__name__
+    return ""
+
+
 def apply_job(
-    db_path: str, job: dict, *, timeout: float = FAST_TIMEOUT
+    db_path: str,
+    job: dict,
+    *,
+    timeout: float = FAST_TIMEOUT,
+    keep_on_drafts_failure: bool = False,
 ) -> tuple[int, int | None]:
     """Записывает результат в базу одной транзакцией.
 
     Возвращает ``(id записи, стадия растения)``. Бросает исключение, если
     база занята или недоступна: вызывающий тогда кладёт запись в очередь.
+
+    При ``keep_on_drafts_failure=True`` (режим фоновой досылки) неудачная
+    запись черновиков возбуждает :class:`DraftsNotSaved`: запись уже в базе,
+    и вызывающий обязан оставить файл очереди, чтобы не потерять рисунки.
     """
     record = dict(job.get("record") or {})
     data_dir = str(job.get("data_dir") or "")
@@ -253,6 +371,7 @@ def apply_job(
                 blocked=bool(record.get("blocked")),
                 anti_cheat=str(record.get("anti_cheat") or ""),
                 client_uid=str(job.get("uid") or ""),
+                finished_at=str(record.get("finished_at") or ""),
                 connection=conn,
             )
 
@@ -312,37 +431,26 @@ def apply_job(
     # отменять уже сохранённый результат.
     drafts = dict(job.get("drafts") or {})
     if drafts and test_id:
-        meta = dict(job.get("drafts_meta") or {})
-        try:
-            drafts_repo.save_test_drafts(
-                filepath=data_dir,
-                test_id=test_id,
-                student_id=int(meta.get("student_id") or 0),
-                student_name=str(meta.get("student_name") or ""),
-                klass=str(meta.get("klass") or ""),
-                variant_num=str(meta.get("variant_num") or ""),
-                test_date=str(meta.get("test_date") or ""),
-                drafts_by_task={
-                    int(key): value for key, value in drafts.items()
-                },
-            )
-        except Exception as exc:  # noqa: BLE001 — черновики необязательны
-            _log(f"черновики не сохранены: {exc}")
+        error = save_job_drafts(job, test_id, data_dir=data_dir)
+        if error:
+            if keep_on_drafts_failure:
+                raise DraftsNotSaved(test_id, error)
+            _log(f"черновики не сохранены: {error}")
     return test_id, plant_stage
 
 
-def _already_saved(db_path: str, uid: str) -> bool:
-    """Была ли запись с этим ключом уже вставлена.
+def _saved_test_id(db_path: str, uid: str) -> int | None:
+    """id уже вставленной записи с этим ключом; ``None`` — записи нет.
 
     Нужно на случай, когда ``commit`` прошёл на сервере, а программа не
     дождалась ответа и отправила запись в очередь: повторно не вставляем.
     """
     if not uid:
-        return False
+        return None
     try:
-        return test_history_repo.find_by_client_uid(db_path, uid) is not None
+        return test_history_repo.find_by_client_uid(db_path, uid)
     except sqlite3.Error:
-        return False
+        return None
 
 
 def _claim(path: str) -> str | None:
@@ -413,24 +521,44 @@ def flush(
 
         uid = str(job.get("uid") or "")
         try:
-            if _already_saved(db_path, uid):
+            saved_id = _saved_test_id(db_path, uid)
+            if saved_id is not None:
+                # Результат уже в базе: прошлая попытка оборвалась на
+                # черновиках — досылаем только их.
+                error = save_job_drafts(job, saved_id)
+                if error:
+                    raise DraftsNotSaved(saved_id, error)
                 _log("результат уже был записан, файл удалён")
                 _drop(claim)
                 continue
-            apply_job(db_path, job, timeout=FLUSH_TIMEOUT)
+            apply_job(
+                db_path,
+                job,
+                timeout=FLUSH_TIMEOUT,
+                keep_on_drafts_failure=True,
+            )
+        except DraftsNotSaved as exc:
+            # Удалять файл нельзя: рисунки ещё не в базе. Оставляем запись в
+            # очереди, следующий проход досылает только черновики.
+            job["attempts"] = int(job.get("attempts") or 0) + 1
+            age = time.time() - float(job.get("created") or 0)
+            if age > DROP_AFTER_SECONDS:
+                if _quarantine(claim, "черновики так и не сохранились") is None:
+                    _return_to_queue(path, claim, job)
+                continue
+            _log_failure(exc)
+            _return_to_queue(path, claim, job)
+            continue
         except Exception as exc:  # noqa: BLE001 — база занята или недоступна
             job["attempts"] = int(job.get("attempts") or 0) + 1
             age = time.time() - float(job.get("created") or 0)
             if age > DROP_AFTER_SECONDS:
-                _log(f"запись старше месяца удалена: {exc}")
-                _drop(claim)
+                _log(f"запись старше месяца убрана в карантин: {exc}")
+                if _quarantine(claim, "запись старше месяца") is None:
+                    _return_to_queue(path, claim, job)
                 continue
             _log_failure(exc)
-            try:
-                atomic_write_text(path, json.dumps(job, ensure_ascii=False, indent=1))
-            except OSError:
-                pass
-            _drop(claim)
+            _return_to_queue(path, claim, job)
             # Ждём следующего раза: база занята, остальные файлы тоже не пройдут.
             break
         else:
@@ -488,6 +616,7 @@ def _loop() -> None:
 __all__ = [
     "FAST_TIMEOUT",
     "FLUSH_TIMEOUT",
+    "DraftsNotSaved",
     "apply_job",
     "enqueue",
     "flush",
@@ -495,5 +624,7 @@ __all__ = [
     "make_job",
     "notify",
     "pending",
+    "quarantine_dir",
+    "save_job_drafts",
     "start_background",
 ]

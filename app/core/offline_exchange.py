@@ -20,7 +20,7 @@ import os
 import sqlite3
 import tempfile
 import zipfile
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from typing import Any
 
@@ -44,6 +44,10 @@ class OfflineTestPackage:
     student_lname: str = ""
     student_fname: str = ""
     student_och: str = ""
+    # Короткие дубли полей ФИО оставлены для новых и будущих пакетов.
+    lname: str = ""
+    fname: str = ""
+    och: str = ""
     variant: str = ""
     test_date: str = ""
     task_count: int = 0
@@ -62,9 +66,17 @@ class OfflineResultPackage:
     student_lname: str = ""
     student_fname: str = ""
     student_och: str = ""
+    # Короткие дубли полей ФИО оставлены для новых и будущих пакетов.
+    lname: str = ""
+    fname: str = ""
+    och: str = ""
     variant: str = ""
     test_date: str = ""
     academic_year: str = ""
+    #: Момент сдачи работы (``YYYY-MM-DDTHH:MM:SS``). В старых пакетах нет.
+    finished_at: str = ""
+    #: Ключ очереди/сессии: по нему повторный импорт не создаёт дубль.
+    client_uid: str = ""
     grade: int = 0
     total_score: int = 0
     total_tasks: int = 0
@@ -144,6 +156,9 @@ def export_test_to_file(
         student_lname=student[1],
         student_fname=student[2],
         student_och=student[3],
+        lname=student[1],
+        fname=student[2],
+        och=student[3],
         variant=variant,
         test_date=test_date,
         task_count=len(images_rel),
@@ -160,7 +175,29 @@ def export_result_to_file(
     output_path: str,
 ) -> str:
     """Создаёт .oge-пакет с результатом прохождения для передачи учителю."""
-    pkg = OfflineResultPackage(**result_data)
+    # Лишние ключи не должны ломать экспорт: набор полей пакета расширяется,
+    # а вызывающий код может принести больше, чем пакет умеет хранить.
+    known = {item.name for item in fields(OfflineResultPackage)}
+    unknown = sorted(key for key in result_data if key not in known)
+    if unknown:
+        print(f"[offline_exchange] поля не попали в пакет: {unknown}")
+    pkg = OfflineResultPackage(
+        **{key: value for key, value in result_data.items() if key in known}
+    )
+    # ФИО лежит в пакете и целыми полями, и по частям: по отдельным частям
+    # `ensure_student` находит ученика точно, без разбора строки по пробелам.
+    if not pkg.lname:
+        pkg.lname = str(pkg.student_lname or "")
+    if not pkg.fname:
+        pkg.fname = str(pkg.student_fname or "")
+    if not pkg.och:
+        pkg.och = str(pkg.student_och or "")
+    if not pkg.student_lname:
+        pkg.student_lname = pkg.lname
+    if not pkg.student_fname:
+        pkg.student_fname = pkg.fname
+    if not pkg.student_och:
+        pkg.student_och = pkg.och
     if not pkg.academic_year:
         pkg.academic_year = str(getattr(_state, "current_academic_year", "") or "")
     _write_zip(pkg, output_path)
@@ -179,7 +216,10 @@ def _package_student(meta: dict) -> list[str]:
     """Данные ученика из пакета: ``[класс, фамилия, имя, отчество, вариант, дата]``.
 
     Пакеты пишутся плоскими полями (``student_klass`` и т.д.). Старый ключ
-    ``student`` поддерживаем для совместимости.
+    ``student`` поддерживаем для совместимости. Отдельные ``lname`` /
+    ``fname`` / ``och`` точнее длинных полей: по ним ``ensure_student``
+    находит ученика, не заводя дубль. В старых пакетах их нет — тогда
+    работают длинные поля, как раньше.
     """
     legacy = meta.get("student")
     if isinstance(legacy, list) and legacy:
@@ -187,11 +227,16 @@ def _package_student(meta: dict) -> list[str]:
         while len(student) < 6:
             student.append("")
         return student[:6]
+
+    def _field(main: str, short: str) -> str:
+        # Сначала отдельная часть ФИО из пакета, потом длинное поле.
+        return str(meta.get(short) or meta.get(main) or "")
+
     return [
         str(meta.get("student_klass", "")),
-        str(meta.get("student_lname", "")),
-        str(meta.get("student_fname", "")),
-        str(meta.get("student_och", "")),
+        _field("student_lname", "lname"),
+        _field("student_fname", "fname"),
+        _field("student_och", "och"),
         str(meta.get("variant", "")),
         str(meta.get("test_date", "")),
     ]
@@ -315,11 +360,30 @@ def _academic_year_for_date(raw: str) -> str:
     return ""
 
 
+def _find_imported(db_path: str, client_uid: str) -> int | None:
+    """id уже импортированной записи с этим ключом пакета.
+
+    Ошибки базы здесь не смертельны: лучше импортировать результат, чем
+    потерять его из-за неудачной проверки.
+    """
+    if not client_uid:
+        return None
+    try:
+        return test_history_repo.find_by_client_uid(db_path, client_uid)
+    except sqlite3.Error as ex:
+        print(f"[offline_exchange] Не удалось проверить ключ пакета: {ex}")
+        return None
+
+
 def import_result_from_file(
     package_path: str,
     filepath: str,
 ) -> dict:
     """Читает .oge-пакет с результатом и записывает его в общую БД учителя.
+
+    Повторный импорт того же пакета (совпал ``client_uid``) ничего не
+    добавляет: возвращается словарь с ``already_imported=True`` и id уже
+    существующей записи.
 
     Возвращает словарь с основными данными результата.
     """
@@ -330,9 +394,17 @@ def import_result_from_file(
     student = _package_student(meta)
     answers = meta.get("answers", [])
     scores = meta.get("scores", [])
-    tasks_payload = meta.get("tasks_payload", {})
-    drafts = meta.get("drafts", {})
-    theory_used = meta.get("theory_used", {})
+    tasks_payload = meta.get("tasks_payload") or {}
+    if not isinstance(tasks_payload, dict):
+        tasks_payload = {}
+    theory_used = meta.get("theory_used") or {}
+    if not isinstance(theory_used, dict):
+        theory_used = {}
+    # Пакет без черновиков — обычное дело: старые версии и офлайн-сдача,
+    # где рисунки не передаются вовсе.
+    drafts = meta.get("drafts") or {}
+    if not isinstance(drafts, dict):
+        drafts = {}
     flags = meta.get("anti_cheat") or {}
     if not isinstance(flags, dict):
         flags = {}
@@ -353,6 +425,38 @@ def import_result_from_file(
         or _academic_year_for_date(test_date)
         or ""
     )
+    student_fio = f"{student[1]} {student[2]} {student[3]}".strip()
+
+    # Один и тот же результат могут импортировать повторно (файл передали
+    # дважды, учитель нажал «Импорт» ещё раз). Ключ пакета это ловит.
+    client_uid = str(meta.get("client_uid") or "").strip()
+    existing_id = _find_imported(db_path, client_uid)
+    if existing_id is not None:
+        print(
+            f"[offline_exchange] результат уже импортирован "
+            f"({student_fio or 'без ФИО'}, uid={client_uid})"
+        )
+        return {
+            "test_id": existing_id,
+            # Ученик уже заведён прошлым импортом, повторно его не ищем.
+            "student_id": 0,
+            "student_fio": student_fio,
+            "klass": student[0],
+            "variant": str(student[4]),
+            "grade": meta.get("grade", 0),
+            "total_score": meta.get("total_score", 0),
+            "total_tasks": meta.get("total_tasks", 0),
+            "time_str": meta.get("time_str", "00:00"),
+            "answers": answers,
+            "scores": scores,
+            "tasks_payload": tasks_payload,
+            "drafts": drafts_by_task,
+            "theory_used": theory_used,
+            "theory_total": meta.get("theory_total", 0),
+            "anti_cheat": flags,
+            "already_imported": True,
+        }
+
     student_id = test_history_repo.ensure_student(
         db_path, student[0], student[1], student[2], student[3], academic_year
     )
@@ -369,6 +473,9 @@ def import_result_from_file(
         explicit_id=None,
         academic_year=academic_year,
         anti_cheat=anti_cheat.to_json(flags),
+        # В старых пакетах поля нет — остаётся пустая строка, как раньше.
+        finished_at=str(meta.get("finished_at") or ""),
+        client_uid=client_uid,
     )
 
     if drafts_by_task and saved_test_id is not None:
@@ -377,7 +484,7 @@ def import_result_from_file(
                 filepath=filepath,
                 test_id=saved_test_id,
                 student_id=student_id,
-                student_name=f"{student[1]} {student[2]} {student[3]}".strip(),
+                student_name=student_fio,
                 klass=student[0],
                 variant_num=str(student[4]),
                 test_date=student[5] or "",
@@ -391,7 +498,7 @@ def import_result_from_file(
     return {
         "test_id": saved_test_id,
         "student_id": student_id,
-        "student_fio": f"{student[1]} {student[2]} {student[3]}".strip(),
+        "student_fio": student_fio,
         "klass": student[0],
         "variant": str(student[4]),
         "grade": meta.get("grade", 0),
@@ -405,4 +512,5 @@ def import_result_from_file(
         "theory_used": theory_used,
         "theory_total": meta.get("theory_total", 0),
         "anti_cheat": flags,
+        "already_imported": False,
     }

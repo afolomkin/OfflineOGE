@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
+from app.core.subject_profile import current_profile
 from app.core.utils import Utils
 from app.stats import scope
 from app.stats.data.class_dynamics import StudentDynamics, load_class_dynamics
@@ -263,9 +264,15 @@ class ClassDynamicsPage(QWidget):
             )
             ax.set_ylabel("Баллы", fontsize=11, labelpad=8)
             ax.set_xlabel("Дата", fontsize=11, labelpad=8)
-            ax.set_ylim(-1, 13)
-            ax.set_yticks(range(0, 13))
-            ax.set_yticklabels([str(value) for value in range(0, 13)])
+            # Шкала строится по профилю предмета и по фактическим баллам:
+            # жёсткие 12 делений обрезали график, если заданий больше.
+            top = max(int(current_profile().task_count), max(scores, default=0))
+            top = max(1, top)
+            step = 1 if top <= 12 else max(1, (top + 11) // 12)
+            ticks = list(range(0, top + 1, step))
+            ax.set_ylim(-1, top + 1)
+            ax.set_yticks(ticks)
+            ax.set_yticklabels([str(value) for value in ticks])
             polish_axes(ax, grid_axis="y", labelsize=9, left_spine=True)
             ax.tick_params(axis="x", rotation=30, labelsize=9, pad=5)
             ax.legend(loc="upper right", fontsize=10)

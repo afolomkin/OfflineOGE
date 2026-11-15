@@ -14,6 +14,7 @@ from app.core.utils import Utils
 from app.core import test_history_repo
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
+from app.core.tasks_repository import active_task_filenames
 
 
 def _message(kind, title, text):
@@ -2004,6 +2005,11 @@ class SkillLabeler:
         files = [
             f for f in all_entries if f.lower().endswith(self.IMAGE_EXTENSIONS)
         ]
+        # В списке файлов задания оставляем только активные: выключенные
+        # (active = 0) — старые задания, оставшиеся после импорта.
+        active_names = active_task_filenames(self.image_base)
+        if active_names is not None:
+            files = [f for f in files if f in active_names]
         self.task_files = sorted(files)
         self.file_combo["values"] = self.task_files
 
@@ -2802,6 +2808,13 @@ class SkillLabeler:
 
         storage = TaskStorage(self.image_base)
         entries = storage.task_files(current_type)
+        # Копировать навыки можно только с активного задания: выключенные
+        # строки остались после импорта и в работе не участвуют.
+        active_names = active_task_filenames(self.image_base)
+        if active_names is not None:
+            entries = [
+                (name, full) for name, full in entries if name in active_names
+            ]
         files_by_name = {name: full for name, full in entries}
         all_files = [
             name

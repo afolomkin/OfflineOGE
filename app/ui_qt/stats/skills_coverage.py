@@ -46,11 +46,17 @@ from app.ui_qt.theme import Theme
 
 HEADERS = ["Кол-во заданий", "ID", "Тип задания", "Название навыка", "Приоритет"]
 
+# В покрытие считаются только активные задания: выключенные (active = 0)
+# остались в базе после импорта, а «сироты» без строки в tasks отсекаются
+# проверкой t.image_path IS NOT NULL (иначе COALESCE вернул бы 1).
 FETCH_QUERY = """
     SELECT s.skill_id, s.task_type, s.skill_name, s.priority,
-           COUNT(ts.task_id) AS task_count
+           COUNT(CASE WHEN t.image_path IS NOT NULL
+                       AND COALESCE(t.active, 1) = 1
+                      THEN ts.task_id END) AS task_count
     FROM skills s
     LEFT JOIN task_skills ts ON s.skill_id = ts.skill_id
+    LEFT JOIN tasks t ON t.image_path = ts.task_id
     GROUP BY s.skill_id, s.task_type, s.skill_name, s.priority
     ORDER BY task_count ASC, s.task_type ASC, s.skill_id ASC
 """

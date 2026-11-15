@@ -67,6 +67,9 @@ COLUMNS = (
     ("Сдаёт ОГЭ", 110, False, Qt.AlignCenter),
 )
 
+#: Потолок среднего балла: ``avg`` хранит среднюю оценку по 5-балльной шкале.
+MAX_AVG_SCORE = 5.0
+
 
 class StudentsPage(QWidget):
     """База учащихся: классы, учебный год, школа и статус ОГЭ."""
@@ -77,6 +80,11 @@ class StudentsPage(QWidget):
         self.filepath = _state.filepath
         self.students: list[dict] = []
         self._loading = False
+        # Снимок id на момент открытия страницы: строки, появившиеся в базе
+        # позже (например, из другого окна), удалять нельзя — страница их
+        # просто не видела.
+        self._initial_ids: set[int] = set()
+        self._snapshot_taken = False
         self._build_ui()
         self._load_data()
 
@@ -250,8 +258,25 @@ class StudentsPage(QWidget):
 
     def _load_data(self) -> None:
         self.students = read_students_from_db(os.path.join(self.filepath, "database.db"))
+        if not self._snapshot_taken:
+            self._initial_ids = self._student_ids(self.students)
+            self._snapshot_taken = True
         self._rebuild_filter_values()
         self._populate()
+
+    @staticmethod
+    def _student_ids(students: list[dict]) -> set[int]:
+        """id учеников из списка; строки без id пропускаются."""
+        ids: set[int] = set()
+        for s in students:
+            raw_id = str(s.get("id", "") or "").strip()
+            if not raw_id:
+                continue
+            try:
+                ids.add(int(raw_id))
+            except (TypeError, ValueError):
+                continue
+        return ids
 
     def _rebuild_filter_values(self) -> None:
         classes = sorted({str(s.get("klass", "")).strip() for s in self.students
@@ -409,12 +434,58 @@ class StudentsPage(QWidget):
             return
         text = item.text().strip()
         if key in ("avg", "level"):
-            try:
-                student[key] = float(text.replace(",", ".")) if key == "avg" else int(float(text or 0))
-            except ValueError:
+            value = self._parsed_number(key, text)
+            if value is None:
+                # Мусор в ячейке не должен уходить в базу: возвращаем
+                # прежнее значение из self.students и говорим об этом.
+                self._restore_cell(item, student.get(key, 0), key)
+                QMessageBox.warning(
+                    self,
+                    "Некорректное значение",
+                    (
+                        f"Ср. балл должен быть числом от 0 до {MAX_AVG_SCORE:g}."
+                        if key == "avg"
+                        else "Уровень должен быть целым числом от 0 до 3."
+                    ),
+                )
                 return
+            student[key] = value
         else:
             student[key] = text
+
+    @staticmethod
+    def _parsed_number(key: str, text: str):
+        """Проверяет ввод «Ср. балл» / «Уровень».
+
+        Возвращает число в допустимом диапазоне или ``None``, если ввод
+        некорректен: ``avg`` — средняя оценка 0..5, ``level`` — 0..3.
+        """
+        if key == "avg":
+            try:
+                value = float(text.replace(",", "."))
+            except (TypeError, ValueError):
+                return None
+            if value < 0 or value > MAX_AVG_SCORE:
+                return None
+            return value
+        try:
+            value = int(float(text or 0))
+        except (TypeError, ValueError):
+            return None
+        if value < 0 or value > 3:
+            return None
+        return value
+
+    def _restore_cell(self, item: QTableWidgetItem, previous, key: str) -> None:
+        """Возвращает в ячейку прежнее значение без повторной обработки."""
+        self._loading = True
+        try:
+            if key == "avg":
+                item.setText(f"{float(previous or 0):.2f}")
+            else:
+                item.setText(str(int(float(previous or 0))))
+        finally:
+            self._loading = False
 
     def _student_by_id(self, sid: str) -> dict | None:
         for s in self.students:
@@ -537,6 +608,35 @@ class StudentsPage(QWidget):
                 for row in old_rows
             }
             seen_ids = set()
+            # Кандидаты на удаление: строки базы, которых нет в текущем
+            # списке страницы. Подтверждение спрашиваем до первых записей,
+            # чтобы не держать блокировку базы на время диалога.
+            candidate_ids = existing_ids - self._student_ids(self.students)
+            # Удаляем только тех, кто был в снимке при открытии страницы.
+            candidate_ids &= self._initial_ids
+            approved_removed: set[int] = set()
+            if candidate_ids:
+                placeholders = ",".join("?" * len(candidate_ids))
+                preview_rows = cur.execute(
+                    "SELECT lname, fname, klass FROM students "
+                    f"WHERE id IN ({placeholders})",
+                    tuple(candidate_ids),
+                ).fetchall()
+                preview_names = [
+                    f"{row[0]} {row[1]} ({row[2]})".strip()
+                    for row in preview_rows
+                ]
+                preview_text = "\n".join(preview_names[:10])
+                if len(preview_names) > 10:
+                    preview_text += f"\n… и ещё {len(preview_names) - 10}"
+                if ask_yes_no(
+                    self,
+                    "Удаление учеников",
+                    f"В базе есть ученики ({len(candidate_ids)}), которых нет в "
+                    f"списке страницы:\n\n{preview_text}\n\nУдалить их?",
+                    yes_text="Удалить",
+                ):
+                    approved_removed = set(candidate_ids)
             added_names: list[str] = []
             updated_names: list[str] = []
             for s in self.students:
@@ -590,6 +690,9 @@ class StudentsPage(QWidget):
                             (sid, klass, lname, fname, och, avg, level, ay, school, is_exam),
                         )
             removed_ids = existing_ids - seen_ids
+            # Без подтверждения и без снимка страницы не удаляем: строки
+            # могли добавить из другого окна уже после открытия раздела.
+            removed_ids &= approved_removed
             removed_names: list[str] = []
             if removed_ids:
                 placeholders = ",".join("?" * len(removed_ids))

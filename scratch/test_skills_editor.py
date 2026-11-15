@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.abspath("."))
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from app import _state
-_state.filepath = os.path.abspath("fle")
+_state.filepath = os.path.abspath("fle13112026")
 
 from PySide6.QtWidgets import QApplication
 app = QApplication(sys.argv)

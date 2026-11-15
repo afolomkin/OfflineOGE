@@ -4,6 +4,10 @@
 открытой базы (в отличие от копирования файла) и корректно переносит
 страницы WAL. Хранятся рядом с данными, в ``<папка данных>/backup``.
 
+Копия пишется в ``<target>.part``: готовая копия — только файл, прошедший
+``PRAGMA quick_check`` и переименованный в ``target`` через ``os.replace``.
+Оборванная копия удаляется и никогда не считается валидной.
+
 Запуск приложения больше не обслуживает базу автоматически: суточная копия
 и ``PRAGMA quick_check`` читали весь файл при каждом старте (на сетевой
 папке — секунды у каждого компьютера). Копии создаются вручную из
@@ -22,6 +26,10 @@ from datetime import datetime
 
 BACKUP_DIRNAME = "backup"
 BACKUP_EXT = ".db"
+
+#: Суффикс временного файла копии. В списки копий ``.part`` не попадает:
+#: готовым считается только файл, проверенный и переименованный в ``.db``.
+PART_SUFFIX = ".part"
 
 #: Временный файл-блокировка, чтобы несколько компьютеров не делали
 #: суточную копию одновременно на общей сетевой папке.
@@ -89,36 +97,76 @@ def _unique_target(directory: str, stem: str, stamp: str) -> str:
     return target
 
 
-def _copy_sqlite(source: str, target: str) -> None:
-    """Копирует базу через backup API; недописанный файл удаляется."""
-    os.makedirs(os.path.dirname(target), exist_ok=True)
-    src = sqlite3.connect(source, timeout=3)
+def _verify_copy(path: str) -> None:
+    """Проверяет копию ``PRAGMA quick_check``; при ошибке бросает исключение.
+
+    Копия считается годной только при ответе ``ok``. Повреждённый или
+    недописанный файл даёт другой ответ (или ``sqlite3.Error``) и не
+    переименовывается в готовую копию.
+    """
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=3)
     try:
-        dst = sqlite3.connect(target)
-        try:
-            src.backup(dst)
-        finally:
-            dst.close()
-    except Exception:
-        try:
-            os.remove(target)
-        except OSError:
-            pass
-        raise
+        row = conn.execute("PRAGMA quick_check").fetchone()
     finally:
-        src.close()
+        conn.close()
+    message = str(row[0]) if row else "нет ответа"
+    if message.lower() != "ok":
+        raise sqlite3.DatabaseError(f"quick_check: {message}")
+
+
+def _copy_sqlite(source: str, target: str) -> None:
+    """Копирует базу через backup API, проверяет её и только потом публикует.
+
+    Копия пишется в ``<target>.part``; после ``PRAGMA quick_check`` файл
+    атомарно переименовывается в ``target``. При любой ошибке (включая
+    прерывание) ``.part`` удаляется, поэтому оборванная копия не остаётся
+    в папке ``backup`` и не считается валидной.
+    """
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    part = target + PART_SUFFIX
+    try:
+        os.remove(part)
+    except OSError:
+        pass
+    try:
+        src = sqlite3.connect(source, timeout=3)
+        try:
+            dst = sqlite3.connect(part)
+            try:
+                src.backup(dst)
+            finally:
+                dst.close()
+        finally:
+            src.close()
+        _verify_copy(part)
+        os.replace(part, target)
+    finally:
+        # После успешного os.replace файла .part уже нет; иначе он остался
+        # от оборванной копии и его нужно убрать.
+        if os.path.exists(part):
+            try:
+                os.remove(part)
+            except OSError:
+                pass
 
 
 def list_backups(base_path: str) -> list[BackupInfo]:
-    """Копии в папке ``backup``, новые сверху."""
+    """Копии в папке ``backup``, новые сверху.
+
+    Незавершённые ``.part`` не попадают в список: это не копии.
+    """
     directory = backup_dir(base_path)
     if not os.path.isdir(directory):
         return []
     result: list[BackupInfo] = []
     for name in os.listdir(directory):
+        if name.endswith(PART_SUFFIX):
+            continue
         if not name.lower().endswith(BACKUP_EXT):
             continue
         path = os.path.join(directory, name)
+        if not os.path.isfile(path):
+            continue
         try:
             stat = os.stat(path)
         except OSError:
@@ -129,7 +177,10 @@ def list_backups(base_path: str) -> list[BackupInfo]:
 
 
 def latest_backup(base_path: str, name: str = "database.db") -> BackupInfo | None:
-    """Самая свежая копия указанной базы (по префиксу имени)."""
+    """Самая свежая копия указанной базы (по префиксу имени).
+
+    ``.part`` не рассматривается: оборванная копия не является копией.
+    """
     stem = os.path.splitext(name)[0]
     for info in list_backups(base_path):
         if info.name.startswith(stem + "_"):
@@ -177,12 +228,18 @@ def _release_lock(path: str) -> None:
 
 
 def _prune(directory: str, stem: str, keep: int) -> tuple[str, ...]:
-    """Удаляет старые копии, оставляя ``keep`` самых свежих."""
+    """Удаляет старые копии, оставляя ``keep`` самых свежих.
+
+    Учитываются только завершённые копии: ``.part`` не в счёт и не мешает
+    подсчёту.
+    """
     if keep <= 0:
         return ()
     items: list[tuple[float, str]] = []
     prefix = stem + "_"
     for name in os.listdir(directory):
+        if name.endswith(PART_SUFFIX):
+            continue
         if name.startswith(prefix) and name.lower().endswith(BACKUP_EXT):
             path = os.path.join(directory, name)
             try:
@@ -332,6 +389,7 @@ __all__ = [
     "DATABASES",
     "KEEP_BACKUPS",
     "MIN_INTERVAL_HOURS",
+    "PART_SUFFIX",
     "BackupInfo",
     "BackupResult",
     "backup_dir",

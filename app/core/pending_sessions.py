@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
 import time
 
 DIRNAME = "pending_sessions"
@@ -160,6 +161,105 @@ def delete_session(base_path: str, key: str) -> None:
         pass
 
 
+def session_saved_at(base_path: str, key: str) -> float:
+    """``saved_at`` отложенной сессии в общей папке или 0.0, если её нет."""
+    if not base_path or not key:
+        return 0.0
+    data = _read_json(session_path(base_path, key))
+    if not data:
+        return 0.0
+    try:
+        return float(data.get("saved_at") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+# ----------------------------------------------------------- local autosave
+#: Автосохранение идёт на диск этого компьютера, а не в общую папку данных:
+#: на SMB-шаре запись файла с рисунками каждые несколько секунд — это лишний
+#: трафик и нагрузка на каталог. Отложенная сессия (``save_session``) остаётся
+#: сетевой: она нужна, чтобы ученик продолжил тест на другом компьютере.
+_APP_STATE_DIR = "OfflineOGE"
+
+
+def _local_state_root() -> str:
+    """Каталог состояния пользователя на этом компьютере."""
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            return os.path.join(local, _APP_STATE_DIR, "autosave")
+    else:
+        home = os.path.expanduser("~")
+        if home and home != "~":
+            return os.path.join(home, ".local", "state", _APP_STATE_DIR, "autosave")
+    return os.path.join(tempfile.gettempdir(), _APP_STATE_DIR, "autosave")
+
+
+def autosave_dir() -> str:
+    """Папка локальных автосохранений. Создаётся при записи, не здесь."""
+    try:
+        return _local_state_root()
+    except (OSError, ValueError):
+        return os.path.join(tempfile.gettempdir(), _APP_STATE_DIR, "autosave")
+
+
+def autosave_path(key: str) -> str:
+    return os.path.join(autosave_dir(), _session_name(key))
+
+
+def save_autosave(key: str, payload: dict) -> bool:
+    """Пишет локальную копию хода теста. Ошибка записи — это ``False``."""
+    if not key or not isinstance(payload, dict):
+        return False
+    path = autosave_path(key)
+    try:
+        return _write_json(
+            path, {"key": key, "saved_at": time.time(), "session": payload}
+        )
+    except (OSError, ValueError, TypeError) as exc:
+        print(f"[sessions] автосохранение не удалось: {exc}")
+        return False
+
+
+def load_autosave(key: str) -> dict | None:
+    """Данные локальной копии без обёртки или ``None``."""
+    if not key:
+        return None
+    data = _read_json(autosave_path(key))
+    if not data:
+        return None
+    session = data.get("session")
+    return session if isinstance(session, dict) else None
+
+
+def delete_autosave(key: str) -> None:
+    if not key:
+        return
+    try:
+        os.remove(autosave_path(key))
+    except OSError:
+        pass
+
+
+def autosave_saved_at(key: str) -> float:
+    """``saved_at`` локальной копии или 0.0, если её нет."""
+    if not key:
+        return 0.0
+    data = _read_json(autosave_path(key))
+    if not data:
+        return 0.0
+    try:
+        return float(data.get("saved_at") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def delete_session_anywhere(base_path: str, key: str) -> None:
+    """Убирает и сетевую, и локальную копию сессии ученика."""
+    delete_session(base_path, key)
+    delete_autosave(key)
+
+
 def load_all(base_path: str) -> dict[str, dict]:
     """Все отложенные сессии: ``{ключ ученика: данные}``."""
     if not base_path:
@@ -221,10 +321,17 @@ def save_all(base_path: str, sessions: dict[str, dict]) -> None:
 __all__ = [
     "DIRNAME",
     "LEGACY_FILENAME",
+    "autosave_dir",
+    "autosave_path",
+    "autosave_saved_at",
+    "delete_autosave",
     "delete_session",
+    "delete_session_anywhere",
     "load_all",
+    "load_autosave",
     "load_session",
     "save_all",
+    "save_autosave",
     "save_session",
     "session_path",
     "sessions_dir",

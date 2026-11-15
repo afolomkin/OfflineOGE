@@ -13,6 +13,7 @@ import sqlite3
 
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
+from app.core.tasks_repository import active_task_filenames
 from app.stats.data.skills import SkillInfo
 
 PRIORITY_ORDER = {
@@ -20,6 +21,24 @@ PRIORITY_ORDER = {
     "средний": 2, "средняя": 2, "medium": 2,
     "низкий": 3, "низкая": 3, "low": 3,
 }
+
+
+def _active_names(db_path: str) -> set[str] | None:
+    """Имена файлов активных заданий или ``None``, если база недоступна.
+
+    ``None`` означает «фильтр не применять»: на битой или ещё не
+    заполненной базе поиск по папке должен работать по-старому.
+    """
+    if not os.path.isfile(db_path):
+        return None
+    try:
+        conn = sqlite3.connect(db_path)
+        try:
+            return active_task_filenames(db_path, connection=conn)
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
 
 
 def find_task_image(
@@ -46,8 +65,10 @@ def find_task_image(
         try:
             conn = sqlite3.connect(db_path)
             rows = conn.execute(
-                "SELECT task_id FROM task_skills WHERE skill_id = ? "
-                "ORDER BY weight DESC",
+                "SELECT ts.task_id FROM task_skills ts "
+                "LEFT JOIN tasks t ON t.image_path = ts.task_id "
+                "WHERE ts.skill_id = ? AND COALESCE(t.active, 1) = 1 "
+                "ORDER BY ts.weight DESC",
                 (int(skill_id),),
             ).fetchall()
             conn.close()
@@ -60,8 +81,13 @@ def find_task_image(
         except Exception:
             pass
 
-    # 3. Первая картинка в папке задания.
-    entries = storage.task_files(task_type)
+    # 3. Первая картинка в папке задания (только активные задания).
+    active_names = _active_names(db_path)
+    entries = [
+        (name, full)
+        for name, full in storage.task_files(task_type)
+        if active_names is None or name in active_names
+    ]
     files_by_name = {name: full for name, full in entries}
     for candidate in (f"{task_type}_1.jpg", f"{task_type}_1.png", f"{task_type}_2.jpg"):
         if candidate in files_by_name:
@@ -110,7 +136,8 @@ def load_skill_tasks(db_path: str, skill_id: str) -> list[dict]:
             "SELECT DISTINCT ts.task_id, t.level, t.answer "
             "FROM task_skills ts "
             "LEFT JOIN tasks t ON ts.task_id = t.image_path "
-            "WHERE ts.skill_id = ? ORDER BY ts.task_id",
+            "WHERE ts.skill_id = ? AND COALESCE(t.active, 1) = 1 "
+            "ORDER BY ts.task_id",
             (int(skill_id),),
         ).fetchall()
         result = []
@@ -147,6 +174,7 @@ def build_group_variant(
     """
     task_numbers = tuple(current_profile().task_numbers())
     storage = TaskStorage(filepath, task_numbers=task_numbers)
+    active_names = _active_names(db_path)
     candidates_by_pos: dict[str, list[str]] = {
         str(i): [] for i in task_numbers
     }
@@ -154,8 +182,10 @@ def build_group_variant(
         conn = sqlite3.connect(db_path)
         placeholders = ",".join("?" for _ in problem_sids)
         rows = conn.execute(
-            f"SELECT DISTINCT task_id FROM task_skills "
-            f"WHERE skill_id IN ({placeholders})",
+            f"SELECT DISTINCT ts.task_id FROM task_skills ts "
+            f"LEFT JOIN tasks t ON ts.task_id = t.image_path "
+            f"WHERE ts.skill_id IN ({placeholders}) "
+            f"AND COALESCE(t.active, 1) = 1",
             problem_sids,
         ).fetchall()
         conn.close()
@@ -175,23 +205,29 @@ def build_group_variant(
             if full:
                 images.append(full)
                 continue
-        fallback = _pick_random_task(storage, pos)
+        fallback = _pick_random_task(storage, pos, active_names)
         if fallback:
             images.append(fallback)
 
     while len(images) < len(task_numbers):
-        fallback = _pick_random_task(storage, len(images) + 1)
+        fallback = _pick_random_task(storage, len(images) + 1, active_names)
         if not fallback:
             break
         images.append(fallback)
     return images[: len(task_numbers)]
 
 
-def _pick_random_task(storage: TaskStorage, pos: int) -> str | None:
+def _pick_random_task(
+    storage: TaskStorage,
+    pos: int,
+    active_names: set[str] | None = None,
+) -> str | None:
+    """Случайный файл позиции среди активных заданий."""
     files = [
         full
-        for _logical, full in storage.task_files(pos)
-        if full.lower().endswith((".jpg", ".jpeg", ".png", ".gif", ".bmp"))
+        for name, full in storage.task_files(pos)
+        if (active_names is None or name in active_names)
+        and full.lower().endswith((".jpg", ".jpeg", ".png", ".gif", ".bmp"))
     ]
     if files:
         return random.choice(files)

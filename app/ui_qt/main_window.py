@@ -18,7 +18,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QLinearGradient
 
 from app import _state
-from app.core import presence, settings_repo
+from app.core import presence, settings_repo, test_history_repo
 from app.core.student_profile_repo import load_profile
 from app.core.subject_profile import load_subject_profile
 from app.version import APP_VERSION
@@ -45,6 +45,111 @@ class _ChartLoadSignals(QObject):
 
     ready = Signal(object)
     failed = Signal(str)
+
+
+class _PresenceWriter:
+    """Фоновая запись отметки «кто сейчас работает с программой».
+
+    Heartbeat — это ``makedirs`` + ``json.dump`` + ``os.replace`` в общей
+    папке на сетевом диске. На отвалившейся шаре каждый вызов висит
+    десятками секунд, поэтому в потоке Qt ему не место: окно замирало бы
+    на каждом переключении страницы и раз в полминуты.
+
+    События не копятся: хранится только последняя отметка, а ждущий поток
+    всё равно пишет лишь её. Флаг ``_busy`` показывает, что запись идёт.
+    """
+
+    #: Как часто поток просыпается сам, если его не будили.
+    IDLE_SECONDS = 5.0
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._entry: tuple[str, presence.PresenceEntry] | None = None
+        self._wake = threading.Event()
+        self._stop_event = threading.Event()
+        self._busy = False
+        self._error_logged = False
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._thread = threading.Thread(
+            target=self._loop,
+            name="presence-beat",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def submit(self, filepath: str, entry: presence.PresenceEntry) -> None:
+        """Кладёт свежую отметку вместо старой: очередь не растёт."""
+        if not filepath or self._stop_event.is_set():
+            return
+        with self._lock:
+            self._entry = (filepath, entry)
+        self._wake.set()
+
+    @property
+    def busy(self) -> bool:
+        return self._busy
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._wake.set()
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=1.0)
+
+    def _loop(self) -> None:
+        while not self._stop_event.is_set():
+            self._wake.wait(self.IDLE_SECONDS)
+            self._wake.clear()
+            if self._stop_event.is_set():
+                return
+            with self._lock:
+                job = self._entry
+                self._entry = None
+            if job is None:
+                continue
+            filepath, entry = job
+            self._busy = True
+            try:
+                ok = presence.write_entry(filepath, entry)
+            except Exception as exc:  # noqa: BLE001 — фон не должен падать
+                ok = False
+                print(f"[presence] отметка активности: {exc}")
+            finally:
+                self._busy = False
+            if not ok and not self._error_logged:
+                self._error_logged = True
+                print(
+                    "[presence] счётчик онлайн недоступен: "
+                    "нет записи в папку данных"
+                )
+            if self._stop_event.is_set():
+                # Программу уже закрывают: запись могла лечь после того,
+                # как её убрали, — снимаем отметку повторно.
+                try:
+                    presence.remove_entry(filepath, entry.instance_id)
+                except Exception:  # noqa: BLE001 — выход из программы
+                    pass
+                return
+
+
+def _cleanup_presence_async(filepath: str) -> None:
+    """Уборка старых отметок в фоне: ``os.listdir`` сетевой папки."""
+    if not filepath:
+        return
+
+    def worker() -> None:
+        try:
+            presence.cleanup_old(filepath)
+        except Exception as exc:  # noqa: BLE001 — уборка необязательна
+            print(f"[presence] очистка старых записей: {exc}")
+
+    threading.Thread(
+        target=worker, name="presence-cleanup", daemon=True
+    ).start()
 
 
 class _ChartPlaceholder(QWidget):
@@ -426,7 +531,11 @@ class MainWindow(QMainWindow):
         # откладываем до первого цикла событий, чтобы не задерживать показ окна.
         self._presence_instance = presence.new_instance_id()
         self._presence_started = time.time()
-        self._presence_error_logged = False
+        # Имя компьютера и пользователя не меняются за запуск: спрашиваем
+        # один раз, чтобы сборка heartbeat была дешёвой.
+        self._presence_computer = presence.computer_name()
+        self._presence_user = presence.current_user()
+        self._presence_writer = _PresenceWriter()
         self._presence_timer = QTimer(self)
         self._presence_timer.setInterval(presence.HEARTBEAT_INTERVAL_MS)
         self._presence_timer.timeout.connect(self._presence_beat)
@@ -658,15 +767,21 @@ class MainWindow(QMainWindow):
             print(f"[MainWindow] не удалось перечитать настройки: {exc}")
 
     def _start_presence(self) -> None:
-        try:
-            presence.cleanup_old(_state.filepath)
-        except Exception as exc:
-            print(f"[presence] очистка старых записей: {exc}")
+        """Запускает heartbeat и разовую уборку старых отметок."""
+        filepath = _state.filepath
+        # Чистим старые записи один раз за запуск и в фоне: listdir общей
+        # папки на мёртвой шаре висит так же, как запись.
+        _cleanup_presence_async(filepath)
+        self._presence_writer.start()
         self._presence_beat()
         self._presence_timer.start()
 
     def _presence_beat(self) -> None:
-        """Обновляет отметку активности этого компьютера."""
+        """Ставит отметку активности в фоновую запись.
+
+        Ввод-вывод общей папки живёт в ``_PresenceWriter``: здесь только
+        сборка записи и одно событие потоку, без единого обращения к диску.
+        """
         filepath = _state.filepath
         if not filepath:
             return
@@ -696,8 +811,8 @@ class MainWindow(QMainWindow):
             section = "testing"
         entry = presence.PresenceEntry(
             instance_id=self._presence_instance,
-            computer_name=presence.computer_name(),
-            username=presence.current_user(),
+            computer_name=self._presence_computer,
+            username=self._presence_user,
             started_at=self._presence_started,
             updated_at=time.time(),
             student=student,
@@ -705,9 +820,7 @@ class MainWindow(QMainWindow):
             version=APP_VERSION,
             remote_state=self._remote_state(),
         )
-        if not presence.write_entry(filepath, entry) and not self._presence_error_logged:
-            self._presence_error_logged = True
-            print("[presence] счётчик онлайн недоступен: нет записи в папку данных")
+        self._presence_writer.submit(filepath, entry)
 
     def _remote_state(self) -> str:
         """Диагностика удалённого просмотра для отметки присутствия."""
@@ -721,6 +834,10 @@ class MainWindow(QMainWindow):
         timer = getattr(self, "_presence_timer", None)
         if timer is not None:
             timer.stop()
+        # Даём потоку дописать последнюю отметку, но не ждём сеть долго.
+        writer = getattr(self, "_presence_writer", None)
+        if writer is not None:
+            writer.stop()
         remote = getattr(self, "_remote_assist", None)
         if remote is not None:
             try:
@@ -930,12 +1047,16 @@ class MainWindow(QMainWindow):
                     if len(task_types) >= PRACTICE_TASK_COUNT:
                         break
 
+        recent = test_history_repo.recent_task_filenames(
+            os.path.join(_state.filepath, "database.db"), profile.student_id
+        )
         images = build_practice_images(
             _state.filepath,
             int(profile.task_level or 0),
             {str(key): value for key, value in profile.raw_skills.items()},
             task_types,
             count=PRACTICE_TASK_COUNT,
+            recent=recent,
         )
         if not images:
             QMessageBox.information(

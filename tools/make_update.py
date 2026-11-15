@@ -53,7 +53,7 @@ from app.core.self_update import (  # noqa: E402
 from app.version import APP_BUILD, APP_VERSION  # noqa: E402
 
 DEFAULT_EXE = os.path.join(REPO_ROOT, "output", "start", "start.exe")
-DEFAULT_TARGET = os.path.join(REPO_ROOT, "fle", UPDATE_DIRNAME)
+DEFAULT_TARGET = os.path.join(REPO_ROOT, "fle13112026", UPDATE_DIRNAME)
 
 TRACKED_SOURCES = ("start.py",)
 TRACKED_DIRS = ("app",)
@@ -174,7 +174,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--target",
         default=DEFAULT_TARGET,
-        help="папка публикации (по умолчанию fle/update)",
+        help="папка публикации (по умолчанию fle13112026/update)",
     )
     parser.add_argument("--tag", default="", help="короткая заметка к обновлению")
     parser.add_argument(

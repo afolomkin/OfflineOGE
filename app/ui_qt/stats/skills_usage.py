@@ -32,10 +32,16 @@ from app.ui_qt.stats.common import db_path, stats_table
 from app.ui_qt.theme import Theme
 
 
+# Считаются только активные задания: выключенные после импорта остались в
+# task_skills, а «сироты» без строки в tasks отсекаются по t.image_path.
 QUERY = """
     SELECT s.skill_id, s.skill_name, s.task_type, s.priority,
-           COUNT(ts.task_id) as usage_count,
-           COALESCE(MIN(t.level), -1) as task_level
+           COUNT(CASE WHEN t.image_path IS NOT NULL
+                       AND COALESCE(t.active, 1) = 1
+                      THEN ts.task_id END) as usage_count,
+           COALESCE(MIN(CASE WHEN t.image_path IS NOT NULL
+                              AND COALESCE(t.active, 1) = 1
+                             THEN t.level END), -1) as task_level
     FROM skills s
     LEFT JOIN task_skills ts ON s.skill_id = ts.skill_id
     LEFT JOIN tasks t ON ts.task_id = t.image_path

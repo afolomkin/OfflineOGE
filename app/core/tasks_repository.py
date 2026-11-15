@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     image_path TEXT NOT NULL UNIQUE,
     answer TEXT NOT NULL DEFAULT '',
     level INTEGER NOT NULL DEFAULT 0,
-    reference_level INTEGER NOT NULL DEFAULT 0
+    reference_level INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1
 )
 """
 
@@ -35,6 +36,7 @@ _TASK_COLUMNS = {
     "answer": "TEXT NOT NULL DEFAULT ''",
     "level": "INTEGER NOT NULL DEFAULT 0",
     "reference_level": "INTEGER NOT NULL DEFAULT 0",
+    "active": "INTEGER NOT NULL DEFAULT 1",
 }
 
 
@@ -77,6 +79,9 @@ def ensure_tasks_table(db_path, *, timeout=DEFAULT_TIMEOUT):
             )
         except sqlite3.IntegrityError:
             pass
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tasks_active ON tasks(active)"
+        )
         conn.commit()
     except sqlite3.Error:
         close_connection(db_path)
@@ -226,8 +231,19 @@ def delete_tasks_without_files(base_path):
     return paths
 
 
-def upsert_task(base_path, image_path, answer, level, reference_level=None):
-    """Добавляет или обновляет задание в таблице tasks."""
+def upsert_task(
+    base_path,
+    image_path,
+    answer,
+    level,
+    reference_level=None,
+    active=None,
+):
+    """Добавляет или обновляет задание в таблице tasks.
+
+    ``active=None`` — флаг активности не трогается: сохранение уровня или
+    ответа не должно включать выключенное задание обратно.
+    """
     db_path = get_database_path(base_path)
     ensure_tasks_table(db_path)
     normalized_path = normalize_image_path(image_path)
@@ -241,26 +257,102 @@ def upsert_task(base_path, image_path, answer, level, reference_level=None):
             (normalized_path,),
         ).fetchone()
         if current_id:
-            conn.execute(
-                """
-                UPDATE tasks
-                SET answer = ?, level = ?, reference_level = ?
-                WHERE id = ?
-                """,
-                (str(answer), task_level, task_reference_level, current_id[0]),
-            )
+            if active is None:
+                conn.execute(
+                    """
+                    UPDATE tasks
+                    SET answer = ?, level = ?, reference_level = ?
+                    WHERE id = ?
+                    """,
+                    (str(answer), task_level, task_reference_level, current_id[0]),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE tasks
+                    SET answer = ?, level = ?, reference_level = ?, active = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        str(answer),
+                        task_level,
+                        task_reference_level,
+                        1 if active else 0,
+                        current_id[0],
+                    ),
+                )
         else:
             conn.execute(
                 """
-                INSERT INTO tasks (image_path, answer, level, reference_level)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO tasks (image_path, answer, level, reference_level, active)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (normalized_path, str(answer), task_level, task_reference_level),
+                (
+                    normalized_path,
+                    str(answer),
+                    task_level,
+                    task_reference_level,
+                    1 if active is None else (1 if active else 0),
+                ),
             )
         conn.commit()
     except sqlite3.Error:
         close_connection(db_path)
         raise
+
+
+def set_task_active(base_path, task_id, active):
+    """Включает или выключает задание в выдаче вариантов.
+
+    ``task_id`` — id строки ``tasks``. Возвращает ``True``, если строка
+    изменилась. Выключенное задание остаётся в базе и в истории, но не
+    попадает ни в один новый вариант.
+    """
+    db_path = get_database_path(base_path)
+    ensure_tasks_table(db_path)
+    try:
+        conn = get_connection(db_path)
+        cursor = conn.execute(
+            "UPDATE tasks SET active = ? WHERE id = ?",
+            (1 if active else 0, int(task_id)),
+        )
+        conn.commit()
+        return cursor.rowcount > 0
+    except sqlite3.Error:
+        close_connection(db_path)
+        raise
+
+
+def active_task_filenames(base_path, *, connection=None):
+    """Имена файлов активных заданий.
+
+    Нужна там, где задание выбирается прямо из папки, минуя БД: такие
+    запасные пути не должны брать выключенное задание.
+
+    Возвращает ``None``, если список активных определить нельзя (таблица
+    ``tasks`` пуста или недоступна): тогда фильтр не применяется и выбор
+    из папки работает по-старому. Пустое множество означало бы «запрещено
+    всё» и оставило бы тест без заданий.
+    """
+    if connection is not None:
+        rows = connection.execute(
+            "SELECT image_path, COALESCE(active, 1) FROM tasks"
+        ).fetchall()
+        if not rows:
+            return None
+        return {
+            os.path.basename(normalize_image_path(image_path))
+            for image_path, active in rows
+            if int(active or 0)
+        }
+    tasks = list_tasks(base_path)
+    if not tasks:
+        return None
+    return {
+        os.path.basename(task["image_path"])
+        for task in tasks
+        if task.get("active", 1)
+    }
 
 
 def update_task_level(base_path, image_path, level):
@@ -322,7 +414,7 @@ def list_tasks(base_path):
         conn = get_connection(db_path)
         rows = conn.execute(
             """
-            SELECT id, image_path, answer, level, reference_level
+            SELECT id, image_path, answer, level, reference_level, active
             FROM tasks
             ORDER BY id
             """
@@ -337,18 +429,22 @@ def list_tasks(base_path):
             "answer": answer,
             "level": int(level),
             "reference_level": int(reference_level),
+            "active": 1 if active is None or int(active) else 0,
         }
-        for task_id, image_path, answer, level, reference_level in rows
+        for task_id, image_path, answer, level, reference_level, active in rows
     ]
 
 
-def count_tasks(base_path, *, timeout=SCREEN_TIMEOUT):
-    """Считает задания в таблице tasks."""
+def count_tasks(base_path, *, timeout=SCREEN_TIMEOUT, active_only=False):
+    """Считает задания в таблице tasks (при ``active_only`` — только активные)."""
     db_path = get_database_path(base_path)
     ensure_tasks_table(db_path, timeout=timeout)
+    sql = "SELECT COUNT(*) FROM tasks"
+    if active_only:
+        sql += " WHERE active = 1"
     try:
         conn = get_connection(db_path, timeout=timeout)
-        return int(conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0])
+        return int(conn.execute(sql).fetchone()[0])
     except sqlite3.Error:
         close_connection(db_path)
         raise
@@ -379,14 +475,18 @@ def get_task_filenames_by_level(base_path, level, *, connection=None):
     task_level = int(level)
     grouped: dict[int, list[str]] = {}
     if connection is not None:
-        rows = connection.execute("SELECT image_path, level FROM tasks").fetchall()
+        rows = connection.execute(
+            "SELECT image_path, level FROM tasks WHERE active = 1"
+        ).fetchall()
         pairs = (
             (normalize_image_path(image_path), int(task_level_value or 0))
             for image_path, task_level_value in rows
         )
     else:
         pairs = (
-            (task["image_path"], task["level"]) for task in list_tasks(base_path)
+            (task["image_path"], task["level"])
+            for task in list_tasks(base_path)
+            if task.get("active", 1)
         )
     for image_path, level_value in pairs:
         if level_value != task_level:
@@ -463,19 +563,33 @@ def replace_tasks_from_text(base_path, tasks_text):
             "Не найдено ни одного задания с существующим файлом. "
             "Таблица tasks не изменена."
         )
+    # Пустой (или пробельный) текст не должен вырезать всю таблицу: это
+    # выглядит как «нет заданий», а не как осознанная очистка банка.
+    if not rows:
+        raise ValueError("Список заданий пуст — таблица tasks не изменена.")
 
     db_path = get_database_path(base_path)
     ensure_tasks_table(db_path)
     try:
         conn = get_connection(db_path)
+        # Перезапись без потери флагов: выключенные задания, которые остались
+        # в тексте, должны остаться выключенными.
+        active_by_path = {
+            row[0]: int(row[1] or 0)
+            for row in conn.execute("SELECT image_path, active FROM tasks")
+        }
         conn.execute("DELETE FROM tasks")
         conn.execute("DELETE FROM sqlite_sequence WHERE name = 'tasks'")
         conn.executemany(
             """
-            INSERT OR REPLACE INTO tasks (image_path, answer, level, reference_level)
-            VALUES (?, ?, ?, ?)
+            INSERT OR REPLACE INTO tasks
+                (image_path, answer, level, reference_level, active)
+            VALUES (?, ?, ?, ?, ?)
             """,
-            rows,
+            [
+                (*row, active_by_path.get(row[0], 1))
+                for row in rows
+            ],
         )
         conn.commit()
     except sqlite3.Error:
@@ -505,14 +619,22 @@ def migrate_lines_to_tasks(base_path, lines):
     ensure_tasks_table(db_path)
     try:
         conn = get_connection(db_path)
+        active_by_path = {
+            row[0]: int(row[1] or 0)
+            for row in conn.execute("SELECT image_path, active FROM tasks")
+        }
         conn.execute("DELETE FROM tasks")
         conn.execute("DELETE FROM sqlite_sequence WHERE name = 'tasks'")
         conn.executemany(
             """
-            INSERT OR REPLACE INTO tasks (image_path, answer, level, reference_level)
-            VALUES (?, ?, ?, ?)
+            INSERT OR REPLACE INTO tasks
+                (image_path, answer, level, reference_level, active)
+            VALUES (?, ?, ?, ?, ?)
             """,
-            rows,
+            [
+                (*row, active_by_path.get(row[0], 1))
+                for row in rows
+            ],
         )
         conn.commit()
         migrated_count = int(conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0])

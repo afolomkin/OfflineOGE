@@ -22,8 +22,8 @@ if errorlevel 1 (
 echo 1. Резервная копия баз данных...
 for /f %%i in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss"') do set STAMP=%%i
 if not exist "backup" mkdir "backup"
-if exist "fle\database.db" copy /y "fle\database.db" "backup\database_%STAMP%.db" >nul
-if exist "fle\drafts.db"   copy /y "fle\drafts.db"   "backup\drafts_%STAMP%.db"   >nul
+if exist "fle13112026\database.db" copy /y "fle13112026\database.db" "backup\database_%STAMP%.db" >nul
+if exist "fle13112026\drafts.db"   copy /y "fle13112026\drafts.db"   "backup\drafts_%STAMP%.db"   >nul
 echo    копии лежат в папке backup
 echo.
 
@@ -35,10 +35,10 @@ if errorlevel 1 (
     echo ============================================
     echo Обновление не удалось.
     echo.
-    echo Если конфликт в fle\database.db — это рабочая база
+    echo Если конфликт в fle13112026\database.db — это рабочая база
     echo с данными. Оставьте свою версию:
-    echo    git checkout --ours fle/database.db
-    echo    git add fle/database.db
+    echo    git checkout --ours fle13112026/database.db
+    echo    git add fle13112026/database.db
     echo    git pull
     echo Или просто запустите программу из GitHub Desktop.
     echo ============================================

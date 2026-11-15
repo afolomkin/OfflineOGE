@@ -9,7 +9,10 @@ from dataclasses import dataclass
 
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
-from app.core.tasks_repository import get_task_filenames_by_level
+from app.core.tasks_repository import (
+    active_task_filenames,
+    get_task_filenames_by_level,
+)
 
 
 PRIORITY_COEFFICIENTS = {
@@ -23,7 +26,10 @@ MIN_TASK_WEIGHT = 0.1
 MAX_SCORE_SHARE = 0.65
 AVG_SCORE_SHARE = 0.35
 COVERAGE_BONUS = 0.35
-TARGET_POOL_SHARE = 0.75
+TARGET_POOL_SHARE = 0.55
+#: Минимальный размер пула случайного выбора: если порог оставил меньше,
+#: берём лучшие по весу, иначе выбор вырождается в единственный вариант.
+MIN_TARGET_POOL = 4
 SQL_CHUNK_SIZE = 500
 
 
@@ -109,6 +115,29 @@ def load_task_skills(
     return result
 
 
+def recent_key(filename: str) -> str:
+    """Ключ сравнения имён заданий: без пути, расширения и регистра.
+
+    В истории встречаются ``2_10.jpg``, а в папках заданий — ``2_10.png``:
+    расширение зависит от версии каталога, поэтому антиповтор сравнивает
+    основы имён, а не полные имена файлов.
+    """
+    name = os.path.basename(str(filename or "").replace("\\", "/"))
+    stem, _ext = os.path.splitext(name)
+    return (stem or name).lower()
+
+
+def _recent_keys(recent) -> set[str]:
+    """Нормализует набор недавних имён к ключам :func:`recent_key`."""
+    return {recent_key(name) for name in recent or () if name}
+
+
+def _drop_recent(items, recent_keys: set[str], key=None) -> list:
+    """Элементы, которых нет среди недавних (пустой результат — откат)."""
+    to_key = key or recent_key
+    return [item for item in items if to_key(item) not in recent_keys]
+
+
 def _score_task(
     task_skills: list[tuple[int, float, str]], student_skills: dict
 ) -> tuple[float, tuple[tuple[int, float], ...]]:
@@ -145,24 +174,44 @@ def _load_positions(
     student_skills: dict,
     task_count: int,
     connection=None,
+    recent: set[str] = frozenset(),
 ) -> dict[int, tuple[str, list[_Candidate], list[str]]]:
-    """Готовит кандидатов по каждой позиции варианта."""
+    """Готовит кандидатов по каждой позиции варианта.
+
+    ``recent`` — имена файлов из последних попыток ученика: кандидаты с
+    такими именами исключаются. Фильтр мягкий: если у позиции после него не
+    осталось кандидатов, остаётся исходный список — позиция не выпадает.
+    """
+    recent_keys = _recent_keys(recent)
     raw_positions: list[tuple[int, str, list[str], list[str], dict[str, str]]] = []
     task_ids: list[str] = []
     storage = TaskStorage(base_path, task_numbers=range(1, task_count + 1))
     level_files_by_number = get_task_filenames_by_level(
         base_path, level, connection=connection
     )
+    # Резервный выбор идёт прямо из папки, минуя отбор по уровню, поэтому
+    # выключенные задания приходится отсеивать отдельным множеством имён.
+    active_names = active_task_filenames(base_path, connection=connection)
 
     for task_num in range(1, task_count + 1):
         entries = storage.task_files(task_num)
+        if active_names is not None:
+            entries = [
+                (name, full) for name, full in entries if name in active_names
+            ]
         all_files = [name for name, _full in entries]
         files_by_name = {name: full for name, full in entries}
         all_files_set = set(all_files)
         level_files = level_files_by_number.get(task_num, [])
         filenames = [name for name in level_files if name in all_files_set]
         raw_positions.append(
-            (task_num, storage.existing_task_dir(task_num), filenames, all_files, files_by_name)
+            (
+                task_num,
+                storage.existing_task_dir(task_num),
+                filenames,
+                all_files,
+                files_by_name,
+            )
         )
         task_ids.extend(f"{task_num}/{name}" for name in filenames)
 
@@ -185,6 +234,15 @@ def _load_positions(
                     weak_skills=weak_skills,
                 )
             )
+        if recent_keys:
+            filtered = _drop_recent(
+                candidates, recent_keys, key=lambda item: recent_key(item.filename)
+            )
+            if filtered:
+                candidates = filtered
+            fallback_files = _drop_recent(all_files, recent_keys)
+            if fallback_files:
+                all_files = fallback_files
         positions[task_num] = (directory, candidates, all_files)
 
     return positions
@@ -244,6 +302,12 @@ def _pick_for_target(
     if not scored:
         return None
 
+    # Навык, который есть ровно в одном задании, намертво закреплял позицию:
+    # позиция 8 всегда получала один и тот же файл. Такой навык отдаём общему
+    # взвешенному добору, где выбор идёт по всему пулу уровня.
+    if len({candidate.filename for _, candidate in scored}) < 2:
+        return None
+
     max_score = max(score for score, _ in scored)
     threshold = max(MIN_TASK_WEIGHT, max_score * TARGET_POOL_SHARE)
     pool = [
@@ -251,6 +315,11 @@ def _pick_for_target(
         for score, candidate in scored
         if score >= threshold
     ]
+    if MIN_TARGET_POOL and len(pool) < MIN_TARGET_POOL:
+        # Порог оставил слишком узкий пул — берём лучшие по весу, чтобы
+        # random.choices выбирал не из единственного кандидата.
+        best = sorted(scored, key=lambda item: (-item[0], item[1].filename))
+        pool = [(candidate, score) for score, candidate in best[:MIN_TARGET_POOL]]
     candidates = [candidate for candidate, _ in pool]
     weights = [score for _, score in pool]
     return random.choices(candidates, weights=weights, k=1)[0]
@@ -282,13 +351,18 @@ def build_adaptive_variant(
     task_count: int | None = None,
     *,
     connection=None,
+    recent: set[str] = frozenset(),
 ) -> list[str]:
     """Собирает список изображений варианта под уровень и слабые навыки.
 
     Сначала задания назначаются под самые срочные слабые навыки, затем
     оставшиеся позиции добираются взвешенно. Если для позиции нет заданий
-    нужного уровня, используется прежний резервный выбор из всех файлов
+    нужного уровня, используется прежний резервный выбор из активных файлов
     позиции.
+
+    ``recent`` — имена файлов из последних попыток ученика: они исключаются
+    из кандидатов позиции, но только мягко. Если после фильтра у позиции не
+    осталось кандидатов, используется исходный список — позиция не выпадает.
     """
     if task_count is None:
         task_count = current_profile().task_count
@@ -298,7 +372,13 @@ def build_adaptive_variant(
     db_path = db_path or os.path.join(base_path, "database.db")
     storage = TaskStorage(base_path, task_numbers=range(1, task_count + 1))
     positions = _load_positions(
-        base_path, level, db_path, student_skills, task_count, connection=connection
+        base_path,
+        level,
+        db_path,
+        student_skills,
+        task_count,
+        connection=connection,
+        recent=recent,
     )
 
     selected: dict[int, _Candidate] = {}

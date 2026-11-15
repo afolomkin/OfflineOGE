@@ -109,6 +109,7 @@ TABLE_HEADERS = [
     "Баллы",
     "Оценка",
     "Статус",
+    "Сдано",
 ]
 
 # Состояние строки в модели: обычная / заблокированная / проблемная.
@@ -335,6 +336,8 @@ class RecordsPage(QWidget):
         self.filepath = _state.filepath
         self.db_path = db_path()
         self.records: list[list[str]] = []
+        # Момент сдачи по индексу записи ("YYYY-MM-DDTHH:MM:SS", может быть "").
+        self._record_finished: list[str] = []
         self._record_years: list[str] = []
         self._computer_colors: dict[str, str] = {}
         self.current_record_index = -1
@@ -479,7 +482,7 @@ class RecordsPage(QWidget):
         hh.setStretchLastSection(False)
         for col, width in (
             (0, 96), (1, 62), (2, 54), (3, 300),
-            (4, 82), (5, 62), (6, 70), (7, 78),
+            (4, 82), (5, 62), (6, 70), (7, 78), (8, 66),
         ):
             self.table.setColumnWidth(col, width)
         self.table.selectionModel().selectionChanged.connect(
@@ -862,11 +865,13 @@ class RecordsPage(QWidget):
 
     def _load_records(self) -> None:
         self.records = []
+        self._record_finished = []
         try:
-            for fields in test_history_repo.iter_legacy_rows(
+            for fields, finished in test_history_repo.iter_editor_rows(
                 self.db_path, include_blocked=True
             ):
                 self.records.append([field.strip() for field in fields])
+                self._record_finished.append(finished)
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить test_history: {exc}")
         self._record_years = [
@@ -921,6 +926,29 @@ class RecordsPage(QWidget):
         if current and current in years:
             return current
         return "Все"
+
+    def _finished_time(self, index: int) -> str:
+        """Время сдачи «ЧЧ:ММ» для колонки «Сдано»; «—», если неизвестно."""
+        finished = (
+            self._record_finished[index] if index < len(self._record_finished) else ""
+        )
+        if not finished or "T" not in finished:
+            return "—"
+        return finished.split("T", 1)[1][:5] or "—"
+
+    def _display_order_key(self, item: tuple[int, list[str]]) -> tuple[str, str]:
+        """Ключ сортировки списка: порядок решения вариантов.
+
+        id варианта случайный, поэтому опорой служит момент сдачи;
+        у старых записей без него — дата теста.
+        """
+        index, record = item
+        finished = (
+            self._record_finished[index] if index < len(self._record_finished) else ""
+        )
+        if not finished:
+            finished = f"{record[2] if len(record) > 2 else ''}T00:00:00"
+        return (finished, str(record[0] if record else "").lstrip("#"))
 
     @staticmethod
     def _record_academic_year(record: list[str]) -> str:
@@ -1210,7 +1238,10 @@ class RecordsPage(QWidget):
             display = [(i, self.records[i]) for i in filtered_indices]
         else:
             display = list(enumerate(self.records))
-        display.reverse()
+        # Порядок решения: сверху только что сданные, снизу старые.
+        # id варианта случайный, поэтому опорой служит момент сдачи;
+        # у записей без него — дата теста.
+        display.sort(key=self._display_order_key, reverse=True)
 
         total_sum = 0
         problem_count = 0
@@ -1248,6 +1279,7 @@ class RecordsPage(QWidget):
                 str(total),
                 grade,
                 status,
+                self._finished_time(original_idx),
             )
             rows.append((original_idx, values, state, computer_color))
         self._loading = True
@@ -1678,9 +1710,12 @@ class RecordsPage(QWidget):
             self.view_task_btn.setEnabled(True)
             self.expand_image_btn.setEnabled(True)
         except Exception as exc:
-            self._show_image_placeholder(
-                f"Не удалось открыть изображение:\n"
-                f"{os.path.basename(image_path)}\n{exc}"
+            self._show_image_placeholder(
+
+                f"Не удалось открыть изображение:\n"
+
+                f"{os.path.basename(image_path)}\n{exc}"
+
 
             )
 
@@ -1780,9 +1815,20 @@ class RecordsPage(QWidget):
         if self.current_record_index == -1:
             return
         label = _record_label(self.records[self.current_record_index])
+        # Удаление строки журнала одним кликом слишком легко нажать случайно.
+        if not ask_yes_no(
+            self,
+            "Удалить запись",
+            f"Удалить запись {label}?\n\n"
+            "Действие применится после сохранения.",
+            yes_text="Удалить",
+        ):
+            return
         del self.records[self.current_record_index]
         if self.current_record_index < len(self._record_years):
             del self._record_years[self.current_record_index]
+        if self.current_record_index < len(self._record_finished):
+            del self._record_finished[self.current_record_index]
         self.edited = True
         self.current_record_index = -1
         self.save_btn.setEnabled(True)
@@ -1855,6 +1901,19 @@ class RecordsPage(QWidget):
             return
         try:
             result = import_result_from_file(path, self.filepath)
+            if result.get("already_imported"):
+                # Пакет уже загружали раньше: вторую запись не создаём,
+                # иначе в журнале появится дубль с тем же вариантом.
+                QMessageBox.information(
+                    self,
+                    "Уже импортировано",
+                    f"Ученик: {result['student_fio']}\n"
+                    f"Вариант: {result['variant']}\n\n"
+                    "Этот результат уже есть в журнале — вторая запись "
+                    "не создана.",
+                )
+                self._select_imported_record(result.get("test_id"))
+                return
             log_action(
                 f"Импортирован результат ученика {result['student_fio']}, "
                 f"вариант №{result['variant']}: {result['total_score']} "

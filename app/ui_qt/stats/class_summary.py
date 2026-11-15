@@ -506,7 +506,10 @@ class ClassSummaryPage(QWidget):
         import os
         import random
 
-        from app.core.tasks_repository import list_tasks
+        from app.core.tasks_repository import (
+            active_task_filenames,
+            list_tasks,
+        )
 
         storage = TaskStorage(_state.filepath)
         extensions = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp")
@@ -514,6 +517,10 @@ class ClassSummaryPage(QWidget):
             tasks = list_tasks(_state.filepath)
         except Exception:
             tasks = []
+        try:
+            active_names: set[str] | None = active_task_filenames(_state.filepath)
+        except Exception:
+            active_names = None
 
         images: list[str] = []
         for number in current_profile().task_numbers():
@@ -522,6 +529,7 @@ class ClassSummaryPage(QWidget):
                 storage.resolve_abs(str(task.get("image_path", "")))
                 for task in tasks
                 if str(task.get("image_path", "")).startswith(prefix)
+                and task.get("active", 1)
             ]
             candidates = [
                 path for path in candidates if path and os.path.isfile(path)
@@ -532,6 +540,7 @@ class ClassSummaryPage(QWidget):
                     path
                     for filename, path in storage.task_files(number)
                     if filename.lower().endswith(extensions)
+                    and (active_names is None or filename in active_names)
                 ]
             if candidates:
                 images.append(random.choice(candidates))
@@ -557,8 +566,14 @@ class ClassSummaryPage(QWidget):
         import os
         import random
 
+        from app.core.tasks_repository import active_task_filenames
+
         storage = TaskStorage(_state.filepath)
         extensions = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp")
+        try:
+            active_names: set[str] | None = active_task_filenames(_state.filepath)
+        except Exception:
+            active_names = None
         images: list[str] = []
         for index in self._weak_task_indexes():
             number = index + 1
@@ -581,6 +596,7 @@ class ClassSummaryPage(QWidget):
                     path
                     for filename, path in storage.task_files(number)
                     if filename.lower().endswith(extensions)
+                    and (active_names is None or filename in active_names)
                 ]
                 if files:
                     found = random.choice(files)

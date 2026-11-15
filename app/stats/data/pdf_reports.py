@@ -28,6 +28,7 @@ from reportlab.platypus import (
 )
 
 from app.core.task_storage import TaskStorage
+from app.core.tasks_repository import active_task_filenames
 
 
 def _setup_font(c: pdf_canvas.Canvas, size: int = 14, bold: bool = False) -> None:
@@ -112,13 +113,16 @@ def generate_batch_variants(
         progress(0.0, "Загрузка изображений...")
 
     storage = TaskStorage(filepath)
+    active_names = active_task_filenames(filepath)
     for task_num in range(1, num_tasks + 1):
         if counts[task_num - 1] == 0:
             continue
+        # Выключенные задания в пакет вариантов не попадают.
         images = [
             full
-            for _logical, full in storage.task_files(task_num)
-            if full.lower().endswith((".png", ".jpg", ".jpeg"))
+            for name, full in storage.task_files(task_num)
+            if (active_names is None or name in active_names)
+            and full.lower().endswith((".png", ".jpg", ".jpeg"))
         ]
         if images:
             all_images.append((task_num, images))

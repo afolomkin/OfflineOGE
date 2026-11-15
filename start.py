@@ -5,6 +5,26 @@ import sys
 os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.window=false")
 
 
+def _say(text: str) -> None:
+    """Печатает служебную строку, не падая в сборке без консоли.
+
+    У оконного exe ``sys.stdout`` бывает ``None`` или уже закрытым: обычный
+    ``print`` тогда бросает исключение прямо посреди запуска. Если печатать
+    некуда, строка уходит в журнал ошибок.
+    """
+    try:
+        print(text)
+        return
+    except Exception:  # noqa: BLE001 — печать не должна мешать запуску
+        pass
+    try:
+        from app.core import error_log
+
+        error_log.write(text)
+    except Exception:  # noqa: BLE001 — журнал тоже может быть недоступен
+        pass
+
+
 def _fix_ssl_for_pyinstaller() -> None:
     if not getattr(sys, "frozen", False):
         return
@@ -45,16 +65,16 @@ def _startup_update():
         from app.core.single_instance import update_would_conflict
 
         if update_would_conflict():
-            print("[update] пропущено: программа уже запущена")
+            _say("[update] пропущено: программа уже запущена")
             return None
     except Exception as exc:  # noqa: BLE001 — проверка не должна ломать запуск
-        print(f"[update] проверка запущенных копий: {exc}")
+        _say(f"[update] проверка запущенных копий: {exc}")
     try:
         from app.core.update_flow import run
 
         return run()
     except Exception as exc:  # noqa: BLE001 — обновление не должно ломать запуск
-        print(f"[update] {exc}")
+        _say(f"[update] {exc}")
         return None
 
 
@@ -69,10 +89,28 @@ def _install_db_watchdog() -> None:
 
         db_guard.install()
     except Exception as exc:  # noqa: BLE001 — сторож не должен мешать запуску
-        print(f"[db_watchdog] не установлен: {exc}")
+        _say(f"[db_watchdog] не установлен: {exc}")
+
+
+def _install_error_log() -> None:
+    """Ставит журнал ошибок до импорта Qt и сетевых проверок.
+
+    Сборка идёт без консоли: без журнала исключение при старте теряется
+    целиком, и понять причину «программа не открылась» невозможно.
+    """
+    from app.core import error_log
+
+    error_log.install()
 
 
 _fix_ssl_for_pyinstaller()
+
+# Журнал ставится сразу после настройки SSL и до любых проверок: всё, что
+# упадёт дальше, останется в файле, а не исчезнет в пустом stdout.
+try:
+    _install_error_log()
+except Exception as exc:  # noqa: BLE001 — сбой журнала не мешает запуску
+    _say(f"[error_log] не установлен: {exc}")
 
 if __name__ == "__main__":
     code = _run_self_check(sys.argv)
@@ -88,7 +126,7 @@ if __name__ == "__main__":
 
         begin_startup()
     except Exception as exc:  # noqa: BLE001 — не мешаем запуску
-        print(f"[single_instance] стартовая блокировка: {exc}")
+        _say(f"[single_instance] стартовая блокировка: {exc}")
 
     result = _startup_update()
     if result is not None and result.restarted:

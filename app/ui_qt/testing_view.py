@@ -36,6 +36,18 @@ class DbBusyError(RuntimeError):
     """База занята другой копией программы или недоступна для чтения."""
 
 
+def _answered_count(saved: dict) -> int:
+    """Сколько заданий в сохранённой попытке имеют непустой ответ.
+
+    Черновик без единого ответа продолжать незачем: ученик увидел задания
+    и закрыл окно, ничего не вписав.
+    """
+    answers = saved.get("answers")
+    if not isinstance(answers, (list, tuple)):
+        return 0
+    return sum(1 for answer in answers if str(answer or "").strip())
+
+
 class TestingView(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -182,12 +194,23 @@ class TestingView(QWidget):
             )
             return
 
-        if not _state.pending_test_data:
+        # Словарь уже записан в _prepare_test, поэтому проверять надо не его
+        # наличие, а фактическое число подобранных заданий.
+        data = _state.pending_test_data or {}
+        images = list(data.get("images") or [])
+        task_count = 0
+        profile = getattr(_state, "subject_profile", None)
+        if profile is not None:
+            task_count = int(getattr(profile, "task_count", 0) or 0)
+        if not images or (task_count and len(images) < task_count):
+            _state.pending_test_data = None
             QMessageBox.warning(
                 self,
-                "Не удалось начать тест",
-                "Для ученика не удалось подобрать задания. Проверьте, что ученик "
-                "есть в базе и для его уровня доступны задания.",
+                "Не удалось подобрать задания",
+                "Не удалось подобрать задания для варианта: найдено "
+                f"{len(images)} из {task_count or len(images)}. Проверьте, что "
+                "ученик есть в базе и для его уровня доступны задания, а папки "
+                "с заданиями на месте.",
             )
             return
 
@@ -195,7 +218,16 @@ class TestingView(QWidget):
 
         try:
             window = TestWindow()
-        except Exception as ex:
+        except ValueError as ex:
+            _state.pending_test_data = None
+            QMessageBox.warning(
+                self,
+                "Не удалось подобрать задания",
+                "Не удалось подобрать задания для варианта. Проверьте, что "
+                f"задания на месте и база доступна.\n\n{ex}",
+            )
+            return
+        except Exception as ex:  # noqa: BLE001 — показываем ученику причину
             _state.pending_test_data = None
             QMessageBox.critical(
                 self, "Не удалось начать тест", f"Ошибка запуска теста:\n{ex}"
@@ -273,15 +305,23 @@ class TestingView(QWidget):
         student_key = f"{cn}_{sn}_{fn}_{pt}"
         try:
             utils = _state.utils or Utils(_state.filepath)
-            saved = pending_sessions.load_session(_state.filepath, student_key)
+            saved = self._resume_state(student_key)
             if saved:
+                answered_count = _answered_count(saved)
+                if answered_count == 0:
+                    # Продолжать нечего: тихо убираем попытку и собираем
+                    # новый вариант, без вопроса ученику.
+                    pending_sessions.delete_session_anywhere(
+                        _state.filepath, student_key
+                    )
+                    return False
                 if _ask_yes_no(
                     self,
                     "Найден черновик",
-                    f"У ученика {sn} есть незавершенный тест.\n"
-                    "Продолжить его выполнение?",
-                    yes_text="Продолжить",
-                    no_text="Начать заново",
+                    f"Продолжить с теми же заданиями ({answered_count} отвечено) / "
+                    "Начать заново (новый набор)?",
+                    yes_text="Продолжить с теми же заданиями",
+                    no_text="Начать заново (новый набор)",
                 ):
                     _state.pending_test_data = {
                         "student": [cn, sn, fn, pt, str(saved["variant"]), str(saved["date"])],
@@ -291,12 +331,65 @@ class TestingView(QWidget):
                         f"Возобновлён отложенный тест: {sn} {fn} ({cn}), "
                         f"вариант №{saved['variant']}"
                     )
+                    # Локальная копия остаётся до сдачи или «Отложить»:
+                    # до этого момента она — самая свежая версия работы.
                     return True
                 else:
-                    pending_sessions.delete_session(_state.filepath, student_key)
+                    pending_sessions.delete_session_anywhere(
+                        _state.filepath, student_key
+                    )
         except Exception as ex:
             print(f"Ошибка проверки черновика: {ex}")
         return False
+
+    def _resume_state(self, student_key: str) -> dict | None:
+        """Самая свежая копия черновика: локальный автосейв или общая папка.
+
+        Автосохранение пишет на диск этого компьютера, а общая папка получает
+        файл только при «Отложить» и при сдаче. Поэтому если локальная копия
+        новее — продолжаем с неё: в сетевом файле ответы на несколько минут
+        старее.
+        """
+        shared = pending_sessions.load_session(_state.filepath, student_key)
+        try:
+            shared_at = pending_sessions.session_saved_at(
+                _state.filepath, student_key
+            )
+        except Exception:
+            shared_at = 0.0
+        try:
+            local_at = pending_sessions.autosave_saved_at(student_key)
+        except Exception:
+            local_at = 0.0
+
+        if local_at and (not shared or local_at > shared_at):
+            local = pending_sessions.load_autosave(student_key)
+            if local:
+                state = local
+            else:
+                state = shared
+        else:
+            state = shared
+        if state and self._variant_submitted(state.get("variant")):
+            # Работу уже сдали (возможно, с другого компьютера): локальный
+            # автосейв не должен воскрешать закрытый вариант.
+            pending_sessions.delete_session_anywhere(
+                _state.filepath, student_key
+            )
+            return None
+        return state
+
+    def _variant_submitted(self, variant) -> bool:
+        """True, если вариант уже есть в журнале результатов."""
+        try:
+            variant_id = int(str(variant).strip())
+        except (TypeError, ValueError):
+            return False
+        db_path = os.path.join(_state.filepath, "database.db")
+        try:
+            return variant_id in test_history_repo.used_variant_ids(db_path)
+        except Exception:  # noqa: BLE001 — база занята, черновик не трогаем
+            return False
 
     def _prepare_test(self, cn, sn, fn, pt, variant_number, date_str):
         if self._check_draft(cn, sn, fn, pt):
@@ -325,6 +418,16 @@ class TestingView(QWidget):
                 )
 
             if uch_level is not None:
+                # Антиповтор: задания из последних трёх попыток ученика
+                # исключаются из подбора (мягко, с откатом).
+                recent = frozenset()
+                if student_id is not None:
+                    try:
+                        recent = test_history_repo.recent_task_filenames(
+                            db_path, student_id, connection=connection
+                        )
+                    except sqlite3.Error:
+                        recent = frozenset()
                 selected_images = build_adaptive_variant(
                     base_path=_state.filepath,
                     level=uch_level,
@@ -334,6 +437,7 @@ class TestingView(QWidget):
                     if getattr(_state, "subject_profile", None)
                     else None,
                     connection=connection,
+                    recent=recent,
                 )
                 _state.pending_test_data = {
                     "student": [cn, sn, fn, pt, str(variant_number), date_str],
@@ -344,6 +448,15 @@ class TestingView(QWidget):
                     f"Формирую вариант №{variant_number} для ученика {fio} "
                     f"({cn}), заданий: {len(selected_images)}"
                 )
+                profile = getattr(_state, "subject_profile", None)
+                expected = int(getattr(profile, "task_count", 0) or 0)
+                if expected and len(selected_images) < expected:
+                    # Оценку и предупреждение ученику считает вызывающий код:
+                    # здесь только фиксируем, что вариант собрался короче.
+                    log_action(
+                        f"Вариант №{variant_number} собран не полностью: "
+                        f"{len(selected_images)} из {expected} заданий"
+                    )
         except sqlite3.Error as exc:
             raise DbBusyError(str(exc)) from exc
         finally:

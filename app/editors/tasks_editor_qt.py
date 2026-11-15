@@ -6,12 +6,12 @@ import sqlite3
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QPushButton, QLabel, QFrame, QApplication, QMessageBox,
-    QListWidget, QListWidgetItem, QSplitter, QSpinBox,
-    QComboBox, QFormLayout, QTextEdit, QTabWidget,
-    QLineEdit, QStyledItemDelegate, QStyle,
+    QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
+    QSplitter, QSpinBox, QComboBox, QFormLayout, QTextEdit, QTabWidget,
+    QLineEdit, QCheckBox,
 )
-from PySide6.QtCore import Qt, QTimer, QSize, QRect
-from PySide6.QtGui import QPixmap, QPainter, QColor, QFont, QPen, QBrush
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QPixmap, QColor
 
 from app import _state
 from app.core.action_log import log_action
@@ -25,87 +25,13 @@ from app.core.tasks_repository import (
     list_tasks,
     replace_tasks_from_text,
     scan_task_files,
+    set_task_active,
     upsert_task,
 )
 from app.ui_qt.design.widgets import remove_window_close_button
 from app.ui_qt.theme import Theme
 from app.ui_qt.bridge import app_bridge
 from app.editors.task_dialogs_qt import show_add_task_dialog, show_error_management_dialog
-
-
-class TaskListItemDelegate(QStyledItemDelegate):
-    """Делегат для удобного вывода заданий: бейдж номера, имя файла, дата, ответ и уровень."""
-
-    def sizeHint(self, option, index):
-        return QSize(option.rect.width(), 52)
-
-    def paint(self, painter, option, index):
-        painter.save()
-        painter.setRenderHint(QPainter.Antialiasing)
-
-        is_selected = bool(option.state & QStyle.State_Selected)
-        is_hover = bool(option.state & QStyle.State_MouseOver)
-
-        bg_rect = option.rect.adjusted(2, 2, -2, -2)
-        if is_selected:
-            painter.setBrush(QBrush(QColor(Theme.PRIMARY)))
-            painter.setPen(Qt.NoPen)
-            painter.drawRoundedRect(bg_rect, 6, 6)
-        elif is_hover:
-            painter.setBrush(QBrush(QColor(Theme.PRIMARY_LIGHT)))
-            painter.setPen(Qt.NoPen)
-            painter.drawRoundedRect(bg_rect, 6, 6)
-        else:
-            painter.setBrush(QBrush(QColor(Theme.BG_PANEL)))
-            painter.setPen(QPen(QColor(Theme.BORDER), 1))
-            painter.drawRoundedRect(bg_rect, 6, 6)
-
-        task_num = index.data(Qt.UserRole + 1) or "?"
-        fname = index.data(Qt.UserRole + 2) or ""
-        date_str = index.data(Qt.UserRole + 3) or "—"
-        answer = index.data(Qt.UserRole + 4) or "—"
-        level = index.data(Qt.UserRole + 5)
-        if level is None:
-            level = 0
-        file_exists = index.data(Qt.UserRole + 6)
-        if file_exists is None:
-            file_exists = True
-
-        # Бейдж номера задания
-        badge_w = 44
-        badge_h = 20
-        badge_rect = QRect(bg_rect.left() + 8, bg_rect.top() + 7, badge_w, badge_h)
-        badge_color = QColor(255, 255, 255, 60) if is_selected else QColor(Theme.PRIMARY_LIGHT)
-        painter.setBrush(QBrush(badge_color))
-        painter.setPen(Qt.NoPen)
-        painter.drawRoundedRect(badge_rect, 4, 4)
-
-        badge_font = QFont(Theme.FONT_FAMILY, 9, QFont.Bold)
-        painter.setFont(badge_font)
-        painter.setPen(QColor("white") if is_selected else QColor(Theme.PRIMARY))
-        painter.drawText(badge_rect, Qt.AlignCenter, f"№ {task_num}")
-
-        # Имя файла
-        fname_font = QFont("Consolas" if "Consolas" in QFont().families() else Theme.FONT_FAMILY, 10, QFont.Bold)
-        painter.setFont(fname_font)
-        painter.setPen(QColor("white") if is_selected else QColor(Theme.TEXT_PRIMARY))
-        fname_rect = QRect(badge_rect.right() + 8, bg_rect.top() + 7, max(10, bg_rect.width() - badge_w - 24), 20)
-        metrics = painter.fontMetrics()
-        elided_fname = metrics.elidedText(fname, Qt.ElideMiddle, max(10, fname_rect.width()))
-        painter.drawText(fname_rect, Qt.AlignLeft | Qt.AlignVCenter, elided_fname)
-
-        # Вторая строка: дата, ответ, уровень
-        row2_font = QFont(Theme.FONT_FAMILY, 9)
-        painter.setFont(row2_font)
-        row2_color = QColor(220, 235, 255) if is_selected else QColor(Theme.TEXT_TERTIARY)
-        painter.setPen(row2_color)
-        row2_rect = QRect(bg_rect.left() + 10, bg_rect.top() + 29, max(10, bg_rect.width() - 20), 18)
-
-        missing_tag = "  [нет файла]" if not file_exists else ""
-        row2_text = f"🕒 {date_str}   •   Отв: {answer}   •   Ур: {level}{missing_tag}"
-        painter.drawText(row2_rect, Qt.AlignLeft | Qt.AlignVCenter, row2_text)
-
-        painter.restore()
 
 
 class _TitleBar(QFrame):
@@ -127,6 +53,18 @@ class _TitleBar(QFrame):
 class TasksEditorQt(QMainWindow):
     """Редактор заданий: текст, изображения, уровни, навыки, каскадный пересчёт."""
 
+    #: Заголовок и ширина колонки (None — колонка тянется на остаток).
+    TASK_COLUMNS = (
+        ("№", 42),
+        ("Файл", None),
+        ("Ответ", 84),
+        ("Ур.", 38),
+        ("Дата", 112),
+        ("Активно", 72),
+    )
+    #: Столбец с галочкой участия задания в тестах (последний по списку).
+    ACTIVE_COLUMN = len(TASK_COLUMNS) - 1
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Редактор заданий")
@@ -143,6 +81,9 @@ class TasksEditorQt(QMainWindow):
         self.sort_mode = "date_desc"
         self.current_idx = -1
         self.db_path = os.path.join(_state.filepath, "database.db") if _state.filepath else ""
+        # Текст редактора пригоден к сохранению только после успешного чтения
+        # списка заданий: иначе «Сохранить» записала бы пустую таблицу.
+        self._text_ready = True
 
         self._build_ui()
         self._load_tasks()
@@ -214,6 +155,19 @@ class TasksEditorQt(QMainWindow):
         self.search_input.textChanged.connect(self._on_search_changed)
         tools_layout.addWidget(self.search_input)
 
+        self.only_active_check = QCheckBox("Показывать только активные")
+        self.only_active_check.setStyleSheet(
+            f"font-size: 11px; color: {Theme.TEXT_SECONDARY};"
+        )
+        self.only_active_check.setToolTip(
+            "Выключенные задания остаются в базе и в истории, "
+            "но не попадают ни в один новый вариант."
+        )
+        self.only_active_check.toggled.connect(
+            lambda _checked: self._apply_filter_and_sort(preserve_selection=True)
+        )
+        tools_layout.addWidget(self.only_active_check)
+
         sort_row = QHBoxLayout()
         sort_row.setSpacing(6)
         sort_lbl = QLabel("Сортировка:")
@@ -239,16 +193,54 @@ class TasksEditorQt(QMainWindow):
 
         left_layout.addLayout(tools_layout)
 
-        self.task_list = QListWidget()
-        self.task_list.setItemDelegate(TaskListItemDelegate(self.task_list))
-        self.task_list.setStyleSheet(f"""
-            QListWidget {{
+        self.task_table = QTableWidget(0, len(self.TASK_COLUMNS))
+        self.task_table.setHorizontalHeaderLabels(
+            [title for title, _width in self.TASK_COLUMNS]
+        )
+        self.task_table.verticalHeader().setVisible(False)
+        self.task_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.task_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.task_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.task_table.setAlternatingRowColors(False)
+        self.task_table.setShowGrid(False)
+        self.task_table.setWordWrap(False)
+        self.task_table.setStyleSheet(f"""
+            QTableWidget {{
                 background-color: {Theme.BG_BASE}; border: 1px solid {Theme.BORDER};
-                border-radius: 6px; padding: 3px; outline: none;
+                border-radius: 6px; outline: none;
+                color: {Theme.TEXT_PRIMARY}; gridline-color: {Theme.DIVIDER};
+            }}
+            QTableWidget::item {{ padding: 2px 6px; }}
+            QTableWidget::item:selected {{
+                background-color: {Theme.PRIMARY}; color: white;
+            }}
+            QTableWidget::indicator {{
+                width: 15px; height: 15px; border-radius: 4px;
+                border: 1px solid #94A3B8; background: #FFFFFF;
+            }}
+            QTableWidget::indicator:checked {{
+                background: {Theme.PRIMARY}; border-color: {Theme.PRIMARY};
+            }}
+            QHeaderView::section {{
+                background-color: {Theme.BG_PANEL}; color: {Theme.TEXT_SECONDARY};
+                border: none; border-bottom: 1px solid {Theme.BORDER};
+                padding: 4px 6px; font-size: 11px; font-weight: bold;
             }}
         """)
-        self.task_list.currentRowChanged.connect(self._on_task_selected)
-        left_layout.addWidget(self.task_list, 1)
+        header = self.task_table.horizontalHeader()
+        header.setHighlightSections(False)
+        header.setSectionResizeMode(1, QHeaderView.Stretch)
+        for column, (_title, width) in enumerate(self.TASK_COLUMNS):
+            if width is None:
+                continue
+            header.setSectionResizeMode(column, QHeaderView.Interactive)
+            self.task_table.setColumnWidth(column, width)
+        self.task_table.itemSelectionChanged.connect(self._on_task_selected)
+        self.task_table.itemChanged.connect(self._on_task_item_changed)
+        # Правой кнопкой — массовое включение/выключение выбранных строк.
+        self.task_table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.task_table.customContextMenuRequested.connect(self._show_task_menu)
+        left_layout.addWidget(self.task_table, 1)
 
         splitter.addWidget(left)
 
@@ -278,7 +270,14 @@ class TasksEditorQt(QMainWindow):
         right_layout.addWidget(self.top_bar)
         right_layout.addWidget(self.tabs, 1)
         splitter.addWidget(right)
-        splitter.setSizes([360, 840])
+        # Список заданий — таблица на шесть колонок: левой панели нужно
+        # больше места, чем старому списку. Размер применяем после первого
+        # прохода раскладки, иначе Qt пересчитывает его по sizeHint табов.
+        left.setMinimumWidth(430)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        self.splitter = splitter
+        QTimer.singleShot(0, lambda: splitter.setSizes([620, 780]))
 
         layout.addWidget(splitter, 1)
 
@@ -315,6 +314,7 @@ class TasksEditorQt(QMainWindow):
         save_text_btn = self._make_btn("💾 Сохранить изменения", accent=True, compact=True)
         save_text_btn.clicked.connect(self._save_text_changes)
         row.addWidget(save_text_btn)
+        self.save_text_btn = save_text_btn
 
         add_task_btn = self._make_btn("➕ Добавить задачу", compact=True)
         add_task_btn.clicked.connect(self._add_task_dialog)
@@ -568,6 +568,9 @@ class TasksEditorQt(QMainWindow):
         if self.task_filter:
             filtered = [t for t in filtered if t.get("image_path", "").startswith(self.task_filter + "/")]
 
+        if self.only_active_check.isChecked():
+            filtered = [t for t in filtered if t.get("active", 1)]
+
         search_query = self.search_input.text().strip().lower()
         if search_query:
             filtered = [
@@ -594,38 +597,208 @@ class TasksEditorQt(QMainWindow):
             self.count_badge.setText(str(len(self.tasks)))
         else:
             self.count_badge.setText(f"{len(self.tasks)} из {len(self.all_tasks)}")
+        active_total = sum(1 for t in self.all_tasks if t.get("active", 1))
+        self.count_badge.setToolTip(
+            f"Активных заданий: {active_total} из {len(self.all_tasks)}"
+        )
 
-        # Заполнение списка
-        self.task_list.blockSignals(True)
-        self.task_list.clear()
+        # Заполнение таблицы
+        table = self.task_table
+        table.blockSignals(True)
+        table.setRowCount(len(self.tasks))
         select_row = -1
-        for i, t in enumerate(self.tasks):
+        inactive_color = QColor(Theme.TEXT_TERTIARY)
+        for row, t in enumerate(self.tasks):
             path = t.get("image_path", "")
             task_num = path.split("/")[0] if "/" in path else "?"
             fname = t.get("filename", "") or (os.path.basename(path) if path else "?")
-            item = QListWidgetItem()
-            item.setData(Qt.UserRole + 1, task_num)
-            item.setData(Qt.UserRole + 2, fname)
-            item.setData(Qt.UserRole + 3, t.get("date_str", "—"))
-            item.setData(Qt.UserRole + 4, t.get("answer", "—"))
-            item.setData(Qt.UserRole + 5, t.get("level", 0))
-            item.setData(Qt.UserRole + 6, t.get("file_exists", True))
-            self.task_list.addItem(item)
+            is_active = bool(t.get("active", 1))
+            level_value = t.get("level", 0)
+            date_text = t.get("date_str", "—")
+            if not t.get("file_exists", True):
+                date_text = "нет файла"
+            values = (
+                task_num,
+                fname,
+                str(t.get("answer", "—")) or "—",
+                str(level_value),
+                date_text,
+            )
+            for column, value in enumerate(values):
+                cell = QTableWidgetItem(str(value))
+                cell.setData(Qt.UserRole, t.get("id"))
+                if column == 0:
+                    cell.setTextAlignment(Qt.AlignCenter)
+                if column in (3, 4):
+                    cell.setTextAlignment(Qt.AlignCenter)
+                if not is_active:
+                    cell.setForeground(inactive_color)
+                if not t.get("file_exists", True) and column == 4:
+                    cell.setForeground(QColor("#DC2626"))
+                table.setItem(row, column, cell)
+
+            check = QTableWidgetItem()
+            check.setFlags(
+                Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable
+            )
+            check.setData(Qt.UserRole, t.get("id"))
+            check.setCheckState(Qt.Checked if is_active else Qt.Unchecked)
+            check.setToolTip(
+                "Задание участвует в новых вариантах"
+                if is_active
+                else "Выключено: в новых вариантах не появляется"
+            )
+            table.setItem(row, self.ACTIVE_COLUMN, check)
+
             if current_path and path == current_path:
-                select_row = i
-        self.task_list.blockSignals(False)
+                select_row = row
+        table.blockSignals(False)
 
         if select_row >= 0:
-            self.task_list.setCurrentRow(select_row)
+            table.setCurrentCell(select_row, 0)
         elif self.tasks:
-            self.task_list.setCurrentRow(0)
+            table.setCurrentCell(0, 0)
         else:
             self.current_idx = -1
             self.image_label.setText("Заданий не найдено")
             self.date_label.setText("—")
             self.answer_label.setText("—")
 
-    def _on_task_selected(self, idx):
+    def _on_task_item_changed(self, item):
+        """Галочка «Активно»: включает/выключает задание в выдаче вариантов."""
+        if item is None or item.column() != self.ACTIVE_COLUMN:
+            return
+        row = item.row()
+        if row < 0 or row >= len(self.tasks):
+            return
+        task = self.tasks[row]
+        task_id = task.get("id")
+        if task_id is None:
+            return
+        active = item.checkState() == Qt.Checked
+        if active == bool(task.get("active", 1)):
+            return
+        try:
+            set_task_active(_state.filepath, task_id, active)
+        except Exception as exc:  # noqa: BLE001 — база занята или недоступна
+            item.setCheckState(Qt.Unchecked if active else Qt.Checked)
+            QMessageBox.warning(
+                self, "Не удалось сохранить", f"Флаг активности не записан: {exc}"
+            )
+            return
+        task["active"] = 1 if active else 0
+        self._style_row(row, active)
+        log_action(
+            f"Задание {task.get('image_path', '')}: "
+            f"{'включено' if active else 'выключено'} в тестах"
+        )
+        self._show_toast(
+            f"{'Включено' if active else 'Выключено'}: {task.get('filename', '')}"
+        )
+        # Обновляем счётчик «активных N из M» и, если включён фильтр
+        # «только активные», убираем строку из списка — но после того,
+        # как делегат закончит работу с этим элементом.
+        QTimer.singleShot(0, self._after_active_toggle)
+
+    def _show_task_menu(self, pos) -> None:
+        """Контекстное меню: включить или выключить выбранные задания."""
+        rows = self._selected_rows()
+        if not rows:
+            return
+        menu = QMenu(self.task_table)
+        plural = f" ({len(rows)})" if len(rows) > 1 else ""
+        turn_on = menu.addAction(f"Включить в тестах{plural}")
+        turn_off = menu.addAction(f"Выключить в тестах{plural}")
+        menu.addSeparator()
+        menu.addAction("Только активные").setCheckable(True)
+        only_active = menu.actions()[-1]
+        only_active.setChecked(self.only_active_check.isChecked())
+        chosen = menu.exec(self.task_table.viewport().mapToGlobal(pos))
+        if chosen is None:
+            return
+        if chosen is only_active:
+            self.only_active_check.setChecked(only_active.isChecked())
+            return
+        self._set_rows_active(rows, chosen is turn_on)
+
+    def _selected_rows(self) -> list[int]:
+        """Уникальные строки выделения (без повторов по колонкам)."""
+        selection = self.task_table.selectionModel()
+        if selection is None:
+            return []
+        return sorted({index.row() for index in selection.selectedRows()})
+
+    def _set_rows_active(self, rows: list[int], active: bool) -> None:
+        """Массово включает или выключает задания; пишет только изменённые."""
+        changed = 0
+        for row in rows:
+            if not (0 <= row < len(self.tasks)):
+                continue
+            task = self.tasks[row]
+            if bool(task.get("active", 1)) == active:
+                continue
+            task_id = task.get("id")
+            if task_id is None:
+                continue
+            try:
+                set_task_active(_state.filepath, task_id, active)
+            except Exception as exc:  # noqa: BLE001 — база занята
+                QMessageBox.warning(
+                    self,
+                    "Не удалось сохранить",
+                    f"Флаг активности не записан: {exc}",
+                )
+                break
+            task["active"] = 1 if active else 0
+            changed += 1
+        if not changed:
+            return
+        log_action(
+            f"Задания: {changed} "
+            f"{'включено' if active else 'выключено'} в тестах"
+        )
+        self._show_toast(
+            f"{'Включено' if active else 'Выключено'} заданий: {changed}"
+        )
+        self._load_tasks()
+
+    def _after_active_toggle(self) -> None:
+        """Обновляет счётчик, а при фильтре «только активные» — и список.
+
+        ``tasks_editor_saved`` здесь не шлём: он перечитывает таблицу во
+        всех открытых редакторах, и список прыгал бы под курсором на
+        каждый клик. Счётчики графиков пересчитываются по mtime базы.
+        """
+        if self.only_active_check.isChecked():
+            self._apply_filter_and_sort(preserve_selection=True)
+            return
+        active_total = sum(1 for t in self.all_tasks if t.get("active", 1))
+        self.count_badge.setToolTip(
+            f"Активных заданий: {active_total} из {len(self.all_tasks)}"
+        )
+
+    def _style_row(self, row, active):
+        """Выключенная строка гаснет, чтобы список читался одним взглядом."""
+        table = self.task_table
+        table.blockSignals(True)
+        try:
+            color = (
+                QColor(Theme.TEXT_PRIMARY) if active else QColor(Theme.TEXT_TERTIARY)
+            )
+            missing = not self.tasks[row].get("file_exists", True)
+            for column in range(self.ACTIVE_COLUMN):
+                cell = table.item(row, column)
+                if cell is None:
+                    continue
+                if column == 4 and missing:
+                    cell.setForeground(QColor("#DC2626"))
+                else:
+                    cell.setForeground(color)
+        finally:
+            table.blockSignals(False)
+
+    def _on_task_selected(self):
+        idx = self.task_table.currentRow()
         if idx < 0 or idx >= len(self.tasks):
             return
         self.current_idx = idx
@@ -670,11 +843,10 @@ class TasksEditorQt(QMainWindow):
             upsert_task(_state.filepath, path, answer, str(new_level), str(new_ref))
             task["level"] = str(new_level)
             task["reference_level"] = str(new_ref)
-            # Обновляем элемент списка
-            item = self.task_list.item(self.current_idx)
-            if item:
-                item.setData(Qt.UserRole + 5, new_level)
-                self.task_list.update()
+            # Обновляем строку таблицы, не перестраивая список
+            cell = self.task_table.item(self.current_idx, 3)
+            if cell is not None:
+                cell.setText(str(new_level))
             log_action(
                 f"Изменён уровень задания {path}: {old_level} → {new_level}"
             )
@@ -791,13 +963,43 @@ class TasksEditorQt(QMainWindow):
         try:
             self.text_edit.setPlainText(format_tasks_text(_state.filepath))
         except Exception:
-            self.text_edit.setPlainText(" ")
+            # Читать не удалось — писать поверх нельзя: сохранение текста
+            # сделало бы DELETE FROM tasks.
+            self._text_ready = False
+            self.text_edit.setPlainText("")
+            self.text_edit.setReadOnly(True)
+            if hasattr(self, "save_text_btn"):
+                self.save_text_btn.setEnabled(False)
+            self._show_toast("Не удалось прочитать список заданий", error=True)
+            return
+        self._text_ready = True
+        self.text_edit.setReadOnly(False)
+        if hasattr(self, "save_text_btn"):
+            self.save_text_btn.setEnabled(True)
 
     def _save_text_changes(self):
-        try:
-            skipped = replace_tasks_from_text(
-                _state.filepath, self.text_edit.toPlainText()
+        if not self._text_ready:
+            self._show_toast(
+                "Список заданий не прочитан — сохранение заблокировано",
+                error=True,
             )
+            return
+        text = self.text_edit.toPlainText()
+        line_count = sum(1 for line in text.splitlines() if line.strip())
+        reply = QMessageBox.question(
+            self,
+            "Сохранить изменения",
+            (
+                f"Применить текст к банку заданий ({line_count} строк)?\n\n"
+                "Текущая таблица tasks будет полностью заменена этим списком."
+            ),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        try:
+            skipped = replace_tasks_from_text(_state.filepath, text)
             self._refresh_text()
             self._load_tasks()
             log_action(

@@ -58,6 +58,7 @@ from app.core import test_history_repo
 from app.core.app_paths import read_set_txt
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
+from app.core.tasks_repository import active_task_filenames
 from app.ui_qt.bridge import app_bridge
 from app.ui_qt.design.widgets import remove_window_close_button
 from app.ui_qt.theme import Theme
@@ -929,17 +930,25 @@ class ManageSkillsDialog(QDialog):
         try:
             conn = sqlite3.connect(self.db_file)
             c = conn.cursor()
+            # Счётчик показывает только активные задания: выключенные строки
+            # остались в task_skills после импорта, «сироты» не в счёте.
             if t_type == 0:
                 c.execute("""
                     SELECT s.skill_id, s.task_type, s.skill_name, s.priority,
-                           (SELECT COUNT(*) FROM task_skills ts WHERE ts.skill_id = s.skill_id)
+                           (SELECT COUNT(*) FROM task_skills ts
+                              JOIN tasks t ON t.image_path = ts.task_id
+                             WHERE ts.skill_id = s.skill_id
+                               AND COALESCE(t.active, 1) = 1)
                     FROM skills s
                     ORDER BY s.task_type, s.skill_name
                 """)
             else:
                 c.execute("""
                     SELECT s.skill_id, s.task_type, s.skill_name, s.priority,
-                           (SELECT COUNT(*) FROM task_skills ts WHERE ts.skill_id = s.skill_id)
+                           (SELECT COUNT(*) FROM task_skills ts
+                              JOIN tasks t ON t.image_path = ts.task_id
+                             WHERE ts.skill_id = s.skill_id
+                               AND COALESCE(t.active, 1) = 1)
                     FROM skills s
                     WHERE s.task_type = ?
                     ORDER BY s.skill_name
@@ -1245,6 +1254,13 @@ class CopyFromFileDialog(QDialog):
     def _load_files(self):
         storage = TaskStorage(self.image_base)
         entries = storage.task_files(self.task_type)
+        # Файлы выключенных заданий в выбор не попадают: копировать навыки
+        # нужно с задания, которое реально участвует в работе.
+        active_names = active_task_filenames(self.image_base)
+        if active_names is not None:
+            entries = [
+                (name, full) for name, full in entries if name in active_names
+            ]
         files_by_name = {name: full for name, full in entries}
         all_files = [
             name
@@ -1945,7 +1961,7 @@ class SkillsEditorQt(QMainWindow):
         else:
             self.image_base = read_set_txt() or os.path.join(
                 os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                "fle",
+                "fle13112026",
             )
 
         self.image_base = self.image_base.rstrip("/").rstrip("\\")
@@ -2671,6 +2687,13 @@ class SkillsEditorQt(QMainWindow):
         storage = TaskStorage(self.image_base)
         folder = storage.existing_task_dir(self.current_task_type)
         entries = storage.task_files(self.current_task_type)
+        # Папка отдаёт и выключенные задания — в списке оставляем только
+        # активные файлы, как это делают отборы вариантов в app/testing.
+        active_names = active_task_filenames(self.image_base)
+        if active_names is not None:
+            entries = [
+                (name, full) for name, full in entries if name in active_names
+            ]
         self.task_files = []
         self.file_combo.blockSignals(True)
         self.file_combo.clear()

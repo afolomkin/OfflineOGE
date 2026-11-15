@@ -199,10 +199,14 @@ class SkillTasksDialog(QDialog):
         try:
             conn = sqlite3.connect(db_path())
             cur = conn.cursor()
+            # Выключенные задания и «сироты» из task_skills не показываем:
+            # сейчас это старые задания, оставшиеся после импорта.
             cur.execute(
                 "SELECT DISTINCT ts.task_id, t.level, t.answer"
                 " FROM task_skills ts LEFT JOIN tasks t ON ts.task_id = t.image_path"
-                " WHERE ts.skill_id = ? ORDER BY ts.task_id",
+                " WHERE ts.skill_id = ?"
+                "   AND t.image_path IS NOT NULL AND COALESCE(t.active, 1) = 1"
+                " ORDER BY ts.task_id",
                 (skill_id,),
             )
             for task_id, level, answer in cur.fetchall():

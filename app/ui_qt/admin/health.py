@@ -12,20 +12,22 @@ import os
 import time
 from datetime import datetime
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontDatabase
 from PySide6.QtWidgets import (
+    QDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QMessageBox,
+    QPlainTextEdit,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from app import _state
-from app.core import backup, db_guard, presence
+from app.core import backup, db_guard, error_log, presence
 from app.core.db_health import build_report, delete_orphan_tests
 from app.ui_qt.common import ask_yes_no
 from app.ui_qt.design.widgets import Card, fit_table_columns, make_button
@@ -37,6 +39,17 @@ from app.ui_qt.stats.common import (
     summary_chip,
 )
 from app.ui_qt.theme import Theme
+
+#: Сколько последних строк журнала показывать в диалоге.
+ERROR_LOG_LINES = 300
+
+
+def _mono_font() -> QFont:
+    """Моноширинный шрифт системы: журналы читаются по столбцам."""
+    font = QFontDatabase.systemFont(QFontDatabase.FixedFont)
+    font.setPointSize(10)
+    font.setFixedPitch(True)
+    return font
 
 
 def human_size(size: int) -> str:
@@ -161,6 +174,7 @@ class HealthPage(QWidget):
 
         layout.addWidget(self._build_lock_card())
         layout.addWidget(self._build_integrity_card())
+        layout.addWidget(self._build_error_log_card())
         layout.addWidget(self._build_backups_card(), 3)
         layout.addWidget(self._build_problems_card(), 2)
 
@@ -213,6 +227,32 @@ class HealthPage(QWidget):
         card.body.addLayout(top)
         self.integrity_detail = _hint("")
         card.body.addWidget(self.integrity_detail)
+        return card
+
+    def _build_error_log_card(self) -> Card:
+        """Карточка «Журнал ошибок»: падения старта и слотов Qt."""
+        card = Card(margins=(18, 14, 18, 14), spacing=8)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        top.addWidget(_section_title("Журнал ошибок"))
+        self.error_log_status = QLabel("—")
+        self.error_log_status.setStyleSheet(
+            f"font-size: 13px; font-weight: 600; color: {Theme.TEXT_SECONDARY};"
+            "background: transparent;"
+        )
+        top.addWidget(self.error_log_status)
+        top.addStretch()
+        show_btn = make_button(
+            "Показать последние ошибки", "secondary", "fa5s.list-ul", 32
+        )
+        show_btn.clicked.connect(self._show_error_log)
+        top.addWidget(show_btn)
+        open_btn = make_button("Открыть журнал", "ghost", "fa5s.file-alt", 32)
+        open_btn.clicked.connect(self._open_error_log)
+        top.addWidget(open_btn)
+        card.body.addLayout(top)
+        self.error_log_detail = _hint("")
+        card.body.addWidget(self.error_log_detail)
         return card
 
     def _build_backups_card(self) -> Card:
@@ -298,6 +338,7 @@ class HealthPage(QWidget):
         self.chip_problems_val.setText(str(problems))
 
         self._render_integrity(report)
+        self._render_error_log()
         self._render_backups(base, report)
         self._render_problems(report)
         self._render_lock(None)
@@ -326,6 +367,34 @@ class HealthPage(QWidget):
             f"font-size: 13px; font-weight: 600; color: {color}; background: transparent;"
         )
         self.integrity_detail.setText(detail)
+
+    def _render_error_log(self) -> None:
+        """Состояние журнала ошибок: путь, время последней записи, размер."""
+        path = error_log.log_path()
+        try:
+            stat = os.stat(path)
+        except OSError:
+            stat = None
+        if stat is None or stat.st_size <= 0:
+            self.error_log_status.setText("Записей нет")
+            self.error_log_status.setStyleSheet(
+                f"font-size: 13px; font-weight: 600; color: {Theme.SUCCESS};"
+                "background: transparent;"
+            )
+            self.error_log_detail.setText(
+                f"Падений не зафиксировано. Файл: {path}. "
+                "Сюда попадают исключения при старте и внутри окон."
+            )
+            return
+        self.error_log_status.setText("Есть записи")
+        self.error_log_status.setStyleSheet(
+            f"font-size: 13px; font-weight: 600; color: {Theme.WARNING};"
+            "background: transparent;"
+        )
+        self.error_log_detail.setText(
+            f"Последняя запись: {_format_time(stat.st_mtime)} · "
+            f"{human_size(stat.st_size)} · {path}"
+        )
 
     def _render_backups(self, base: str, report) -> None:
         infos = backup.list_backups(base)
@@ -534,6 +603,63 @@ class HealthPage(QWidget):
             )
             return
         open_file(path)
+
+    # ---------------------------------------------------------- журнал ошибок
+    def _open_error_log(self) -> None:
+        """Открывает файл журнала системным просмотрщиком."""
+        path = error_log.log_path()
+        if not os.path.isfile(path):
+            QMessageBox.information(
+                self,
+                "Журнал ошибок",
+                "Записей пока нет: ошибок при запуске и в работе не было.\n\n"
+                f"Файл появится здесь: {path}",
+            )
+            self._render_error_log()
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def _show_error_log(self) -> None:
+        """Показывает последние строки журнала в окне только для чтения."""
+        self._error_log_dialog().exec()
+
+    def _error_log_dialog(self) -> QDialog:
+        """Окно с последними строками журнала.
+
+        Отдельным методом: окно можно собрать без запуска модального цикла.
+        """
+        path = error_log.log_path()
+        text = error_log.tail(ERROR_LOG_LINES)
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Журнал ошибок")
+        dialog.resize(920, 560)
+        page_background(dialog)
+
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(10)
+        layout.addWidget(_section_title("Последние ошибки"))
+
+        view = QPlainTextEdit()
+        view.setReadOnly(True)
+        view.setFont(_mono_font())
+        view.setPlainText(text or "Записей пока нет.")
+        layout.addWidget(view, 1)
+        layout.addWidget(
+            _hint(f"Файл: {path} · показаны последние {ERROR_LOG_LINES} строк")
+        )
+
+        bottom = QHBoxLayout()
+        bottom.addStretch()
+        open_btn = make_button("Открыть файл", "secondary", "fa5s.file-alt", 32)
+        open_btn.clicked.connect(self._open_error_log)
+        bottom.addWidget(open_btn)
+        close_btn = make_button("Закрыть", "primary", None, 32)
+        close_btn.clicked.connect(dialog.accept)
+        bottom.addWidget(close_btn)
+        layout.addLayout(bottom)
+
+        return dialog
 
     # ------------------------------------------------------------ действия
     def _check_integrity(self) -> None:

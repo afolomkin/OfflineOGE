@@ -475,7 +475,14 @@ class TaskSummaryPage(QWidget):
         )
         ax.set_xlabel("Дата")
         ax.set_ylabel("Средний балл")
-        ax.set_ylim(0, 11)
+        # Верхняя граница — по профилю предмета и по самим данным: фиксированные
+        # 11 баллов обрезали график, когда заданий в профиле больше 12.
+        top = max(
+            int(current_profile().task_count),
+            int(round(max(averages, default=0.0))),
+            1,
+        )
+        ax.set_ylim(0, top * 1.1)
         polish_axes(ax, grid_axis="y")
         ax.legend(frameon=False)
         fig.subplots_adjust(left=0.07, right=0.99, top=0.94, bottom=0.14)

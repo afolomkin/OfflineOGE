@@ -8,9 +8,12 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 
-SCHEMA_VERSION = 1
+#: 2 — добавлена колонка test_history.finished_at (момент сдачи);
+#: 3 — добавлена колонка tasks.active (задание участвует в тестах).
+SCHEMA_VERSION = 3
 
 _MAIN_SCHEMA = (
     """
@@ -72,7 +75,8 @@ _MAIN_SCHEMA = (
         image_path TEXT NOT NULL UNIQUE,
         answer TEXT NOT NULL DEFAULT '',
         level INTEGER NOT NULL DEFAULT 0,
-        reference_level INTEGER NOT NULL DEFAULT 0
+        reference_level INTEGER NOT NULL DEFAULT 0,
+        active INTEGER NOT NULL DEFAULT 1
     )
     """,
     """
@@ -123,10 +127,38 @@ _INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_messages_student ON messages(student_id)",
     "CREATE INDEX IF NOT EXISTS idx_messages_unread ON messages(student_id, is_read)",
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_image_path ON tasks(image_path)",
-    "CREATE INDEX IF NOT EXISTS idx_task_mistakes_task_path ON task_mistakes(task_path)",
+    "CREATE INDEX IF NOT EXISTS idx_tasks_active ON tasks(active)",
+    "CREATE INDEX IF NOT EXISTS idx_task_mistakes_task_path "
+    "ON task_mistakes(task_path)",
     "CREATE INDEX IF NOT EXISTS idx_test_history_student ON test_history(student_id)",
     "CREATE INDEX IF NOT EXISTS idx_test_history_date ON test_history(test_date)",
 )
+
+
+def _index_names() -> tuple[str, ...]:
+    """Имена индексов из ``_INDEXES`` для проверки готовности схемы."""
+    names: list[str] = []
+    for statement in _INDEXES:
+        match = re.search(r"INDEX\s+IF\s+NOT\s+EXISTS\s+(\w+)", statement, re.I)
+        if match:
+            names.append(match.group(1))
+    return tuple(names)
+
+
+#: Имена индексов в том же порядке, что и ``_INDEXES``.
+_INDEX_NAMES = _index_names()
+
+
+def _missing_indexes(conn: sqlite3.Connection) -> set[str]:
+    """Каких индексов из ``_INDEXES`` нет в ``sqlite_master``."""
+    existing = {
+        row[0]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'"
+        ).fetchall()
+    }
+    return {name for name in _INDEX_NAMES if name not in existing}
+
 
 _STUDENTS_COLUMNS = {
     "klass": "TEXT NOT NULL DEFAULT ''",
@@ -147,12 +179,17 @@ _TEST_HISTORY_COLUMNS = {
     "academic_year": "TEXT NOT NULL DEFAULT ''",
     "blocked": "INTEGER NOT NULL DEFAULT 0",
     "anti_cheat": "TEXT NOT NULL DEFAULT ''",
+    # Момент сдачи ("YYYY-MM-DDTHH:MM:SS"). Нужен, чтобы записи выстраивались
+    # по порядку решения, а не по номеру варианта: id варианта случайный.
+    "finished_at": "TEXT NOT NULL DEFAULT ''",
 }
 
 _TASKS_COLUMNS = {
     "answer": "TEXT NOT NULL DEFAULT ''",
     "level": "INTEGER NOT NULL DEFAULT 0",
     "reference_level": "INTEGER NOT NULL DEFAULT 0",
+    # 1 — задание может попасть в вариант, 0 — выключено в редакторе.
+    "active": "INTEGER NOT NULL DEFAULT 1",
 }
 
 
@@ -177,21 +214,55 @@ def _add_columns(
     return added
 
 
+def _backfill_finished_at(conn: sqlite3.Connection) -> None:
+    """Проставляет момент сдачи старым записям по журналу действий.
+
+    В ``app_log`` каждая сдача оставила строку «Тест завершён: … вариант
+    №<id>» со временем. Журнал короче истории тестов, поэтому у старых
+    записей время остаётся пустым — они встают по дате.
+    """
+    try:
+        rows = conn.execute(
+            "SELECT created_at, action FROM app_log "
+            "WHERE action LIKE 'Тест завершён%' ORDER BY created_at"
+        ).fetchall()
+    except sqlite3.Error:
+        return
+    stamps: dict[int, str] = {}
+    for created_at, action in rows:
+        match = re.search(r"вариант\s*№\s*(\d+)", action or "")
+        if not match or not created_at:
+            continue
+        stamps[int(match.group(1))] = str(created_at)
+    for variant_id, stamp in stamps.items():
+        try:
+            conn.execute(
+                "UPDATE test_history SET finished_at = ? "
+                "WHERE id = ? AND COALESCE(finished_at, '') = ''",
+                (stamp, variant_id),
+            )
+        except sqlite3.Error:
+            continue
+
+
 def ensure_full_schema(base_path: str) -> str:
     """Создаёт/дополняет ``database.db`` и возвращает путь к ней."""
     os.makedirs(base_path, exist_ok=True)
     db_path = database_path(base_path)
     # Быстрый путь для сетевой папки: если схема уже актуальна, не выполняем
-    # ни CREATE, ни ALTER, ни PRAGMA-запись — только читаем user_version.
+    # ни CREATE, ни ALTER, ни PRAGMA-запись — только читаем user_version и
+    # проверяем наличие индексов. Одного user_version мало: индекс
+    # idx_tasks_image_path не создаётся при дублях, и такая база иначе
+    # навсегда осталась бы без индекса.
     if os.path.exists(db_path):
         try:
             probe = sqlite3.connect(db_path, timeout=15)
             try:
                 version = probe.execute("PRAGMA user_version").fetchone()[0]
+                if int(version) >= SCHEMA_VERSION and not _missing_indexes(probe):
+                    return db_path
             finally:
                 probe.close()
-            if int(version) >= SCHEMA_VERSION:
-                return db_path
         except (sqlite3.Error, TypeError, ValueError):
             pass
     conn = sqlite3.connect(db_path, timeout=15)
@@ -213,6 +284,8 @@ def ensure_full_schema(base_path: str) -> str:
             )
 
         history_added = _add_columns(conn, "test_history", _TEST_HISTORY_COLUMNS)
+        if "finished_at" in history_added:
+            _backfill_finished_at(conn)
         if "academic_year" in history_added:
             conn.execute(
                 """
@@ -236,12 +309,17 @@ def ensure_full_schema(base_path: str) -> str:
             },
         )
 
-        for statement in _INDEXES:
+        for name, statement in zip(_INDEX_NAMES, _INDEXES):
             try:
                 conn.execute(statement)
-            except sqlite3.IntegrityError:
-                pass
+            except sqlite3.IntegrityError as exc:
+                # Индекс (обычно уникальный) не создаётся из-за дублей в
+                # данных. Не глотаем молча: база остаётся без индекса, и
+                # это видно в журнале.
+                print(f"[schema] индекс {name} не создан: {exc}")
 
+        # Версию поднимаем только после индексов: при их отсутствии быстрый
+        # путь на следующем запуске снова пойдёт полной миграцией.
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.commit()
     finally:

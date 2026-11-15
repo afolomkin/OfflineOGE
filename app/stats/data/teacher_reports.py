@@ -467,7 +467,10 @@ def load_pattern_data(
                 continue
             attempts[fio][pos].append(1 if task.get("is_solved", 0) == 1 else 0)
             time_value = _parse_task_time(task.get("time", ""))
-            if time_value is not None:
+            # Пустое или мусорное время парсер отдаёт как 0.0 — такие
+            # записи в статистику не попадают, иначе они выглядели бы
+            # как мгновенные решения.
+            if time_value > 0:
                 times[fio][pos].append(time_value)
                 pool[pos].append(time_value)
 
@@ -554,14 +557,28 @@ def load_pattern_data(
     return {"results": results, "total_students": len(attempts)}, None
 
 
-def _parse_task_time(time_str) -> float | None:
+def _parse_task_time(time_str) -> float:
+    """Время решения задания в минутах.
+
+    В базе время хранится как ``MM.SS``: «1.59» — это 1 мин 59 с, а не
+    1.59 минуты (расхождение почти в четверть). Записи без точки —
+    десятичные минуты от старых версий.
+    """
     if not time_str:
-        return None
+        return 0.0
+    text = str(time_str).strip().replace(",", ".")
+    if not text:
+        return 0.0
+    if "." in text:
+        minutes, _, seconds = text.partition(".")
+        try:
+            return float(minutes) + float(seconds or 0) / 60
+        except ValueError:
+            return 0.0
     try:
-        value = float(str(time_str).replace(",", "."))
-        return value if value > 0 else None
-    except (TypeError, ValueError):
-        return None
+        return float(text)
+    except ValueError:
+        return 0.0
 
 
 def _parse_date(value) -> date | None:
