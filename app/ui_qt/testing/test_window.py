@@ -42,6 +42,7 @@ from app.ui_qt.design.widgets import (
     tint,
 )
 from app.ui_qt.theme import Theme
+from app.ui_qt.common import fit_message_buttons as _fit_message_buttons
 from app.ui_qt.testing.canvas import PEN_COLORS, TaskCanvas
 from app.ui_qt.testing.common import (
     ScaledImageLabel,
@@ -1722,6 +1723,7 @@ class TestWindow(QMainWindow):
             no.setText("Выйти без сохранения")
         if cancel is not None:
             cancel.setText("Отмена")
+        _fit_message_buttons(box)
         box.setDefaultButton(QMessageBox.Yes)
         box.setEscapeButton(QMessageBox.Cancel)
         answer = box.exec()

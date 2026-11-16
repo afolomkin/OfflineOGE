@@ -27,6 +27,28 @@ def set_icon(button, name: str, color: str = "white", size: int = 16) -> None:
     button.setIconSize(QSize(size, size))
 
 
+_MESSAGE_BUTTON_PADDING = 30  # 12px по бокам из QSS + рамка
+
+
+def fit_message_buttons(box: QMessageBox) -> None:
+    """Растягивает кнопки QMessageBox под их подписи.
+
+    QMessageBox считает ширину кнопок до применения QSS-паддинга, поэтому
+    длинные русские подписи («Выйти без сохранения») обрезались и текст
+    выглядел съехавшим. Минимальная ширина считается по метрике шрифта.
+    """
+    for button in box.buttons():
+        button.ensurePolished()
+        width = (
+            button.fontMetrics().horizontalAdvance(button.text())
+            + _MESSAGE_BUTTON_PADDING
+        )
+        if not button.icon().isNull():
+            width += button.iconSize().width() + 8
+        if width > button.minimumWidth():
+            button.setMinimumWidth(width)
+
+
 def ask_yes_no(
     parent: QWidget | None,
     title: str,
@@ -47,6 +69,7 @@ def ask_yes_no(
         yes.setText(yes_text)
     if no is not None:
         no.setText(no_text)
+    fit_message_buttons(box)
     box.setDefaultButton(QMessageBox.No if default_no else QMessageBox.Yes)
     return box.exec() == QMessageBox.Yes
 
@@ -192,6 +215,7 @@ __all__ = [
     "ask_yes_no",
     "btn_style",
     "card_style",
+    "fit_message_buttons",
     "pil_to_pixmap",
     "set_icon",
     "shadow",
