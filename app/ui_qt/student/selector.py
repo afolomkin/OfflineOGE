@@ -33,6 +33,7 @@ class StudentSelector(QWidget):
         self.setStyleSheet("background: transparent;")
         self.classes: dict[str, dict[str, list[dict]]] = {}
         self._students: list[dict] = []
+        self._loaded = False
         self._build_ui()
         self._connect()
         self.reload()
@@ -74,12 +75,20 @@ class StudentSelector(QWidget):
         self.patronymic_combo.combo.currentTextChanged.connect(self._on_patronymic_changed)
 
     # -------------------------------------------------------------- loading
-    def reload(self) -> None:
-        """Перечитывает учеников из базы, сохраняя разумный класс по умолчанию."""
+    def reload(self, *, force: bool = True) -> None:
+        """Перечитывает учеников из базы, сохраняя разумный класс по умолчанию.
+
+        ``force=False`` — не ходить в базу, если прошлое чтение удалось:
+        экран «Тестирование» создаёт селектор и сразу же зовёт reload, а
+        второй точно такой запрос по сетевой папке ничего не меняет.
+        """
+        if not force and self._loaded:
+            return
         db_path = os.path.join(_state.filepath, "database.db") if _state.filepath else ""
         self.classes = {}
         self._students = []
 
+        read_ok = True
         try:
             academic_year = _state.current_academic_year or None
             students = read_students_from_db(db_path, academic_year=academic_year)
@@ -88,6 +97,7 @@ class StudentSelector(QWidget):
         except Exception as ex:  # noqa: BLE001
             print(f"Ошибка загрузки учеников: {ex}")
             students = []
+            read_ok = False
 
         for student in students:
             klass = student.get("klass") or ""
@@ -126,6 +136,9 @@ class StudentSelector(QWidget):
         default_class = pick_default_class(self.classes.keys())
         if default_class:
             self.class_combo.combo.setCurrentText(default_class)
+        # Сбой чтения не считается загрузкой: следующий ленивый reload
+        # обязан снова сходить в базу, иначе список останется пустым.
+        self._loaded = read_ok
         self.changed.emit()
 
     # -------------------------------------------------------------- handlers

@@ -17,6 +17,18 @@ def get_drafts_db_path(filepath: str) -> str:
     return os.path.join(filepath, "drafts.db")
 
 
+#: Базы, в которых схема ``test_drafts`` уже проверена. Проверка — три
+#: запроса (таблица, колонки, индексы) перед каждым сохранением черновиков;
+#: схема создаётся один раз и приложением не пересоздаётся, поэтому
+#: положительный результат кэшируется по пути до конца работы программы.
+_schema_checked: set[str] = set()
+
+
+def _schema_key(db_path: str) -> str:
+    """Ключ кэша схемы: пустая строка, если путь неизвестен (не кэшируем)."""
+    return os.path.abspath(db_path) if db_path else ""
+
+
 def _drafts_schema_ready(conn: sqlite3.Connection) -> bool:
     table = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'test_drafts'"
@@ -44,9 +56,14 @@ def _drafts_schema_ready(conn: sqlite3.Connection) -> bool:
     return {"idx_drafts_test_id", "idx_drafts_student"}.issubset(indexes)
 
 
-def _ensure_drafts_schema(conn: sqlite3.Connection) -> bool:
+def _ensure_drafts_schema(conn: sqlite3.Connection, db_path: str = "") -> bool:
     """Создаёт/дополняет схему. Возвращает True, если что-то изменилось."""
+    key = _schema_key(db_path)
+    if key and key in _schema_checked:
+        return False
     if _drafts_schema_ready(conn):
+        if key:
+            _schema_checked.add(key)
         return False
     cur = conn.cursor()
     cur.execute(
@@ -80,6 +97,8 @@ def _ensure_drafts_schema(conn: sqlite3.Connection) -> bool:
         cur.execute("ALTER TABLE test_drafts ADD COLUMN was_erased INTEGER DEFAULT 0")
     if "erased_strokes_json" not in columns:
         cur.execute("ALTER TABLE test_drafts ADD COLUMN erased_strokes_json TEXT")
+    if key:
+        _schema_checked.add(key)
     return True
 
 
@@ -88,7 +107,7 @@ def init_drafts_db(filepath: str) -> str:
     db_path = get_drafts_db_path(filepath)
     conn = sqlite3.connect(db_path, timeout=15)
     try:
-        if _ensure_drafts_schema(conn):
+        if _ensure_drafts_schema(conn, db_path):
             conn.commit()
     finally:
         conn.close()
@@ -125,10 +144,13 @@ def save_test_drafts(
     db_path = get_drafts_db_path(filepath)
     conn = sqlite3.connect(db_path, timeout=15)
     try:
-        _ensure_drafts_schema(conn)
+        _ensure_drafts_schema(conn, db_path)
         cur = conn.cursor()
-        saved_count = 0
 
+        # Один executemany вместо INSERT на каждое задание: черновики
+        # сдаются пачкой (до 10+ заданий), а на сетевой папке каждый
+        # отдельный вызов — лишний поход в базу.
+        rows = []
         for task_idx, tdata in valid_tasks.items():
             strokes_json = json.dumps(tdata.get("strokes") or [], ensure_ascii=False)
             erased_json = json.dumps(
@@ -139,15 +161,7 @@ def save_test_drafts(
                 or tdata.get("was_erased", 0)
                 or 0
             )
-            cur.execute(
-                """
-                INSERT INTO test_drafts (
-                    test_id, student_id, student_name, klass, variant_num,
-                    test_date, task_idx, image_path, student_answer, is_solved,
-                    canvas_width, canvas_height, strokes_json, erased_strokes_json,
-                    was_erased
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
+            rows.append(
                 (
                     test_id,
                     int(student_id or 0),
@@ -164,9 +178,21 @@ def save_test_drafts(
                     strokes_json,
                     erased_json,
                     was_erased,
-                ),
+                )
             )
-            saved_count += 1
+
+        cur.executemany(
+            """
+            INSERT INTO test_drafts (
+                test_id, student_id, student_name, klass, variant_num,
+                test_date, task_idx, image_path, student_answer, is_solved,
+                canvas_width, canvas_height, strokes_json, erased_strokes_json,
+                was_erased
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+        saved_count = len(rows)
 
         conn.commit()
     finally:

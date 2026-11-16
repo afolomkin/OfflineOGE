@@ -170,22 +170,32 @@ def get_setting(base_path: str, key: str, default: str | None = None) -> str | N
     return default if value is None else str(value)
 
 
-def set_setting(base_path: str, key: str, value) -> None:
-    """Записывает (или перезаписывает) значение ``key`` в таблице ``settings``."""
+def set_settings(base_path: str, values: dict[str, str]) -> None:
+    """Записывает набор ключей одной транзакцией.
+
+    На сетевой папке отдельное соединение и commit на каждый ключ дороже
+    самого INSERT: форма настроек пишет по 4-5 значений подряд, а пороги
+    оценок — четыре. Одна схема, один ``executemany``, один commit.
+    """
+    if not values:
+        return
     db_path = get_database_path(base_path)
-    ensure_settings_table(db_path)
+    # Схему создаём в том же соединении: отдельный connect под это — ровно
+    # та переплата, ради которой функция и заведена.
     conn = sqlite3.connect(db_path, timeout=15)
     try:
-        conn.execute(
+        conn.execute(SETTINGS_TABLE_SQL)
+        conn.executemany(
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
-            (key, "" if value is None else str(value)),
+            [(str(key), "" if value is None else str(value)) for key, value in values.items()],
         )
         conn.commit()
     finally:
         conn.close()
-    # Во время старта кэш обязан видеть только что записанное значение.
+    # Во время старта кэш обязан видеть только что записанные значения.
     if _preloaded_base is not None and _cache_key(base_path) == _preloaded_base:
-        _preloaded_values[key] = "" if value is None else str(value)
+        for key, value in values.items():
+            _preloaded_values[str(key)] = "" if value is None else str(value)
     # Профиль предмета собирается из настроек — его кэш тоже устарел.
     try:
         from app.core.subject_profile import invalidate_profile_cache
@@ -193,6 +203,11 @@ def set_setting(base_path: str, key: str, value) -> None:
         invalidate_profile_cache(base_path)
     except Exception:
         pass
+
+
+def set_setting(base_path: str, key: str, value) -> None:
+    """Записывает (или перезаписывает) значение ``key`` в таблице ``settings``."""
+    set_settings(base_path, {key: value})
 
 
 def get_int_setting(base_path: str, key: str, default: int) -> int:
@@ -328,8 +343,10 @@ def get_date_range(base_path: str, default_start: str, default_end: str) -> tupl
 
 def set_date_range(base_path: str, start_date, end_date) -> None:
     """Записывает интервал дат графиков в таблицу ``settings``."""
-    set_setting(base_path, "graph_start_date", start_date)
-    set_setting(base_path, "graph_end_date", end_date)
+    set_settings(
+        base_path,
+        {"graph_start_date": start_date, "graph_end_date": end_date},
+    )
 
 
 def get_current_academic_year(base_path: str) -> str:
@@ -408,8 +425,13 @@ def set_grade_thresholds(
     grade_2_min: int = 0,
 ) -> None:
     """Сохраняет минимальные пороги первичных баллов для оценок в таблицу settings."""
-    set_setting(base_path, "grade_2_min", int(grade_2_min))
-    set_setting(base_path, "grade_3_min", int(grade_3_min))
-    set_setting(base_path, "grade_4_min", int(grade_4_min))
-    set_setting(base_path, "grade_5_min", int(grade_5_min))
+    set_settings(
+        base_path,
+        {
+            "grade_2_min": int(grade_2_min),
+            "grade_3_min": int(grade_3_min),
+            "grade_4_min": int(grade_4_min),
+            "grade_5_min": int(grade_5_min),
+        },
+    )
 

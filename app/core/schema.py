@@ -13,6 +13,9 @@ import sqlite3
 
 #: 2 — добавлена колонка test_history.finished_at (момент сдачи);
 #: 3 — добавлена колонка tasks.active (задание участвует в тестах).
+#: Под индексы версию не поднимаем: быстрый путь ``ensure_full_schema`` уже
+#: сверяет их имена по ``sqlite_master``, поэтому недособранная база уйдёт в
+#: полную миграцию сама, а готовая не заплатит ни одного лишнего запроса.
 SCHEMA_VERSION = 3
 
 _MAIN_SCHEMA = (
@@ -132,6 +135,29 @@ _INDEXES = (
     "ON task_mistakes(task_path)",
     "CREATE INDEX IF NOT EXISTS idx_test_history_student ON test_history(student_id)",
     "CREATE INDEX IF NOT EXISTS idx_test_history_date ON test_history(test_date)",
+    # Поиск ученика идёт как COALESCE(klass,'')/COALESCE(och,'')=? — SQLite
+    # сопоставляет выражение с индексом текстуально, поэтому индексируются
+    # сами выражения, а не колонки. Порядок такой, чтобы префикс
+    # (lname, fname, och) обслуживал ещё и импорт без класса.
+    "CREATE INDEX IF NOT EXISTS idx_students_lname_fname_och_klass "
+    "ON students(lname, fname, COALESCE(och, ''), COALESCE(klass, ''))",
+    # Отчёты по навыкам джойнят task_skills по skill_id, а первичный ключ
+    # покрывает только (task_id, skill_id).
+    "CREATE INDEX IF NOT EXISTS idx_task_skills_skill_id "
+    "ON task_skills(skill_id)",
+    # Журнал фильтруется по периоду created_at >= ? и считает MIN/MAX.
+    "CREATE INDEX IF NOT EXISTS idx_app_log_created_at ON app_log(created_at)",
+    # Последние работы ученика сортируются по выражениям
+    # COALESCE(finished_at,'')/COALESCE(test_date,''): индекс по выражениям
+    # отдаёт порядок сразу и убирает temp b-tree из сортировки.
+    "CREATE INDEX IF NOT EXISTS idx_test_history_student_finished_at "
+    "ON test_history(student_id, COALESCE(finished_at, ''), COALESCE(test_date, ''))",
+    # Чат: выборка последних сообщений ученика по времени.
+    "CREATE INDEX IF NOT EXISTS idx_messages_student_timestamp "
+    "ON messages(student_id, timestamp)",
+    # Справочник навыков: фильтр по типу задания и сортировка по названию.
+    "CREATE INDEX IF NOT EXISTS idx_skills_task_type_skill_name "
+    "ON skills(task_type, skill_name)",
 )
 
 
@@ -158,6 +184,37 @@ def _missing_indexes(conn: sqlite3.Connection) -> set[str]:
         ).fetchall()
     }
     return {name for name in _INDEX_NAMES if name not in existing}
+
+
+def ensure_indexes(conn: sqlite3.Connection) -> tuple[list[str], list[str]]:
+    """Создаёт недостающие индексы из ``_INDEXES``, ничего не удаляя.
+
+    Идемпотентна: присутствие проверяется одним запросом к ``sqlite_master``,
+    поэтому повторный вызов на готовой базе — одно чтение и ни одной записи.
+    Возвращает ``(созданные, уже существующие)``. Коммит остаётся вызывающему:
+    внутри миграции индексы должны попасть в ту же транзакцию.
+    """
+    existing = {
+        row[0]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index'"
+        ).fetchall()
+    }
+    created: list[str] = []
+    present: list[str] = []
+    for name, statement in zip(_INDEX_NAMES, _INDEXES):
+        if name in existing:
+            present.append(name)
+            continue
+        try:
+            conn.execute(statement)
+        except sqlite3.IntegrityError as exc:
+            # Индекс (обычно уникальный) не создаётся из-за дублей в данных.
+            # Не глотаем молча: база остаётся без индекса, и это видно в журнале.
+            print(f"[schema] индекс {name} не создан: {exc}")
+            continue
+        created.append(name)
+    return created, present
 
 
 _STUDENTS_COLUMNS = {
@@ -309,14 +366,9 @@ def ensure_full_schema(base_path: str) -> str:
             },
         )
 
-        for name, statement in zip(_INDEX_NAMES, _INDEXES):
-            try:
-                conn.execute(statement)
-            except sqlite3.IntegrityError as exc:
-                # Индекс (обычно уникальный) не создаётся из-за дублей в
-                # данных. Не глотаем молча: база остаётся без индекса, и
-                # это видно в журнале.
-                print(f"[schema] индекс {name} не создан: {exc}")
+        # Индексы создаёт общая идемпотентная функция: её же зовёт
+        # tools/ensure_indexes.py на живой базе без полной миграции.
+        ensure_indexes(conn)
 
         # Версию поднимаем только после индексов: при их отсутствии быстрый
         # путь на следующем запуске снова пойдёт полной миграцией.

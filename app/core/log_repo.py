@@ -85,27 +85,49 @@ def _task_mistakes_ready(conn: sqlite3.Connection) -> bool:
     return index is not None
 
 
-def _ensure_app_log_table(conn: sqlite3.Connection) -> None:
+#: Базы, в которых наличие таблиц журнала уже проверено. Проверка — это
+#: минимум два системных запроса (``sqlite_master`` плюс поиск индекса) на
+#: каждую запись журнала и каждую ошибку ученика; таблицы приложением не
+#: удаляются, поэтому положительный результат кэшируется до конца работы.
+_app_log_checked: set[str] = set()
+_task_mistakes_checked: set[str] = set()
+
+
+def _schema_key(db_path: str) -> str:
+    """Ключ кэша схемы: пустая строка, если путь неизвестен (не кэшируем)."""
+    return os.path.abspath(db_path) if db_path else ""
+
+
+def _ensure_app_log_table(conn: sqlite3.Connection, db_path: str = "") -> None:
+    key = _schema_key(db_path)
+    if key and key in _app_log_checked:
+        return
     if not _app_log_ready(conn):
         conn.execute(APP_LOG_TABLE_SQL)
+    if key:
+        _app_log_checked.add(key)
 
 
-def _ensure_task_mistakes_table(conn: sqlite3.Connection) -> None:
-    if _task_mistakes_ready(conn):
+def _ensure_task_mistakes_table(conn: sqlite3.Connection, db_path: str = "") -> None:
+    key = _schema_key(db_path)
+    if key and key in _task_mistakes_checked:
         return
-    conn.execute(TASK_MISTAKES_TABLE_SQL)
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_task_mistakes_task_path "
-        "ON task_mistakes(task_path)"
-    )
+    if not _task_mistakes_ready(conn):
+        conn.execute(TASK_MISTAKES_TABLE_SQL)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_task_mistakes_task_path "
+            "ON task_mistakes(task_path)"
+        )
+    if key:
+        _task_mistakes_checked.add(key)
 
 
 def ensure_log_tables(db_path: str) -> None:
     """Создаёт обе таблицы (``app_log`` и ``task_mistakes``), если их нет."""
     conn = sqlite3.connect(db_path, timeout=15)
     try:
-        _ensure_app_log_table(conn)
-        _ensure_task_mistakes_table(conn)
+        _ensure_app_log_table(conn, db_path)
+        _ensure_task_mistakes_table(conn, db_path)
         conn.commit()
     finally:
         conn.close()
@@ -131,7 +153,7 @@ def append_log(
     owns_connection = connection is None
     conn = connection if connection is not None else sqlite3.connect(db_path, timeout=15)
     try:
-        _ensure_app_log_table(conn)
+        _ensure_app_log_table(conn, db_path)
         conn.execute(
             "INSERT INTO app_log "
             "(created_at, action, computer_name, hostname, ip_address, username) "
@@ -164,7 +186,7 @@ def append_mistake(base_path: str, task_path: str) -> None:
     db_path = get_database_path(base_path)
     conn = sqlite3.connect(db_path, timeout=15)
     try:
-        _ensure_task_mistakes_table(conn)
+        _ensure_task_mistakes_table(conn, db_path)
         conn.execute(
             "INSERT INTO task_mistakes (created_at, task_path) VALUES (?, ?)",
             (datetime.now().isoformat(timespec="seconds"), task_path),
@@ -193,7 +215,7 @@ def append_mistakes(
     owns_connection = connection is None
     conn = connection if connection is not None else sqlite3.connect(db_path, timeout=15)
     try:
-        _ensure_task_mistakes_table(conn)
+        _ensure_task_mistakes_table(conn, db_path)
         now = datetime.now().isoformat(timespec="seconds")
         conn.executemany(
             "INSERT INTO task_mistakes (created_at, task_path) VALUES (?, ?)",
@@ -217,7 +239,7 @@ def count_mistakes_per_task(base_path: str) -> list[tuple[str, int]]:
         return []
     conn = sqlite3.connect(db_path, timeout=15)
     try:
-        _ensure_task_mistakes_table(conn)
+        _ensure_task_mistakes_table(conn, db_path)
         rows = conn.execute(
             "SELECT task_path, COUNT(*) AS cnt "
             "FROM task_mistakes "
@@ -234,7 +256,7 @@ def delete_mistakes_by_path(base_path: str, task_path: str) -> int:
     db_path = get_database_path(base_path)
     conn = sqlite3.connect(db_path, timeout=15)
     try:
-        _ensure_task_mistakes_table(conn)
+        _ensure_task_mistakes_table(conn, db_path)
         cur = conn.execute(
             "DELETE FROM task_mistakes WHERE task_path = ?", (task_path,)
         )
@@ -249,7 +271,7 @@ def delete_all_mistakes(base_path: str) -> int:
     db_path = get_database_path(base_path)
     conn = sqlite3.connect(db_path, timeout=15)
     try:
-        _ensure_task_mistakes_table(conn)
+        _ensure_task_mistakes_table(conn, db_path)
         cur = conn.execute("DELETE FROM task_mistakes")
         conn.commit()
         return cur.rowcount or 0

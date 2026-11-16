@@ -40,7 +40,22 @@ _TASK_COLUMNS = {
 }
 
 
-def _tasks_schema_ready(conn: sqlite3.Connection) -> bool:
+#: Базы, в которых схема ``tasks`` уже проверена в этом процессе.
+#: Проверка — три запроса (``sqlite_master``, ``PRAGMA table_info``, индекс) —
+#: выполнялась перед каждым чтением таблицы: на старте приложения это 4 пробы
+#: подряд, а на сетевой папке каждая проба стоит сетевого обхода. Таблица
+#: приложением не удаляется, поэтому положительный результат держим до конца
+#: работы процесса. Ключ — абсолютный путь: рабочую папку можно переключить на
+#: другую базу, и её схема проверяется заново.
+_schema_ready_paths: set[str] = set()
+
+
+def _tasks_schema_ready(
+    conn: sqlite3.Connection, db_path: str | None = None
+) -> bool:
+    key = os.path.abspath(db_path) if db_path else ""
+    if key and key in _schema_ready_paths:
+        return True
     row = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tasks'"
     ).fetchone()
@@ -53,7 +68,11 @@ def _tasks_schema_ready(conn: sqlite3.Connection) -> bool:
         "SELECT 1 FROM sqlite_master "
         "WHERE type = 'index' AND name = 'idx_tasks_image_path'"
     ).fetchone()
-    return index is not None
+    if index is None:
+        return False
+    if key:
+        _schema_ready_paths.add(key)
+    return True
 
 
 def ensure_tasks_table(db_path, *, timeout=DEFAULT_TIMEOUT):
@@ -64,7 +83,7 @@ def ensure_tasks_table(db_path, *, timeout=DEFAULT_TIMEOUT):
     """
     try:
         conn = get_connection(db_path, timeout=timeout)
-        if _tasks_schema_ready(conn):
+        if _tasks_schema_ready(conn, db_path):
             return
         conn.execute(TASKS_TABLE_SQL)
         existing_columns = {
@@ -83,7 +102,12 @@ def ensure_tasks_table(db_path, *, timeout=DEFAULT_TIMEOUT):
             "CREATE INDEX IF NOT EXISTS idx_tasks_active ON tasks(active)"
         )
         conn.commit()
+        # Схема доведена до нужной — дальше проверки не нужны.
+        _schema_ready_paths.add(os.path.abspath(db_path))
     except sqlite3.Error:
+        # Запись/ALTER могли упасть на середине: доверять кэшу для этой базы
+        # больше нельзя, следующая попытка должна проверить схему заново.
+        _schema_ready_paths.discard(os.path.abspath(db_path))
         close_connection(db_path)
         raise
 
@@ -461,12 +485,21 @@ def get_answer_map(base_path):
     return answers
 
 
+def _level_group_key(image_path: str) -> tuple[int, str] | None:
+    """Номер позиции и имя файла из пути вида ``4/4_12.jpg``."""
+    number_text, _sep, name = image_path.partition("/")
+    if not name or not number_text.isdigit():
+        return None
+    return int(number_text), os.path.basename(name)
+
+
 def get_task_filenames_by_level(base_path, level, *, connection=None):
     """Имена файлов по номерам заданий для одного уровня.
 
     Один запрос к таблице ``tasks`` на весь вариант вместо отдельного
     запроса на каждый номер задания — на сетевой базе это заметная
-    экономия времени при старте теста.
+    экономия времени при старте теста. Уровень и активность отсекаются в
+    SQL: остальные строки таблицы для варианта не нужны.
 
     ``connection`` — готовое соединение вызывающего (только чтение): тогда
     второе подключение к файлу базы не открывается. Без него используется
@@ -476,26 +509,68 @@ def get_task_filenames_by_level(base_path, level, *, connection=None):
     grouped: dict[int, list[str]] = {}
     if connection is not None:
         rows = connection.execute(
-            "SELECT image_path, level FROM tasks WHERE active = 1"
+            "SELECT image_path FROM tasks "
+            "WHERE COALESCE(active, 1) = 1 AND COALESCE(level, 0) = ?",
+            (task_level,),
         ).fetchall()
-        pairs = (
-            (normalize_image_path(image_path), int(task_level_value or 0))
-            for image_path, task_level_value in rows
+        paths = (normalize_image_path(row[0]) for row in rows)
+    else:
+        paths = (
+            task["image_path"]
+            for task in list_tasks(base_path)
+            if task.get("active", 1) and int(task["level"]) == task_level
+        )
+    for image_path in paths:
+        entry = _level_group_key(image_path)
+        if entry is None:
+            continue
+        grouped.setdefault(entry[0], []).append(entry[1])
+    return grouped
+
+
+def get_task_filenames_by_level_and_active(base_path, level, *, connection=None):
+    """Задания одного уровня и активные имена из одного чтения ``tasks``.
+
+    Сборке варианта нужны обе выборки: задания по уровню для отбора и полный
+    набор активных имён для резервного выбора прямо из папки. Раньше это были
+    два чтения одной таблицы, каждое со своей пробой схемы — здесь оба
+    результата строятся в одном проходе по одному результату запроса.
+
+    Возвращает ``(grouped, active_names)``: ``grouped`` — как у
+    :func:`get_task_filenames_by_level`, ``active_names`` — как у
+    :func:`active_task_filenames` (``None``, если таблица пуста или
+    недоступна: тогда фильтр по активности не применяется, иначе пустое
+    множество запретило бы все задания).
+    """
+    task_level = int(level)
+    grouped: dict[int, list[str]] = {}
+    active_names: set[str] = set()
+    has_rows = False
+    if connection is not None:
+        rows = connection.execute(
+            "SELECT image_path, COALESCE(level, 0), COALESCE(active, 1) FROM tasks"
+        ).fetchall()
+        entries = (
+            (normalize_image_path(image_path), int(level_value), int(active_value))
+            for image_path, level_value, active_value in rows
         )
     else:
-        pairs = (
-            (task["image_path"], task["level"])
+        entries = (
+            (task["image_path"], int(task["level"]), int(task.get("active", 1)))
             for task in list_tasks(base_path)
-            if task.get("active", 1)
         )
-    for image_path, level_value in pairs:
+    for image_path, level_value, active_value in entries:
+        has_rows = True
+        if not active_value:
+            continue
+        active_names.add(os.path.basename(image_path))
         if level_value != task_level:
             continue
-        number_text, _sep, name = image_path.partition("/")
-        if not name or not number_text.isdigit():
+        entry = _level_group_key(image_path)
+        if entry is None:
             continue
-        grouped.setdefault(int(number_text), []).append(os.path.basename(name))
-    return grouped
+        grouped.setdefault(entry[0], []).append(entry[1])
+    return grouped, (active_names if has_rows else None)
 
 
 def get_task_filenames_by_level_and_task_number(base_path, level, task_number):

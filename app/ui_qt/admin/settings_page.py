@@ -1080,12 +1080,20 @@ class SettingsPage(QWidget):
                     raise Exception("Новый пароль и его подтверждение не совпадают!")
                 new_admin_password = new_password
 
-            settings_repo.set_setting(self.filepath, "organization_name", org_name)
-            settings_repo.set_date_range(self.filepath, start_date, end_date)
+            # Пять ключей пишутся одной транзакцией: на сетевой базе каждое
+            # отдельное соединение с commit стоит дороже самого INSERT.
+            settings_repo.set_settings(
+                self.filepath,
+                {
+                    "organization_name": org_name,
+                    "graph_start_date": start_date,
+                    "graph_end_date": end_date,
+                    "theory_perm_level": theory_level,
+                    "internet_control": internet_control,
+                },
+            )
             _state.GRAPH_START_DATE = start_date
             _state.GRAPH_END_DATE = end_date
-            settings_repo.set_setting(self.filepath, "theory_perm_level", theory_level)
-            settings_repo.set_setting(self.filepath, "internet_control", internet_control)
 
             ay = self.year_combo.currentText().strip()
             settings_repo.set_current_academic_year(self.filepath, ay)

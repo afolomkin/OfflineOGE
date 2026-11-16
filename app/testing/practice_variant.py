@@ -15,8 +15,8 @@ import random
 
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import (
-    active_task_filenames,
     get_task_filenames_by_level,
+    get_task_filenames_by_level_and_active,
 )
 from app.testing.adaptive_variant import (
     _drop_recent,
@@ -119,8 +119,11 @@ def build_practice_images(
         return []
 
     db_path = db_path or os.path.join(base_path, "database.db")
-    level_files_by_number = get_task_filenames_by_level(base_path, level)
-    active_names = active_task_filenames(base_path)
+    # Одно чтение ``tasks`` вместо двух: задания по уровню и активные имена
+    # нужны из одной и той же таблицы, второй проход только тратил время.
+    level_files_by_number, active_names = get_task_filenames_by_level_and_active(
+        base_path, level
+    )
     pools = {
         task_num: _rank_candidates(
             base_path,

@@ -85,12 +85,13 @@ class Utils:
         Принимает строку формата ``"/N/img_name.ext\\n"`` (как раньше писалось
         в ``oshibki.txt``); ведущие/завершающие пробелы и переводы строк
         отбрасываются. Несколько токенов в одной строке тоже поддерживаются —
-        записываются по одному.
+        пишутся одним пакетом, одной транзакцией.
         """
         if not kartinka:
             return
-        for token in str(kartinka).split():
-            log_repo.append_mistake(self.filepath, token)
+        tokens = str(kartinka).split()
+        if tokens:
+            log_repo.append_mistakes(self.filepath, tokens)
 
     def oshibki_many(self, tokens, *, connection=None):
         """Регистрирует несколько ошибок одной транзакцией.

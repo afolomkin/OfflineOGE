@@ -48,6 +48,16 @@ def _answered_count(saved: dict) -> int:
     return sum(1 for answer in answers if str(answer or "").strip())
 
 
+def _decode_skills(raw) -> dict:
+    """Навыки ученика из JSON-колонки ``students.skills``."""
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+
+
 class TestingView(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -152,7 +162,9 @@ class TestingView(QWidget):
         self._load_classes()
 
     def _load_classes(self):
-        self.selector.reload()
+        # Селектор только что прочитал учеников в конструкторе: повторное
+        # чтение при построении экрана — лишний запрос по сетевой папке.
+        self.selector.reload(force=False)
         self._check_ready()
 
     def _check_ready(self):
@@ -180,8 +192,13 @@ class TestingView(QWidget):
 
         _state.pending_test_data = None
         try:
-            variant_number = self._generate_variant_number()
-            self._prepare_test(cn, sn, fn, pt, variant_number, date_str)
+            # Один снимок занятых номеров на весь запуск: им пользуются и
+            # генерация номера, и проверка черновика ниже.
+            used_ids = self._used_variant_ids()
+            variant_number = self._generate_variant_number(used_ids)
+            self._prepare_test(
+                cn, sn, fn, pt, variant_number, date_str, used_ids=used_ids
+            )
         except DbBusyError as exc:
             QMessageBox.warning(
                 self,
@@ -290,22 +307,31 @@ class TestingView(QWidget):
         except Exception as ex:  # noqa: BLE001
             QMessageBox.critical(self, "Ошибка импорта", str(ex))
 
-    def _generate_variant_number(self):
+    def _generate_variant_number(self, used_ids=None):
         db_path = os.path.join(_state.filepath, "database.db")
-        try:
-            used_numbers = test_history_repo.used_variant_ids(db_path)
-        except sqlite3.Error as exc:
-            raise DbBusyError(str(exc)) from exc
+        if used_ids is None:
+            try:
+                used_ids = test_history_repo.used_variant_ids(db_path)
+            except sqlite3.Error as exc:
+                raise DbBusyError(str(exc)) from exc
         while True:
             new_number = random.randint(1000000, 9999999)
-            if new_number not in used_numbers:
+            if new_number not in used_ids:
                 return new_number
 
-    def _check_draft(self, cn, sn, fn, pt):
+    def _used_variant_ids(self) -> set:
+        """Занятые номера вариантов одним чтением на весь запуск теста."""
+        db_path = os.path.join(_state.filepath, "database.db")
+        try:
+            return test_history_repo.used_variant_ids(db_path)
+        except sqlite3.Error as exc:
+            raise DbBusyError(str(exc)) from exc
+
+    def _check_draft(self, cn, sn, fn, pt, *, used_ids=None):
         student_key = f"{cn}_{sn}_{fn}_{pt}"
         try:
             utils = _state.utils or Utils(_state.filepath)
-            saved = self._resume_state(student_key)
+            saved = self._resume_state(student_key, used_ids=used_ids)
             if saved:
                 answered_count = _answered_count(saved)
                 if answered_count == 0:
@@ -342,7 +368,7 @@ class TestingView(QWidget):
             print(f"Ошибка проверки черновика: {ex}")
         return False
 
-    def _resume_state(self, student_key: str) -> dict | None:
+    def _resume_state(self, student_key: str, *, used_ids=None) -> dict | None:
         """Самая свежая копия черновика: локальный автосейв или общая папка.
 
         Автосохранение пишет на диск этого компьютера, а общая папка получает
@@ -370,7 +396,7 @@ class TestingView(QWidget):
                 state = shared
         else:
             state = shared
-        if state and self._variant_submitted(state.get("variant")):
+        if state and self._variant_submitted(state.get("variant"), used_ids=used_ids):
             # Работу уже сдали (возможно, с другого компьютера): локальный
             # автосейв не должен воскрешать закрытый вариант.
             pending_sessions.delete_session_anywhere(
@@ -379,20 +405,24 @@ class TestingView(QWidget):
             return None
         return state
 
-    def _variant_submitted(self, variant) -> bool:
+    def _variant_submitted(self, variant, *, used_ids=None) -> bool:
         """True, если вариант уже есть в журнале результатов."""
         try:
             variant_id = int(str(variant).strip())
         except (TypeError, ValueError):
             return False
+        # Снимок занятых номеров сделан в том же обработчике нажатия, что и
+        # проверка черновика: свежее чтение всей таблицы ничего не добавит.
+        if used_ids is not None:
+            return variant_id in used_ids
         db_path = os.path.join(_state.filepath, "database.db")
         try:
             return variant_id in test_history_repo.used_variant_ids(db_path)
         except Exception:  # noqa: BLE001 — база занята, черновик не трогаем
             return False
 
-    def _prepare_test(self, cn, sn, fn, pt, variant_number, date_str):
-        if self._check_draft(cn, sn, fn, pt):
+    def _prepare_test(self, cn, sn, fn, pt, variant_number, date_str, *, used_ids=None):
+        if self._check_draft(cn, sn, fn, pt, used_ids=used_ids):
             return
 
         db_path = os.path.join(_state.filepath, "database.db")
@@ -407,15 +437,11 @@ class TestingView(QWidget):
             raise DbBusyError(str(exc)) from exc
 
         try:
-            uch_level, student_id = self._find_uch_record(
+            uch_level, student_id, skills_raw = self._find_uch_record(
                 (cn, sn, fn, pt), connection=connection
             )
 
-            student_skills = {}
-            if student_id is not None:
-                student_skills = self._get_student_skills(
-                    student_id, connection=connection
-                )
+            student_skills = _decode_skills(skills_raw)
 
             if uch_level is not None:
                 # Антиповтор: задания из последних трёх попыток ученика
@@ -463,46 +489,29 @@ class TestingView(QWidget):
             connection.close()
 
     def _find_uch_record(self, uch_info, db_path=None, *, connection=None):
+        """Уровень, id и JSON навыков ученика одной строкой.
+
+        ``skills`` берётся здесь же: второй SELECT по тому же ``id`` ради
+        одного и того же поля — лишнее обращение к сетевой базе.
+        """
         own_connection = connection is None
         if own_connection:
             if not db_path or not os.path.exists(db_path):
-                return None, None
+                return None, None, None
             conn = sqlite3.connect(db_path, timeout=5)
         else:
             conn = connection
         try:
             row = conn.execute(
-                "SELECT level, id FROM students "
+                "SELECT level, id, skills FROM students "
                 "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
                 "AND COALESCE(och, '') = ? LIMIT 1",
                 uch_info,
             ).fetchone()
-            return row if row else (None, None)
+            return row if row else (None, None, None)
         finally:
             if own_connection:
                 conn.close()
-
-    def _get_student_skills(self, student_id, db_path=None, *, connection=None):
-        own_connection = connection is None
-        if own_connection:
-            if not db_path or not os.path.exists(db_path):
-                return {}
-            conn = sqlite3.connect(db_path, timeout=5)
-        else:
-            conn = connection
-        try:
-            row = conn.execute(
-                "SELECT skills FROM students WHERE id = ?", (student_id,)
-            ).fetchone()
-        finally:
-            if own_connection:
-                conn.close()
-        if row and row[0]:
-            try:
-                return json.loads(row[0])
-            except (TypeError, ValueError):
-                return {}
-        return {}
 
     def _load_students(self):
         current_class = self.class_combo.combo.currentText().strip()

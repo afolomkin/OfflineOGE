@@ -10,8 +10,7 @@ from dataclasses import dataclass
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import (
-    active_task_filenames,
-    get_task_filenames_by_level,
+    get_task_filenames_by_level_and_active,
 )
 
 
@@ -186,12 +185,12 @@ def _load_positions(
     raw_positions: list[tuple[int, str, list[str], list[str], dict[str, str]]] = []
     task_ids: list[str] = []
     storage = TaskStorage(base_path, task_numbers=range(1, task_count + 1))
-    level_files_by_number = get_task_filenames_by_level(
+    # Одно чтение ``tasks`` на обе выборки: задания по уровню для отбора и
+    # активные имена для резервного выбора из папки (оно идёт мимо уровня,
+    # поэтому выключенные задания приходится отсеивать отдельно).
+    level_files_by_number, active_names = get_task_filenames_by_level_and_active(
         base_path, level, connection=connection
     )
-    # Резервный выбор идёт прямо из папки, минуя отбор по уровню, поэтому
-    # выключенные задания приходится отсеивать отдельным множеством имён.
-    active_names = active_task_filenames(base_path, connection=connection)
 
     for task_num in range(1, task_count + 1):
         entries = storage.task_files(task_num)
