@@ -1,4 +1,4 @@
-"""Пул соединений SQLite: одно соединение на поток."""
+"""Пул соединений SQLite: по одному соединению на пару (поток, файл базы)."""
 from __future__ import annotations
 
 import os
@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 @dataclass
 class _ConnectionEntry:
-    """Соединение потока вместе с владельцем и текущим таймаутом.
+    """Соединение потока с конкретной базой вместе с владельцем и таймаутом.
 
     ``owner`` — слабая ссылка на создавший поток: ``threading.get_ident()``
     переиспользуется после смерти потока, поэтому по одному ident нельзя
@@ -23,15 +23,20 @@ class _ConnectionEntry:
     owner: weakref.ref | None = None
 
 
-_connections: dict[int, _ConnectionEntry] = {}
+#: Ключ — ``(ident потока, realpath базы)``. Без пути в ключе два разных
+#: каталога данных в одном потоке отбирали бы соединение друг у друга, а
+#: возврат к прежней папке переоткрывал базу заново.
+_connections: dict[tuple[int, str], _ConnectionEntry] = {}
 _lock = threading.Lock()
 
 
 def _normalize_path(filepath: str) -> str:
-    return os.path.abspath(filepath)
+    # realpath: одна и та же база, открытая по относительному пути, по
+    # абсолютному и через ярлык каталога, должна попадать в один ключ.
+    return os.path.realpath(filepath)
 
 
-def _close_entry(thread_id: int, entry: _ConnectionEntry) -> None:
+def _close_entry(key: tuple[int, str], entry: _ConnectionEntry) -> None:
     """Откатывает незавершённую транзакцию, закрывает соединение и забывает его."""
     try:
         if entry.connection.in_transaction:
@@ -42,13 +47,21 @@ def _close_entry(thread_id: int, entry: _ConnectionEntry) -> None:
         entry.connection.close()
     except sqlite3.Error:
         pass
-    _connections.pop(thread_id, None)
+    _connections.pop(key, None)
 
 
 def _owned_by_current_thread(entry: _ConnectionEntry) -> bool:
     """Соединение создано живым текущим потоком, а не прежним владельцем ident."""
     owner = entry.owner() if entry.owner is not None else None
     return owner is not None and owner is threading.current_thread()
+
+
+def _purge_dead_thread_entries(thread_id: int) -> None:
+    """Закрывает соединения, доставшиеся от умершего потока с этим же ident."""
+    for key in [key for key in _connections if key[0] == thread_id]:
+        entry = _connections[key]
+        if not _owned_by_current_thread(entry):
+            _close_entry(key, entry)
 
 
 #: Обычный таймаут: записи, где лучше подождать освобождения базы.
@@ -76,9 +89,9 @@ def get_connection(
 ) -> sqlite3.Connection:
     """Соединение из пула с нужным таймаутом ожидания блокировки.
 
-    Соединение переиспользуется в пределах потока, поэтому ``timeout``
-    применяется к каждому вызову: экранные чтения просят короткий таймаут
-    и быстро сообщают о занятости, записи ждут дольше.
+    Соединение переиспользуется в пределах потока и пути к базе, поэтому
+    ``timeout`` применяется к каждому вызову: экранные чтения просят короткий
+    таймаут и быстро сообщают о занятости, записи ждут дольше.
 
     Перед выдачей незавершённая транзакция откатывается: если между
     ``execute`` и ``commit`` было исключение, следующий ``commit()`` иначе
@@ -89,26 +102,22 @@ def get_connection(
     db_path = _normalize_path(filepath)
     thread_id = threading.get_ident()
     with _lock:
-        entry = _connections.get(thread_id)
-        if entry is not None and not _owned_by_current_thread(entry):
-            _close_entry(thread_id, entry)
-            entry = None
-        if entry is not None and entry.filepath == db_path:
+        _purge_dead_thread_entries(thread_id)
+        key = (thread_id, db_path)
+        entry = _connections.get(key)
+        if entry is not None:
             try:
                 if entry.connection.in_transaction:
                     entry.connection.rollback()
             except sqlite3.Error:
-                _close_entry(thread_id, entry)
-                entry = None
+                _close_entry(key, entry)
             else:
                 if entry.timeout != timeout:
                     _apply_timeout(entry.connection, timeout)
                     entry.timeout = timeout
                 return entry.connection
-        if entry is not None:
-            _close_entry(thread_id, entry)
         connection = sqlite3.connect(db_path, timeout=timeout)
-        _connections[thread_id] = _ConnectionEntry(
+        _connections[(thread_id, db_path)] = _ConnectionEntry(
             db_path,
             connection,
             timeout,
@@ -134,20 +143,25 @@ def open_read_connection(
 
 
 def close_connection(filepath: str | None = None) -> None:
-    """Закрывает соединение текущего потока (или только для ``filepath``)."""
+    """Закрывает соединения текущего потока.
+
+    Без аргумента — все соединения потока (все базы), с ``filepath`` — только
+    базу по этому пути: остальные папки данных продолжают работать.
+    """
     thread_id = threading.get_ident()
-    db_path = _normalize_path(filepath) if filepath else None
     with _lock:
-        entry = _connections.get(thread_id)
-        if entry is None:
-            return
-        if db_path is not None and entry.filepath != db_path:
-            return
-        _close_entry(thread_id, entry)
+        if filepath:
+            keys = [(thread_id, _normalize_path(filepath))]
+        else:
+            keys = [key for key in _connections if key[0] == thread_id]
+        for key in keys:
+            entry = _connections.get(key)
+            if entry is not None:
+                _close_entry(key, entry)
 
 
 def close_thread_connection() -> None:
-    """Закрывает соединение текущего потока.
+    """Закрывает соединения текущего потока.
 
     Обёртка для фоновых потоков: вызывать в ``finally``, чтобы соединение
     не осталось в пуле после завершения потока.

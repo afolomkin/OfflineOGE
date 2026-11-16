@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import random
 import sqlite3
 from dataclasses import dataclass
 
+from app.core import ref_cache
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import (
@@ -63,6 +65,64 @@ def _priority_coefficient(priority) -> float:
     return PRIORITY_COEFFICIENTS.get(key, 1.0)
 
 
+def _connection_db_path(connection) -> str | None:
+    """Путь к основному файлу открытого соединения (схема ``main``).
+
+    Кэш обязан проверяться по тому файлу, который реально читает соединение:
+    вызывающий может открыть его на копию базы, и mtime аргумента ``db_path``
+    тогда ничего не говорит о свежести данных.
+    """
+    if connection is None:
+        return None
+    try:
+        rows = connection.execute("PRAGMA database_list").fetchall()
+    except sqlite3.Error:
+        return None
+    for row in rows:
+        if len(row) >= 3 and str(row[1]) == "main" and row[2]:
+            return str(row[2])
+    return None
+
+
+def _task_skills_cache_name(unique_ids: list[str]) -> str:
+    """Имя набора в кэше: сам список заданий задаёт результат выборки."""
+    digest = hashlib.sha1("\n".join(sorted(unique_ids)).encode("utf-8")).hexdigest()
+    return f"task_skills:{digest}"
+
+
+def _query_task_skills(db_path, unique_ids: list[str], connection):
+    """Читает навыки заданий чанками; исключения не глушит (не кэшируются)."""
+    result: dict[str, list[tuple[int, float, str]]] = {}
+    own_connection = connection is None
+    conn = connection if connection is not None else sqlite3.connect(db_path)
+    try:
+        cursor = conn.cursor()
+        for start in range(0, len(unique_ids), SQL_CHUNK_SIZE):
+            chunk = unique_ids[start : start + SQL_CHUNK_SIZE]
+            placeholders = ",".join("?" for _ in chunk)
+            cursor.execute(
+                f"""
+                SELECT ts.task_id, ts.skill_id, ts.weight, s.priority
+                FROM task_skills ts
+                JOIN skills s ON ts.skill_id = s.skill_id
+                WHERE ts.task_id IN ({placeholders})
+                """,
+                chunk,
+            )
+            for task_id, skill_id, weight, priority in cursor.fetchall():
+                result.setdefault(str(task_id), []).append(
+                    (
+                        int(skill_id),
+                        _as_float(weight, 0.0),
+                        str(priority or ""),
+                    )
+                )
+    finally:
+        if own_connection:
+            conn.close()
+    return result
+
+
 def load_task_skills(
     db_path: str,
     task_ids: list[str] | tuple[str, ...],
@@ -74,44 +134,24 @@ def load_task_skills(
     Ключом результата является полный ``task_id`` вида ``"4/4_12.jpg"``.
     ``connection`` — готовое соединение вызывающего: тогда новое соединение
     с файлом базы не открывается (на сетевой папке это заметно дороже).
+
+    Набор переиспользуется, пока не изменился файл базы: ``task_skills``
+    правятся только в редакторе навыков, а подбор варианта читает их на
+    каждый запуск.
     """
     unique_ids = list(dict.fromkeys(task_ids))
     if not os.path.exists(db_path) or not unique_ids:
         return {}
 
-    result: dict[str, list[tuple[int, float, str]]] = {}
-    own_connection = connection is None
     try:
-        conn = connection if connection is not None else sqlite3.connect(db_path)
-        try:
-            cursor = conn.cursor()
-            for start in range(0, len(unique_ids), SQL_CHUNK_SIZE):
-                chunk = unique_ids[start : start + SQL_CHUNK_SIZE]
-                placeholders = ",".join("?" for _ in chunk)
-                cursor.execute(
-                    f"""
-                    SELECT ts.task_id, ts.skill_id, ts.weight, s.priority
-                    FROM task_skills ts
-                    JOIN skills s ON ts.skill_id = s.skill_id
-                    WHERE ts.task_id IN ({placeholders})
-                    """,
-                    chunk,
-                )
-                for task_id, skill_id, weight, priority in cursor.fetchall():
-                    result.setdefault(str(task_id), []).append(
-                        (
-                            int(skill_id),
-                            _as_float(weight, 0.0),
-                            str(priority or ""),
-                        )
-                    )
-        finally:
-            if own_connection:
-                conn.close()
+        return ref_cache.get(
+            _connection_db_path(connection) or db_path,
+            _task_skills_cache_name(unique_ids),
+            lambda: _query_task_skills(db_path, unique_ids, connection),
+        )
     except sqlite3.Error as ex:
         print(f"Ошибка загрузки навыков заданий: {ex}")
         return {}
-    return result
 
 
 def recent_key(filename: str) -> str:

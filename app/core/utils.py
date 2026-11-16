@@ -25,6 +25,35 @@ from app.core.tasks_repository import active_task_filenames
 
 _HOST_INFO: tuple[str, str, str, str] | None = None
 
+# Потолок числа параметров в SQLite до 3.32 — 999; чанк по 500 укладывается
+# в любой сборке и держит запрос коротким для сетевой базы.
+_TASK_SKILL_CHUNK = 500
+
+
+def _load_task_skill_map(conn, task_ids):
+    """Словарь ``{task_id: [skill_id, ...]}`` одним запросом на чанк.
+
+    Отдельный SELECT на каждое задание превращал сдачу работы из 10 заданий
+    в 10 запросов внутри одной транзакции на сетевой базе — здесь ровно один
+    запрос (плюс один на каждые 500 идентификаторов сверху).
+    """
+    unique_ids = list(dict.fromkeys(task_ids))
+    skills_by_task: dict[str, list] = {}
+    if not unique_ids:
+        return skills_by_task
+    cursor = conn.cursor()
+    for start in range(0, len(unique_ids), _TASK_SKILL_CHUNK):
+        chunk = unique_ids[start : start + _TASK_SKILL_CHUNK]
+        placeholders = ",".join("?" for _ in chunk)
+        cursor.execute(
+            f"SELECT task_id, skill_id FROM task_skills "
+            f"WHERE task_id IN ({placeholders})",
+            chunk,
+        )
+        for task_id, skill_id in cursor.fetchall():
+            skills_by_task.setdefault(str(task_id), []).append(skill_id)
+    return skills_by_task
+
 
 def _host_info() -> tuple[str, str, str, str]:
     """Компьютер/хост/IP/пользователь — один раз за запуск.
@@ -858,11 +887,15 @@ class Utils:
 
             updated_skills_log = {}
 
+            # Один SELECT на все задания вместо SELECT на каждое: наборы
+            # навыков по заданию не меняются, меняется только число запросов.
+            task_ids = [f"{num}/{filename}" for num, filename, _ in task_results]
+            skills_by_task = _load_task_skill_map(conn, task_ids)
+
             for task_num, filename, is_solved in task_results:
 
                 task_id = f"{task_num}/{filename}"
-                c.execute("SELECT skill_id FROM task_skills WHERE task_id = ?", (task_id,))
-                skill_rows = c.fetchall()
+                skill_rows = skills_by_task.get(task_id)
 
                 if not skill_rows:
 
@@ -877,7 +910,7 @@ class Utils:
                     set()
                 )
 
-                for (skill_id,) in skill_rows:
+                for skill_id in skill_rows:
                     skill_key = str(skill_id)
 
 

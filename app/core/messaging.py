@@ -2,10 +2,35 @@
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import datetime
 
 from app import _state  # noqa: F401  (совместимость с прежними импортами)
+from app.core import db_pool
+
+#: Прежний таймаут ожидания блокировки (``sqlite3.connect`` по умолчанию 5 с).
+#: Страница сообщений и окно чата опрашивают базу каждые 5 секунд, поэтому
+#: короткое ожидание сохраняется и в пуле.
+TIMEOUT = 5.0
+
+
+def _fetch_dicts(cursor) -> list[dict]:
+    """Строки как словари без установки ``row_factory`` на соединении пула.
+
+    Соединение общее для потока и других модулей, поэтому его настройки
+    чтения не меняются ради одного вызова.
+    """
+    if cursor.description is None:
+        return []
+    columns = [column[0] for column in cursor.description]
+    return [dict(zip(columns, row)) for row in cursor.fetchall()]
+
+
+def _fetch_dict(cursor) -> dict | None:
+    if cursor.description is None:
+        return None
+    columns = [column[0] for column in cursor.description]
+    row = cursor.fetchone()
+    return dict(zip(columns, row)) if row is not None else None
 
 
 class MessageManager:
@@ -17,10 +42,12 @@ class MessageManager:
         self._has_reply_column: bool | None = None
 
     def get_connection(self):
-        """Получение соединения с базой данных."""
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        return conn
+        """Соединение из общего пула.
+
+        Закрывать его не нужно: пул держит одно соединение на поток и путь
+        к базе, а следующий вызов вернёт то же самое.
+        """
+        return db_pool.get_connection(self.db_path, timeout=TIMEOUT)
 
     def _reply_column_exists(self, cursor) -> bool:
         """Наличие колонки reply_to_message_id (один PRAGMA на экземпляр)."""
@@ -64,7 +91,6 @@ class MessageManager:
 
         conn.commit()
         message_id = cursor.lastrowid
-        conn.close()
 
         return message_id
 
@@ -148,8 +174,7 @@ class MessageManager:
                     LIMIT ?
                 """, (student_id, int(after_id), limit))
 
-        messages = [dict(row) for row in cursor.fetchall()]
-        conn.close()
+        messages = _fetch_dicts(cursor)
 
         return messages
 
@@ -184,8 +209,7 @@ class MessageManager:
             """, (student_id,))
 
         result = cursor.fetchone()
-        count = result['count'] if result else 0
-        conn.close()
+        count = int(result[0]) if result else 0
 
         return count
 
@@ -206,7 +230,6 @@ class MessageManager:
         """, (message_id,))
 
         conn.commit()
-        conn.close()
 
     def mark_all_as_read(self, student_id, reader_type='student'):
         """
@@ -236,7 +259,6 @@ class MessageManager:
             """, (student_id,))
 
         conn.commit()
-        conn.close()
 
     def get_all_student_ids_with_messages(self):
         """
@@ -255,7 +277,6 @@ class MessageManager:
         """)
 
         result = [row[0] for row in cursor.fetchall()]
-        conn.close()
 
         return result
 
@@ -288,7 +309,7 @@ class MessageManager:
             LIMIT 1
         """, (student_id,))
 
-        last_msg = cursor.fetchone()
+        last_msg = _fetch_dict(cursor)
 
 
         unread_count = self.get_unread_count(student_id, for_student=False)
@@ -298,8 +319,6 @@ class MessageManager:
             SELECT COUNT(*) FROM messages WHERE student_id = ?
         """, (student_id,))
         total = cursor.fetchone()[0]
-
-        conn.close()
 
         return {
             'student_id': student_id,
@@ -337,8 +356,7 @@ class MessageManager:
             ORDER BY last_timestamp DESC
         """)
 
-        summaries = [dict(row) for row in cursor.fetchall()]
-        conn.close()
+        summaries = _fetch_dicts(cursor)
         return summaries
 
     def delete_message(self, message_id):
@@ -357,5 +375,4 @@ class MessageManager:
         """, (message_id,))
 
         conn.commit()
-        conn.close()
 

@@ -6,6 +6,10 @@ import sqlite3
 
 from app.core import test_history_repo
 
+#: Размер пачки в ``IN (...)``: SQLite ограничивает число параметров, а один
+#: вариант — это единицы заданий, так что на практике цикл делает один запрос.
+SQL_CHUNK_SIZE = 500
+
 # ──────────────────────────────────────────────────────── Состояния навыка
 _LABEL_LEVELS = [
     (0.85, "освоен"),
@@ -57,8 +61,14 @@ def _fallback_skill_names(task_num: int) -> list[str]:
 # Подготовка данных
 # =====================================================================
 
-def _load_skills_data(db_path: str) -> dict:
+def _load_skills_data(db_path: str, task_ids: list[str] | None = None) -> dict:
     """Загружает task_skills, skills и students.skills JSON.
+
+    ``task_ids`` — задания текущего варианта. Рекомендации строятся только по
+    ним, поэтому полная таблица ``task_skills`` (тысячи строк) не читается:
+    выборка сужается до этих заданий пачками по ``SQL_CHUNK_SIZE``.
+    ``None`` — читать таблицу целиком (прежнее поведение для вызовов без
+    известного набора заданий).
 
     Возвращает:
         {
@@ -89,9 +99,26 @@ def _load_skills_data(db_path: str) -> dict:
 
         # task_skills table
         try:
-            c.execute("SELECT task_id, skill_id, weight FROM task_skills")
-            for tid, sid, w in c.fetchall():
-                result["task_skills"].setdefault(tid, []).append((sid, w))
+            if task_ids is None:
+                # ORDER BY rowid — порядок навыков внутри задания не должен
+                # зависеть от плана запроса (раньше его задавал скан таблицы).
+                c.execute(
+                    "SELECT task_id, skill_id, weight FROM task_skills ORDER BY rowid"
+                )
+                for tid, sid, w in c.fetchall():
+                    result["task_skills"].setdefault(tid, []).append((sid, w))
+            else:
+                unique_ids = list(dict.fromkeys(task_ids))
+                for start in range(0, len(unique_ids), SQL_CHUNK_SIZE):
+                    chunk = unique_ids[start : start + SQL_CHUNK_SIZE]
+                    placeholders = ",".join("?" for _ in chunk)
+                    c.execute(
+                        "SELECT task_id, skill_id, weight FROM task_skills "
+                        f"WHERE task_id IN ({placeholders}) ORDER BY rowid",
+                        chunk,
+                    )
+                    for tid, sid, w in c.fetchall():
+                        result["task_skills"].setdefault(tid, []).append((sid, w))
         except sqlite3.OperationalError:
             pass
 
@@ -147,7 +174,13 @@ def _skill_analysis(
     оно формирует и на сколько они сейчас сформированы."""
 
     recs: list[str] = []
-    sd = _load_skills_data(db_path)
+    # Рекомендации читают навыки только тех заданий, что есть в варианте,
+    # поэтому в загрузку уходит ровно этот набор task_id.
+    variant_task_ids = [
+        f"{int(task_num_str)}/{current_tasks[task_num_str].get('image', '')}"
+        for task_num_str in current_tasks
+    ]
+    sd = _load_skills_data(db_path, variant_task_ids)
     student_skills = _load_student_skills(db_path, student_id)
     skill_map = sd["skill_map"]
     task_skills = sd["task_skills"]
@@ -226,19 +259,32 @@ def _skill_analysis(
 # Вспомогательные блоки
 # =====================================================================
 
+def _load_history(db_path: str, student_id: int) -> list[dict]:
+    """Одна проходка по истории ученика.
+
+    Данные нужны двум блокам сразу — сравнению с прошлым тестом и
+    накопительному счёту, — поэтому читаются один раз и передаются дальше.
+    """
+    try:
+        return list(test_history_repo.iter_records(db_path, student_id=student_id))
+    except Exception:
+        return []
+
+
 def _improvement_feedback(
     db_path: str,
     student_id: int,
     current_score: int,
     scores: list[int],
+    records: list[dict] | None = None,
 ) -> list[str]:
     """Сравнение с предыдущим тестом."""
     recs: list[str] = []
     if not os.path.exists(db_path):
         return recs
     try:
-        my_records = list(
-            test_history_repo.iter_records(db_path, student_id=student_id)
+        my_records = (
+            list(records) if records is not None else _load_history(db_path, student_id)
         )
         my_records.sort(key=lambda r: r.get("test_date", ""), reverse=True)
 
@@ -311,14 +357,21 @@ def _theory_feedback(
     return recs
 
 
-def _cumulative_feedback(db_path: str, student_id: int) -> list[str]:
+def _cumulative_feedback(
+    db_path: str,
+    student_id: int,
+    records: list[dict] | None = None,
+) -> list[str]:
     """Суммарный счёт правильных ответов."""
     recs: list[str] = []
     if not os.path.exists(db_path):
         return recs
     try:
         total_correct = 0
-        for record in test_history_repo.iter_records(db_path, student_id=student_id):
+        history_iter = (
+            records if records is not None else _load_history(db_path, student_id)
+        )
+        for record in history_iter:
             total_correct += record.get("total_score", 0)
         if total_correct >= 10:
             milestone = (total_correct // 10) * 10
@@ -363,8 +416,13 @@ def generate_recommendations(
     recs.extend(skill_recs)
 
     # 3. Сравнение с прошлым
+    # История читается один раз на оба блока (3 и 6): сравнение с прошлым
+    # тестом и накопительный счёт считают по одним и тем же записям.
+    history = _load_history(db_path, student_id)
     try:
-        recs.extend(_improvement_feedback(db_path, student_id, sum(scores), scores))
+        recs.extend(
+            _improvement_feedback(db_path, student_id, sum(scores), scores, history)
+        )
     except Exception:
         pass
 
@@ -376,7 +434,7 @@ def generate_recommendations(
 
     # 6. Накопления
     try:
-        recs.extend(_cumulative_feedback(db_path, student_id))
+        recs.extend(_cumulative_feedback(db_path, student_id, history))
     except Exception:
         pass
 

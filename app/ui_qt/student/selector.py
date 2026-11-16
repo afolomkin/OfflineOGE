@@ -90,6 +90,9 @@ class StudentSelector(QWidget):
 
         read_ok = True
         try:
+            # read_students_from_db кэширует набор по mtime файла базы:
+            # повторный reload на неизменившейся базе в SQL не ходит, но
+            # результат всегда свежий после записи в базу.
             academic_year = _state.current_academic_year or None
             students = read_students_from_db(db_path, academic_year=academic_year)
             if not students and academic_year:

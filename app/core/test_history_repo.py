@@ -985,13 +985,27 @@ def save_legacy_lines(db_path: str, lines: Iterable) -> int:
             seen_ids.add(new_id)
             parsed_entries.append(parsed)
 
+        # Кэши на время импорта: ФИО и учебный год ученика не меняются внутри
+        # save_legacy_lines, поэтому запрос на каждую строку заменяется одним
+        # запросом на ученика.
+        student_id_cache: dict[tuple, int] = {}
+        student_year_cache: dict[int, str] = {}
+
         for parsed in parsed_entries:
             new_id = int(parsed["id"])
             old = old_records.get(new_id)
-            student_id = _resolve_student_id(
-                conn, parsed["klass"], parsed["lname"],
+            student_key = (
+                parsed["klass"], parsed["lname"],
                 parsed["fname"], parsed["och"],
             )
+            if student_key in student_id_cache:
+                student_id = student_id_cache[student_key]
+            else:
+                student_id = _resolve_student_id(
+                    conn, parsed["klass"], parsed["lname"],
+                    parsed["fname"], parsed["och"],
+                )
+                student_id_cache[student_key] = student_id
             if not student_id and old:
                 student_id = old["student_id"]
 
@@ -999,16 +1013,19 @@ def save_legacy_lines(db_path: str, lines: Iterable) -> int:
             if not ay and old:
                 ay = old["academic_year"]
             if not ay and student_id:
-                try:
-                    c.execute(
-                        "SELECT academic_year FROM students WHERE id = ?",
-                        (student_id,),
-                    )
-                    srow = c.fetchone()
-                    if srow and srow[0]:
-                        ay = str(srow[0])
-                except sqlite3.Error:
-                    pass
+                if student_id not in student_year_cache:
+                    try:
+                        c.execute(
+                            "SELECT academic_year FROM students WHERE id = ?",
+                            (student_id,),
+                        )
+                        srow = c.fetchone()
+                        student_year_cache[student_id] = (
+                            str(srow[0]) if srow and srow[0] else ""
+                        )
+                    except sqlite3.Error:
+                        student_year_cache[student_id] = ""
+                ay = student_year_cache[student_id]
 
             payload = json.dumps(parsed["tasks"], ensure_ascii=False)
             blocked = 1 if parsed.get("blocked") else 0
@@ -1094,6 +1111,35 @@ def replace_all_from_legacy_lines(db_path: str, lines: Iterable) -> int:
     return save_legacy_lines(db_path, lines)
 
 
+# Потолок числа параметров в SQLite до 3.32 — 999; чанк по 500 укладывается
+# в любой сборке и держит запрос коротким для сетевой базы.
+_TASK_SKILL_CHUNK = 500
+
+
+def _load_task_skill_map(conn: sqlite3.Connection, task_ids: Iterable[str]) -> dict:
+    """Словарь ``{task_id: [skill_id, ...]}`` одним запросом на чанк.
+
+    Раньше на каждое задание шёл отдельный SELECT: удаление записи с 10
+    заданиями и импорт легаси-строк давали по запросу на задание.
+    """
+    unique_ids = list(dict.fromkeys(task_ids))
+    skills_by_task: dict[str, list] = {}
+    if not unique_ids:
+        return skills_by_task
+    c = conn.cursor()
+    for start in range(0, len(unique_ids), _TASK_SKILL_CHUNK):
+        chunk = unique_ids[start : start + _TASK_SKILL_CHUNK]
+        placeholders = ",".join("?" for _ in chunk)
+        c.execute(
+            f"SELECT task_id, skill_id FROM task_skills "
+            f"WHERE task_id IN ({placeholders})",
+            chunk,
+        )
+        for task_id, skill_id in c.fetchall():
+            skills_by_task.setdefault(str(task_id), []).append(skill_id)
+    return skills_by_task
+
+
 def _decrease_skills_for_tasks(conn: sqlite3.Connection, student_id: int,
                                 tasks: dict) -> None:
     if not student_id or not tasks:
@@ -1111,6 +1157,20 @@ def _decrease_skills_for_tasks(conn: sqlite3.Connection, student_id: int,
         return
 
     updated = False
+    # task_id нужны только для решённых заданий с картинкой — собираем их
+    # заранее и читаем навыки одним запросом на чанк.
+    solved_task_ids = []
+    for task_num, task_data in tasks.items():
+        if not isinstance(task_data, dict):
+            continue
+        if not task_data.get("is_solved", 0):
+            continue
+        image = task_data.get("image", "")
+        if not image:
+            continue
+        solved_task_ids.append(f"{task_num}/{image}")
+    skills_by_task = _load_task_skill_map(conn, solved_task_ids)
+
     for task_num, task_data in tasks.items():
         if not isinstance(task_data, dict):
             continue
@@ -1122,14 +1182,13 @@ def _decrease_skills_for_tasks(conn: sqlite3.Connection, student_id: int,
         if not image:
             continue
         task_id = f"{task_num}/{image}"
-        c.execute("SELECT skill_id FROM task_skills WHERE task_id = ?", (task_id,))
-        skill_rows = c.fetchall()
+        skill_rows = skills_by_task.get(task_id)
         if not skill_rows:
             continue
 
         delta = 0.15 if theory_used else 0.2
         seen: set = set()
-        for (skill_id,) in skill_rows:
+        for skill_id in skill_rows:
             skill_key = str(skill_id)
             if skill_key in seen:
                 continue

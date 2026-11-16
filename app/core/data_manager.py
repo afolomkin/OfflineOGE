@@ -4,7 +4,7 @@ import os
 import sqlite3
 
 from app import _state
-from app.core import test_history_repo
+from app.core import ref_cache, test_history_repo
 from app.core.db_pool import SCREEN_TIMEOUT, get_connection
 
 
@@ -18,68 +18,65 @@ STUDENTS_DF_COLUMNS = [
 ]
 
 
-def read_students_from_db(db_path, academic_year=None):
-    """Возвращает список словарей с данными учеников из таблицы students.
+def _select_student_rows(cursor, academic_year):
+    """Строки students с откатом на старые схемы таблицы.
 
-    Каждый словарь содержит ключи: ``klass``, ``lname``, ``fname``, ``och``,
-    ``avg``, ``level``, ``id``, ``academic_year``, ``school``.
-
-    Если ``academic_year`` задан — возвращаются только ученики этого года.
-    Если ``academic_year`` пуст или None — все ученики (для обратной совместимости).
+    Новый формат содержит ``academic_year``, ``school`` и ``is_exam``; если
+    база старая, запрос пробуется без них.
     """
-    if not os.path.exists(db_path):
-        return []
-    try:
-        # Соединение берём из пула: на сетевой папке открытие нового файла
-        # базы заметно дороже повторного использования уже открытого.
-        # Таймаут короткий — занятая база не должна подвешивать список.
-        conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
-        c = conn.cursor()
+    where = " WHERE COALESCE(klass, '') <> ''"
+    params: list[str] = []
+    if academic_year:
+        where = " WHERE academic_year = ? AND COALESCE(klass, '') <> ''"
+        params.append(academic_year)
+    tail = where + " ORDER BY klass, lname, fname"
+    variants = (
+        (
+            "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
+            "COALESCE(avg, 0.0), COALESCE(level, 0), id, "
+            "COALESCE(academic_year, ''), COALESCE(school, ''), "
+            "COALESCE(is_exam, 0) FROM students" + tail,
+            params,
+        ),
+        (
+            "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
+            "COALESCE(avg, 0.0), COALESCE(level, 0), id, "
+            "COALESCE(academic_year, ''), COALESCE(school, '') FROM students" + tail,
+            params,
+        ),
+        # Старый формат: колонки года и школы отсутствуют, фильтр по году
+        # невозможен — отдаём всех учеников, как было до миграции.
+        (
+            "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
+            "COALESCE(avg, 0.0), COALESCE(level, 0), id FROM students"
+            " WHERE COALESCE(klass, '') <> '' ORDER BY klass, lname, fname",
+            [],
+        ),
+    )
+    last_error: sqlite3.OperationalError | None = None
+    for sql, sql_params in variants:
         try:
-            base_sql = (
-                "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
-                "COALESCE(avg, 0.0), COALESCE(level, 0), id, "
-                "COALESCE(academic_year, ''), COALESCE(school, ''), "
-                "COALESCE(is_exam, 0) "
-                "FROM students"
-            )
-            params = []
-            if academic_year:
-                base_sql += " WHERE academic_year = ? AND COALESCE(klass, '') <> ''"
-                params.append(academic_year)
-            else:
-                base_sql += " WHERE COALESCE(klass, '') <> ''"
-            base_sql += " ORDER BY klass, lname, fname"
-            c.execute(base_sql, params)
-        except sqlite3.OperationalError:
-            try:
-                base_sql = (
-                    "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
-                    "COALESCE(avg, 0.0), COALESCE(level, 0), id, "
-                    "COALESCE(academic_year, ''), COALESCE(school, '') "
-                    "FROM students"
-                )
-                params = []
-                if academic_year:
-                    base_sql += " WHERE academic_year = ? AND COALESCE(klass, '') <> ''"
-                    params.append(academic_year)
-                else:
-                    base_sql += " WHERE COALESCE(klass, '') <> ''"
-                base_sql += " ORDER BY klass, lname, fname"
-                c.execute(base_sql, params)
-            except sqlite3.OperationalError:
-                # fallback — старый формат (без колонок academic_year, school, is_exam)
-                base_sql = (
-                    "SELECT COALESCE(klass, ''), lname, fname, COALESCE(och, ''), "
-                    "COALESCE(avg, 0.0), COALESCE(level, 0), id "
-                    "FROM students WHERE COALESCE(klass, '') <> '' ORDER BY klass, lname, fname"
-                )
-                c.execute(base_sql)
-        rows = c.fetchall()
-        # Соединение остаётся в пуле: close() закрывал бы общий файл базы.
-    except Exception as e:
-        print(f"Ошибка при чтении students из database.db: {e}")
-        return []
+            cursor.execute(sql, sql_params)
+        except sqlite3.OperationalError as exc:
+            last_error = exc
+            continue
+        return cursor.fetchall()
+    raise last_error
+
+
+def _query_students(db_path, academic_year=None):
+    """Читает students и приводит строки к словарям.
+
+    Исключения не глушит: неудачное чтение не должно попасть в кэш как
+    «пустой список учеников», иначе занятая база оставила бы экран пустым
+    до следующего изменения файла.
+    """
+    # Соединение берём из пула: на сетевой папке открытие нового файла
+    # базы заметно дороже повторного использования уже открытого.
+    # Таймаут короткий — занятая база не должна подвешивать список.
+    conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
+    rows = _select_student_rows(conn.cursor(), academic_year)
+    # Соединение остаётся в пуле: close() закрывал бы общий файл базы.
 
     return [
         {
@@ -96,6 +93,32 @@ def read_students_from_db(db_path, academic_year=None):
         }
         for row in rows
     ]
+
+
+def read_students_from_db(db_path, academic_year=None):
+    """Возвращает список словарей с данными учеников из таблицы students.
+
+    Каждый словарь содержит ключи: ``klass``, ``lname``, ``fname``, ``och``,
+    ``avg``, ``level``, ``id``, ``academic_year``, ``school``.
+
+    Если ``academic_year`` задан — возвращаются только ученики этого года.
+    Если ``academic_year`` пуст или None — все ученики (для обратной совместимости).
+    """
+    if not os.path.exists(db_path):
+        return []
+    try:
+        # students меняются только из редактора учеников, поэтому набор
+        # читается один раз и переиспользуется, пока файл базы не изменился.
+        # Кэш отдаёт копию: правки своего списка одним экраном не должны
+        # протекать в данные другого.
+        return ref_cache.get(
+            db_path,
+            f"students:{academic_year or ''}",
+            lambda: _query_students(db_path, academic_year),
+        )
+    except Exception as e:
+        print(f"Ошибка при чтении students из database.db: {e}")
+        return []
 
 
 class DataManager:

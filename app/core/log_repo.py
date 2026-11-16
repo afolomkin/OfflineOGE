@@ -37,7 +37,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from app.core import computer_names
+from app.core import computer_names, db_pool
 
 
 APP_LOG_TABLE_SQL = """
@@ -122,15 +122,26 @@ def _ensure_task_mistakes_table(conn: sqlite3.Connection, db_path: str = "") -> 
         _task_mistakes_checked.add(key)
 
 
+def _rollback(conn: sqlite3.Connection) -> None:
+    """Откатывает незавершённую запись.
+
+    Соединение теперь живёт в пуле, поэтому после перехваченной ошибки его
+    никто не закроет за нас: без отката следующий ``get_connection`` сделает
+    его принудительно и потеряет чужую работу в той же транзакции.
+    """
+    try:
+        if conn.in_transaction:
+            conn.rollback()
+    except sqlite3.Error:
+        pass
+
+
 def ensure_log_tables(db_path: str) -> None:
     """Создаёт обе таблицы (``app_log`` и ``task_mistakes``), если их нет."""
-    conn = sqlite3.connect(db_path, timeout=15)
-    try:
-        _ensure_app_log_table(conn, db_path)
-        _ensure_task_mistakes_table(conn, db_path)
-        conn.commit()
-    finally:
-        conn.close()
+    conn = db_pool.get_connection(db_path)
+    _ensure_app_log_table(conn, db_path)
+    _ensure_task_mistakes_table(conn, db_path)
+    conn.commit()
 
 
 def append_log(
@@ -151,7 +162,7 @@ def append_log(
     """
     db_path = get_database_path(base_path)
     owns_connection = connection is None
-    conn = connection if connection is not None else sqlite3.connect(db_path, timeout=15)
+    conn = connection if connection is not None else db_pool.get_connection(db_path)
     try:
         _ensure_app_log_table(conn, db_path)
         conn.execute(
@@ -172,9 +183,7 @@ def append_log(
     except sqlite3.Error:
         if not owns_connection:
             raise
-    finally:
-        if owns_connection:
-            conn.close()
+        _rollback(conn)
 
 
 def append_mistake(base_path: str, task_path: str) -> None:
@@ -184,7 +193,7 @@ def append_mistake(base_path: str, task_path: str) -> None:
     ``oshibki.txt``: например ``"/3/3019_3.jpg"``.
     """
     db_path = get_database_path(base_path)
-    conn = sqlite3.connect(db_path, timeout=15)
+    conn = db_pool.get_connection(db_path)
     try:
         _ensure_task_mistakes_table(conn, db_path)
         conn.execute(
@@ -192,8 +201,9 @@ def append_mistake(base_path: str, task_path: str) -> None:
             (datetime.now().isoformat(timespec="seconds"), task_path),
         )
         conn.commit()
-    finally:
-        conn.close()
+    except sqlite3.Error:
+        _rollback(conn)
+        raise
 
 
 def append_mistakes(
@@ -213,7 +223,7 @@ def append_mistakes(
         return
     db_path = get_database_path(base_path)
     owns_connection = connection is None
-    conn = connection if connection is not None else sqlite3.connect(db_path, timeout=15)
+    conn = connection if connection is not None else db_pool.get_connection(db_path)
     try:
         _ensure_task_mistakes_table(conn, db_path)
         now = datetime.now().isoformat(timespec="seconds")
@@ -223,9 +233,10 @@ def append_mistakes(
         )
         if owns_connection:
             conn.commit()
-    finally:
+    except sqlite3.Error:
         if owns_connection:
-            conn.close()
+            _rollback(conn)
+        raise
 
 
 def count_mistakes_per_task(base_path: str) -> list[tuple[str, int]]:
@@ -237,50 +248,46 @@ def count_mistakes_per_task(base_path: str) -> list[tuple[str, int]]:
     db_path = get_database_path(base_path)
     if not os.path.exists(db_path):
         return []
-    conn = sqlite3.connect(db_path, timeout=15)
-    try:
-        _ensure_task_mistakes_table(conn, db_path)
-        rows = conn.execute(
-            "SELECT task_path, COUNT(*) AS cnt "
-            "FROM task_mistakes "
-            "GROUP BY task_path "
-            "ORDER BY cnt DESC, task_path ASC"
-        ).fetchall()
-    finally:
-        conn.close()
+    conn = db_pool.get_connection(db_path)
+    _ensure_task_mistakes_table(conn, db_path)
+    rows = conn.execute(
+        "SELECT task_path, COUNT(*) AS cnt "
+        "FROM task_mistakes "
+        "GROUP BY task_path "
+        "ORDER BY cnt DESC, task_path ASC"
+    ).fetchall()
     return [(str(row[0]), int(row[1])) for row in rows]
 
 
 def delete_mistakes_by_path(base_path: str, task_path: str) -> int:
     """Удаляет все записи об ошибках конкретного задания. Возвращает число удалённых строк."""
     db_path = get_database_path(base_path)
-    conn = sqlite3.connect(db_path, timeout=15)
-    try:
-        _ensure_task_mistakes_table(conn, db_path)
-        cur = conn.execute(
-            "DELETE FROM task_mistakes WHERE task_path = ?", (task_path,)
-        )
-        conn.commit()
-        return cur.rowcount or 0
-    finally:
-        conn.close()
+    conn = db_pool.get_connection(db_path)
+    _ensure_task_mistakes_table(conn, db_path)
+    cur = conn.execute(
+        "DELETE FROM task_mistakes WHERE task_path = ?", (task_path,)
+    )
+    conn.commit()
+    return cur.rowcount or 0
 
 
 def delete_all_mistakes(base_path: str) -> int:
     """Очищает таблицу ``task_mistakes``. Возвращает число удалённых строк."""
     db_path = get_database_path(base_path)
-    conn = sqlite3.connect(db_path, timeout=15)
-    try:
-        _ensure_task_mistakes_table(conn, db_path)
-        cur = conn.execute("DELETE FROM task_mistakes")
-        conn.commit()
-        return cur.rowcount or 0
-    finally:
-        conn.close()
+    conn = db_pool.get_connection(db_path)
+    _ensure_task_mistakes_table(conn, db_path)
+    cur = conn.execute("DELETE FROM task_mistakes")
+    conn.commit()
+    return cur.rowcount or 0
 
 # ---------------------------------------------------------------------- #
 # Чтение журнала для страницы «Журнал действий»
 # ---------------------------------------------------------------------- #
+
+#: Ожидание блокировки для чтений журнала. Раньше это были отдельные
+#: read-only соединения с таймаутом 10 с; пул по умолчанию ждёт 15 с, а
+#: страница журнала должна сообщать о занятости базы быстрее.
+LOG_READ_TIMEOUT = 10.0
 
 
 @dataclass(frozen=True)
@@ -362,7 +369,7 @@ def fetch_log(
     if not base_path or not os.path.exists(db_path):
         return []
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+        conn = db_pool.get_connection(db_path, timeout=LOG_READ_TIMEOUT)
     except sqlite3.Error:
         return []
     try:
@@ -381,8 +388,6 @@ def fetch_log(
         ).fetchall()
     except sqlite3.Error:
         return []
-    finally:
-        conn.close()
     return [
         LogEntry(
             created_at=str(row[0]),
@@ -402,7 +407,7 @@ def log_count(base_path: str, *, days: int | None = None) -> int:
     if not base_path or not os.path.exists(db_path):
         return 0
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+        conn = db_pool.get_connection(db_path, timeout=LOG_READ_TIMEOUT)
     except sqlite3.Error:
         return 0
     try:
@@ -412,8 +417,6 @@ def log_count(base_path: str, *, days: int | None = None) -> int:
         row = conn.execute(f"SELECT COUNT(*) FROM app_log{where}", params).fetchone()
     except sqlite3.Error:
         return 0
-    finally:
-        conn.close()
     return int(row[0]) if row else 0
 
 
@@ -423,7 +426,7 @@ def log_computers(base_path: str) -> list[str]:
     if not base_path or not os.path.exists(db_path):
         return []
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+        conn = db_pool.get_connection(db_path, timeout=LOG_READ_TIMEOUT)
     except sqlite3.Error:
         return []
     try:
@@ -435,8 +438,6 @@ def log_computers(base_path: str) -> list[str]:
         ).fetchall()
     except sqlite3.Error:
         return []
-    finally:
-        conn.close()
     names = computer_names.load_names(base_path)
     return sorted({computer_names.lookup(names, str(row[0])) for row in rows})
 
@@ -447,7 +448,7 @@ def log_span(base_path: str) -> tuple[str, str] | None:
     if not base_path or not os.path.exists(db_path):
         return None
     try:
-        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+        conn = db_pool.get_connection(db_path, timeout=LOG_READ_TIMEOUT)
     except sqlite3.Error:
         return None
     try:
@@ -458,8 +459,6 @@ def log_span(base_path: str) -> tuple[str, str] | None:
         ).fetchone()
     except sqlite3.Error:
         return None
-    finally:
-        conn.close()
     if not row or not row[0]:
         return None
     return str(row[0]), str(row[1])
