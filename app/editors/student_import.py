@@ -7,14 +7,14 @@ from __future__ import annotations
 import csv
 import os
 import re
-import sqlite3
 from dataclasses import dataclass, field
 from typing import List, Optional
 
 import chardet
 import openpyxl
 
-from app.core import ref_cache
+from app.core import db_guard, ref_cache
+from app.core.db_pool import DEFAULT_TIMEOUT, SCREEN_TIMEOUT, get_connection
 
 
 @dataclass
@@ -405,7 +405,8 @@ def validate_students(students: list[ImportStudent], db_path: str) -> None:
 
     if os.path.exists(db_path):
         try:
-            conn = sqlite3.connect(db_path)
+            # Существующие ученики для проверки дублей: экранный таймаут.
+            conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
             cur = conn.cursor()
             cur.execute(
                 "SELECT id, COALESCE(klass, ''), lname, fname, COALESCE(och, '') FROM students"
@@ -418,7 +419,7 @@ def validate_students(students: list[ImportStudent], db_path: str) -> None:
                 o = str(row[4] or "").strip().lower()
                 existing_db[(k, l, fn, o)] = sid
                 existing_3part[(k, l, fn)] = sid
-            conn.close()
+            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
         except Exception as exc:
             print(f"[student_import] Ошибка чтения существующих студентов: {exc}")
 
@@ -486,48 +487,48 @@ def bulk_insert(
     if not os.path.exists(db_path):
         raise FileNotFoundError(f"Файл БД не найден: {db_path}")
 
-    conn = sqlite3.connect(db_path)
+    # Массовая вставка учеников (запись): ждём освобождения базы.
+    conn = get_connection(db_path, timeout=DEFAULT_TIMEOUT)
     inserted = 0
     try:
-        cur = conn.cursor()
+        with db_guard.long_operation("импорт учеников"):
+            cur = conn.cursor()
 
-        # Убедимся, что колонки academic_year и school есть
-        cur.execute("PRAGMA table_info(students)")
-        existing_cols = {row[1] for row in cur.fetchall()}
-        if "academic_year" not in existing_cols:
-            cur.execute("ALTER TABLE students ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''")
-        if "school" not in existing_cols:
-            cur.execute("ALTER TABLE students ADD COLUMN school TEXT NOT NULL DEFAULT ''")
+            # Убедимся, что колонки academic_year и school есть
+            cur.execute("PRAGMA table_info(students)")
+            existing_cols = {row[1] for row in cur.fetchall()}
+            if "academic_year" not in existing_cols:
+                cur.execute("ALTER TABLE students ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''")
+            if "school" not in existing_cols:
+                cur.execute("ALTER TABLE students ADD COLUMN school TEXT NOT NULL DEFAULT ''")
 
-        sql = """
+            sql = """
             INSERT INTO students (
                 klass, lname, fname, och, avg, level, skills, academic_year, school
             ) VALUES (?, ?, ?, ?, 3.0, 0, '{}', ?, ?)
         """
 
-        for st in students:
-            ay = st.academic_year.strip() or academic_year.strip()
-            sch = st.school.strip() or school.strip()
-            cur.execute(
-                sql,
-                (
-                    st.klass.strip(),
-                    st.lname.strip(),
-                    st.fname.strip(),
-                    st.och.strip(),
-                    ay,
-                    sch,
-                ),
-            )
-            inserted += 1
+            for st in students:
+                ay = st.academic_year.strip() or academic_year.strip()
+                sch = st.school.strip() or school.strip()
+                cur.execute(
+                    sql,
+                    (
+                        st.klass.strip(),
+                        st.lname.strip(),
+                        st.fname.strip(),
+                        st.och.strip(),
+                        ay,
+                        sch,
+                    ),
+                )
+                inserted += 1
 
-        conn.commit()
-        # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
-        ref_cache.invalidate(db_path)
+            conn.commit()
+            # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
+            ref_cache.invalidate(db_path)
     except Exception:
         conn.rollback()
         raise
-    finally:
-        conn.close()
 
     return inserted

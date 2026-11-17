@@ -22,6 +22,7 @@ import json
 import os
 import tempfile
 import time
+from dataclasses import dataclass
 
 DIRNAME = "pending_sessions"
 LEGACY_FILENAME = "active_sessions.json"
@@ -29,6 +30,23 @@ MARKER_FILENAME = "_migrated.json"
 
 #: Какие каталоги уже проверяли на миграцию в этом запуске программы.
 _checked: set[str] = set()
+
+
+@dataclass(frozen=True)
+class LegacyStatus:
+    """Судьба старого общего файла ``active_sessions.json``.
+
+    Нужна странице админки: файл не удаляем автоматически, но должны
+    показать, перенесён ли он уже и можно ли его убрать.
+    """
+
+    exists: bool
+    size: int
+    mtime: float
+    migrated: bool
+    migrated_at: float
+    migrated_count: int
+    sessions: int
 
 
 def sessions_dir(base_path: str) -> str:
@@ -82,29 +100,44 @@ def _legacy_path(base_path: str) -> str:
     return os.path.join(base_path, LEGACY_FILENAME)
 
 
-def _ensure_migrated(base_path: str) -> None:
-    """Переносит сессии из общего JSON, если он изменился.
+def marker_path(base_path: str) -> str:
+    """Путь к маркеру переноса в новом хранилище сессий."""
+    return os.path.join(sessions_dir(base_path), MARKER_FILENAME)
 
-    Проверка дешёвая (одна запись метаданных файла), поэтому её можно
-    делать при каждом запуске программы: если общий файл не менялся,
-    чтения десятков мегабайт не будет.
+
+def _session_files(base_path: str) -> int:
+    """Сколько сессий уже лежит в новом хранилище (без маркера)."""
+    try:
+        names = os.listdir(sessions_dir(base_path))
+    except OSError:
+        return 0
+    return sum(
+        1
+        for name in names
+        if name.endswith(".json") and name != MARKER_FILENAME
+    )
+
+
+def _migrate(base_path: str, *, force: bool = False) -> int:
+    """Переносит сессии из общего JSON в отдельные файлы.
+
+    Возвращает число перенесённых. При ``force=False`` файл не читается,
+    если он не менялся с прошлого переноса (сверяются размер и mtime) —
+    именно поэтому десятки мегабайт не читаются на каждом запуске.
     """
-    if not base_path or base_path in _checked:
-        return
-    _checked.add(base_path)
-
     legacy = _legacy_path(base_path)
     try:
         stat = os.stat(legacy)
     except OSError:
-        return
+        return 0
 
-    marker = _read_json(os.path.join(sessions_dir(base_path), MARKER_FILENAME)) or {}
+    marker = _read_json(marker_path(base_path)) or {}
     if (
-        marker.get("legacy_mtime_ns") == stat.st_mtime_ns
+        not force
+        and marker.get("legacy_mtime_ns") == stat.st_mtime_ns
         and marker.get("legacy_size") == stat.st_size
     ):
-        return
+        return 0
 
     data = _read_json(legacy) or {}
     migrated = 0
@@ -118,7 +151,7 @@ def _ensure_migrated(base_path: str) -> None:
             migrated += 1
 
     _write_json(
-        os.path.join(sessions_dir(base_path), MARKER_FILENAME),
+        marker_path(base_path),
         {
             "legacy_mtime_ns": stat.st_mtime_ns,
             "legacy_size": stat.st_size,
@@ -128,6 +161,67 @@ def _ensure_migrated(base_path: str) -> None:
     )
     if migrated:
         print(f"[sessions] перенесено отложенных тестов: {migrated}")
+    return migrated
+
+
+def _ensure_migrated(base_path: str) -> None:
+    """Переносит сессии из общего JSON, если он изменился.
+
+    Проверка дешёвая (одна запись метаданных файла), поэтому её можно
+    делать при каждом запуске программы: если общий файл не менялся,
+    чтения десятков мегабайт не будет.
+    """
+    if not base_path or base_path in _checked:
+        return
+    _checked.add(base_path)
+    _migrate(base_path)
+
+
+def migrate_now(base_path: str) -> int:
+    """Принудительный перенос (мимо кэша «уже проверяли»).
+
+    Нужен перед тем, как предложить учителю убрать ``active_sessions.json``:
+    убеждаемся, что все сессии действительно перенесены. Возвращает число
+    перенесённых записей.
+    """
+    if not base_path:
+        return 0
+    _checked.add(base_path)
+    return _migrate(base_path, force=True)
+
+
+def migration_status(base_path: str) -> LegacyStatus:
+    """Состояние старого файла: перенесён ли он уже и сколько там сессий."""
+    legacy = _legacy_path(base_path)
+    try:
+        stat = os.stat(legacy)
+        exists, size, mtime, mtime_ns = True, stat.st_size, stat.st_mtime, stat.st_mtime_ns
+    except OSError:
+        exists, size, mtime, mtime_ns = False, 0, 0.0, None
+
+    marker = _read_json(marker_path(base_path)) or {}
+    migrated = bool(
+        exists
+        and marker.get("legacy_size") == size
+        and marker.get("legacy_mtime_ns") == mtime_ns
+    )
+    try:
+        migrated_at = float(marker.get("migrated_at") or 0.0)
+    except (TypeError, ValueError):
+        migrated_at = 0.0
+    try:
+        migrated_count = int(marker.get("migrated") or 0)
+    except (TypeError, ValueError):
+        migrated_count = 0
+    return LegacyStatus(
+        exists=exists,
+        size=size,
+        mtime=mtime,
+        migrated=migrated,
+        migrated_at=migrated_at,
+        migrated_count=migrated_count,
+        sessions=_session_files(base_path),
+    )
 
 
 def load_session(base_path: str, key: str) -> dict | None:
@@ -321,6 +415,7 @@ def save_all(base_path: str, sessions: dict[str, dict]) -> None:
 __all__ = [
     "DIRNAME",
     "LEGACY_FILENAME",
+    "LegacyStatus",
     "autosave_dir",
     "autosave_path",
     "autosave_saved_at",
@@ -330,6 +425,9 @@ __all__ = [
     "load_all",
     "load_autosave",
     "load_session",
+    "marker_path",
+    "migrate_now",
+    "migration_status",
     "save_all",
     "save_autosave",
     "save_session",

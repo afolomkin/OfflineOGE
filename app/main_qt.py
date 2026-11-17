@@ -1,5 +1,7 @@
 import os
 import sys
+import threading
+import time
 
 PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PACKAGE_DIR not in sys.path:
@@ -17,7 +19,7 @@ from app.core.utils import Utils
 from app.version import APP_VERSION
 
 from PySide6.QtWidgets import QApplication, QMessageBox
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QObject, Signal, Slot
 from PySide6.QtGui import QFont
 
 from app.ui_qt.first_run import ensure_first_run
@@ -29,6 +31,89 @@ from app.ui_qt.design.widgets import (
     install_window_fit_filter,
     maximize_window,
 )
+
+
+class _DbGuardNotifier(QObject):
+    """Мост «фоновый поток сторожа базы → поток Qt».
+
+    Сторож вызывает :func:`db_guard.set_notifier`-callback из своего потока, а
+    виджеты Qt живут в главном потоке: показывать окно оттуда нельзя. Сигнал,
+    испущенный из чужого потока, встаёт в очередь событий объекта-владельца и
+    выполняется уже в главном потоке.
+    """
+
+    message = Signal(str, str)
+
+    #: Не чаще одного тоста за этот интервал. Сторож в цикле повторяет
+    #: предупреждение про одну и ту же зависшую запись, и без ограничения
+    #: экран был бы засыпан одинаковыми сообщениями.
+    MIN_TOAST_INTERVAL_MS = 5000
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._window = None
+        self._last_toast = 0.0
+        # Явная очередь: emit из фонового потока не должен исполняться на месте.
+        self.message.connect(self._on_message, Qt.ConnectionType.QueuedConnection)
+
+    def notify(self, title: str, message: str) -> None:
+        """Callback сторожа; вызывается из его фонового потока."""
+        self.message.emit(title, message)
+
+    def attach_window(self, window) -> None:
+        """Привязывает главное окно, когда оно уже создано."""
+        self._window = window
+
+    @Slot(str, str)
+    def _on_message(self, title: str, message: str) -> None:
+        # Уже главный поток. Пока окна нет, показывать нечего: сторож всё
+        # равно пишет это сообщение в журнал ошибок сам.
+        window = self._window
+        if window is None:
+            return
+        now = time.monotonic()
+        if now - self._last_toast < self.MIN_TOAST_INTERVAL_MS / 1000.0:
+            return
+        self._last_toast = now
+        try:
+            window.show_toast(f"{title}: {message}", 6000)
+        except RuntimeError:
+            # Окно уже уничтожено (выход из программы) — снимаем ссылку.
+            self._window = None
+
+
+_guard_notifier: _DbGuardNotifier | None = None
+
+
+def _install_guard_notifier() -> _DbGuardNotifier:
+    """Создаёт мост сообщений сторожа и подписывает его ровно один раз.
+
+    Вызывается в главном потоке после ``QApplication``: объект с сигналом
+    обязан жить в том же потоке, где пойдут слоты.
+    """
+    global _guard_notifier
+    if _guard_notifier is None:
+        _guard_notifier = _DbGuardNotifier()
+        db_guard.set_notifier(_guard_notifier.notify)
+    return _guard_notifier
+
+
+def _start_startup_backup() -> None:
+    """Запускает суточную копию базы отдельным потоком.
+
+    Копирование и ``quick_check`` читают весь файл (на сетевой папке — секунды),
+    поэтому в потоке интерфейса этого делать нельзя. Поток daemon: незавершённая
+    копия не должна задерживать закрытие программы.
+    """
+    from app.core import backup
+
+    def _worker() -> None:
+        try:
+            backup.run_startup_maintenance(_state.filepath)
+        except Exception as exc:  # noqa: BLE001 — копия не важнее запуска
+            print(f"[backup] обслуживание не выполнено: {exc}")
+
+    threading.Thread(target=_worker, name="startup-backup", daemon=True).start()
 
 
 def _bootstrap_state():
@@ -128,6 +213,8 @@ def _run_qt(app):
     _setup_skills_bridge()
 
     win = MainWindow()
+    # Окно готово принимать сообщения сторожа: до этого момента тостов нет.
+    _install_guard_notifier().attach_window(win)
     # Окно построено — дальше настройки читаются напрямую из базы, чтобы
     # не показывать устаревшие значения после изменений в админ-панели.
     settings_repo.clear_preloaded_settings()
@@ -207,6 +294,8 @@ def main(ver=""):
     # сценарии сторож уже установлен из start.py до импорта Qt.
     db_guard.install()
     app = _create_app()
+    # Мост «сторож → Qt» создаётся в главном потоке сразу после QApplication.
+    _install_guard_notifier()
     # Qt поднялся — обновлённая сборка рабочая, откатывать её не нужно.
     # Делается до мастера настройки: иначе компьютеры без папки данных
     # откатывали бы нормальное обновление, не дойдя до главного окна.
@@ -228,6 +317,8 @@ def main(ver=""):
         return
 
     _bootstrap_state()
+    # Схема уже создана — можно запускать суточную копию фоном, не блокируя старт.
+    _start_startup_backup()
     # Версия — от запущенного exe, а не из базы: после обновления база
     # может хранить старое значение.
     _state.vers = f"Версия {ver or APP_VERSION}"

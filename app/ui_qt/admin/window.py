@@ -45,6 +45,7 @@ NAV_ITEMS = (
     ("answers_editor", "Задания для тестов", "fa5s.book"),
     ("group", "Обслуживание"),
     ("presence", "Кто онлайн", "fa5s.desktop"),
+    ("queue", "Очередь сдачи", "fa5s.paper-plane"),
     ("health", "Здоровье базы", "fa5s.database"),
     ("logs", "Журнал действий", "fa5s.history"),
     ("group", "Прочее"),
@@ -68,6 +69,7 @@ PAGE_MODULES = {
     "drafts": ("app.ui_qt.admin.drafts", "DraftsPage"),
     "priority_skills": ("app.ui_qt.admin.priority", "PriorityPage"),
     "presence": ("app.ui_qt.admin.presence", "PresencePage"),
+    "queue": ("app.ui_qt.admin.queue", "QueuePage"),
     "health": ("app.ui_qt.admin.health", "HealthPage"),
     "logs": ("app.ui_qt.admin.logs", "LogsPage"),
     "messages": ("app.ui_qt.admin.messages", "MessagesPage"),
@@ -90,6 +92,7 @@ import app.ui_qt.admin.logs as _hi_logs  # noqa: F401
 import app.ui_qt.admin.messages as _hi_messages  # noqa: F401
 import app.ui_qt.admin.priority as _hi_priority  # noqa: F401
 import app.ui_qt.admin.presence as _hi_presence  # noqa: F401
+import app.ui_qt.admin.queue as _hi_queue  # noqa: F401
 import app.ui_qt.admin.remote_view as _hi_remote_view  # noqa: F401
 import app.ui_qt.admin.records as _hi_records  # noqa: F401
 import app.ui_qt.admin.settings_page as _hi_settings_page  # noqa: F401

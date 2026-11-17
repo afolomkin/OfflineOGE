@@ -9,51 +9,68 @@
 Модуль решает две задачи.
 
 1. **Сторож записи.** Все соединения ``sqlite3`` оборачиваются так, чтобы
-   запоминать начало записи в базу. Фоновый поток следит за ними: если
-   запись не завершилась за ``DEFAULT_STUCK_SECONDS``, он пишет отчёт в
-   локальный журнал и завершает процесс. Блокировка снимается, остальные
-   компьютеры продолжают работу. Перед сдачей теста сессия сохраняется в
-   ``pending_sessions``, поэтому ответы ученика не теряются.
+   запоминать начало записи в базу. Фоновый поток следит за ними: долгая
+   запись попадает в локальный журнал сторожа, в журнал ошибок приложения
+   и сообщается пользователю. Процесс при этом никогда не завершается:
+   вместо завершения сторож делает мягкую попытку ``interrupt()`` и
+   продолжает ждать, повторяя её не чаще, чем раз в
+   :data:`INTERRUPT_RETRY_SECONDS`. Это важно потому, что массовый импорт
+   учеников или сохранение списка в сетевой папке легко длятся дольше
+   минуты и зависанием не являются.
 
 2. **Диагностика.** :func:`probe_lock` за короткое время проверяет, можно
    ли взять блокировку записи, и возвращает сведения о файлах базы. Это
    использует страница «Здоровье базы», чтобы показать, свободна ли база и
    какие копии программы, вероятно, зависли.
 
+Законно долгую операцию оборачивают в :func:`long_operation` или в пару
+:func:`begin_long_operation` / :func:`end_long_operation`: пока блок
+активен, сторож не прерывает запрос и не показывает предупреждений.
+
 Настройка (переменные окружения, читаются один раз при запуске):
 
 ``OFFLINEOGE_DB_WATCHDOG=0``
     Полностью отключить сторож (полезно при отладке).
 ``OFFLINEOGE_DB_WATCHDOG=log``
-    Только писать предупреждения, процесс не завершать.
+    Только писать предупреждения, не прерывать запрос и не показывать
+    сообщений пользователю.
 ``OFFLINEOGE_DB_WATCHDOG_SECONDS=90``
     Через сколько секунд незавершённой записи считать её зависшей.
 
 Модуль не меняет режим журнала и не трогает данные: он только читает
-состояние базы и завершает процесс, который держит запись слишком долго.
+состояние базы и мягко сигналит о долгой записи.
 """
 
 from __future__ import annotations
 
 import os
 import sqlite3
-import sys
 import tempfile
 import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Callable
 
 #: Через сколько секунд запись считается зависшей.
 DEFAULT_STUCK_SECONDS = 60.0
 
-#: За сколько секунд до завершения процесса предупредить в журнале и
-#: попробовать прервать запрос.
+#: За сколько секунд до порога предупредить в журнале и в интерфейсе.
 WARN_AFTER_SECONDS = 20.0
 
-#: Код возврата процесса, завершённого сторожем.
-EXIT_CODE = 75
+#: Минимальный интервал между повторными ``interrupt()`` одной отметки,
+#: чтобы мягкое вмешательство не превращалось в поток прерываний.
+INTERRUPT_RETRY_SECONDS = 30.0
+
+#: Если письменная транзакция молчит (на соединении ничего не выполняется)
+#: дольше этого времени — это клинч: пишем в журнал ошибок приложения.
+#: Процесс всё равно не завершается, только сигналим.
+CLINCH_SECONDS = 180.0
+
+#: Через сколько секунд молчащая операция внутри :func:`long_operation`
+#: всё же оставляет тихую отметку в журнале сторожа.
+LONG_OPERATION_NOTE_SECONDS = 600.0
 
 _LOG_FILENAME = "offlineoge_db_watchdog.log"
 
@@ -82,6 +99,17 @@ class _WriteMark:
     started: float
     warned: bool = False
     reported: bool = False
+    #: Когда на этом соединении в последний раз начиналась или заканчивалась
+    #: инструкция. Растущая пауза отличает зависание от долгого импорта:
+    #: пока инструкции идут, вмешиваться нельзя.
+    last_active: float = 0.0
+    #: Момент последнего ``interrupt()``: повтор не чаще, чем раз в
+    #: :data:`INTERRUPT_RETRY_SECONDS`.
+    last_interrupt: float = 0.0
+    #: Клинч уже записан в журнал ошибок — повторно не пишем.
+    clinch_logged: bool = False
+    #: Тихая отметка о долгой операции внутри :func:`long_operation`.
+    long_logged: bool = False
     #: Сколько инструкций прямо сейчас выполняется на этом соединении.
     #: Пока счётчик больше нуля, отметка «живая», даже если ``BEGIN
     #: IMMEDIATE`` ещё ждёт блокировку и ``in_transaction`` равно False.
@@ -93,9 +121,18 @@ _marks_lock = threading.Lock()
 _watchdog_thread: threading.Thread | None = None
 _installed = False
 _enabled = True
-_kill_enabled = True
+_intervene = True
 _stuck_seconds = DEFAULT_STUCK_SECONDS
 _real_connect = sqlite3.connect
+
+#: Пока счётчик больше нуля, идёт :func:`long_operation` без привязки к
+#: соединению: сторож не прерывает запрос и не показывает предупреждений.
+_long_operations = 0
+#: То же, но для конкретных соединений: ``id(connection) -> глубина``.
+_long_connections: dict[int, int] = {}
+
+#: Куда показывать сообщение пользователю: ``callback(title, message)``.
+_notifier: Callable[[str, str], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -215,6 +252,7 @@ def _mark(connection: sqlite3.Connection, label: str) -> _WriteMark | None:
                 label=_short_label(label),
                 started=time.monotonic(),
             )
+            current.last_active = current.started
             _marks[key] = current
         return current
 
@@ -224,6 +262,7 @@ def _start_activity(mark: _WriteMark | None) -> None:
         return
     with _marks_lock:
         mark.active += 1
+        mark.last_active = time.monotonic()
 
 
 def _end_activity(mark: _WriteMark | None) -> None:
@@ -232,6 +271,7 @@ def _end_activity(mark: _WriteMark | None) -> None:
     with _marks_lock:
         if mark.active > 0:
             mark.active -= 1
+        mark.last_active = time.monotonic()
 
 
 def _unmark(connection: sqlite3.Connection) -> None:
@@ -275,6 +315,105 @@ def active_writes() -> list[tuple[str, float]]:
             (mark.label, max(0.0, now - mark.started))
             for mark in _marks.values()
         ]
+
+
+# --------------------------------------------------------------------------- #
+# Длительные операции и сообщения пользователю
+# --------------------------------------------------------------------------- #
+def _suppressed_locked(connection: sqlite3.Connection) -> bool:
+    """Активен ли для соединения блок :func:`long_operation` (под ``_marks_lock``)."""
+    return _long_operations > 0 or id(connection) in _long_connections
+
+
+def begin_long_operation(
+    label: str = "", *, connection: sqlite3.Connection | None = None
+) -> None:
+    """Объявляет начало законно долгой операции.
+
+    Пока операция не завершена, сторож не прерывает запрос и не показывает
+    предупреждений. Без ``connection`` подавление действует на все
+    соединения процесса — так удобно оборачивать функции, которые сами
+    открывают соединение внутри. С ``connection`` — только на указанное
+    соединение.
+    """
+    global _long_operations
+    with _marks_lock:
+        if connection is None:
+            _long_operations += 1
+        else:
+            key = id(connection)
+            _long_connections[key] = _long_connections.get(key, 0) + 1
+    if label:
+        _log(f"длительная операция начата: {label}")
+
+
+def end_long_operation(*, connection: sqlite3.Connection | None = None) -> None:
+    """Завершает операцию, начатую :func:`begin_long_operation`."""
+    global _long_operations
+    with _marks_lock:
+        if connection is None:
+            if _long_operations > 0:
+                _long_operations -= 1
+        else:
+            key = id(connection)
+            depth = _long_connections.get(key, 0)
+            if depth <= 1:
+                _long_connections.pop(key, None)
+            else:
+                _long_connections[key] = depth - 1
+
+
+@contextmanager
+def long_operation(label: str, *, connection: sqlite3.Connection | None = None):
+    """Область законно долгой операции: импорт учеников, сохранение списка.
+
+    Пока блок активен, сторож не вызывает ``interrupt()`` и не показывает
+    предупреждений, чтобы не оборвать полезную работу. По завершении (в том
+    числе при исключении) защита возвращается.
+
+    Пример::
+
+        with db_guard.long_operation("импорт учеников"):
+            import_students(path)
+    """
+    begin_long_operation(label, connection=connection)
+    try:
+        yield
+    finally:
+        end_long_operation(connection=connection)
+
+
+def is_long_operation_active() -> bool:
+    """Идёт ли сейчас хотя бы одна операция внутри :func:`long_operation`."""
+    with _marks_lock:
+        return _long_operations > 0 or bool(_long_connections)
+
+
+def set_notifier(callback: Callable[[str, str], None] | None) -> None:
+    """Регистрирует показ сообщения пользователю: ``callback(title, message)``.
+
+    Callback вызывается из фонового потока сторожа, поэтому он сам должен
+    перекладывать показ в поток интерфейса. ``None`` отключает показ.
+    """
+    global _notifier
+    _notifier = callback
+
+
+def _notify_user(title: str, message: str) -> None:
+    """Пишет сообщение в журнал ошибок и передаёт его в интерфейс."""
+    try:
+        from app.core import error_log
+
+        error_log.write(f"{title}: {message}")
+    except Exception:  # noqa: BLE001 — журнал не должен мешать сторожу
+        pass
+    callback = _notifier
+    if callback is None:
+        return
+    try:
+        callback(title, message)
+    except Exception:  # noqa: BLE001 — чужой callback не должен ронять поток
+        pass
 
 
 # --------------------------------------------------------------------------- #
@@ -426,20 +565,17 @@ def _guarded_connect(*args, **kwargs):
 # --------------------------------------------------------------------------- #
 # Фоновый сторож
 # --------------------------------------------------------------------------- #
-def _flush_streams() -> None:
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.flush()
-        except Exception:
-            pass
-
-
-def _watchdog_loop(stuck_seconds: float, warn_seconds: float, kill: bool) -> None:
+def _watchdog_loop(
+    stuck_seconds: float, warn_seconds: float, intervene: bool
+) -> None:
     while True:
         time.sleep(1.0)
         now = time.monotonic()
         warnings: list[tuple[_WriteMark, float]] = []
-        expired: list[tuple[_WriteMark, float]] = []
+        stuck: list[tuple[_WriteMark, float]] = []
+        clinches: list[tuple[_WriteMark, float]] = []
+        long_notes: list[tuple[_WriteMark, float]] = []
+        interrupts: list[tuple[_WriteMark, float]] = []
         with _marks_lock:
             for key, mark in list(_marks.items()):
                 age = now - mark.started
@@ -453,51 +589,109 @@ def _watchdog_loop(stuck_seconds: float, warn_seconds: float, kill: bool) -> Non
                     if _marks.get(key) is mark:
                         del _marks[key]
                     continue
-                if age >= stuck_seconds:
-                    if not mark.reported:
-                        mark.reported = True
-                        expired.append((mark, age))
-                elif age >= warn_seconds and not mark.warned:
+                if _suppressed_locked(mark.connection):
+                    # Идёт long_operation: работу не прерываем и не
+                    # предупреждаем. Совсем долгая пауза всё же оставит
+                    # тихий след в журнале сторожа.
+                    if (
+                        age >= LONG_OPERATION_NOTE_SECONDS
+                        and not mark.long_logged
+                    ):
+                        mark.long_logged = True
+                        long_notes.append((mark, age))
+                    continue
+                idle = now - mark.last_active
+                busy = mark.active > 0
+                if age >= warn_seconds and not mark.warned:
                     mark.warned = True
                     warnings.append((mark, age))
-        # Журнал и interrupt — вне блокировки, чтобы не задерживать
-        # завершающие commit/rollback из рабочих потоков.
+                if age >= stuck_seconds and not mark.reported:
+                    mark.reported = True
+                    stuck.append((mark, age))
+                if idle >= CLINCH_SECONDS and not mark.clinch_logged:
+                    mark.clinch_logged = True
+                    clinches.append((mark, age))
+                # Мягкое вмешательство — только когда на соединении давно
+                # ничего не выполняется: активный долгий запрос не трогаем,
+                # а зависший commit (active == 0) видно по растущей паузе.
+                if (
+                    not busy
+                    and idle >= warn_seconds
+                    and age >= stuck_seconds
+                    and now - mark.last_interrupt >= INTERRUPT_RETRY_SECONDS
+                ):
+                    mark.last_interrupt = now
+                    interrupts.append((mark, age))
+        # Журнал, сообщения и interrupt — вне блокировки, чтобы не
+        # задерживать завершающие commit/rollback из рабочих потоков.
         for mark, age in warnings:
             _log(f"запись длится {age:.0f} с: {mark.label}")
+        for mark, age in long_notes:
+            _log(f"длительная операция всё ещё идёт {age:.0f} с: {mark.label}")
+        for mark, age in stuck:
+            _log(
+                f"ЗАВИСЛА запись {age:.0f} с: {mark.label}. "
+                "Процесс не завершаю, продолжаю ждать."
+            )
+        for mark, age in clinches:
+            _log(f"клинч: письменная транзакция молчит {age:.0f} с: {mark.label}")
+        if not intervene:
+            # Режим «только журнал»: интерфейс не беспокоим и запрос не рвём.
+            continue
+        for mark, age in warnings:
+            _notify_user(
+                "Долгая запись в базу",
+                f"Операция «{mark.label}» выполняется {age:.0f} с. "
+                "Программа продолжает ждать и не закрывается.",
+            )
+        for mark, age in stuck:
+            _notify_user(
+                "Запись в базу зависла",
+                f"Операция «{mark.label}» не завершается {age:.0f} с. "
+                "Если базу удерживает другая копия программы, закройте её "
+                "или перезагрузите тот компьютер.",
+            )
+        for mark, age in clinches:
+            _notify_user(
+                "База, похоже, удерживается",
+                f"Письменная транзакция не двигается {age:.0f} с: "
+                f"«{mark.label}». Ничего не закрывайте — сохраните работу и "
+                "проверьте «Здоровье базы».",
+            )
+        for mark, age in interrupts:
             try:
                 mark.connection.interrupt()
             except sqlite3.Error:
                 pass
-        for mark, age in expired:
-            tail = (
-                "Завершаю процесс, чтобы освободить базу."
-                if kill
-                else "Режим только журнала: процесс не завершаю."
-            )
-            _log(f"ЗАВИСЛА запись {age:.0f} с: {mark.label}. {tail}")
-        if expired and kill:
-            _flush_streams()
-            os._exit(EXIT_CODE)
+            _log(f"мягко прерываю запись {age:.0f} с: {mark.label}")
 
 
-def install(*, stuck_seconds: float | None = None) -> None:
+def install(
+    *,
+    stuck_seconds: float | None = None,
+    notifier: Callable[[str, str], None] | None = None,
+) -> None:
     """Ставит обёртку на ``sqlite3.connect`` и запускает сторож.
 
     Вызывать как можно раньше — до первого соединения с базой.
-    Повторный вызов ничего не делает.
+    Повторный вызов ничего не делает. ``notifier`` — функция показа
+    сообщений пользователю (см. :func:`set_notifier`).
     """
-    global _installed, _enabled, _kill_enabled, _stuck_seconds
+    global _installed, _enabled, _intervene, _stuck_seconds
     global _watchdog_thread
     if _installed:
         return
     _installed = True
+
+    if notifier is not None:
+        set_notifier(notifier)
 
     raw_mode = os.environ.get("OFFLINEOGE_DB_WATCHDOG", "").strip().lower()
     if raw_mode in ("0", "off", "false", "no", "none"):
         _enabled = False
         _log("сторож отключён переменной OFFLINEOGE_DB_WATCHDOG")
         return
-    _kill_enabled = raw_mode != "log"
+    _intervene = raw_mode != "log"
 
     raw_seconds = os.environ.get("OFFLINEOGE_DB_WATCHDOG_SECONDS", "").strip()
     try:
@@ -511,12 +705,12 @@ def install(*, stuck_seconds: float | None = None) -> None:
     sqlite3.connect = _guarded_connect
     _watchdog_thread = threading.Thread(
         target=_watchdog_loop,
-        args=(_stuck_seconds, min(WARN_AFTER_SECONDS, _stuck_seconds / 2), _kill_enabled),
+        args=(_stuck_seconds, min(WARN_AFTER_SECONDS, _stuck_seconds / 2), _intervene),
         name="db-watchdog",
         daemon=True,
     )
     _watchdog_thread.start()
-    mode = "завершение" if _kill_enabled else "только журнал"
+    mode = "мягкое вмешательство" if _intervene else "только журнал"
     _log(f"сторож запущен: порог {_stuck_seconds:.0f} с, режим — {mode}")
 
 
@@ -615,15 +809,21 @@ def probe_lock(base_path: str, *, timeout: float = 1.5) -> LockStatus:
 
 
 __all__ = [
+    "CLINCH_SECONDS",
     "DEFAULT_STUCK_SECONDS",
-    "EXIT_CODE",
+    "INTERRUPT_RETRY_SECONDS",
     "LockStatus",
     "active_writes",
+    "begin_long_operation",
+    "end_long_operation",
     "install",
     "is_installed",
+    "is_long_operation_active",
     "log_path",
+    "long_operation",
     "probe_lock",
     "recent_events",
+    "set_notifier",
     "stuck_seconds",
     "track_write",
 ]

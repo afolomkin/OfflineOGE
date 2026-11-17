@@ -25,7 +25,7 @@ from datetime import datetime
 from typing import Any
 
 from app import _state
-from app.core import adaptive, anti_cheat, drafts_repo, test_history_repo
+from app.core import adaptive, anti_cheat, db_guard, drafts_repo, test_history_repo
 from app.core.task_storage import LAYOUT_TASKS, TaskStorage, safe_task_rel_path
 from app.core.utils import Utils
 
@@ -457,43 +457,44 @@ def import_result_from_file(
             "already_imported": True,
         }
 
-    student_id = test_history_repo.ensure_student(
-        db_path, student[0], student[1], student[2], student[3], academic_year
-    )
-    saved_test_id = test_history_repo.insert_test_record(
-        db_path,
-        student_id=student_id,
-        test_date=test_date,
-        duration=meta.get("time_str", "00:00"),
-        total_score=meta.get("total_score", 0),
-        grade=meta.get("grade", 0),
-        theory_total=meta.get("theory_total", 0),
-        computer_name="Офлайн-импорт",
-        tasks=tasks_payload,
-        explicit_id=None,
-        academic_year=academic_year,
-        anti_cheat=anti_cheat.to_json(flags),
-        # В старых пакетах поля нет — остаётся пустая строка, как раньше.
-        finished_at=str(meta.get("finished_at") or ""),
-        client_uid=client_uid,
-    )
+    with db_guard.long_operation("импорт результата офлайн-теста"):
+        student_id = test_history_repo.ensure_student(
+            db_path, student[0], student[1], student[2], student[3], academic_year
+        )
+        saved_test_id = test_history_repo.insert_test_record(
+            db_path,
+            student_id=student_id,
+            test_date=test_date,
+            duration=meta.get("time_str", "00:00"),
+            total_score=meta.get("total_score", 0),
+            grade=meta.get("grade", 0),
+            theory_total=meta.get("theory_total", 0),
+            computer_name="Офлайн-импорт",
+            tasks=tasks_payload,
+            explicit_id=None,
+            academic_year=academic_year,
+            anti_cheat=anti_cheat.to_json(flags),
+            # В старых пакетах поля нет — остаётся пустая строка, как раньше.
+            finished_at=str(meta.get("finished_at") or ""),
+            client_uid=client_uid,
+        )
 
-    if drafts_by_task and saved_test_id is not None:
-        try:
-            drafts_repo.save_test_drafts(
-                filepath=filepath,
-                test_id=saved_test_id,
-                student_id=student_id,
-                student_name=student_fio,
-                klass=student[0],
-                variant_num=str(student[4]),
-                test_date=student[5] or "",
-                drafts_by_task=drafts_by_task,
-            )
-        except Exception as ex:  # noqa: BLE001
-            print(f"[offline_exchange] Не удалось сохранить черновики: {ex}")
+        if drafts_by_task and saved_test_id is not None:
+            try:
+                drafts_repo.save_test_drafts(
+                    filepath=filepath,
+                    test_id=saved_test_id,
+                    student_id=student_id,
+                    student_name=student_fio,
+                    klass=student[0],
+                    variant_num=str(student[4]),
+                    test_date=student[5] or "",
+                    drafts_by_task=drafts_by_task,
+                )
+            except Exception as ex:  # noqa: BLE001
+                print(f"[offline_exchange] Не удалось сохранить черновики: {ex}")
 
-    _apply_result_to_progress(filepath, student, tasks_payload, academic_year)
+        _apply_result_to_progress(filepath, student, tasks_payload, academic_year)
 
     return {
         "test_id": saved_test_id,

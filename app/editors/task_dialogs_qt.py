@@ -7,7 +7,6 @@
 """
 
 import os
-import sqlite3
 import random
 
 from PySide6.QtCore import Qt
@@ -33,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core.action_log import log_action
+from app.core.db_pool import DEFAULT_TIMEOUT, SCREEN_TIMEOUT, get_connection
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import list_tasks, upsert_task
@@ -193,14 +193,15 @@ class _AddTaskDialog(QDialog):
         # все навыки: (skill_id, skill_name, task_type, priority)
         self._all_skills = []
         try:
-            conn = sqlite3.connect(self._db_path)
+            # Список навыков для диалога: короткий экранный таймаут.
+            conn = get_connection(self._db_path, timeout=SCREEN_TIMEOUT)
             c = conn.cursor()
             c.execute(
                 "SELECT skill_id, skill_name, task_type, priority "
                 "FROM skills ORDER BY task_type, skill_name"
             )
             self._all_skills = c.fetchall()
-            conn.close()
+            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
         except Exception as e:
             self.skills_list.addItem(f"Ошибка загрузки навыков: {e}")
 
@@ -320,7 +321,8 @@ class _AddTaskDialog(QDialog):
             upsert_task(_state.filepath, f"{task_num}/{task_filename}", answer, difficulty, difficulty)
             if self._selected_skills:
                 try:
-                    conn = sqlite3.connect(self._db_path)
+                    # Запись связей задания и навыков: ждём освобождения базы.
+                    conn = get_connection(self._db_path, timeout=DEFAULT_TIMEOUT)
                     c = conn.cursor()
                     weight_map = {"низкий": 0.3, "средний": 0.6, "высокий": 0.9}
                     db_task_id = f"{task_num}/{task_filename}"
@@ -332,7 +334,6 @@ class _AddTaskDialog(QDialog):
                             (db_task_id, skill_id, weight),
                         )
                     conn.commit()
-                    conn.close()
                     # Новые связи задания — снимок набора task_skills устарел.
                     ref_cache.invalidate(self._db_path)
                 except Exception as db_error:

@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import os
-import sqlite3
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QShortcut, QKeySequence
@@ -29,9 +28,10 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import ref_cache, settings_repo
+from app.core import db_guard, ref_cache, settings_repo
 from app.core.action_log import log_action
 from app.core.data_manager import read_students_from_db
+from app.core.db_pool import DEFAULT_TIMEOUT, get_connection
 from app.editors.student_import import ImportStudent, bulk_insert, parse_file
 from app.ui_qt.common import ask_yes_no
 from app.ui_qt.design.widgets import (
@@ -544,14 +544,16 @@ class StudentsPage(QWidget):
         if not students:
             return
         try:
-            conn = sqlite3.connect(os.path.join(self.filepath, "database.db"))
+            # Запись в students: ждём освобождения базы.
+            conn = get_connection(
+                os.path.join(self.filepath, "database.db"), timeout=DEFAULT_TIMEOUT
+            )
             cur = conn.cursor()
             for s in students:
                 sid = int(s["id"])
                 s["is_exam"] = new_val
                 cur.execute("UPDATE students SET is_exam=? WHERE id=?", (new_val, sid))
             conn.commit()
-            conn.close()
             # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
             ref_cache.invalidate(os.path.join(self.filepath, "database.db"))
         except Exception as exc:
@@ -579,139 +581,144 @@ class StudentsPage(QWidget):
     def _save_data(self) -> None:
         """Синхронизирует self.students (с правками таблицы) с базой."""
         try:
-            conn = sqlite3.connect(os.path.join(self.filepath, "database.db"))
-            cur = conn.cursor()
-            cur.execute("PRAGMA table_info(students)")
-            existing_cols = {row[1] for row in cur.fetchall()}
-            if "academic_year" not in existing_cols:
-                cur.execute("ALTER TABLE students ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''")
-            if "school" not in existing_cols:
-                cur.execute("ALTER TABLE students ADD COLUMN school TEXT NOT NULL DEFAULT ''")
-            if "is_exam" not in existing_cols:
-                cur.execute("ALTER TABLE students ADD COLUMN is_exam INTEGER NOT NULL DEFAULT 0")
-
-            existing_ids = {int(r[0]) for r in cur.execute("SELECT id FROM students").fetchall()}
-            old_rows = cur.execute(
-                "SELECT id, klass, lname, fname, och, avg, level,"
-                " academic_year, school, is_exam FROM students"
-            ).fetchall()
-            old_map = {
-                int(row[0]): (
-                    str(row[1] or ""),
-                    str(row[2] or ""),
-                    str(row[3] or ""),
-                    str(row[4] or ""),
-                    round(float(row[5] or 0), 6),
-                    int(row[6] or 0),
-                    str(row[7] or ""),
-                    str(row[8] or ""),
-                    int(row[9] or 0),
+            # Весь цикл записи вместе с commit():
+            # на сетевой папке он законно длится минуты.
+            with db_guard.long_operation("сохранение списка учеников"):
+                # Запись в students: ждём освобождения базы.
+                conn = get_connection(
+                    os.path.join(self.filepath, "database.db"), timeout=DEFAULT_TIMEOUT
                 )
-                for row in old_rows
-            }
-            seen_ids = set()
-            # Кандидаты на удаление: строки базы, которых нет в текущем
-            # списке страницы. Подтверждение спрашиваем до первых записей,
-            # чтобы не держать блокировку базы на время диалога.
-            candidate_ids = existing_ids - self._student_ids(self.students)
-            # Удаляем только тех, кто был в снимке при открытии страницы.
-            candidate_ids &= self._initial_ids
-            approved_removed: set[int] = set()
-            if candidate_ids:
-                placeholders = ",".join("?" * len(candidate_ids))
-                preview_rows = cur.execute(
-                    "SELECT lname, fname, klass FROM students "
-                    f"WHERE id IN ({placeholders})",
-                    tuple(candidate_ids),
+                cur = conn.cursor()
+                cur.execute("PRAGMA table_info(students)")
+                existing_cols = {row[1] for row in cur.fetchall()}
+                if "academic_year" not in existing_cols:
+                    cur.execute("ALTER TABLE students ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''")
+                if "school" not in existing_cols:
+                    cur.execute("ALTER TABLE students ADD COLUMN school TEXT NOT NULL DEFAULT ''")
+                if "is_exam" not in existing_cols:
+                    cur.execute("ALTER TABLE students ADD COLUMN is_exam INTEGER NOT NULL DEFAULT 0")
+
+                existing_ids = {int(r[0]) for r in cur.execute("SELECT id FROM students").fetchall()}
+                old_rows = cur.execute(
+                    "SELECT id, klass, lname, fname, och, avg, level,"
+                    " academic_year, school, is_exam FROM students"
                 ).fetchall()
-                preview_names = [
-                    f"{row[0]} {row[1]} ({row[2]})".strip()
-                    for row in preview_rows
-                ]
-                preview_text = "\n".join(preview_names[:10])
-                if len(preview_names) > 10:
-                    preview_text += f"\n… и ещё {len(preview_names) - 10}"
-                if ask_yes_no(
-                    self,
-                    "Удаление учеников",
-                    f"В базе есть ученики ({len(candidate_ids)}), которых нет в "
-                    f"списке страницы:\n\n{preview_text}\n\nУдалить их?",
-                    yes_text="Удалить",
-                ):
-                    approved_removed = set(candidate_ids)
-            added_names: list[str] = []
-            updated_names: list[str] = []
-            for s in self.students:
-                klass = str(s.get("klass", "") or "").strip()
-                lname = str(s.get("lname", "") or "").strip()
-                fname = str(s.get("fname", "") or "").strip()
-                och = str(s.get("och", "") or "").strip()
-                ay = str(s.get("academic_year", "") or "").strip()
-                school = str(s.get("school", "") or "").strip()
-                try:
-                    is_exam = int(s.get("is_exam", 0) or 0)
-                except (TypeError, ValueError):
-                    is_exam = 0
-                try:
-                    avg = float(str(s.get("avg", 0) or 0).replace(",", "."))
-                except (TypeError, ValueError):
-                    avg = 0.0
-                try:
-                    level = int(str(s.get("level", 0) or 0))
-                except (TypeError, ValueError):
-                    level = 0
-                raw_id = str(s.get("id", "") or "").strip()
-                if not raw_id:
-                    cur.execute(
-                        "INSERT INTO students (klass, lname, fname, och, avg, level, skills,"
-                        " academic_year, school, is_exam) VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?, ?)",
-                        (klass, lname, fname, och, avg, level, ay, school, is_exam),
+                old_map = {
+                    int(row[0]): (
+                        str(row[1] or ""),
+                        str(row[2] or ""),
+                        str(row[3] or ""),
+                        str(row[4] or ""),
+                        round(float(row[5] or 0), 6),
+                        int(row[6] or 0),
+                        str(row[7] or ""),
+                        str(row[8] or ""),
+                        int(row[9] or 0),
                     )
-                    seen_ids.add(int(cur.lastrowid))
-                    added_names.append(f"{lname} {fname} ({klass})".strip())
-                else:
-                    sid = int(raw_id)
-                    seen_ids.add(sid)
-                    if sid in existing_ids:
-                        new_values = (
-                            klass, lname, fname, och, round(avg, 6), level,
-                            ay, school, is_exam,
-                        )
-                        if old_map.get(sid) != new_values:
-                            updated_names.append(f"{lname} {fname} ({klass})".strip())
-                        cur.execute(
-                            "UPDATE students SET klass=?, lname=?, fname=?, och=?, avg=?,"
-                            " level=?, academic_year=?, school=?, is_exam=? WHERE id=?",
-                            (klass, lname, fname, och, avg, level, ay, school, is_exam, sid),
-                        )
-                    else:
-                        cur.execute(
-                            "INSERT INTO students (id, klass, lname, fname, och, avg, level,"
-                            " skills, academic_year, school, is_exam)"
-                            " VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?, ?)",
-                            (sid, klass, lname, fname, och, avg, level, ay, school, is_exam),
-                        )
-            removed_ids = existing_ids - seen_ids
-            # Без подтверждения и без снимка страницы не удаляем: строки
-            # могли добавить из другого окна уже после открытия раздела.
-            removed_ids &= approved_removed
-            removed_names: list[str] = []
-            if removed_ids:
-                placeholders = ",".join("?" * len(removed_ids))
-                removed_names = [
-                    f"{row[0]} {row[1]} ({row[2]})".strip()
-                    for row in cur.execute(
+                    for row in old_rows
+                }
+                seen_ids = set()
+                # Кандидаты на удаление: строки базы, которых нет в текущем
+                # списке страницы. Подтверждение спрашиваем до первых записей,
+                # чтобы не держать блокировку базы на время диалога.
+                candidate_ids = existing_ids - self._student_ids(self.students)
+                # Удаляем только тех, кто был в снимке при открытии страницы.
+                candidate_ids &= self._initial_ids
+                approved_removed: set[int] = set()
+                if candidate_ids:
+                    placeholders = ",".join("?" * len(candidate_ids))
+                    preview_rows = cur.execute(
                         "SELECT lname, fname, klass FROM students "
                         f"WHERE id IN ({placeholders})",
-                        tuple(removed_ids),
+                        tuple(candidate_ids),
                     ).fetchall()
-                ]
-            for sid in removed_ids:
-                cur.execute("DELETE FROM students WHERE id=?", (sid,))
-            conn.commit()
-            conn.close()
-            # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
-            ref_cache.invalidate(os.path.join(self.filepath, "database.db"))
+                    preview_names = [
+                        f"{row[0]} {row[1]} ({row[2]})".strip()
+                        for row in preview_rows
+                    ]
+                    preview_text = "\n".join(preview_names[:10])
+                    if len(preview_names) > 10:
+                        preview_text += f"\n… и ещё {len(preview_names) - 10}"
+                    if ask_yes_no(
+                        self,
+                        "Удаление учеников",
+                        f"В базе есть ученики ({len(candidate_ids)}), которых нет в "
+                        f"списке страницы:\n\n{preview_text}\n\nУдалить их?",
+                        yes_text="Удалить",
+                    ):
+                        approved_removed = set(candidate_ids)
+                added_names: list[str] = []
+                updated_names: list[str] = []
+                for s in self.students:
+                    klass = str(s.get("klass", "") or "").strip()
+                    lname = str(s.get("lname", "") or "").strip()
+                    fname = str(s.get("fname", "") or "").strip()
+                    och = str(s.get("och", "") or "").strip()
+                    ay = str(s.get("academic_year", "") or "").strip()
+                    school = str(s.get("school", "") or "").strip()
+                    try:
+                        is_exam = int(s.get("is_exam", 0) or 0)
+                    except (TypeError, ValueError):
+                        is_exam = 0
+                    try:
+                        avg = float(str(s.get("avg", 0) or 0).replace(",", "."))
+                    except (TypeError, ValueError):
+                        avg = 0.0
+                    try:
+                        level = int(str(s.get("level", 0) or 0))
+                    except (TypeError, ValueError):
+                        level = 0
+                    raw_id = str(s.get("id", "") or "").strip()
+                    if not raw_id:
+                        cur.execute(
+                            "INSERT INTO students (klass, lname, fname, och, avg, level, skills,"
+                            " academic_year, school, is_exam) VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?, ?)",
+                            (klass, lname, fname, och, avg, level, ay, school, is_exam),
+                        )
+                        seen_ids.add(int(cur.lastrowid))
+                        added_names.append(f"{lname} {fname} ({klass})".strip())
+                    else:
+                        sid = int(raw_id)
+                        seen_ids.add(sid)
+                        if sid in existing_ids:
+                            new_values = (
+                                klass, lname, fname, och, round(avg, 6), level,
+                                ay, school, is_exam,
+                            )
+                            if old_map.get(sid) != new_values:
+                                updated_names.append(f"{lname} {fname} ({klass})".strip())
+                            cur.execute(
+                                "UPDATE students SET klass=?, lname=?, fname=?, och=?, avg=?,"
+                                " level=?, academic_year=?, school=?, is_exam=? WHERE id=?",
+                                (klass, lname, fname, och, avg, level, ay, school, is_exam, sid),
+                            )
+                        else:
+                            cur.execute(
+                                "INSERT INTO students (id, klass, lname, fname, och, avg, level,"
+                                " skills, academic_year, school, is_exam)"
+                                " VALUES (?, ?, ?, ?, ?, ?, '{}', ?, ?, ?)",
+                                (sid, klass, lname, fname, och, avg, level, ay, school, is_exam),
+                            )
+                removed_ids = existing_ids - seen_ids
+                # Без подтверждения и без снимка страницы не удаляем: строки
+                # могли добавить из другого окна уже после открытия раздела.
+                removed_ids &= approved_removed
+                removed_names: list[str] = []
+                if removed_ids:
+                    placeholders = ",".join("?" * len(removed_ids))
+                    removed_names = [
+                        f"{row[0]} {row[1]} ({row[2]})".strip()
+                        for row in cur.execute(
+                            "SELECT lname, fname, klass FROM students "
+                            f"WHERE id IN ({placeholders})",
+                            tuple(removed_ids),
+                        ).fetchall()
+                    ]
+                for sid in removed_ids:
+                    cur.execute("DELETE FROM students WHERE id=?", (sid,))
+                conn.commit()
+                # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
+                ref_cache.invalidate(os.path.join(self.filepath, "database.db"))
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка сохранения", str(exc))
             return
@@ -751,14 +758,16 @@ class StudentsPage(QWidget):
         ):
             return
         try:
-            conn = sqlite3.connect(os.path.join(self.filepath, "database.db"))
+            # Запись в students: ждём освобождения базы.
+            conn = get_connection(
+                os.path.join(self.filepath, "database.db"), timeout=DEFAULT_TIMEOUT
+            )
             cur = conn.cursor()
             ids = [int(s["id"]) for s in students if str(s.get("id", "")).strip()]
             if ids:
                 placeholders = ",".join("?" * len(ids))
                 cur.execute(f"DELETE FROM students WHERE id IN ({placeholders})", ids)
             conn.commit()
-            conn.close()
             # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
             ref_cache.invalidate(os.path.join(self.filepath, "database.db"))
         except Exception as exc:
@@ -1113,7 +1122,8 @@ class AddStudentsDialog(QDialog):
             for r in self.pending
         ]
         try:
-            self.inserted = bulk_insert(self.db_path, students)
+            with db_guard.long_operation("внесение учеников в базу"):
+                self.inserted = bulk_insert(self.db_path, students)
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка записи",
                                  f"Не удалось сохранить учеников в базу данных:\n{exc}")

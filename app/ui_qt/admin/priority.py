@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
+from app.core.db_pragma import apply_open_pragmas
 from app.ui_qt.common import apply_card, ask_yes_no
 from app.ui_qt.design.widgets import (
     PageHeader,
@@ -342,7 +343,11 @@ class PriorityPage(QWidget):
     # ------------------------------------------------------------- данные
     def _connect_and_load(self) -> None:
         try:
+            # Соединение живёт весь сеанс раздела и переиспользуется
+            # диалогом правки, поэтому в пул его не отдаём: настройки
+            # открытия (кэш, mmap, нормализация WAL) применяем сами.
             self._conn = sqlite3.connect(get_db_path())
+            apply_open_pragmas(self._conn, get_db_path())
             ensure_reference_priority_column(self._conn)
             self._load_data()
         except Exception as exc:

@@ -24,6 +24,7 @@ from app.core import (
     result_queue,
     settings_repo,
 )
+from app.core.db_pool import SCREEN_TIMEOUT, get_connection
 from app.core.subject_profile import current_profile
 from app.core.tasks_repository import get_answer_map
 from app.core.utils import Utils
@@ -309,7 +310,8 @@ class TestSession:
         if not os.path.exists(self.db_path):
             return
         try:
-            conn = sqlite3.connect(self.db_path)
+            # Данные ученика для экрана теста: короткий экранный таймаут.
+            conn = get_connection(self.db_path, timeout=SCREEN_TIMEOUT)
             c = conn.cursor()
             try:
                 c.execute(
@@ -329,7 +331,7 @@ class TestSession:
                 row = c.fetchone()
                 if row:
                     row = (row[0], 0)
-            conn.close()
+            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
             if row:
                 self.level = int(row[0] or 0)
                 self.plant_stage = int(row[1] or 0)
@@ -643,7 +645,8 @@ class TestSession:
         if not os.path.exists(self.db_path):
             return 0
         try:
-            conn = sqlite3.connect(self.db_path)
+            # Поиск id ученика для сдачи: короткий экранный таймаут.
+            conn = get_connection(self.db_path, timeout=SCREEN_TIMEOUT)
             c = conn.cursor()
             c.execute(
                 "SELECT id FROM students "
@@ -652,7 +655,7 @@ class TestSession:
                 (self.klass, self.lname, self.fname, self.och),
             )
             row = c.fetchone()
-            conn.close()
+            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
             return int(row[0]) if row else 0
         except Exception as ex:
             print(f"[TestSession] Ошибка поиска student_id: {ex}")

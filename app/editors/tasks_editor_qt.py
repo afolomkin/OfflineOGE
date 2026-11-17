@@ -1,7 +1,6 @@
 import datetime
 import os
 import shutil
-import sqlite3
 
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -16,6 +15,7 @@ from PySide6.QtGui import QPixmap, QColor
 from app import _state
 from app.core.action_log import log_action
 from app.core.app_paths import read_set_txt
+from app.core.db_pool import DEFAULT_TIMEOUT, get_connection
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import (
@@ -932,7 +932,8 @@ class TasksEditorQt(QMainWindow):
 
             # Обновляем базу данных
             db_file = self.db_path or os.path.join(base_dir, "database.db")
-            conn = sqlite3.connect(db_file)
+            # Перемещение задания (UPDATE/DELETE): ждём освобождения базы.
+            conn = get_connection(db_file, timeout=DEFAULT_TIMEOUT)
             c = conn.cursor()
             # Удаляем дубликат по новому пути, если он уже есть (кроме текущего)
             dup = c.execute("SELECT id FROM tasks WHERE image_path = ? AND image_path != ?", (new_path, old_path)).fetchone()
@@ -941,7 +942,6 @@ class TasksEditorQt(QMainWindow):
             c.execute("UPDATE tasks SET image_path = ? WHERE image_path = ?", (new_path, old_path))
             c.execute("UPDATE task_skills SET task_id = ? WHERE task_id = ?", (new_path, old_path))
             conn.commit()
-            conn.close()
 
             task["image_path"] = new_path
             self._refresh_text()

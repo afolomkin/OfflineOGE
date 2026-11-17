@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import datetime
 import os
-import sqlite3
 
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
@@ -45,6 +44,7 @@ from app.core.app_paths import (
     validate_data_folder,
     write_set_txt,
 )
+from app.core.db_pool import DEFAULT_TIMEOUT, get_connection
 from app.core.subject_profile import (
     current_profile,
     default_grade_thresholds,
@@ -1288,7 +1288,8 @@ class SettingsPage(QWidget):
                 raise Exception("Нет данных для импорта")
 
             db_path = os.path.join(self.filepath, "database.db")
-            conn = sqlite3.connect(db_path)
+            # Импорт учеников (записи в students): ждём освобождения базы.
+            conn = get_connection(db_path, timeout=DEFAULT_TIMEOUT)
             cur = conn.cursor()
             imported = 0
             for s in students:
@@ -1312,7 +1313,6 @@ class SettingsPage(QWidget):
                     )
                 imported += 1
             conn.commit()
-            conn.close()
             # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
             ref_cache.invalidate(db_path)
             QMessageBox.information(

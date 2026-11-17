@@ -17,6 +17,7 @@ from scipy.cluster.hierarchy import fcluster, linkage
 from scipy.spatial.distance import pdist
 
 from app.core import test_history_repo
+from app.core.db_pool import SCREEN_TIMEOUT, get_connection
 from app.core.subject_profile import current_profile
 
 PRIO_ORDER = {"высокий": 0, "высок": 0, "средний": 1, "сред": 1, "низкий": 2, "низк": 2}
@@ -24,23 +25,19 @@ PRIO_ORDER = {"высокий": 0, "высок": 0, "средний": 1, "сре
 
 def _load_skill_maps(db_path: str) -> tuple[dict[str, str], dict[str, list[str]]] | None:
     """(skill_id → имя) и (task_id → [skill_id]); None, если навыков нет."""
-    import sqlite3
-
-    conn = sqlite3.connect(db_path)
-    try:
-        if conn.execute("SELECT COUNT(*) FROM skills").fetchone()[0] == 0:
-            return None
-        skills = {
-            str(r[0]): str(r[1])
-            for r in conn.execute("SELECT skill_id, skill_name FROM skills").fetchall()
-        }
-        task_skills: dict[str, list[str]] = defaultdict(list)
-        for task_id, skill_id in conn.execute(
-            "SELECT task_id, skill_id FROM task_skills"
-        ).fetchall():
-            task_skills[str(task_id)].append(str(skill_id))
-    finally:
-        conn.close()
+    # Карты навыков для отчёта: короткий экранный таймаут.
+    conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
+    if conn.execute("SELECT COUNT(*) FROM skills").fetchone()[0] == 0:
+        return None
+    skills = {
+        str(r[0]): str(r[1])
+        for r in conn.execute("SELECT skill_id, skill_name FROM skills").fetchall()
+    }
+    task_skills: dict[str, list[str]] = defaultdict(list)
+    for task_id, skill_id in conn.execute(
+        "SELECT task_id, skill_id FROM task_skills"
+    ).fetchall():
+        task_skills[str(task_id)].append(str(skill_id))
     return skills, task_skills
 
 

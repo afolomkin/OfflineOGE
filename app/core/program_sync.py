@@ -21,8 +21,10 @@ PyInstaller-загрузчик: ``move`` по тому же диску — эт�
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
+import sys
 import tempfile
 import time
 from dataclasses import dataclass
@@ -35,6 +37,12 @@ SOURCE_SUBDIR = ("update", "program")
 STAGING_NAME = ".update-staging"
 PENDING_NAME = ".update_pending.json"
 OLD_PREFIX = ".start.old."
+
+#: Имя манифеста старой схемы (дублирует ``self_update.MANIFEST_NAME``:
+#: модуль намеренно не тянет self_update, он вызывается из tools).
+MANIFEST_NAME = "manifest.json"
+#: Имя опубликованной сборки старой схемы: ``start-<сборка>.exe``.
+PUBLISHED_PREFIX = "start-"
 
 COPY_CHUNK = 1024 * 1024
 COPY_ATTEMPTS = 3
@@ -350,19 +358,168 @@ def cleanup_staging(program_dir: str) -> None:
     shutil.rmtree(staging_dir(program_dir), ignore_errors=True)
 
 
+def update_dir(data_dir: str) -> str:
+    """Папка публикации обновлений ``<данные>/update``."""
+    return os.path.dirname(source_program_dir(data_dir))
+
+
+def current_exe_path(program_dir: str) -> str:
+    """Путь к запущенному сейчас exe (или ``start.exe`` рядом с программой).
+
+    В собранной версии это сам файл процесса; в dev-режиме — ``start.exe``
+    в папке программы. Нужно, чтобы уборка никогда не удалила работающий
+    файл.
+    """
+    if getattr(sys, "frozen", False):
+        return os.path.abspath(sys.executable)
+    return os.path.abspath(os.path.join(program_dir, PROGRAM_EXE))
+
+
+def is_published_exe(name: str) -> bool:
+    """``start-<сборка>.exe`` — сборка, опубликованная старой схемой."""
+    lowered = name.lower()
+    return lowered.startswith(PUBLISHED_PREFIX) and lowered.endswith(".exe")
+
+
+def manifest_exe_name(update_dir_path: str) -> str:
+    """Имя сборки из ``manifest.json`` (её ещё ждут клиенты старой схемы)."""
+    try:
+        with open(
+            os.path.join(update_dir_path, MANIFEST_NAME), "r", encoding="utf-8"
+        ) as stream:
+            data = json.load(stream)
+    except (OSError, ValueError, TypeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    exe = data.get("exe")
+    if not isinstance(exe, dict):
+        return ""
+    name = str(exe.get("file") or "")
+    # Имя — только имя, без каталогов: защита от выхода из update/.
+    return name if name and os.path.basename(name) == name else ""
+
+
+def _pending_keep_names(program_dir: str) -> set[str]:
+    """Имена exe, которые ждёт незавершённое обновление (их не удаляем)."""
+    keep: set[str] = set()
+    try:
+        with open(pending_path(program_dir), "r", encoding="utf-8") as stream:
+            data = json.load(stream)
+    except (OSError, ValueError, TypeError):
+        return keep
+    if not isinstance(data, dict):
+        return keep
+    for key in ("old_exe", "new_exe", "staged_exe"):
+        value = str(data.get(key) or "")
+        if value and os.path.basename(value) == value:
+            keep.add(value.lower())
+    return keep
+
+
+def _log_removed(what: str, names: list[str]) -> None:
+    """Пишет в журнал действий, что уборка удалила старые сборки."""
+    if not names:
+        return
+    try:
+        from app.core.action_log import log_action
+
+        log_action(f"Уборка «{what}»: удалено {len(names)}: {', '.join(names)}")
+    except Exception:  # noqa: BLE001 — журнал не должен мешать уборке
+        pass
+
+
 def cleanup_old_exe(program_dir: str) -> None:
-    """Удаляет сохранённые старые exe после успешного запуска."""
+    """Удаляет сохранённые старые exe после успешного запуска.
+
+    Кроме ``.start.old.*`` убираем и опубликованные сборки
+    ``start-<версия>.exe``, если они попали в папку программы. Никогда не
+    трогаем запущенный сейчас exe и файл, который ждёт незавершённое
+    обновление.
+    """
     try:
         names = os.listdir(program_dir)
     except OSError:
         return
+    running = os.path.normcase(current_exe_path(program_dir))
+    keep = _pending_keep_names(program_dir)
+    removed: list[str] = []
     for name in names:
-        if not (name.startswith(OLD_PREFIX) and name.lower().endswith(".exe")):
+        lowered = name.lower()
+        old_backup = name.startswith(OLD_PREFIX) and lowered.endswith(".exe")
+        if not (old_backup or is_published_exe(name)):
+            continue
+        path = os.path.join(program_dir, name)
+        if os.path.normcase(os.path.abspath(path)) == running:
+            continue
+        if lowered in keep:
             continue
         try:
-            os.remove(os.path.join(program_dir, name))
+            os.remove(path)
         except OSError:
             continue
+        removed.append(name)
+    _log_removed("программа", sorted(removed))
+
+
+def keep_published_exe(update_dir_path: str) -> set[str]:
+    """Имена сборок в ``update/``, которые удалять нельзя.
+
+    Это сборка из ``manifest.json`` (её ждут клиенты старой схемы) и
+    запущенный сейчас файл, если он лежит в папке публикации.
+    """
+    keep: set[str] = set()
+    name = manifest_exe_name(update_dir_path)
+    if name:
+        keep.add(name.lower())
+    if getattr(sys, "frozen", False):
+        running = os.path.normcase(os.path.abspath(sys.executable))
+        try:
+            names = os.listdir(update_dir_path)
+        except OSError:
+            names = []
+        for item in names:
+            if os.path.normcase(os.path.abspath(os.path.join(update_dir_path, item))) == running:
+                keep.add(item.lower())
+    return keep
+
+
+def list_published_exe(update_dir_path: str) -> list[str]:
+    """Старые сборки ``start-<версия>.exe``, которые можно удалить.
+
+    Только чтение: страница админки показывает список до нажатия кнопки.
+    """
+    keep = keep_published_exe(update_dir_path)
+    result: list[str] = []
+    try:
+        names = sorted(os.listdir(update_dir_path))
+    except OSError:
+        return result
+    for name in names:
+        if not is_published_exe(name) or name.lower() in keep:
+            continue
+        if os.path.isfile(os.path.join(update_dir_path, name)):
+            result.append(name)
+    return result
+
+
+def cleanup_published_exe(update_dir_path: str) -> list[str]:
+    """Удаляет старые сборки ``start-<версия>.exe`` из папки публикации.
+
+    Папка ``<данные>/update`` копит сборки старой схемы (манифест + exe):
+    каждая публикация оставляет новый файл, а прежние никто не убирает —
+    сейчас там два файла по ~28 МБ. Удаляем всё, кроме файла из
+    ``manifest.json`` и запущенного сейчас exe. Возвращает имена удалённых.
+    """
+    removed: list[str] = []
+    for name in list_published_exe(update_dir_path):
+        try:
+            os.remove(os.path.join(update_dir_path, name))
+        except OSError:
+            continue
+        removed.append(name)
+    _log_removed("папка обновлений", removed)
+    return removed
 
 
 def human_size(value: int) -> str:
@@ -379,17 +536,25 @@ def human_size(value: int) -> str:
 __all__ = [
     "Entry",
     "INTERNAL_DIR",
+    "MANIFEST_NAME",
     "OLD_PREFIX",
     "PENDING_NAME",
     "PROGRAM_EXE",
+    "PUBLISHED_PREFIX",
     "Plan",
     "SOURCE_SUBDIR",
     "STAGING_NAME",
     "build_apply_script",
     "cleanup_old_exe",
+    "cleanup_published_exe",
     "cleanup_staging",
+    "current_exe_path",
     "human_size",
+    "is_published_exe",
+    "keep_published_exe",
     "latest_old_exe",
+    "list_published_exe",
+    "manifest_exe_name",
     "old_exe_name",
     "pending_path",
     "plan_is_staged",
@@ -399,5 +564,6 @@ __all__ = [
     "source_program_dir",
     "stage",
     "staging_dir",
+    "update_dir",
     "write_script",
 ]

@@ -11,7 +11,6 @@ from __future__ import annotations
 import colorsys
 import json
 import os
-import sqlite3
 from datetime import datetime
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QTimer
@@ -44,6 +43,7 @@ from app import _state
 from app.core import anti_cheat, drafts_repo
 from app.core import test_history_repo
 from app.core.action_log import log_action
+from app.core.db_pool import SCREEN_TIMEOUT, get_connection
 from app.core.messaging import MessageManager
 from app.core.offline_exchange import (
     PACKAGE_EXTENSION,
@@ -1697,7 +1697,8 @@ class RecordsPage(QWidget):
 
         if test_id:
             try:
-                conn = sqlite3.connect(self.db_path)
+                # Детали записи для экрана: короткий экранный таймаут.
+                conn = get_connection(self.db_path, timeout=SCREEN_TIMEOUT)
                 cur = conn.cursor()
                 cur.execute(
                     "SELECT tasks, total_score, grade, student_id "
@@ -1705,7 +1706,7 @@ class RecordsPage(QWidget):
                     (test_id,),
                 )
                 row = cur.fetchone()
-                conn.close()
+                # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
                 if row:
                     if row[0]:
                         try:
@@ -2487,7 +2488,8 @@ class RecordsPage(QWidget):
 
         student_id = None
         try:
-            conn = sqlite3.connect(self.db_path)
+            # Поиск ученика для отправки картинки: короткий экранный таймаут.
+            conn = get_connection(self.db_path, timeout=SCREEN_TIMEOUT)
             cur = conn.cursor()
             cur.execute(
                 "SELECT id FROM students WHERE COALESCE(klass, '') = ? AND lname = ?"
@@ -2495,7 +2497,7 @@ class RecordsPage(QWidget):
                 (class_name, lname, fname, och),
             )
             row = cur.fetchone()
-            conn.close()
+            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
             if row:
                 student_id = int(row[0])
         except Exception as exc:

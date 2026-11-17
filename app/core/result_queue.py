@@ -32,6 +32,7 @@ import sys
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 
 from app import _state
 from app.core import db_guard, db_pool, drafts_repo, ref_cache, test_history_repo
@@ -72,6 +73,32 @@ _STAGE_UNREAD = object()
 _SUFFIX = ".json"
 _CLAIM_SUFFIX = ".claim"
 _QUARANTINE_DIR = "quarantine"
+
+#: Статусы записи для страницы «Очередь сдачи» админки. «Отправлено» —
+#: не состояние файла, а итог ручной отправки: файл после успеха удаляется,
+#: и страница показывает результат только на время текущего просмотра.
+STATUS_WAITING = "waiting"
+STATUS_ERROR = "error"
+STATUS_QUARANTINE = "quarantine"
+
+
+@dataclass(frozen=True)
+class QueueEntry:
+    """Одна запись очереди или карантина, разобранная для интерфейса."""
+
+    uid: str
+    path: str
+    created: float
+    status: str
+    attempts: int
+    student_name: str
+    klass: str
+    variant: str
+    test_date: str
+    error: str
+    size: int
+    quarantined: bool = False
+
 
 
 class DraftsNotSaved(RuntimeError):
@@ -233,6 +260,20 @@ def _return_to_queue(path: str, claim: str, job: dict) -> None:
             file=sys.stderr,
         )
     _drop(claim)
+
+
+def _save_claim(claim: str, job: dict) -> None:
+    """Пишет изменения записи в захваченный файл перед переносом в карантин.
+
+    Файл читается в память один раз, поэтому накопленные ``attempts`` и
+    текст последней ошибки нужно вернуть на диск — иначе в карантине
+    окажется исходная запись без причины переноса.
+    """
+    try:
+        atomic_write_text(claim, json.dumps(job, ensure_ascii=False, indent=1))
+    except OSError:
+        pass
+
 
 
 def _plant_step(
@@ -580,8 +621,11 @@ def flush(
             # Удалять файл нельзя: рисунки ещё не в базе. Оставляем запись в
             # очереди, следующий проход досылает только черновики.
             job["attempts"] = int(job.get("attempts") or 0) + 1
+            job["last_error"] = str(exc)
+            job["last_error_at"] = time.time()
             age = time.time() - float(job.get("created") or 0)
             if age > DROP_AFTER_SECONDS:
+                _save_claim(claim, job)
                 if _quarantine(claim, "черновики так и не сохранились") is None:
                     _return_to_queue(path, claim, job)
                 continue
@@ -590,9 +634,12 @@ def flush(
             continue
         except Exception as exc:  # noqa: BLE001 — база занята или недоступна
             job["attempts"] = int(job.get("attempts") or 0) + 1
+            job["last_error"] = str(exc) or exc.__class__.__name__
+            job["last_error_at"] = time.time()
             age = time.time() - float(job.get("created") or 0)
             if age > DROP_AFTER_SECONDS:
                 _log(f"запись старше месяца убрана в карантин: {exc}")
+                _save_claim(claim, job)
                 if _quarantine(claim, "запись старше месяца") is None:
                     _return_to_queue(path, claim, job)
                 continue
@@ -606,6 +653,179 @@ def flush(
     if done:
         _log(f"дослано записей: {done}")
     return done
+
+
+def _file_size(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def _file_mtime(path: str) -> float:
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0.0
+
+
+def _as_float(value: object) -> float:
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _as_int(value: object) -> int:
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0
+
+
+def _entry_from_job(job: dict, path: str, *, quarantined: bool) -> QueueEntry:
+    """Разбирает запись очереди в строку для страницы админки."""
+    meta = dict(job.get("drafts_meta") or {})
+    record = dict(job.get("record") or {})
+    error = str(job.get("last_error") or "")
+    if quarantined:
+        status = STATUS_QUARANTINE
+    elif error:
+        status = STATUS_ERROR
+    else:
+        status = STATUS_WAITING
+    return QueueEntry(
+        uid=str(job.get("uid") or ""),
+        path=path,
+        created=_as_float(job.get("created")),
+        status=status,
+        attempts=_as_int(job.get("attempts")),
+        student_name=str(meta.get("student_name") or ""),
+        klass=str(meta.get("klass") or ""),
+        variant=str(meta.get("variant_num") or ""),
+        test_date=str(meta.get("test_date") or record.get("test_date") or ""),
+        error=error,
+        size=_file_size(path),
+        quarantined=quarantined,
+    )
+
+
+def list_queue() -> list[QueueEntry]:
+    """Записи очереди и карантина, старые сверху.
+
+    Только чтение: файлы не захватываются и не меняются, поэтому страница
+    админки может смотреть очередь, пока фон досылает её же.
+    """
+    result: list[QueueEntry] = []
+    for folder, quarantined in ((local_dir(), False), (quarantine_dir(), True)):
+        try:
+            names = sorted(os.listdir(folder))
+        except OSError:
+            continue
+        for name in names:
+            # Захваченные записи (``.json.claim``) в списке не показываем:
+            # их прямо сейчас обрабатывает фон.
+            if not name.endswith(_SUFFIX) or name.endswith(_CLAIM_SUFFIX):
+                continue
+            path = os.path.join(folder, name)
+            if not os.path.isfile(path):
+                continue
+            try:
+                job = _read(path)
+            except (OSError, ValueError):
+                # Битую запись всё равно показываем: о ней надо знать.
+                result.append(
+                    QueueEntry(
+                        uid="",
+                        path=path,
+                        created=_file_mtime(path),
+                        status=STATUS_ERROR,
+                        attempts=0,
+                        student_name="",
+                        klass="",
+                        variant="",
+                        test_date="",
+                        error="запись повреждена (не читается JSON)",
+                        size=_file_size(path),
+                        quarantined=quarantined,
+                    )
+                )
+                continue
+            result.append(_entry_from_job(job, path, quarantined=quarantined))
+    result.sort(key=lambda item: item.created)
+    return result
+
+
+def send_now(
+    path: str,
+    data_dir: str,
+    db_path: str,
+    *,
+    timeout: float = FLUSH_TIMEOUT,
+) -> tuple[bool, str]:
+    """Пытается дослать одну запись прямо сейчас.
+
+    Возвращает ``(успех, текст ошибки)``. При неудаче запись остаётся на
+    месте (в карантине — в карантине) и получает ``last_error`` с причиной:
+    страница админки показывает его как «Последняя ошибка».
+    """
+    if not path or not os.path.isfile(path):
+        return False, "запись не найдена"
+    target = os.path.abspath(data_dir)
+    claim = _claim(path)
+    if claim is None:
+        return False, "запись занята другой копией программы"
+    try:
+        job = _read(claim)
+    except (OSError, ValueError) as exc:
+        _drop(claim)
+        return False, f"запись повреждена: {exc}"
+
+    try:
+        job_dir = str(job.get("data_dir") or "")
+        if job_dir and os.path.abspath(job_dir) != target:
+            # Запись сделана для другой папки данных: не смешиваем школы.
+            # Причину сохраняем: страница админки показывает её учителю.
+            job["last_error"] = "запись сделана для другой папки данных"
+            job["last_error_at"] = time.time()
+            _return_to_queue(path, claim, job)
+            return False, job["last_error"]
+
+        uid = str(job.get("uid") or "")
+        saved_id = _saved_test_id(db_path, uid)
+        if saved_id is not None:
+            # Результат уже в базе: досылаем только черновики.
+            error = save_job_drafts(job, saved_id)
+            if error:
+                raise DraftsNotSaved(saved_id, error)
+        else:
+            apply_job(db_path, job, timeout=timeout, keep_on_drafts_failure=True)
+    except Exception as exc:  # noqa: BLE001 — причину показываем учителю
+        job["attempts"] = _as_int(job.get("attempts")) + 1
+        job["last_error"] = str(exc) or exc.__class__.__name__
+        job["last_error_at"] = time.time()
+        _return_to_queue(path, claim, job)
+        return False, str(job["last_error"])
+
+    _drop(claim)
+    return True, ""
+
+
+def send_all(data_dir: str, db_path: str) -> tuple[int, int]:
+    """Пробует дослать всё из очереди и карантина.
+
+    Возвращает ``(отправлено, с ошибкой)``.
+    """
+    sent = 0
+    failed = 0
+    for entry in list_queue():
+        ok, _error = send_now(entry.path, data_dir, db_path)
+        if ok:
+            sent += 1
+        else:
+            failed += 1
+    return sent, failed
+
 
 
 def start_background(data_dir: str, db_path: str) -> None:
@@ -655,15 +875,22 @@ def _loop() -> None:
 __all__ = [
     "FAST_TIMEOUT",
     "FLUSH_TIMEOUT",
+    "STATUS_ERROR",
+    "STATUS_QUARANTINE",
+    "STATUS_WAITING",
     "DraftsNotSaved",
+    "QueueEntry",
     "apply_job",
     "enqueue",
     "flush",
+    "list_queue",
     "local_dir",
     "make_job",
     "notify",
     "pending",
     "quarantine_dir",
     "save_job_drafts",
+    "send_all",
+    "send_now",
     "start_background",
 ]

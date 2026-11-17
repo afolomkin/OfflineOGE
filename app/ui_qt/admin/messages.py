@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core.data_manager import read_students_from_db
+from app.core.db_pool import SCREEN_TIMEOUT, get_connection
 from app.core.messaging import MessageManager
 from app.core.task_storage import TaskStorage
 from app.ui_qt.design.icons import set_icon
@@ -387,15 +388,13 @@ class MessagesPage(QWidget):
             return False
         placeholders = ",".join("?" * len(missing))
         try:
-            conn = sqlite3.connect(self.db_path)
-            try:
-                rows = conn.execute(
-                    "SELECT id, COALESCE(klass, ''), lname, fname, COALESCE(och, '')"
-                    f" FROM students WHERE id IN ({placeholders})",
-                    missing,
-                ).fetchall()
-            finally:
-                conn.close()
+            # Список учеников для экрана переписки: короткий экранный таймаут.
+            conn = get_connection(self.db_path, timeout=SCREEN_TIMEOUT)
+            rows = conn.execute(
+                "SELECT id, COALESCE(klass, ''), lname, fname, COALESCE(och, '')"
+                f" FROM students WHERE id IN ({placeholders})",
+                missing,
+            ).fetchall()
         except sqlite3.Error:
             return False
         for sid, klass, lname, fname, och in rows:

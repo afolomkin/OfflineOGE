@@ -54,7 +54,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core.action_log import log_action
-from app.core import ref_cache, test_history_repo
+from app.core import db_guard, ref_cache, test_history_repo
 from app.core.app_paths import read_set_txt
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
@@ -640,14 +640,15 @@ class AddSkillDialog(QDialog):
         if dlg.exec():
             name, priority = dlg.get_data()
             try:
-                conn = sqlite3.connect(self.db_file)
-                c = conn.cursor()
-                c.execute(
-                    "INSERT INTO skills (task_type, skill_name, priority, reference_priority) VALUES (?, ?, ?, ?)",
-                    (self.task_type, name, priority, priority),
-                )
-                conn.commit()
-                conn.close()
+                with db_guard.long_operation("добавление микронавыка"):
+                    conn = sqlite3.connect(self.db_file)
+                    c = conn.cursor()
+                    c.execute(
+                        "INSERT INTO skills (task_type, skill_name, priority, reference_priority) VALUES (?, ?, ?, ?)",
+                        (self.task_type, name, priority, priority),
+                    )
+                    conn.commit()
+                    conn.close()
                 # Набор task_skills собирается с join по skills — правка
                 # справочника меняет и его, поэтому сброс сразу после записи.
                 ref_cache.invalidate(self.db_file)
@@ -1014,14 +1015,15 @@ class ManageSkillsDialog(QDialog):
         if dlg.exec():
             name, priority = dlg.get_data()
             try:
-                conn = sqlite3.connect(self.db_file)
-                c = conn.cursor()
-                c.execute(
-                    "INSERT INTO skills (task_type, skill_name, priority, reference_priority) VALUES (?, ?, ?, ?)",
-                    (t_type, name, priority, priority),
-                )
-                conn.commit()
-                conn.close()
+                with db_guard.long_operation("добавление микронавыка"):
+                    conn = sqlite3.connect(self.db_file)
+                    c = conn.cursor()
+                    c.execute(
+                        "INSERT INTO skills (task_type, skill_name, priority, reference_priority) VALUES (?, ?, ?, ?)",
+                        (t_type, name, priority, priority),
+                    )
+                    conn.commit()
+                    conn.close()
                 # Набор task_skills собирается с join по skills — правка
                 # справочника меняет и его, поэтому сброс сразу после записи.
                 ref_cache.invalidate(self.db_file)
@@ -1049,14 +1051,15 @@ class ManageSkillsDialog(QDialog):
         if dlg.exec():
             new_name, new_prio = dlg.get_data()
             try:
-                conn = sqlite3.connect(self.db_file)
-                c = conn.cursor()
-                c.execute(
-                    "UPDATE skills SET skill_name = ?, priority = ? WHERE skill_id = ?",
-                    (new_name, new_prio, skill_id),
-                )
-                conn.commit()
-                conn.close()
+                with db_guard.long_operation("изменение микронавыка"):
+                    conn = sqlite3.connect(self.db_file)
+                    c = conn.cursor()
+                    c.execute(
+                        "UPDATE skills SET skill_name = ?, priority = ? WHERE skill_id = ?",
+                        (new_name, new_prio, skill_id),
+                    )
+                    conn.commit()
+                    conn.close()
                 # Набор task_skills собирается с join по skills — правка
                 # справочника меняет и его, поэтому сброс сразу после записи.
                 ref_cache.invalidate(self.db_file)
@@ -1086,12 +1089,13 @@ class ManageSkillsDialog(QDialog):
 
         if QMessageBox.question(self, "Подтверждение удаления", msg, QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes:
             try:
-                conn = sqlite3.connect(self.db_file)
-                c = conn.cursor()
-                c.execute("DELETE FROM task_skills WHERE skill_id = ?", (skill_id,))
-                c.execute("DELETE FROM skills WHERE skill_id = ?", (skill_id,))
-                conn.commit()
-                conn.close()
+                with db_guard.long_operation("удаление микронавыка"):
+                    conn = sqlite3.connect(self.db_file)
+                    c = conn.cursor()
+                    c.execute("DELETE FROM task_skills WHERE skill_id = ?", (skill_id,))
+                    c.execute("DELETE FROM skills WHERE skill_id = ?", (skill_id,))
+                    conn.commit()
+                    conn.close()
                 # Удаление рвёт связи task_skills — набор справочника сбрасываем.
                 ref_cache.invalidate(self.db_file)
                 log_action(
@@ -2001,9 +2005,10 @@ class SkillsEditorQt(QMainWindow):
     def _init_db(self):
         """Гарантирует существование необходимых таблиц и колонок."""
         try:
-            conn = sqlite3.connect(self.db_file)
-            c = conn.cursor()
-            c.execute("""
+            with db_guard.long_operation("подготовка таблиц микронавыков"):
+                conn = sqlite3.connect(self.db_file)
+                c = conn.cursor()
+                c.execute("""
                 CREATE TABLE IF NOT EXISTS skills (
                     skill_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     task_type INTEGER NOT NULL,
@@ -2011,7 +2016,7 @@ class SkillsEditorQt(QMainWindow):
                     priority TEXT DEFAULT 'средний'
                 )
             """)
-            c.execute("""
+                c.execute("""
                 CREATE TABLE IF NOT EXISTS task_skills (
                     task_id TEXT NOT NULL,
                     skill_id INTEGER NOT NULL,
@@ -2020,16 +2025,16 @@ class SkillsEditorQt(QMainWindow):
                     FOREIGN KEY (skill_id) REFERENCES skills(skill_id)
                 )
             """)
-            conn.commit()
-
-            # Ensure reference_priority column
-            existing = {row[1] for row in c.execute("PRAGMA table_info(skills)").fetchall()}
-            if "reference_priority" not in existing:
-                c.execute("ALTER TABLE skills ADD COLUMN reference_priority TEXT DEFAULT 'средний'")
-                c.execute("UPDATE skills SET reference_priority = priority WHERE reference_priority IS NULL")
                 conn.commit()
 
-            conn.close()
+                # Ensure reference_priority column
+                existing = {row[1] for row in c.execute("PRAGMA table_info(skills)").fetchall()}
+                if "reference_priority" not in existing:
+                    c.execute("ALTER TABLE skills ADD COLUMN reference_priority TEXT DEFAULT 'средний'")
+                    c.execute("UPDATE skills SET reference_priority = priority WHERE reference_priority IS NULL")
+                    conn.commit()
+
+                conn.close()
         except Exception as ex:
             print(f"Database init error: {ex}")
 
@@ -2892,23 +2897,24 @@ class SkillsEditorQt(QMainWindow):
 
         task_id = f"{self.current_task_type}/{self.current_file}"
         try:
-            conn = sqlite3.connect(self.db_file)
-            c = conn.cursor()
-            c.execute("DELETE FROM task_skills WHERE task_id = ?", (task_id,))
+            with db_guard.long_operation("сохранение микронавыков задания"):
+                conn = sqlite3.connect(self.db_file)
+                c = conn.cursor()
+                c.execute("DELETE FROM task_skills WHERE task_id = ?", (task_id,))
 
-            for row in range(self.skills_table.rowCount()):
-                id_item = self.skills_table.item(row, 0)
-                prio_item = self.skills_table.item(row, 2)
-                if id_item and prio_item:
-                    skill_id = int(id_item.text())
-                    cat = prio_item.data(Qt.UserRole) or prio_item.text().lower()
-                    weight = category_to_weight(cat)
-                    c.execute(
-                        "INSERT INTO task_skills (task_id, skill_id, weight) VALUES (?, ?, ?)",
-                        (task_id, skill_id, weight),
-                    )
+                for row in range(self.skills_table.rowCount()):
+                    id_item = self.skills_table.item(row, 0)
+                    prio_item = self.skills_table.item(row, 2)
+                    if id_item and prio_item:
+                        skill_id = int(id_item.text())
+                        cat = prio_item.data(Qt.UserRole) or prio_item.text().lower()
+                        weight = category_to_weight(cat)
+                        c.execute(
+                            "INSERT INTO task_skills (task_id, skill_id, weight) VALUES (?, ?, ?)",
+                            (task_id, skill_id, weight),
+                        )
 
-            conn.commit()
+                conn.commit()
             conn.close()
             # Связи задания переписаны — снимок набора task_skills устарел.
             ref_cache.invalidate(self.db_file)

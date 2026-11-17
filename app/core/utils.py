@@ -16,6 +16,8 @@ import getpass
 from app import _state
 
 from app.core.data_manager import read_students_from_db
+from app.core.db_pool import DEFAULT_TIMEOUT, SCREEN_TIMEOUT, get_connection
+from app.core import db_guard
 from app.core import ref_cache
 from app.core import pending_sessions
 from app.core import test_history_repo
@@ -153,7 +155,8 @@ class Utils:
 
     def save_sessions(self, data):
         """Сохранение сессий учеников."""
-        pending_sessions.save_all(self.filepath, data)
+        with db_guard.long_operation("сохранение отложенных тестов"):
+            pending_sessions.save_all(self.filepath, data)
 
     def delete_student_session(self, student_key):
         """Удаление сессии ученика."""
@@ -168,7 +171,9 @@ class Utils:
         if not os.path.exists(db_path):
             return ["Нет данных"]
         try:
-            conn = sqlite3.connect(db_path)
+            # Список классов для экрана: короткий таймаут, занятая база не
+            # должна подвешивать выпадающий список.
+            conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
             c = conn.cursor()
             try:
                 sql = (
@@ -189,7 +194,7 @@ class Utils:
                     "ORDER BY klass"
                 )
             classes = [row[0] for row in c.fetchall()]
-            conn.close()
+            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
             return classes if classes else ["Нет данных"]
         except Exception as e:
             print(f"Ошибка при чтении классов из database.db: {e}")
@@ -261,8 +266,9 @@ class Utils:
         if not os.path.exists(db_path):
             return
         try:
-            conn = sqlite3.connect(db_path)
-            try:
+            # Запись (пересчёт avg): ждём освобождения базы.
+            with db_guard.long_operation("пересчёт среднего балла учеников"):
+                conn = get_connection(db_path, timeout=DEFAULT_TIMEOUT)
                 rows = conn.execute(
                     "SELECT student_id, AVG(COALESCE(grade, 0)), COUNT(*) "
                     "FROM test_history WHERE COALESCE(blocked, 0) = 0 "
@@ -286,8 +292,6 @@ class Utils:
                 conn.commit()
                 # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
                 ref_cache.invalidate(db_path)
-            finally:
-                conn.close()
         except Exception as e:
             print(f"Ошибка при обновлении среднего балла в database.db: {e}")
 
@@ -298,18 +302,19 @@ class Utils:
             return
 
         try:
-            conn = sqlite3.connect(db_path)
-            c = conn.cursor()
-            c.execute(
-                "UPDATE students SET level = CASE "
-                "WHEN COALESCE(avg, 0) <= 4 THEN 0 "
-                "WHEN COALESCE(avg, 0) <= 4.5 THEN 1 "
-                "ELSE 2 END"
-            )
-            conn.commit()
-            conn.close()
-            # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
-            ref_cache.invalidate(db_path)
+            # Запись (UPDATE students): ждём освобождения базы.
+            with db_guard.long_operation("обновление уровня учеников"):
+                conn = get_connection(db_path, timeout=DEFAULT_TIMEOUT)
+                c = conn.cursor()
+                c.execute(
+                    "UPDATE students SET level = CASE "
+                    "WHEN COALESCE(avg, 0) <= 4 THEN 0 "
+                    "WHEN COALESCE(avg, 0) <= 4.5 THEN 1 "
+                    "ELSE 2 END"
+                )
+                conn.commit()
+                # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
+                ref_cache.invalidate(db_path)
         except Exception as e:
             print(f"Ошибка при обновлении уровня учеников: {e}")
 
@@ -329,68 +334,68 @@ class Utils:
             return
         owns_connection = connection is None
         try:
-            conn = connection if connection is not None else sqlite3.connect(db_path)
+            # Запись (пересчёт avg/level): ждём освобождения базы.
+            conn = (
+                connection
+                if connection is not None
+                else get_connection(db_path, timeout=DEFAULT_TIMEOUT)
+            )
         except Exception as ex:
             print(f"Ошибка при обновлении среднего балла в database.db: {ex}")
             return
         try:
-            if student_id:
-                row = conn.execute(
-                    "SELECT AVG(COALESCE(grade, 0)), COUNT(*) "
-                    "FROM test_history WHERE student_id = ? "
-                    "AND COALESCE(blocked, 0) = 0",
-                    (int(student_id),),
-                ).fetchone()
-                avg = round(float(row[0]), 2) if row and row[1] else 3.0
-                level = 0 if avg <= 4 else (1 if avg <= 4.5 else 2)
-                conn.execute(
-                    "UPDATE students SET avg = ?, level = ? WHERE id = ?",
-                    (avg, level, int(student_id)),
-                )
-            else:
-                rows = conn.execute(
-                    "SELECT student_id, AVG(COALESCE(grade, 0)), COUNT(*) "
-                    "FROM test_history WHERE COALESCE(blocked, 0) = 0 "
-                    "GROUP BY student_id"
-                ).fetchall()
-                averages = {
-                    int(sid): round(float(avg), 2)
-                    for sid, avg, count in rows
-                    if count
-                }
-                student_ids = [
-                    int(row[0])
-                    for row in conn.execute(
-                        "SELECT id FROM students WHERE COALESCE(klass, '') <> ''"
+            with db_guard.long_operation("обновление среднего балла и уровня ученика"):
+                if student_id:
+                    row = conn.execute(
+                        "SELECT AVG(COALESCE(grade, 0)), COUNT(*) "
+                        "FROM test_history WHERE student_id = ? "
+                        "AND COALESCE(blocked, 0) = 0",
+                        (int(student_id),),
+                    ).fetchone()
+                    avg = round(float(row[0]), 2) if row and row[1] else 3.0
+                    level = 0 if avg <= 4 else (1 if avg <= 4.5 else 2)
+                    conn.execute(
+                        "UPDATE students SET avg = ?, level = ? WHERE id = ?",
+                        (avg, level, int(student_id)),
                     )
-                ]
-                conn.executemany(
-                    "UPDATE students SET avg = ? WHERE id = ?",
-                    [(averages.get(sid, 3.0), sid) for sid in student_ids],
-                )
-                conn.execute(
-                    "UPDATE students SET level = CASE "
-                    "WHEN COALESCE(avg, 0) <= 4 THEN 0 "
-                    "WHEN COALESCE(avg, 0) <= 4.5 THEN 1 "
-                    "ELSE 2 END"
-                )
-            if owns_connection:
-                conn.commit()
-                # Свой запрос не виден кэшу до чужой фиксации — сбрасываем
-                # сразу. При чужом соединении сброс делает вызывающий после
-                # своего commit (см. result_queue).
-                ref_cache.invalidate(db_path)
+                else:
+                    rows = conn.execute(
+                        "SELECT student_id, AVG(COALESCE(grade, 0)), COUNT(*) "
+                        "FROM test_history WHERE COALESCE(blocked, 0) = 0 "
+                        "GROUP BY student_id"
+                    ).fetchall()
+                    averages = {
+                        int(sid): round(float(avg), 2)
+                        for sid, avg, count in rows
+                        if count
+                    }
+                    student_ids = [
+                        int(row[0])
+                        for row in conn.execute(
+                            "SELECT id FROM students WHERE COALESCE(klass, '') <> ''"
+                        )
+                    ]
+                    conn.executemany(
+                        "UPDATE students SET avg = ? WHERE id = ?",
+                        [(averages.get(sid, 3.0), sid) for sid in student_ids],
+                    )
+                    conn.execute(
+                        "UPDATE students SET level = CASE "
+                        "WHEN COALESCE(avg, 0) <= 4 THEN 0 "
+                        "WHEN COALESCE(avg, 0) <= 4.5 THEN 1 "
+                        "ELSE 2 END"
+                    )
+                if owns_connection:
+                    conn.commit()
+                    # Свой запрос не виден кэшу до чужой фиксации — сбрасываем
+                    # сразу. При чужом соединении сброс делает вызывающий после
+                    # своего commit (см. result_queue).
+                    ref_cache.invalidate(db_path)
         except Exception as e:
             print(f"Ошибка при обновлении среднего балла в database.db: {e}")
             if owns_connection:
                 try:
                     conn.rollback()
-                except sqlite3.Error:
-                    pass
-        finally:
-            if owns_connection:
-                try:
-                    conn.close()
                 except sqlite3.Error:
                     pass
 
@@ -848,14 +853,13 @@ class Utils:
         # чтение его навыков уходили два SELECT по одной и той же строке).
         skills_raw = student_skills
         if not student_id and os.path.exists(db_path):
-            lookup_conn = None
-            close_lookup = False
             try:
-                if connection is not None:
-                    lookup_conn = connection
-                else:
-                    lookup_conn = sqlite3.connect(db_path)
-                    close_lookup = True
+                # Поиск id/навыков — первый шаг записи: ждём как при записи.
+                lookup_conn = (
+                    connection
+                    if connection is not None
+                    else get_connection(db_path, timeout=DEFAULT_TIMEOUT)
+                )
                 lookup_cur = lookup_conn.cursor()
                 lookup_cur.execute(
                     "SELECT id, skills FROM students "
@@ -870,9 +874,6 @@ class Utils:
                         skills_raw = row[1]
             except Exception as e:
                 print(f"Ошибка поиска ID ученика {student_key}: {e}")
-            finally:
-                if close_lookup and lookup_conn is not None:
-                    lookup_conn.close()
 
         if student_id is None:
             print(f"Не удалось найти ID ученика {student_key}")
@@ -883,122 +884,122 @@ class Utils:
             return
 
         try:
-            conn = connection if connection is not None else sqlite3.connect(db_path)
+            # Запись (UPDATE students.skills): ждём освобождения базы.
+            conn = (
+                connection
+                if connection is not None
+                else get_connection(db_path, timeout=DEFAULT_TIMEOUT)
+            )
         except Exception as ex:
             print(f"Ошибка обновления навыков ученика: {ex}")
             return
         try:
-            c = conn.cursor()
+            with db_guard.long_operation("обновление микронавыков после теста"):
+                c = conn.cursor()
 
 
-            if isinstance(skills_raw, dict):
-                student_skills = dict(skills_raw)
-            else:
-                if skills_raw is None:
-                    c.execute("SELECT skills FROM students WHERE id = ?", (student_id,))
-                    row = c.fetchone()
-                    skills_raw = row[0] if row else None
-                if skills_raw:
-                    try:
-                        student_skills = json.loads(skills_raw)
-                    except json.JSONDecodeError:
-                        student_skills = {}
+                if isinstance(skills_raw, dict):
+                    student_skills = dict(skills_raw)
                 else:
-                    student_skills = {}
+                    if skills_raw is None:
+                        c.execute("SELECT skills FROM students WHERE id = ?", (student_id,))
+                        row = c.fetchone()
+                        skills_raw = row[0] if row else None
+                    if skills_raw:
+                        try:
+                            student_skills = json.loads(skills_raw)
+                        except json.JSONDecodeError:
+                            student_skills = {}
+                    else:
+                        student_skills = {}
 
 
-            updated_skills_log = {}
+                updated_skills_log = {}
 
-            # Один SELECT на все задания вместо SELECT на каждое: наборы
-            # навыков по заданию не меняются, меняется только число запросов.
-            task_ids = [f"{num}/{filename}" for num, filename, _ in task_results]
-            skills_by_task = _load_task_skill_map(conn, task_ids)
+                # Один SELECT на все задания вместо SELECT на каждое: наборы
+                # навыков по заданию не меняются, меняется только число запросов.
+                task_ids = [f"{num}/{filename}" for num, filename, _ in task_results]
+                skills_by_task = _load_task_skill_map(conn, task_ids)
 
-            for task_num, filename, is_solved in task_results:
+                for task_num, filename, is_solved in task_results:
 
-                task_id = f"{task_num}/{filename}"
-                skill_rows = skills_by_task.get(task_id)
+                    task_id = f"{task_num}/{filename}"
+                    skill_rows = skills_by_task.get(task_id)
 
-                if not skill_rows:
+                    if not skill_rows:
 
-                    print(f"Задание {task_num}/{filename} не имеет навыков в базе")
-                    continue
-
-
-                used_theory = theory_used_tasks and task_num in theory_used_tasks
-
-
-                skills_in_this_task = (
-                    set()
-                )
-
-                for skill_id in skill_rows:
-                    skill_key = str(skill_id)
-
-
-                    if skill_key in skills_in_this_task:
+                        print(f"Задание {task_num}/{filename} не имеет навыков в базе")
                         continue
-                    skills_in_this_task.add(skill_key)
 
-                    current_value = student_skills.get(
-                        skill_key, 0.0
+
+                    used_theory = theory_used_tasks and task_num in theory_used_tasks
+
+
+                    skills_in_this_task = (
+                        set()
                     )
-                    old_value = current_value
 
-                    if is_solved:
-                        if used_theory:
+                    for skill_id in skill_rows:
+                        skill_key = str(skill_id)
 
-                            new_value = min(1.0, current_value + 0.15)
-                            delta = +0.15
+
+                        if skill_key in skills_in_this_task:
+                            continue
+                        skills_in_this_task.add(skill_key)
+
+                        current_value = student_skills.get(
+                            skill_key, 0.0
+                        )
+                        old_value = current_value
+
+                        if is_solved:
+                            if used_theory:
+
+                                new_value = min(1.0, current_value + 0.15)
+                                delta = +0.15
+                            else:
+
+                                new_value = min(1.0, current_value + 0.2)
+                                delta = +0.2
                         else:
 
-                            new_value = min(1.0, current_value + 0.2)
-                            delta = +0.2
-                    else:
+                            new_value = current_value
+                            delta = 0.0
 
-                        new_value = current_value
-                        delta = 0.0
-
-                    student_skills[skill_key] = round(new_value, 2)
+                        student_skills[skill_key] = round(new_value, 2)
 
 
-                    if skill_key not in updated_skills_log:
-                        updated_skills_log[skill_key] = []
-                    updated_skills_log[skill_key].append(
-                        (task_num, filename, delta, old_value, new_value)
-                    )
+                        if skill_key not in updated_skills_log:
+                            updated_skills_log[skill_key] = []
+                        updated_skills_log[skill_key].append(
+                            (task_num, filename, delta, old_value, new_value)
+                        )
 
 
-            skills_json = json.dumps(student_skills, ensure_ascii=False)
-            c.execute(
-                "UPDATE students SET skills = ? WHERE id = ?", (skills_json, student_id)
-            )
-            if owns_connection:
-                conn.commit()
+                skills_json = json.dumps(student_skills, ensure_ascii=False)
+                c.execute(
+                    "UPDATE students SET skills = ? WHERE id = ?", (skills_json, student_id)
+                )
+                if owns_connection:
+                    conn.commit()
 
-            _state.skills_updated_flag = True
+                _state.skills_updated_flag = True
 
-            print(f"\n=== Обновление навыков ученика {student_key} ===")
-            print(f"Результаты заданий: {task_results}")
-            print(f"Теория использована в заданиях: {theory_used_tasks}")
-            for skill_id, updates in updated_skills_log.items():
-                for task_num, filename, delta, old_val, new_val in updates:
-                    print(
-                        f"  Навык {skill_id}: задание {task_num}/{filename} | {old_val:.2f} -> {new_val:.2f} (delta={delta:+.2f})"
-                    )
-            print(f"Итоговые навыки: {student_skills}\n")
+                print(f"\n=== Обновление навыков ученика {student_key} ===")
+                print(f"Результаты заданий: {task_results}")
+                print(f"Теория использована в заданиях: {theory_used_tasks}")
+                for skill_id, updates in updated_skills_log.items():
+                    for task_num, filename, delta, old_val, new_val in updates:
+                        print(
+                            f"  Навык {skill_id}: задание {task_num}/{filename} | {old_val:.2f} -> {new_val:.2f} (delta={delta:+.2f})"
+                        )
+                print(f"Итоговые навыки: {student_skills}\n")
 
         except Exception as ex:
             print(f"Ошибка обновления навыков ученика: {ex}")
             if owns_connection:
                 try:
                     conn.rollback()
-                except sqlite3.Error:
-                    pass
-        finally:
-            if owns_connection:
-                try:
-                    conn.close()
                 except sqlite3.Error:
                     pass
 
@@ -1015,7 +1016,8 @@ class Utils:
 
         class_scores = defaultdict(list)
         try:
-            conn = sqlite3.connect(db_path)
+            # Средние по классам — данные отчёта: короткий экранный таймаут.
+            conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
             c = conn.cursor()
             c.execute(
                 "SELECT COALESCE(klass, ''), COALESCE(avg, 0.0) FROM students "
@@ -1023,7 +1025,7 @@ class Utils:
             )
             for class_name, avg in c.fetchall():
                 class_scores[class_name].append(float(avg))
-            conn.close()
+            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
         except Exception as e:
             print(f"Ошибка при чтении средних баллов из database.db: {e}")
             return [], []

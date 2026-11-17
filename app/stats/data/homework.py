@@ -11,6 +11,7 @@ import os
 import random
 import sqlite3
 
+from app.core.db_pool import READ_TIMEOUT, SCREEN_TIMEOUT, get_connection
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import active_task_filenames
@@ -32,11 +33,9 @@ def _active_names(db_path: str) -> set[str] | None:
     if not os.path.isfile(db_path):
         return None
     try:
-        conn = sqlite3.connect(db_path)
-        try:
-            return active_task_filenames(db_path, connection=conn)
-        finally:
-            conn.close()
+        # Вспомогательное чтение: при занятости лучше сразу отдать None.
+        conn = get_connection(db_path, timeout=READ_TIMEOUT)
+        return active_task_filenames(db_path, connection=conn)
     except sqlite3.Error:
         return None
 
@@ -63,7 +62,8 @@ def find_task_image(
     # 2. По навыку из таблицы task_skills (по весу).
     if skill_id:
         try:
-            conn = sqlite3.connect(db_path)
+            # Вспомогательное чтение: при занятости уходим к fallback из папки.
+            conn = get_connection(db_path, timeout=READ_TIMEOUT)
             rows = conn.execute(
                 "SELECT ts.task_id FROM task_skills ts "
                 "LEFT JOIN tasks t ON t.image_path = ts.task_id "
@@ -71,7 +71,6 @@ def find_task_image(
                 "ORDER BY ts.weight DESC",
                 (int(skill_id),),
             ).fetchall()
-            conn.close()
             for (task_id,) in rows:
                 if task_id:
                     normalized = str(task_id).replace("\\", "/").lstrip("/")
@@ -130,37 +129,35 @@ def default_homework_skills(skills: dict[str, SkillInfo]) -> list[str]:
 
 def load_skill_tasks(db_path: str, skill_id: str) -> list[dict]:
     """Задания навыка: task_id, уровень, ответ и связанные навыки."""
-    conn = sqlite3.connect(db_path)
-    try:
-        rows = conn.execute(
-            "SELECT DISTINCT ts.task_id, t.level, t.answer "
-            "FROM task_skills ts "
-            "LEFT JOIN tasks t ON ts.task_id = t.image_path "
-            "WHERE ts.skill_id = ? AND COALESCE(t.active, 1) = 1 "
-            "ORDER BY ts.task_id",
-            (int(skill_id),),
+    # Задания навыка для экрана: короткий экранный таймаут.
+    conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
+    rows = conn.execute(
+        "SELECT DISTINCT ts.task_id, t.level, t.answer "
+        "FROM task_skills ts "
+        "LEFT JOIN tasks t ON ts.task_id = t.image_path "
+        "WHERE ts.skill_id = ? AND COALESCE(t.active, 1) = 1 "
+        "ORDER BY ts.task_id",
+        (int(skill_id),),
+    ).fetchall()
+    result = []
+    for task_id, level, answer in rows:
+        related = conn.execute(
+            "SELECT s.skill_id, s.skill_name, s.task_type "
+            "FROM skills s JOIN task_skills ts ON s.skill_id = ts.skill_id "
+            "WHERE ts.task_id = ? ORDER BY s.skill_id",
+            (task_id,),
         ).fetchall()
-        result = []
-        for task_id, level, answer in rows:
-            related = conn.execute(
-                "SELECT s.skill_id, s.skill_name, s.task_type "
-                "FROM skills s JOIN task_skills ts ON s.skill_id = ts.skill_id "
-                "WHERE ts.task_id = ? ORDER BY s.skill_id",
-                (task_id,),
-            ).fetchall()
-            result.append(
-                {
-                    "task_id": str(task_id),
-                    "level": int(level) if level is not None else 0,
-                    "answer": str(answer or ""),
-                    "skills": [
-                        {"id": r[0], "name": r[1], "type": r[2]} for r in related
-                    ],
-                }
-            )
-        return result
-    finally:
-        conn.close()
+        result.append(
+            {
+                "task_id": str(task_id),
+                "level": int(level) if level is not None else 0,
+                "answer": str(answer or ""),
+                "skills": [
+                    {"id": r[0], "name": r[1], "type": r[2]} for r in related
+                ],
+            }
+        )
+    return result
 
 
 def build_group_variant(
@@ -179,7 +176,8 @@ def build_group_variant(
         str(i): [] for i in task_numbers
     }
     try:
-        conn = sqlite3.connect(db_path)
+        # Вспомогательное чтение: при занятости собираем вариант без базы.
+        conn = get_connection(db_path, timeout=READ_TIMEOUT)
         placeholders = ",".join("?" for _ in problem_sids)
         rows = conn.execute(
             f"SELECT DISTINCT ts.task_id FROM task_skills ts "
@@ -188,7 +186,6 @@ def build_group_variant(
             f"AND COALESCE(t.active, 1) = 1",
             problem_sids,
         ).fetchall()
-        conn.close()
         for (task_id,) in rows:
             pos = str(task_id).split("/")[0]
             if pos in candidates_by_pos:

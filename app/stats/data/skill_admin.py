@@ -7,10 +7,10 @@
 from __future__ import annotations
 
 import os
-import sqlite3
 import threading
 
 from app.core import test_history_repo
+from app.core.db_pool import SCREEN_TIMEOUT, get_connection
 
 _CACHE_LOCK = threading.Lock()
 _CACHE: dict[str, tuple[tuple, object]] = {}
@@ -46,7 +46,8 @@ def load_task_to_skills(db_path: str) -> dict[int, list[str]]:
 def _read_task_to_skills(db_path: str) -> dict[int, list[str]]:
     result: dict[int, list[str]] = {}
     try:
-        conn = sqlite3.connect(db_path)
+        # Данные для экрана: короткий экранный таймаут.
+        conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
         cur = conn.cursor()
         cur.execute("SELECT ts.task_id, ts.skill_id FROM task_skills ts")
         for task_id, skill_id in cur.fetchall():
@@ -55,7 +56,6 @@ def _read_task_to_skills(db_path: str) -> dict[int, list[str]]:
             except (TypeError, ValueError):
                 continue
             result.setdefault(task_num, []).append(str(skill_id))
-        conn.close()
     except Exception as exc:
         print(f"[skill_admin] ошибка чтения task_skills: {exc}")
     return result
@@ -67,11 +67,11 @@ def load_skill_names(db_path: str) -> dict[str, str]:
 
 def _read_skill_names(db_path: str) -> dict[str, str]:
     try:
-        conn = sqlite3.connect(db_path)
+        # Данные для экрана: короткий экранный таймаут.
+        conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
         cur = conn.cursor()
         cur.execute("SELECT skill_id, skill_name FROM skills")
         names = {str(r[0]): r[1] for r in cur.fetchall()}
-        conn.close()
         return names
     except Exception:
         return {}
@@ -84,13 +84,13 @@ def load_skill_info(db_path: str) -> dict[str, dict]:
 
 def _read_skill_info(db_path: str) -> dict[str, dict]:
     try:
-        conn = sqlite3.connect(db_path)
+        # Данные для экрана: короткий экранный таймаут.
+        conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
         cur = conn.cursor()
         cur.execute("SELECT skill_id, skill_name, priority FROM skills")
         info = {
             str(r[0]): {"name": r[1], "priority": r[2]} for r in cur.fetchall()
         }
-        conn.close()
         return info
     except Exception:
         return {}

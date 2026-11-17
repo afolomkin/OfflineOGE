@@ -24,6 +24,13 @@ HEARTBEAT_INTERVAL_MS = 30_000
 STALE_AFTER_SECONDS = 90
 CLEANUP_AFTER_SECONDS = 24 * 60 * 60
 
+#: Полузаписанные файлы heartbeat: ``write_entry`` пишет ``<id>.json.tmp`` и
+#: переименовывает его в ``<id>.json``. Если программу выключили в этот
+#: момент, временный файл остаётся навсегда, поэтому чистим его раньше
+#: обычных записей и показываем в подсчёте «призраков».
+TEMP_SUFFIX = ".json.tmp"
+TEMP_CLEANUP_AFTER_SECONDS = 6 * 60 * 60
+
 
 @dataclass
 class PresenceEntry:
@@ -209,7 +216,13 @@ def collapse_by_computer(entries: list[PresenceEntry]) -> list[PresenceEntry]:
 
 
 def cleanup_old(base_path: str, *, now: float | None = None) -> int:
-    """Удаляет отметки, которые не обновлялись больше суток."""
+    """Удаляет отметки, которые не обновлялись больше суток.
+
+    Заодно убирает полузаписанные ``*.json.tmp`` старше
+    :data:`TEMP_CLEANUP_AFTER_SECONDS`. Число удалённых файлов пишется в
+    журнал действий: уборка общая для всех компьютеров, и её причину потом
+    видно в «Журнале действий».
+    """
     directory = presence_dir(base_path)
     try:
         names = os.listdir(directory)
@@ -218,18 +231,91 @@ def cleanup_old(base_path: str, *, now: float | None = None) -> int:
 
     moment = time.time() if now is None else now
     removed = 0
+    removed_temp = 0
     for name in names:
-        if not name.endswith(".json"):
+        # Порядок важен: ``.json.tmp`` оканчивается и на ``.json``.
+        if name.endswith(TEMP_SUFFIX):
+            limit = TEMP_CLEANUP_AFTER_SECONDS
+        elif name.endswith(".json"):
+            limit = CLEANUP_AFTER_SECONDS
+        else:
             continue
         path = os.path.join(directory, name)
         try:
-            if moment - os.path.getmtime(path) <= CLEANUP_AFTER_SECONDS:
+            if moment - os.path.getmtime(path) <= limit:
                 continue
             os.remove(path)
             removed += 1
+            if name.endswith(TEMP_SUFFIX):
+                removed_temp += 1
         except OSError:
             continue
+    if removed:
+        _log_cleanup(base_path, removed, removed_temp)
     return removed
+
+
+def _log_cleanup(base_path: str, removed: int, removed_temp: int) -> None:
+    """Пишет в журнал действий, сколько отметок убрано и сколько из них — мусор."""
+    try:
+        from app.core.log_repo import append_log
+
+        detail = f"Уборка «presence»: удалено {removed} отметок"
+        if removed_temp:
+            detail += f", из них полузаписанных {removed_temp}"
+        append_log(base_path, detail)
+    except Exception:  # noqa: BLE001 — журнал не должен мешать уборке
+        pass
+
+
+def count_ghosts(base_path: str, *, now: float | None = None) -> int:
+    """Сколько в папке присутствия «призраков».
+
+    Призраками считаем всё, что не является живой отметкой:
+
+    * полузаписанные ``*.json.tmp`` (любого возраста — это мусор);
+    * ``*.json`` старше :data:`CLEANUP_AFTER_SECONDS` (просроченные);
+    * ``*.json``, которые не читаются как запись отметки.
+
+    Нужно странице админки: молча удалять чужой файл нельзя, а показать
+    «здесь мусор» — можно.
+    """
+    directory = presence_dir(base_path)
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return 0
+
+    moment = time.time() if now is None else now
+    ghosts = 0
+    for name in names:
+        path = os.path.join(directory, name)
+        if name.endswith(TEMP_SUFFIX):
+            ghosts += 1
+            continue
+        if not name.endswith(".json"):
+            continue
+        try:
+            age = moment - os.path.getmtime(path)
+        except OSError:
+            continue
+        if age > CLEANUP_AFTER_SECONDS:
+            ghosts += 1
+            continue
+        data = _read_json(path)
+        if data is None or _entry_from_data(data) is None:
+            ghosts += 1
+    return ghosts
+
+
+def _read_json(path: str) -> dict | None:
+    """Читает JSON-файл отметки; ``None`` — файл битый или не объект."""
+    try:
+        with open(path, "r", encoding="utf-8") as stream:
+            data = json.load(stream)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 __all__ = [
@@ -237,10 +323,13 @@ __all__ = [
     "HEARTBEAT_INTERVAL_MS",
     "PRESENCE_DIRNAME",
     "STALE_AFTER_SECONDS",
+    "TEMP_CLEANUP_AFTER_SECONDS",
+    "TEMP_SUFFIX",
     "PresenceEntry",
     "cleanup_old",
     "collapse_by_computer",
     "computer_name",
+    "count_ghosts",
     "current_user",
     "new_instance_id",
     "presence_dir",

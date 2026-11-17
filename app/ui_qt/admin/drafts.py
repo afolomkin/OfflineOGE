@@ -12,8 +12,10 @@ import sqlite3
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -37,6 +39,16 @@ from app.ui_qt.stats.common import (
     stats_table,
 )
 from app.ui_qt.theme import Theme
+
+
+def _human_size(size: int) -> str:
+    """Байты в «МБ»/«КБ» для сообщения о результате очистки."""
+    value = float(max(0, size))
+    for unit in ("Б", "КБ"):
+        if value < 1024:
+            return f"{value:.0f} {unit}"
+        value /= 1024
+    return f"{value:.1f} МБ"
 
 
 class DraftsPage(QWidget):
@@ -100,6 +112,13 @@ class DraftsPage(QWidget):
         delete_btn = make_button("Удалить черновик", "danger", "fa5s.trash-alt")
         delete_btn.clicked.connect(self._delete_selected_draft)
         filter_row.addWidget(delete_btn)
+
+        purge_btn = make_button("Очистить старые", "warning", "fa5s.broom")
+        purge_btn.setToolTip(
+            "Удалить черновики старше выбранного числа дней и вернуть место файлу."
+        )
+        purge_btn.clicked.connect(self._purge_old_drafts)
+        filter_row.addWidget(purge_btn)
 
         refresh_btn = make_button("Обновить", "primary", "fa5s.sync-alt")
         refresh_btn.clicked.connect(self._load_data)
@@ -266,3 +285,46 @@ class DraftsPage(QWidget):
         target = test_id if test_id else variant_num
         drafts_repo.delete_drafts_for_test(self.filepath, target)
         self._load_data()
+
+    def _purge_old_drafts(self) -> None:
+        """Удаляет старые черновики и возвращает освободившееся место файлу."""
+        days, accepted = QInputDialog.getInt(
+            self,
+            "Очистка старых черновиков",
+            "Удалить черновики старше (дней):",
+            drafts_repo.DEFAULT_PURGE_DAYS,
+            1,
+            3650,
+        )
+        if not accepted:
+            return
+
+        confirmed = ask_yes_no(
+            self,
+            "Очистка старых черновиков",
+            f"Удалить все черновики решений старше {days} дней?\n\n"
+            f"Результаты тестирования в базе останутся — удалятся только "
+            f"рукописные рисунки и черновики.\n"
+            f"Черновики с незакрытой сессией ученика не удаляются.",
+            yes_text="Удалить",
+            default_no=True,
+        )
+        if not confirmed:
+            return
+
+        before = drafts_repo.drafts_db_size(self.filepath)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            deleted = drafts_repo.purge_old_drafts(self.filepath, days)
+            _before_vacuum, after = drafts_repo.compact_drafts_db(self.filepath)
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        freed = max(0, before - after)
+        self._load_data()
+        QMessageBox.information(
+            self,
+            "Очистка завершена",
+            f"Удалено черновиков: {deleted}\n"
+            f"Освобождено: {_human_size(freed)}",
+        )

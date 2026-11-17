@@ -14,11 +14,27 @@
 «Админка → Здоровье базы» или автоматически перед миграцией схемы,
 которая реально меняет базу. Ошибки никогда не пробрасываются наружу —
 приложение должно запускаться даже при занятом или недоступном файле.
+
+Хранение неодинаково для двух баз. ``database.db`` — это данные, которые
+нельзя нарисовать заново, поэтому держатся последние :data:`KEEP_BACKUPS`
+копий. ``drafts.db`` — промежуточные черновики (рисунки и рукописные
+решения текущей работы): полная копия каждого снимка бессмысленно раздувает
+папку, поэтому хранятся последние :data:`KEEP_DRAFTS` копий, а база больше
+:data:`DRAFTS_MAX_BACKUP_BYTES` не копируется целиком.
+
+Восстановление выбирается в «Админка → Здоровье базы»:
+:func:`restore_from_backup` подменяет ``database.db`` (и ``drafts.db``, если
+копия с тем же штампом есть) после ``quick_check``; текущий файл остаётся
+рядом как ``.before-restore_<штамп>``, а провалившаяся проверка возвращает
+прежний файл. После восстановления приложение нужно перезапустить: помимо
+пула соединений существуют «сырые» ``sqlite3.connect`` в других модулях,
+закрыть которые эта функция не может.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -31,13 +47,34 @@ BACKUP_EXT = ".db"
 #: готовым считается только файл, проверенный и переименованный в ``.db``.
 PART_SUFFIX = ".part"
 
+#: Суффикс файла, в который откладывается текущая база перед подменой.
+BEFORE_RESTORE_TAG = ".before-restore_"
+
 #: Временный файл-блокировка, чтобы несколько компьютеров не делали
 #: суточную копию одновременно на общей сетевой папке.
 LOCK_FILENAME = ".backup.lock"
 LOCK_STALE_SECONDS = 15 * 60
 
-#: Сколько последних копий каждого файла хранить.
+#: Сколько часов держать брошенный ``<target>.part`` от оборванного
+#: копирования. Активная копия живёт секунды, поэтому такой возраст
+#: означает, что процесс умер, не убрав за собой временный файл. Замок
+#: покрывает больше: он обновляется копированием и живой замок старше
+#: порога не бывает — по нему оборванная и активная копии различаются.
+PART_STALE_SECONDS = 6 * 60 * 60
+
+#: Сколько последних копий каждого файла хранить. Относится к ``database.db``.
 KEEP_BACKUPS = 12
+
+#: Сколько последних копий ``drafts.db`` хранить. Черновики — промежуточные
+#: данные: нужна свежая работа, а не история снимков. Двух копий хватает,
+#: чтобы пережить один испорченный снимок, не раздувая папку backup.
+KEEP_DRAFTS = 2
+
+#: Порог, выше которого ``drafts.db`` целиком в копию не кладём. Копия такой
+#: базы (десятки-сотни МБ) на порядок раздувает папку backup, а черновики
+#: восстановимы вручную. ``database.db`` порогом не ограничивается: его
+#: данные заново не нарисовать.
+DRAFTS_MAX_BACKUP_BYTES = 200 * 1024 * 1024
 
 #: Не чаще одной автоматической копии в сутки (в часах).
 MIN_INTERVAL_HOURS = 20.0
@@ -52,6 +89,7 @@ class BackupResult:
 
     created: tuple[str, ...] = ()
     skipped: str = ""
+    skipped_files: tuple[str, ...] = ()
     removed: tuple[str, ...] = ()
     integrity: str = ""
     error: str = ""
@@ -59,6 +97,24 @@ class BackupResult:
     @property
     def ok(self) -> bool:
         return not self.error
+
+
+@dataclass(frozen=True)
+class RestoreResult:
+    """Итог восстановления из копии.
+
+    ``restored`` — имена подменённых баз (``database.db``, ``drafts.db``),
+    ``saved`` — файлы ``.before-restore`` с прежним содержимым, ``rolled_back``
+    — проверка не прошла и прежний файл возвращён на место.
+    """
+
+    ok: bool = False
+    restored: tuple[str, ...] = ()
+    saved: tuple[str, ...] = ()
+    integrity: str = ""
+    backup_path: str = ""
+    rolled_back: bool = False
+    error: str = ""
 
 
 @dataclass(frozen=True)
@@ -112,6 +168,22 @@ def _verify_copy(path: str) -> None:
     message = str(row[0]) if row else "нет ответа"
     if message.lower() != "ok":
         raise sqlite3.DatabaseError(f"quick_check: {message}")
+
+
+def verify_backup(path: str) -> tuple[bool, str]:
+    """Проверяет произвольную копию ``PRAGMA quick_check``, не трогая базу.
+
+    Возвращает ``(True, "ok")`` или ``(False, сообщение)``. Нужна кнопке
+    «Проверить»: выбранный файл может быть обрезан (оборванное копирование,
+    повреждённый носитель), и это видно до подмены рабочей базы.
+    """
+    if not path or not os.path.isfile(path):
+        return False, "файл не найден"
+    try:
+        _verify_copy(path)
+    except (sqlite3.Error, OSError) as exc:
+        return False, str(exc)
+    return True, "ok"
 
 
 def _copy_sqlite(source: str, target: str) -> None:
@@ -227,17 +299,62 @@ def _release_lock(path: str) -> None:
         pass
 
 
+def _cleanup_stale_parts(directory: str) -> tuple[str, ...]:
+    """Удаляет брошенные ``<target>.part`` старше ``PART_STALE_SECONDS``.
+
+    Активное копирование не задевается дважды. Живой ``.backup.lock``
+    означает, что суточная копия идёт прямо сейчас, и функция ничего не
+    трогает; без замка (ручная копия через ``force``) обороняет порог по
+    возрасту — пишущийся файл всегда свежий, поэтому старше порога быть не
+    может. Удаляются только файлы, пережившие процесс, который их оставил.
+    """
+    if not os.path.isdir(directory):
+        return ()
+    lock_path = os.path.join(directory, LOCK_FILENAME)
+    if os.path.exists(lock_path):
+        try:
+            if time.time() - os.path.getmtime(lock_path) < LOCK_STALE_SECONDS:
+                # Копия выполняется прямо сейчас — её ``.part`` неприкосновенен.
+                return ()
+        except OSError:
+            pass
+    now = time.time()
+    removed: list[str] = []
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return ()
+    for name in names:
+        if not name.endswith(PART_SUFFIX):
+            continue
+        path = os.path.join(directory, name)
+        try:
+            if now - os.path.getmtime(path) < PART_STALE_SECONDS:
+                continue
+            os.remove(path)
+            removed.append(path)
+        except OSError:
+            continue
+    return tuple(removed)
+
+
 def _prune(directory: str, stem: str, keep: int) -> tuple[str, ...]:
     """Удаляет старые копии, оставляя ``keep`` самых свежих.
 
     Учитываются только завершённые копии: ``.part`` не в счёт и не мешает
-    подсчёту.
+    подсчёту. Заодно подчищается брошенный ``.part``: он лежит в той же
+    папке и держать его вечно нельзя.
     """
+    removed: list[str] = list(_cleanup_stale_parts(directory))
     if keep <= 0:
-        return ()
+        return tuple(removed)
     items: list[tuple[float, str]] = []
     prefix = stem + "_"
-    for name in os.listdir(directory):
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return tuple(removed)
+    for name in names:
         if name.endswith(PART_SUFFIX):
             continue
         if name.startswith(prefix) and name.lower().endswith(BACKUP_EXT):
@@ -247,7 +364,6 @@ def _prune(directory: str, stem: str, keep: int) -> tuple[str, ...]:
             except OSError:
                 continue
     items.sort(reverse=True)
-    removed: list[str] = []
     for _, path in items[keep:]:
         try:
             os.remove(path)
@@ -299,6 +415,12 @@ def create_backup(
     if not os.path.isfile(database):
         return BackupResult(skipped="база не найдена")
 
+    # Брошенный ``.part`` подчищается в любом обслуживании — в том числе
+    # когда копия по расписанию не нужна, иначе он лежал бы в папке вечно.
+    directory = backup_dir(base_path)
+    if os.path.isdir(directory):
+        _cleanup_stale_parts(directory)
+
     if not force:
         previous = latest_backup(base_path)
         if previous is not None:
@@ -306,7 +428,6 @@ def create_backup(
             if age_hours < min_interval_hours:
                 return BackupResult(skipped="копия уже сделана сегодня")
 
-    directory = backup_dir(base_path)
     try:
         os.makedirs(directory, exist_ok=True)
     except OSError as exc:
@@ -321,6 +442,7 @@ def create_backup(
 
     created: list[str] = []
     removed: list[str] = []
+    skipped_files: list[str] = []
     try:
         stamp = _stamp()
         for name in DATABASES:
@@ -328,6 +450,17 @@ def create_backup(
             if not os.path.isfile(source):
                 continue
             stem = os.path.splitext(name)[0]
+            if name == "drafts.db":
+                # Политика черновиков: крупную базу не копируем вовсе, но
+                # уже сделанные копии всё равно подрезаем до KEEP_DRAFTS.
+                try:
+                    oversized = os.path.getsize(source) > DRAFTS_MAX_BACKUP_BYTES
+                except OSError:
+                    oversized = False
+                if oversized:
+                    skipped_files.append(name)
+                    removed.extend(_prune(directory, stem, KEEP_DRAFTS))
+                    continue
             target = _unique_target(directory, stem, stamp)
             try:
                 _copy_sqlite(source, target)
@@ -337,14 +470,25 @@ def create_backup(
                 if created_note:
                     detail = f"{detail} (созданы: {created_note})"
                 return BackupResult(
-                    created=tuple(created), removed=tuple(removed), error=detail
+                    created=tuple(created),
+                    removed=tuple(removed),
+                    skipped_files=tuple(skipped_files),
+                    error=detail,
                 )
             created.append(target)
-            removed.extend(_prune(directory, stem, keep))
+            file_keep = KEEP_DRAFTS if name == "drafts.db" else keep
+            removed.extend(_prune(directory, stem, file_keep))
 
         if not created:
-            return BackupResult(skipped="нет файлов для копирования")
-        return BackupResult(created=tuple(created), removed=tuple(removed))
+            return BackupResult(
+                skipped="нет файлов для копирования",
+                skipped_files=tuple(skipped_files),
+            )
+        return BackupResult(
+            created=tuple(created),
+            removed=tuple(removed),
+            skipped_files=tuple(skipped_files),
+        )
     finally:
         if lock_path:
             _release_lock(lock_path)
@@ -361,41 +505,226 @@ def run_startup_maintenance(
     ``force=True`` — принудительная копия перед миграцией схемы, даже если
     суточная копия уже есть. В обычном запуске копия делается не чаще
     ``MIN_INTERVAL_HOURS``, поэтому параллельные запуски учеников её не
-    создают.
+    создают. Ошибки не пробрасываются: приложение должно запускаться даже
+    при занятом или недоступном файле.
     """
-    result = create_backup(base_path, keep=keep, force=force)
-    if not base_path or not os.path.isdir(base_path):
-        return result
-    intact, message = check_integrity(base_path)
-    if intact:
-        return BackupResult(
-            created=result.created,
-            skipped=result.skipped,
-            removed=result.removed,
-            integrity="ok",
-            error=result.error,
-        )
+    try:
+        result = create_backup(base_path, keep=keep, force=force)
+        if not base_path or not os.path.isdir(base_path):
+            return result
+        intact, message = check_integrity(base_path)
+    except Exception as exc:  # noqa: BLE001 — запуск важнее обслуживания
+        return BackupResult(error=f"обслуживание не выполнено: {exc}")
     return BackupResult(
         created=result.created,
         skipped=result.skipped,
+        skipped_files=result.skipped_files,
         removed=result.removed,
-        integrity=message,
+        integrity="ok" if intact else message,
         error=result.error,
+    )
+
+
+def cleanup_stale_parts(base_path: str) -> tuple[str, ...]:
+    """Подчищает брошенные ``.part`` в папке копий.
+
+    Отдельная точка входа для обслуживания при старте: ``create_backup``
+    делает то же, но его можно пропустить (например, нет ``database.db``).
+    """
+    if not base_path:
+        return ()
+    return _cleanup_stale_parts(backup_dir(base_path))
+
+
+def _remove_side_files(target: str) -> None:
+    """Убирает ``-journal``/``-wal``/``-shm`` прежней базы перед подменой.
+
+    Остатки журнала относятся к прежнему файлу; после подмены SQLite мог бы
+    попытаться применить их к новому и повредить его.
+    """
+    for suffix in ("-journal", "-wal", "-shm"):
+        try:
+            os.remove(target + suffix)
+        except OSError:
+            pass
+
+
+def _base_name_of_copy(path: str) -> str:
+    """Имя базы, к которой относится копия: ``database.db`` или ``drafts.db``."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return f"{stem.partition('_')[0]}{BACKUP_EXT}"
+
+
+def _stamp_of_copy(path: str) -> str:
+    """Штамп из имени копии: ``database_20260101_120000.db`` → ``20260101_120000``."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return stem.partition("_")[2]
+
+
+def _close_and_invalidate(paths: list[str]) -> None:
+    """Сбрасывает соединения пула и кэш справочников для подменённых баз.
+
+    Импорт внутри функции: ``backup`` грузится рано (в том числе из
+    ``workspace`` до настройки Qt), а ``db_pool``/``ref_cache`` — «тяжёлые»
+    модули, и цикл импорта на старте не нужен.
+    """
+    try:
+        from app.core import db_pool, ref_cache
+    except Exception:
+        return
+    for path in paths:
+        try:
+            db_pool.close_connection(path)
+        except Exception:
+            pass
+    for path in paths:
+        try:
+            ref_cache.invalidate(path)
+        except Exception:
+            pass
+
+
+def restore_from_backup(
+    base_path: str,
+    backup_path: str,
+    *,
+    restore_drafts: bool = True,
+) -> RestoreResult:
+    """Восстанавливает рабочую базу из копии, сохраняя текущий файл.
+
+    Копия берётся только из ``<папка данных>/backup`` и проверяется
+    ``quick_check`` до любых изменений: битая копия оставляет рабочую базу
+    нетронутой. Текущий файл откладывается рядом как
+    ``<файл>.before-restore_<штамп>``; после подмены каждая база проверяется
+    снова, и при провале прежний файл возвращается на место (``rolled_back``).
+
+    К копии ``database.db`` подтягивается ``drafts.db`` с тем же штампом,
+    если она есть: снимок одного момента восстанавливается целиком.
+
+    Соединения пула и кэш справочников сбрасываются здесь, но «сырые»
+    ``sqlite3.connect`` других модулей (фоновые потоки, открытые редакторы)
+    эта функция закрыть не может — поэтому приложение после восстановления
+    нужно перезапустить.
+    """
+    if not base_path or not os.path.isdir(base_path):
+        return RestoreResult(
+            error=f"папка данных недоступна: {base_path or 'не задана'}"
+        )
+
+    source = os.path.abspath(backup_path or "")
+    directory = os.path.abspath(backup_dir(base_path))
+    if not source or not os.path.isfile(source):
+        return RestoreResult(error="копия не найдена")
+    if os.path.dirname(source) != directory:
+        return RestoreResult(error="копию можно взять только из папки backup")
+
+    # Пары (файл копии, имя базы). Сначала проверяем всё, что будем менять:
+    # битая копия не должна оставить базу в половинчатом состоянии.
+    pairs: list[tuple[str, str]] = [(source, _base_name_of_copy(source))]
+    if restore_drafts and pairs[0][1] == "database.db":
+        draft_copy = os.path.join(
+            directory, f"drafts_{_stamp_of_copy(source)}{BACKUP_EXT}"
+        )
+        if os.path.isfile(draft_copy):
+            pairs.append((draft_copy, "drafts.db"))
+
+    for src, _name in pairs:
+        ok, message = verify_backup(src)
+        if not ok:
+            return RestoreResult(
+                error=f"копия повреждена: {os.path.basename(src)}: {message}",
+                backup_path=source,
+            )
+
+    paths = [os.path.join(base_path, name) for _src, name in pairs]
+    _close_and_invalidate(paths)
+
+    replaced: list[tuple[str, str]] = []
+    stamp = _stamp()
+    try:
+        for src, name in pairs:
+            target = os.path.join(base_path, name)
+            saved = f"{target}{BEFORE_RESTORE_TAG}{stamp}"
+            tmp = target + ".restore-part"
+            if os.path.isfile(target):
+                shutil.copy2(target, saved)
+            # Остатки журнала относятся к прежнему файлу — убираем до подмены.
+            _remove_side_files(target)
+            try:
+                shutil.copy2(src, tmp)
+                os.replace(tmp, target)
+            finally:
+                # Копия копии в ``tmp`` мешать не должна: подмена успешна —
+                # файла уже нет, сорвалась — убираем за собой.
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+            replaced.append((target, saved))
+
+        for _src, name in pairs:
+            target = os.path.join(base_path, name)
+            if name == "database.db":
+                good, message = check_integrity(base_path)
+            else:
+                good, message = verify_backup(target)
+            if not good:
+                raise sqlite3.DatabaseError(f"{name}: {message}")
+    except Exception as exc:  # noqa: BLE001 — любая ошибка возвращает прежний файл
+        if not replaced:
+            # Ничего ещё не подменяли — база и так нетронута.
+            _close_and_invalidate(paths)
+            return RestoreResult(
+                error=f"не удалось восстановить: {exc}",
+                backup_path=source,
+            )
+        for target, saved in reversed(replaced):
+            try:
+                _remove_side_files(target)
+                if os.path.isfile(saved):
+                    os.replace(saved, target)
+                else:
+                    # Прежнего файла не было — убираем поставленный.
+                    os.remove(target)
+            except OSError:
+                continue
+        _close_and_invalidate(paths)
+        return RestoreResult(
+            error=f"проверка не прошла, прежняя база возвращена: {exc}",
+            backup_path=source,
+            rolled_back=True,
+        )
+
+    _close_and_invalidate(paths)
+    return RestoreResult(
+        ok=True,
+        restored=tuple(name for _src, name in pairs),
+        saved=tuple(saved for _target, saved in replaced),
+        integrity="ok",
+        backup_path=source,
     )
 
 
 __all__ = [
     "BACKUP_DIRNAME",
+    "BEFORE_RESTORE_TAG",
     "DATABASES",
+    "DRAFTS_MAX_BACKUP_BYTES",
     "KEEP_BACKUPS",
+    "KEEP_DRAFTS",
     "MIN_INTERVAL_HOURS",
+    "PART_STALE_SECONDS",
     "PART_SUFFIX",
     "BackupInfo",
     "BackupResult",
+    "RestoreResult",
     "backup_dir",
     "check_integrity",
+    "cleanup_stale_parts",
     "create_backup",
     "latest_backup",
     "list_backups",
+    "restore_from_backup",
     "run_startup_maintenance",
+    "verify_backup",
 ]

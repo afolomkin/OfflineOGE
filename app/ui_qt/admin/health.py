@@ -15,6 +15,7 @@ from datetime import datetime
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontDatabase
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QDialog,
     QHBoxLayout,
     QHeaderView,
@@ -261,6 +262,12 @@ class HealthPage(QWidget):
         top.setSpacing(8)
         top.addWidget(_section_title("Резервные копии"))
         top.addStretch()
+        self.verify_btn = make_button("Проверить", "secondary", "fa5s.stethoscope", 32)
+        self.verify_btn.clicked.connect(self._verify_selected)
+        top.addWidget(self.verify_btn)
+        self.restore_btn = make_button("Восстановить", "danger", "fa5s.history", 32)
+        self.restore_btn.clicked.connect(self._restore_selected)
+        top.addWidget(self.restore_btn)
         create_btn = make_button("Создать копию", "primary", "fa5s.plus", 32)
         create_btn.clicked.connect(self._create_backup)
         top.addWidget(create_btn)
@@ -271,14 +278,25 @@ class HealthPage(QWidget):
         card.body.addWidget(
             _hint(
                 f"Автоматически — раз в сутки при запуске программы "
-                f"(и обязательно перед обновлением схемы), хранится "
-                f"{backup.KEEP_BACKUPS} последних копий каждого файла. "
-                f"Запуски учеников в тот же день копий не создают."
+                f"(и обязательно перед обновлением схемы). Хранится "
+                f"{backup.KEEP_BACKUPS} копий database.db и "
+                f"{backup.KEEP_DRAFTS} копии drafts.db: черновики — "
+                f"промежуточные данные, а база крупнее "
+                f"{human_size(backup.DRAFTS_MAX_BACKUP_BYTES)} не "
+                f"копируется. Выберите копию: «Проверить» читает её, "
+                f"«Восстановить» подменяет рабочую базу."
             )
         )
 
         self.backup_table = stats_table(["Файл", "Размер", "Создана"])
         self.backup_table.setMinimumHeight(150)
+        self.backup_table.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self.backup_table.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+        self.backup_table.itemSelectionChanged.connect(self._update_backup_actions)
         _fit_table(self.backup_table, min_width=90, max_width=420, fill_column=0)
         card.body.addWidget(self.backup_table, 1)
 
@@ -286,6 +304,7 @@ class HealthPage(QWidget):
             "Копий пока нет. Первая создастся при следующем запуске программы."
         )
         card.body.addWidget(self.backup_empty)
+        self._update_backup_actions()
         return card
 
     def _build_problems_card(self) -> Card:
@@ -412,9 +431,14 @@ class HealthPage(QWidget):
                     if col == 0
                     else Qt.AlignCenter
                 )
+                if col == 0:
+                    # Путь к копии в данных строки: кнопки «Проверить» и
+                    # «Восстановить» работают по выделенной строке.
+                    item.setData(Qt.ItemDataRole.UserRole, info.path)
                 self.backup_table.setItem(row, col, item)
         _fit_table(self.backup_table, min_width=90, max_width=460, fill_column=0)
         self.backup_empty.setVisible(not infos)
+        self._update_backup_actions()
 
     def _render_problems(self, report) -> None:
         parts = [f"Тестов без ученика: {report.orphan_count}"]
@@ -587,9 +611,15 @@ class HealthPage(QWidget):
             "3. Если не помогло, перезапустите службу «Сервер» (LanmanServer) "
             "на компьютере, где лежит папка данных.\n\n"
             f"Сторож базы: {state}, порог {db_guard.stuck_seconds():.0f} с. "
-            "Если запись зависла дольше, программа сама завершит только эту "
-            "копию и освободит базу. Перед сдачей ответы ученика сохраняются "
-            "в отложенную сессию, поэтому их можно будет продолжить.\n\n"
+            "Когда незавершённая запись задерживается дольше порога, сторож "
+            "пишет предупреждение в журнал ошибок и в журнал сторожа, "
+            "продолжает ждать и повторяет мягкое прерывание запроса не чаще, "
+            f"чем раз в {db_guard.INTERRUPT_RETRY_SECONDS:.0f} с. Программу "
+            "он не закрывает: чтобы освободить базу, закройте копию, которая "
+            "её держит, или перезагрузите тот компьютер.\n"
+            "Длительные операции (импорт учеников, массовое сохранение) "
+            "вмешательство подавляют: пока такая операция идёт, сторож запрос "
+            "не прерывает и предупреждений не показывает.\n\n"
             f"Журнал сторожа: {db_guard.log_path()}",
         )
 
@@ -692,6 +722,13 @@ class HealthPage(QWidget):
             self.refresh()
             return
         names = "\n".join(os.path.basename(path) for path in result.created)
+        skipped = ""
+        if result.skipped_files:
+            # Крупный drafts.db по политике в копию не кладётся.
+            skipped = (
+                "\n\nНе скопированы (больше порога): "
+                + ", ".join(result.skipped_files)
+            )
         try:
             _state.utils.filelog(f"Создана резервная копия базы: {names}")
         except Exception:
@@ -699,7 +736,116 @@ class HealthPage(QWidget):
         QMessageBox.information(
             self,
             "Готово",
-            f"Созданы копии:\n{names}\n\nПапка: {backup.backup_dir(_state.filepath)}",
+            f"Созданы копии:\n{names}\n\nПапка: {backup.backup_dir(_state.filepath)}"
+            f"{skipped}",
+        )
+        self.refresh()
+
+    # ------------------------------------------------------- восстановление
+    def _selected_backup(self) -> backup.BackupInfo | None:
+        """Выбранная в таблице копия или ``None``, если строка не выбрана."""
+        model = self.backup_table.selectionModel()
+        rows = model.selectedRows() if model is not None else []
+        if not rows:
+            return None
+        item = self.backup_table.item(rows[0].row(), 0)
+        path = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if not path or not os.path.isfile(path):
+            return None
+        try:
+            stat = os.stat(path)
+        except OSError:
+            return None
+        return backup.BackupInfo(path=path, size=stat.st_size, modified=stat.st_mtime)
+
+    def _update_backup_actions(self) -> None:
+        """Кнопки работают только при выбранной строке."""
+        has_selection = self._selected_backup() is not None
+        self.restore_btn.setEnabled(has_selection)
+        self.verify_btn.setEnabled(has_selection)
+
+    def _verify_selected(self) -> None:
+        """``quick_check`` выбранной копии, рабочая база не меняется."""
+        info = self._selected_backup()
+        if info is None:
+            return
+        ok, message = backup.verify_backup(info.path)
+        if ok:
+            QMessageBox.information(
+                self,
+                "Копия в порядке",
+                f"{info.name}\nРазмер: {human_size(info.size)}\n"
+                f"Создана: {_format_time(info.modified)}\n\n"
+                "quick_check вернул ok. Рабочая база не изменялась.",
+            )
+            return
+        QMessageBox.warning(
+            self,
+            "Копия повреждена",
+            f"{info.name}\n\n{message}\n\n"
+            "Восстанавливать из неё нельзя: выберите другую копию.",
+        )
+
+    def _restore_selected(self) -> None:
+        """Подменяет рабочую базу выбранной копией после подтверждения."""
+        info = self._selected_backup()
+        if info is None:
+            return
+        target = "черновики" if info.name.startswith("drafts_") else "базу"
+        text = (
+            f"Восстановить {target} из копии?\n\n"
+            f"Копия: {info.name}\n"
+            f"Создана: {_format_time(info.modified)}\n"
+            f"Размер: {human_size(info.size)}\n\n"
+            "Данные с момента копии затрут текущие: всё, что сохранено "
+            "после неё, будет потеряно. Текущие файлы сохранятся рядом как "
+            "*.before-restore_<дата>.\n\n"
+            "Перед восстановлением закройте окна теста и статистики."
+        )
+        if not ask_yes_no(
+            self,
+            "Восстановление из копии",
+            text,
+            yes_text="Восстановить",
+            default_no=True,
+        ):
+            return
+
+        result = backup.restore_from_backup(_state.filepath, info.path)
+        if result.rolled_back:
+            QMessageBox.warning(
+                self,
+                "База возвращена",
+                f"{result.error}\n\nКопию лучше не использовать: выберите "
+                "другую. Текущие данные на месте.",
+            )
+            self.refresh()
+            return
+        if result.error:
+            QMessageBox.critical(
+                self,
+                "Восстановление не выполнено",
+                f"{result.error}\n\nРабочая база не изменена.",
+            )
+            self.refresh()
+            return
+
+        restored = ", ".join(result.restored)
+        saved = "\n".join(os.path.basename(path) for path in result.saved) or "—"
+        try:
+            _state.utils.filelog(
+                f"Восстановлена база из копии {info.name}: {restored}"
+            )
+        except Exception:
+            pass
+        QMessageBox.information(
+            self,
+            "Восстановление выполнено",
+            f"Подменены: {restored}\n"
+            f"Проверка целостности: {result.integrity}\n"
+            f"Прежние файлы: {saved}\n\n"
+            "Полностью перезапустите программу: часть соединений с базой "
+            "(фоновые потоки, открытые окна) не увидит новый файл.",
         )
         self.refresh()
 
