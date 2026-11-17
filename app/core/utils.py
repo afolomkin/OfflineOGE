@@ -796,6 +796,7 @@ class Utils:
         student_id=None,
         *,
         connection=None,
+        student_skills=None,
     ):
         """
         Обновление микронавыков ученика после сдачи теста.
@@ -805,6 +806,8 @@ class Utils:
         - task_results: список кортежей [(task_num, filename, is_solved), ...]
         - filepath: путь к папке с данными
         - theory_used_tasks: множество номеров заданий (1-10), где использовалась теория
+        - student_skills: уже прочитанный JSON навыков ученика (строка) или
+          готовый словарь — тогда лишний SELECT по students не делается
 
         Логика:
         - Если задание решено: повысить все навыки на 0.2 (но не больше 1.0)
@@ -831,6 +834,10 @@ class Utils:
 
 
         owns_connection = connection is None
+        # Навыки читаются не больше одного раза: либо их дал вызывающий, либо
+        # они забираются тем же запросом, что и id (раньше на поиск ученика и
+        # чтение его навыков уходили два SELECT по одной и той же строке).
+        skills_raw = student_skills
         if not student_id and os.path.exists(db_path):
             lookup_conn = None
             close_lookup = False
@@ -842,7 +849,7 @@ class Utils:
                     close_lookup = True
                 lookup_cur = lookup_conn.cursor()
                 lookup_cur.execute(
-                    "SELECT id FROM students "
+                    "SELECT id, skills FROM students "
                     "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
                     "AND COALESCE(och, '') = ? LIMIT 1",
                     (class_number, surname, name, patronymic),
@@ -850,6 +857,8 @@ class Utils:
                 row = lookup_cur.fetchone()
                 if row:
                     student_id = int(row[0])
+                    if skills_raw is None:
+                        skills_raw = row[1]
             except Exception as e:
                 print(f"Ошибка поиска ID ученика {student_key}: {e}")
             finally:
@@ -873,16 +882,20 @@ class Utils:
             c = conn.cursor()
 
 
-            c.execute("SELECT skills FROM students WHERE id = ?", (student_id,))
-            row = c.fetchone()
-
-            if row and row[0]:
-                try:
-                    student_skills = json.loads(row[0])
-                except json.JSONDecodeError:
-                    student_skills = {}
+            if isinstance(skills_raw, dict):
+                student_skills = dict(skills_raw)
             else:
-                student_skills = {}
+                if skills_raw is None:
+                    c.execute("SELECT skills FROM students WHERE id = ?", (student_id,))
+                    row = c.fetchone()
+                    skills_raw = row[0] if row else None
+                if skills_raw:
+                    try:
+                        student_skills = json.loads(skills_raw)
+                    except json.JSONDecodeError:
+                        student_skills = {}
+                else:
+                    student_skills = {}
 
 
             updated_skills_log = {}

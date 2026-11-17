@@ -103,6 +103,59 @@ def _load_students_by_class(
     return grouped
 
 
+def _read_history(
+    db_path: str,
+    date_from: date,
+    date_to: date,
+    academic_year: str | None,
+) -> list[dict]:
+    """Записи всех классов за отрезок — одно чтение вместо чтения по классу."""
+    try:
+        return list(
+            test_history_repo.iter_records(
+                db_path,
+                date_from=date_from.isoformat(),
+                date_to=date_to.isoformat(),
+                academic_year=academic_year or None,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 — отчёт не должен ронять окно
+        print(f"[class_compare] history {date_from}..{date_to}: {exc}")
+        return []
+
+
+def _split_records(
+    records: list[dict],
+    classes: list[str],
+    date_from: date,
+    date_to: date,
+    previous_from: date,
+    previous_to: date,
+) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:
+    """Раскладывает прочитанные записи по классам и двум отрезкам времени.
+
+    Отрезки не пересекаются и в сумме дают прочитанный диапазон, поэтому
+    каждая строка попадает ровно в один из результатов.
+    """
+    current: dict[str, list[dict]] = {}
+    previous: dict[str, list[dict]] = {}
+    current_from = date_from.isoformat()
+    current_to = date_to.isoformat()
+    previous_from_iso = previous_from.isoformat()
+    previous_to_iso = previous_to.isoformat()
+    known = set(classes)
+    for record in records:
+        klass = str(record.get("klass") or "")
+        if klass not in known:
+            continue
+        day = str(record.get("test_date") or "")
+        if current_from <= day <= current_to:
+            current.setdefault(klass, []).append(record)
+        elif previous_from_iso <= day <= previous_to_iso:
+            previous.setdefault(klass, []).append(record)
+    return current, previous
+
+
 def _available_classes(
     db_path: str, academic_year: str | None, grouped: dict[str, list[dict]]
 ) -> list[str]:
@@ -136,31 +189,24 @@ def load_class_compare(
     grouped = _load_students_by_class(db_path, academic_year)
     classes = _available_classes(db_path, academic_year, grouped)
 
+    # Одно чтение истории на весь отчёт: строки за оба периода берутся одним
+    # запросом и раскладываются по классам и отрезкам времени здесь же.
+    # Иначе каждый класс перечитывал всю таблицу дважды (свой период и
+    # предыдущий) — на десяти классах это двадцать полных чтений.
+    current_by_class, previous_by_class = _split_records(
+        _read_history(db_path, previous_from, date_to, academic_year),
+        classes,
+        date_from,
+        date_to,
+        previous_from,
+        previous_to,
+    )
+
     rows: list[ClassRow] = []
     task_by_class: dict[str, dict[int, dict[str, int]]] = {}
     for klass in classes:
-        try:
-            current = list(
-                test_history_repo.iter_records(
-                    db_path,
-                    klass=klass,
-                    date_from=date_from.isoformat(),
-                    date_to=date_to.isoformat(),
-                    academic_year=academic_year or None,
-                )
-            )
-            previous = list(
-                test_history_repo.iter_records(
-                    db_path,
-                    klass=klass,
-                    date_from=previous_from.isoformat(),
-                    date_to=previous_to.isoformat(),
-                    academic_year=academic_year or None,
-                )
-            )
-        except Exception as exc:  # noqa: BLE001
-            print(f"[class_compare] {klass}: {exc}")
-            current, previous = [], []
+        current = current_by_class.get(klass, [])
+        previous = previous_by_class.get(klass, [])
 
         task_total = task_count_for_records(current + previous, task_count)
         task_by_class[klass] = collect_task_stats(current)

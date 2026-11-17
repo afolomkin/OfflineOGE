@@ -347,16 +347,24 @@ def _load_student_skills(
     return grouped
 
 
-def _class_records(db_path: str, klass: str, year: str) -> list[dict]:
+def _records_by_class(db_path: str, year: str) -> dict[str, list[dict]]:
+    """Записи учебного года по классам — одно чтение на год.
+
+    Отчёт сравнивает каждый класс с прошлым годом; чтение истории на каждую
+    пару (класс, год) перечитывало таблицу десятки раз. Здесь год читается
+    один раз, а строки раскладываются по классам.
+    """
+    grouped: dict[str, list[dict]] = {}
+    if not year:
+        return grouped
     try:
-        return list(
-            test_history_repo.iter_records(
-                db_path, klass=klass, academic_year=year or None
-            )
-        )
+        for record in test_history_repo.iter_records(db_path, academic_year=year):
+            klass = str(record.get("klass") or "")
+            grouped.setdefault(klass, []).append(record)
     except Exception as exc:  # noqa: BLE001 — отчёт не должен ронять окно
-        print(f"[class_year_compare] {klass} {year}: {exc}")
-        return []
+        print(f"[class_year_compare] records {year}: {exc}")
+        return {}
+    return grouped
 
 
 def _skill_totals(
@@ -514,12 +522,19 @@ def load_class_year_compare(
     if only_ninth:
         names = [klass for klass in names if klass.replace(" ", "").startswith("9")]
 
-    # Записи читаем один раз: они нужны и для итогов, и для матрицы заданий.
+    # История читается один раз на учебный год, а не заново на каждую пару
+    # (класс, год); строки раскладываются по классам здесь же. Записи нужны
+    # и для итогов класса, и для матриц заданий и навыков.
+    by_year: dict[str, dict[str, list[dict]]] = {}
+    for year in dict.fromkeys((current_year, previous_year)):
+        if year:
+            by_year[year] = _records_by_class(db_path, year)
+
     records: dict[tuple[str, str], list[dict]] = {}
     for klass in names:
         for year in (current_year, previous_year):
             if year:
-                records[(klass, year)] = _class_records(db_path, klass, year)
+                records[(klass, year)] = by_year.get(year, {}).get(klass, [])
 
     all_records = [record for rows in records.values() for record in rows]
     task_total = task_count_for_records(all_records, task_count)

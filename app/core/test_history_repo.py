@@ -59,6 +59,37 @@ LEGACY_FIELD_COUNT = 53
 LEGACY_EXTRA_TASKS_FIELD = 53  # JSON с заданиями 11+ (не влезают в 53 поля)
 
 
+#: Число заданий 1..10 с непустым файлом. Тренировка из кабинета
+#: отличается от заблокированного полного теста числом заполненных
+#: заданий (1..9 против 10) — так же, как это считает админка в Python.
+_FILLED_TASKS_SQL = (
+    "(CASE WHEN json_valid(th.tasks) THEN ("
+    "SELECT COUNT(*) FROM json_each(th.tasks) AS jt "
+    "WHERE CAST(jt.key AS INTEGER) BETWEEN 1 AND 10 "
+    "AND COALESCE(json_extract(jt.value, '$.image'), '') <> ''"
+    ") ELSE 0 END)"
+)
+
+#: Тренировка: помечена заблокированной, но заданий меньше десяти.
+_PRACTICE_SQL = (
+    f"(COALESCE(th.blocked, 0) = 1 AND {_FILLED_TASKS_SQL} BETWEEN 1 AND 9)"
+)
+
+#: Проблемная запись: не тренировка и (заблокирована или оценка «2»).
+_PROBLEM_SQL = (
+    f"(NOT {_PRACTICE_SQL} AND (COALESCE(th.blocked, 0) = 1 "
+    f"OR CAST(COALESCE(th.grade, 0) AS TEXT) = '2'))"
+)
+
+#: Порядок решения вариантов: сверху только что сданные. id варианта
+#: случайный, поэтому опорой служит момент сдачи; у старых записей без
+#: него — дата теста. Совпадает с ключом сортировки админки.
+_EDITOR_ORDER_SQL = (
+    " ORDER BY COALESCE(NULLIF(th.finished_at, ''), th.test_date || 'T00:00:00')"
+    " DESC, CAST(th.id AS TEXT) DESC"
+)
+
+
 def _connect(db_path: str) -> sqlite3.Connection:
     return get_connection(db_path)
 
@@ -395,27 +426,15 @@ def iter_records(
             "FROM test_history th "
             "LEFT JOIN students s ON s.id = th.student_id"
         )
-        where: list[str] = []
-        params: list = []
-        if klass is not None:
-            where.append("COALESCE(s.klass,'') = ?")
-            params.append(klass)
-        if date_from is not None:
-            where.append("th.test_date >= ?")
-            params.append(date_from)
-        if date_to is not None:
-            where.append("th.test_date <= ?")
-            params.append(date_to)
-        if academic_year is not None:
-            where.append("COALESCE(NULLIF(th.academic_year, ''), s.academic_year, '') = ?")
-            params.append(academic_year)
-        if student_id is not None:
-            where.append("th.student_id = ?")
-            params.append(int(student_id))
-        if not include_blocked:
-            where.append("COALESCE(th.blocked, 0) = 0")
-        if where:
-            sql += " WHERE " + " AND ".join(where)
+        where_sql, params = _records_where(
+            klass=klass,
+            date_from=date_from,
+            date_to=date_to,
+            academic_year=academic_year,
+            student_id=student_id,
+            include_blocked=include_blocked,
+        )
+        sql += where_sql
         sql += " ORDER BY th.test_date, th.id"
 
         c.execute(sql, params)
@@ -425,6 +444,177 @@ def iter_records(
         raise
 
     return (_row_to_record(row) for row in rows)
+
+
+def _records_where(
+    *,
+    klass: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    academic_year: str | None = None,
+    student_id: int | None = None,
+    include_blocked: bool = False,
+    exclude_practice: bool = False,
+    only_problem: bool = False,
+) -> tuple[str, list]:
+    """Собирает ``WHERE`` для чтения ``test_history`` вместе с параметрами.
+
+    Общий для :func:`iter_records` и :func:`iter_records_page`, чтобы SQL
+    фильтрации не разошёлся между полным чтением и постраничным.
+    """
+    where: list[str] = []
+    params: list = []
+    if klass is not None:
+        where.append("COALESCE(s.klass,'') = ?")
+        params.append(klass)
+    if date_from is not None:
+        where.append("th.test_date >= ?")
+        params.append(date_from)
+    if date_to is not None:
+        where.append("th.test_date <= ?")
+        params.append(date_to)
+    if academic_year is not None:
+        where.append("COALESCE(NULLIF(th.academic_year, ''), s.academic_year, '') = ?")
+        params.append(academic_year)
+    if student_id is not None:
+        where.append("th.student_id = ?")
+        params.append(int(student_id))
+    if not include_blocked:
+        where.append("COALESCE(th.blocked, 0) = 0")
+    if exclude_practice:
+        where.append(f"NOT {_PRACTICE_SQL}")
+    if only_problem:
+        where.append(_PROBLEM_SQL)
+    return (" WHERE " + " AND ".join(where) if where else "", params)
+
+
+#: Заголовок выборки записей для страницы админки «Записи».
+_EDITOR_SELECT_SQL = (
+    "SELECT th.id, th.student_id, th.test_date, th.duration, "
+    "th.total_score, th.grade, th.theory_total, th.computer_name, "
+    "th.tasks, COALESCE(s.klass,''), COALESCE(s.lname,''), "
+    "COALESCE(s.fname,''), COALESCE(s.och,''), "
+    "COALESCE(NULLIF(th.academic_year, ''), s.academic_year, ''), "
+    "COALESCE(th.blocked, 0), COALESCE(th.anti_cheat, ''), "
+    "COALESCE(th.finished_at, '') "
+    "FROM test_history th "
+    "LEFT JOIN students s ON s.id = th.student_id"
+)
+
+
+def iter_records_page(
+    db_path: str,
+    *,
+    limit: int,
+    offset: int,
+    klass: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    academic_year: str | None = None,
+    student_id: int | None = None,
+    include_blocked: bool = True,
+    exclude_practice: bool = False,
+    only_problem: bool = False,
+) -> tuple[list[tuple[list[str], str]], int, float, int]:
+    """Страница записей для админки «Записи» без чтения всей таблицы.
+
+    Возвращает ``(строки, всего, средний_балл, проблемных)``:
+
+    * ``строки`` — список ``(поля в формате statistic.txt, момент сдачи)``,
+      как у :func:`iter_editor_rows`;
+    * ``всего`` — число записей под фильтр (``COUNT(*)`` без LIMIT);
+    * ``средний_балл`` и ``проблемных`` — сводка по всему фильтру, а не
+      по странице (заменяет пересчёт по полному списку в памяти).
+
+    Порядок строк совпадает с сортировкой списка в админке: по моменту
+    сдачи (или дате) и id варианта по убыванию.
+    """
+    limit = max(0, int(limit))
+    offset = max(0, int(offset))
+    if not os.path.exists(db_path):
+        return [], 0, 0.0, 0
+    conn = _connect(db_path)
+    try:
+        if not _table_exists(conn, db_path):
+            return [], 0, 0.0, 0
+        where_sql, params = _records_where(
+            klass=klass,
+            date_from=date_from,
+            date_to=date_to,
+            academic_year=academic_year,
+            student_id=student_id,
+            include_blocked=include_blocked,
+            exclude_practice=exclude_practice,
+            only_problem=only_problem,
+        )
+        rows = conn.execute(
+            _EDITOR_SELECT_SQL + where_sql + _EDITOR_ORDER_SQL + " LIMIT ? OFFSET ?",
+            [*params, limit, offset],
+        ).fetchall()
+        total, avg_total, problem_count = conn.execute(
+            "SELECT COUNT(*), "
+            "COALESCE(AVG(CAST(COALESCE(th.total_score, 0) AS INTEGER)), 0), "
+            f"COALESCE(SUM(CASE WHEN {_PROBLEM_SQL} THEN 1 ELSE 0 END), 0) "
+            "FROM test_history th "
+            "LEFT JOIN students s ON s.id = th.student_id"
+            + where_sql,
+            params,
+        ).fetchone()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+
+    page: list[tuple[list[str], str]] = []
+    for row in rows:
+        record = _row_to_record(row)
+        page.append((_legacy_fields(record), str(record.get("finished_at") or "")))
+    return page, int(total or 0), float(avg_total or 0), int(problem_count or 0)
+
+
+def distinct_computer_names(db_path: str) -> list[str]:
+    """Отсортированные непустые имена компьютеров из ``test_history``.
+
+    Нужны для стабильных цветов строк: список имён должен быть одинаковым
+    на любой странице, а страница теперь отдаёт лишь её записи.
+    """
+    if not os.path.exists(db_path):
+        return []
+    conn = _connect(db_path)
+    try:
+        if not _table_exists(conn, db_path):
+            return []
+        rows = conn.execute(
+            "SELECT DISTINCT COALESCE(computer_name, '') FROM test_history "
+            "WHERE COALESCE(computer_name, '') <> '' ORDER BY 1"
+        ).fetchall()
+        return [row[0] for row in rows]
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+
+
+def distinct_year_sources(db_path: str) -> list[tuple[str, str]]:
+    """Уникальные ``(test_date, учебный год)`` для списка годов в фильтре.
+
+    Год может быть не заполнен в записи — тогда админка выводит его из
+    даты; поэтому для восстановления списка годов нужны обе колонки.
+    """
+    if not os.path.exists(db_path):
+        return []
+    conn = _connect(db_path)
+    try:
+        if not _table_exists(conn, db_path):
+            return []
+        rows = conn.execute(
+            "SELECT DISTINCT COALESCE(th.test_date, ''), "
+            "COALESCE(NULLIF(th.academic_year, ''), s.academic_year, '') "
+            "FROM test_history th "
+            "LEFT JOIN students s ON s.id = th.student_id"
+        ).fetchall()
+        return [(row[0], row[1]) for row in rows]
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
 
 
 def recent_task_filenames(
@@ -1253,6 +1443,7 @@ __all__ = [
     "delete_record",
     "insert_test_record",
     "iter_records",
+    "iter_records_page",
     "iter_legacy_lines",
     "read_legacy_lines",
     "recent_task_filenames",
@@ -1261,6 +1452,8 @@ __all__ = [
     "used_variant_ids",
     "get_max_rowid",
     "existing_classes",
+    "distinct_computer_names",
+    "distinct_year_sources",
     "VARIANT_ID_MIN",
     "VARIANT_ID_MAX",
 ]

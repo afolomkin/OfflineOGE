@@ -30,7 +30,7 @@ from app import _state
 from app.core.data_manager import read_students_from_db
 from app.core.subject_profile import current_profile
 from app.stats import scope
-from app.stats.data.task_summary import TaskRecord, load_task_records
+from app.stats.data.task_summary import TaskRecord, load_task_records_cached
 from app.ui_qt.common import apply_card
 from app.ui_qt.design.charts import ChartCard, polish_axes
 from app.ui_qt.design.widgets import page_background, FilterBar, make_button
@@ -174,7 +174,7 @@ class TaskSummaryPage(QWidget):
             self.heatmap_layout.addStretch()
             return
 
-        data = load_task_records(
+        data = load_task_records_cached(
             db_path(),
             klass,
             *self.heatmap_period.period(),
@@ -326,7 +326,7 @@ class TaskSummaryPage(QWidget):
                 if part.strip().isdigit() and 1 <= int(part.strip()) <= num_tasks
             ]
 
-        data = load_task_records(
+        data = load_task_records_cached(
             db_path(),
             self.student_class.currentText().strip(),
             *self.student_period.period(),
@@ -442,7 +442,7 @@ class TaskSummaryPage(QWidget):
             self.growth_layout.addStretch()
             return
 
-        data = load_task_records(
+        data = load_task_records_cached(
             db_path(),
             klass,
             *self.growth_period.period(),

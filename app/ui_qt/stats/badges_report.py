@@ -32,7 +32,8 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core import settings_repo
 from app.core.data_manager import read_students_from_db
-from app.core.student_profile_repo import Badge, load_profile
+from app.core.student_batch_repo import load_profiles_batch
+from app.core.student_profile_repo import Badge
 from app.ui_qt.design.widgets import (
     apply_table_style,
     empty_state,
@@ -347,20 +348,27 @@ class BadgesReportPage(QWidget):
         students = read_students_from_db(
             self.db_path, academic_year=self.academic_year or None
         )
+        student_ids = [
+            int(student.get("id") or 0) for student in students
+        ]
+        student_ids = [sid for sid in student_ids if sid > 0]
+        # Один батч на всех: раньше на каждого ученика открывалось своё
+        # соединение и 8-10 запросов, то есть ~3000 запросов на страницу.
+        profiles = load_profiles_batch(self.db_path, self.filepath, student_ids)
         self._rows = []
         for student in students:
             student_id = int(student.get("id") or 0)
             if student_id <= 0:
                 continue
-            profile = load_profile(student_id, self.filepath, with_growth=False)
+            profile = profiles.get(student_id)
             if profile is None:
                 continue
-            earned = [badge for badge in profile.badges if badge.earned]
+            earned = [badge for badge in profile["badges"] if badge.earned]
             self._rows.append(
                 _StudentBadges(
                     student_id=student_id,
                     klass=str(student.get("klass") or "").strip(),
-                    fio=profile.fio,
+                    fio=profile["fio"],
                     badges=earned,
                 )
             )

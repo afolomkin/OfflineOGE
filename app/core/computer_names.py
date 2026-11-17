@@ -29,6 +29,8 @@ import os
 import sqlite3
 from datetime import datetime
 
+from app.core import db_pool
+
 TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS computer_names (
     computer_name TEXT PRIMARY KEY,
@@ -55,13 +57,29 @@ def normalize_name(value: str) -> str:
 
 
 def _read_connection(base_path: str) -> sqlite3.Connection | None:
+    """Соединение для чтения имён — из общего пула.
+
+    Раньше на каждый вызов открывалось своё соединение, и в журнале действий
+    на чтение имён уходила почти вся пачка открытий базы. Соединение пула не
+    закрываем: владелец — пул, он же откатывает незавершённые транзакции.
+    """
     db_path = get_database_path(base_path)
     if not base_path or not os.path.exists(db_path):
         return None
     try:
-        return sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+        # timeout=10 — тот же, что был у прежнего sqlite3.connect в модуле.
+        return db_pool.get_connection(db_path, timeout=10)
     except sqlite3.Error:
         return None
+
+
+def _rollback(conn: sqlite3.Connection) -> None:
+    """Снимает незавершённую запись, не закрывая соединение пула."""
+    try:
+        if conn.in_transaction:
+            conn.rollback()
+    except sqlite3.Error:
+        pass
 
 
 def _load_from_db(base_path: str) -> dict[str, str] | None:
@@ -83,8 +101,6 @@ def _load_from_db(base_path: str) -> dict[str, str] | None:
         ).fetchall()
     except sqlite3.Error:
         return None
-    finally:
-        conn.close()
     return {
         str(row[0]).strip(): str(row[1]).strip()
         for row in rows
@@ -129,24 +145,24 @@ def _write_cache(base_path: str, names: dict[str, str]) -> None:
 
 def _restore_cache(base_path: str, names: dict[str, str]) -> bool:
     """Возвращает имена в базу, если они оттуда пропали."""
+    conn = None
     try:
-        conn = sqlite3.connect(get_database_path(base_path), timeout=10)
-        try:
-            conn.execute(TABLE_SQL)
-            now = datetime.now().isoformat(timespec="seconds")
-            conn.executemany(
-                "INSERT INTO computer_names "
-                "(computer_name, display_name, updated_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(computer_name) DO UPDATE SET "
-                "display_name = excluded.display_name, "
-                "updated_at = excluded.updated_at",
-                [(raw, shown, now) for raw, shown in names.items()],
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        conn = db_pool.get_connection(get_database_path(base_path), timeout=10)
+        conn.execute(TABLE_SQL)
+        now = datetime.now().isoformat(timespec="seconds")
+        conn.executemany(
+            "INSERT INTO computer_names "
+            "(computer_name, display_name, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(computer_name) DO UPDATE SET "
+            "display_name = excluded.display_name, "
+            "updated_at = excluded.updated_at",
+            [(raw, shown, now) for raw, shown in names.items()],
+        )
+        conn.commit()
     except sqlite3.Error as exc:
         print(f"[computer_names] не удалось вернуть имена в базу: {exc}")
+        if conn is not None:
+            _rollback(conn)
         return False
     return True
 
@@ -215,23 +231,23 @@ def set_name(base_path: str, computer_name: str, display: str) -> bool:
         return clear_name(base_path, real)
 
     db_path = get_database_path(base_path)
+    conn = None
     try:
-        conn = sqlite3.connect(db_path, timeout=10)
-        try:
-            conn.execute(TABLE_SQL)
-            conn.execute(
-                "INSERT INTO computer_names "
-                "(computer_name, display_name, updated_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(computer_name) DO UPDATE SET "
-                "display_name = excluded.display_name, "
-                "updated_at = excluded.updated_at",
-                (real, shown, datetime.now().isoformat(timespec="seconds")),
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        conn = db_pool.get_connection(db_path, timeout=10)
+        conn.execute(TABLE_SQL)
+        conn.execute(
+            "INSERT INTO computer_names "
+            "(computer_name, display_name, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(computer_name) DO UPDATE SET "
+            "display_name = excluded.display_name, "
+            "updated_at = excluded.updated_at",
+            (real, shown, datetime.now().isoformat(timespec="seconds")),
+        )
+        conn.commit()
     except sqlite3.Error as exc:
         print(f"[computer_names] не удалось сохранить имя: {exc}")
+        if conn is not None:
+            _rollback(conn)
         return False
     saved = _load_from_db(base_path)
     if saved is not None and normalize_name(saved.get(real, "")) != normalize_name(shown):
@@ -250,18 +266,18 @@ def clear_name(base_path: str, computer_name: str) -> bool:
     if not base_path or not real:
         return False
     db_path = get_database_path(base_path)
+    conn = None
     try:
-        conn = sqlite3.connect(db_path, timeout=10)
-        try:
-            conn.execute(TABLE_SQL)
-            conn.execute(
-                "DELETE FROM computer_names WHERE computer_name = ?", (real,)
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        conn = db_pool.get_connection(db_path, timeout=10)
+        conn.execute(TABLE_SQL)
+        conn.execute(
+            "DELETE FROM computer_names WHERE computer_name = ?", (real,)
+        )
+        conn.commit()
     except sqlite3.Error as exc:
         print(f"[computer_names] не удалось сбросить имя: {exc}")
+        if conn is not None:
+            _rollback(conn)
         return False
     cached = _read_cache(base_path)
     if cached.pop(real, None) is not None:

@@ -66,6 +66,9 @@ DROP_AFTER_SECONDS = 30 * 24 * 60 * 60
 #: Сколько файлов за один проход, чтобы не занимать базу надолго.
 BATCH = 20
 
+#: Признак «стадия растения вызывающим не читалась»: _plant_step читает сам.
+_STAGE_UNREAD = object()
+
 _SUFFIX = ".json"
 _CLAIM_SUFFIX = ".claim"
 _QUARANTINE_DIR = "quarantine"
@@ -238,14 +241,23 @@ def _plant_step(
     grade: int,
     solved: int | None,
     total: int | None,
+    *,
+    plant_stage: object = _STAGE_UNREAD,
 ) -> int | None:
-    """Растит стадию растения за усилие (как в окне теста)."""
+    """Растит стадию растения за усилие (как в окне теста).
+
+    ``plant_stage`` — стадия, уже прочитанная вызывающим одной строкой вместе
+    с навыками (``None`` — в базе NULL). По умолчанию читается здесь.
+    """
     if not student_id:
         return None
     cursor = conn.cursor()
-    cursor.execute("SELECT plant_stage FROM students WHERE id = ?", (student_id,))
-    row = cursor.fetchone()
-    stage = int(row[0]) if row and row[0] is not None else 0
+    if plant_stage is _STAGE_UNREAD:
+        cursor.execute("SELECT plant_stage FROM students WHERE id = ?", (student_id,))
+        row = cursor.fetchone()
+        stage = int(row[0]) if row and row[0] is not None else 0
+    else:
+        stage = int(plant_stage) if plant_stage is not None else 0
     if solved is None or total is None:
         effort_ok = grade > 2
     else:
@@ -338,8 +350,28 @@ def apply_job(
         with db_guard.track_write(conn, "Сохранение результата теста"):
             conn.execute("BEGIN IMMEDIATE")
 
+            # Строка students на время сдачи читается один раз: навыки и стадия
+            # растения — две колонки одной строки, и брать их двумя запросами
+            # (внутри одной транзакции) незачем. Кэш живёт только на этот вызов.
+            student_rows: dict[int, tuple | None] = {}
+
+            def student_row(student_id: int) -> tuple | None:
+                """(skills, plant_stage) ученика или None, если строки нет."""
+                if student_id not in student_rows:
+                    try:
+                        student_rows[student_id] = conn.execute(
+                            "SELECT skills, plant_stage FROM students WHERE id = ?",
+                            (int(student_id),),
+                        ).fetchone()
+                    except sqlite3.Error:
+                        # Не прочитали заранее — шаги ниже прочитают сами.
+                        student_rows[student_id] = None
+                return student_rows[student_id]
+
             skills = dict(job.get("skills") or {})
             if skills and data_dir:
+                skills_student_id = int(skills.get("student_id") or 0)
+                row = student_row(skills_student_id) if skills_student_id else None
                 theory = skills.get("theory_used") or {}
                 theory_map = {int(key): int(value) for key, value in theory.items()}
                 task_results = [tuple(item) for item in skills.get("task_results") or []]
@@ -353,6 +385,7 @@ def apply_job(
                         theory_map,
                         student_id=skills.get("student_id") or None,
                         connection=conn,
+                        student_skills=row[0] if row else None,
                     ),
                 )
 
@@ -399,12 +432,15 @@ def apply_job(
 
             def _do_plant() -> None:
                 nonlocal plant_stage
+                plant_student_id = int(plant.get("student_id") or 0)
+                row = student_row(plant_student_id) if plant_student_id else None
                 plant_stage = _plant_step(
                     conn,
-                    int(plant.get("student_id") or 0),
+                    plant_student_id,
                     int(plant.get("grade") or 0),
                     None if solved is None else int(solved),
                     None if total is None else int(total),
+                    plant_stage=row[1] if row else _STAGE_UNREAD,
                 )
 
             if plant:

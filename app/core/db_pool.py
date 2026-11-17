@@ -7,6 +7,11 @@ import threading
 import weakref
 from dataclasses import dataclass
 
+from app.core.db_pragma import (
+    apply_open_pragmas,
+    apply_read_pragmas,
+)
+
 
 @dataclass
 class _ConnectionEntry:
@@ -76,6 +81,12 @@ READ_TIMEOUT = 2.0
 #: Таймаут для чтений, которые нельзя просто пропустить (списки учеников).
 SCREEN_TIMEOUT = 3.0
 
+#: Значения не сводятся к одному: 15 с — «дождаться записи», 3 с — «дождаться
+#: чтения, которое нельзя пропустить», 2 с — «не ждать, быстро сообщить о
+#: занятости». Сведение стёрло бы границу между «пропустить» и «дождаться»;
+#: отдельные значения вне пула (лог-экран — 10 с, сообщения — 5 с) заданы
+#: вызывающими модулями и здесь не видны.
+
 
 def _apply_timeout(connection: sqlite3.Connection, timeout: float) -> None:
     try:
@@ -113,10 +124,14 @@ def get_connection(
                 _close_entry(key, entry)
             else:
                 if entry.timeout != timeout:
+                    # Только при реальной смене значения: частые вызовы с одним
+                    # таймаутом не должны каждый раз дёргать PRAGMA busy_timeout.
                     _apply_timeout(entry.connection, timeout)
                     entry.timeout = timeout
                 return entry.connection
         connection = sqlite3.connect(db_path, timeout=timeout)
+        # Настройки файла и кэша — один раз на соединение, сразу после открытия.
+        apply_open_pragmas(connection, db_path)
         _connections[(thread_id, db_path)] = _ConnectionEntry(
             db_path,
             connection,
@@ -139,7 +154,10 @@ def open_read_connection(
     if not os.path.isfile(db_path):
         raise sqlite3.OperationalError(f"нет файла базы: {db_path}")
     uri = f"file:{db_path.replace(os.sep, '/')}?mode=ro"
-    return sqlite3.connect(uri, uri=True, timeout=timeout)
+    connection = sqlite3.connect(uri, uri=True, timeout=timeout)
+    # Режим журнала и optimize пропускаются: запись в базу здесь запрещена.
+    apply_read_pragmas(connection)
+    return connection
 
 
 def close_connection(filepath: str | None = None) -> None:

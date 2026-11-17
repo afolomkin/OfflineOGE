@@ -115,6 +115,11 @@ TABLE_HEADERS = [
 # Состояние строки в модели: обычная / заблокированная / проблемная.
 _ROW_NORMAL, _ROW_BLOCKED, _ROW_PROBLEM = 0, 1, 2
 
+#: Записей на страницу списка. История читается из БД страницами, а не
+#: целиком: полное чтение с разбором JSON задач и оценкой каждой строки
+#: на большой базе заметно тормозит открытие раздела.
+PAGE_SIZE = 50
+
 
 def _record_student(record: list[str]) -> str:
     """ФИО ученика из строки записи для журнала."""
@@ -335,10 +340,26 @@ class RecordsPage(QWidget):
         page_background(self)
         self.filepath = _state.filepath
         self.db_path = db_path()
+        # Записи текущей страницы (а не всей истории): список читается из
+        # БД порциями по PAGE_SIZE строк.
         self.records: list[list[str]] = []
-        # Момент сдачи по индексу записи ("YYYY-MM-DDTHH:MM:SS", может быть "").
+        # Момент сдачи по записи страницы ("YYYY-MM-DDTHH:MM:SS", может быть "").
         self._record_finished: list[str] = []
-        self._record_years: list[str] = []
+        # Правки, ещё не записанные в БД: id варианта -> запись. Нужны, чтобы
+        # правка не терялась при переходе между страницами и смене фильтров.
+        self._edited: dict[int, list[str]] = {}
+        # Удалённые в интерфейсе, но ещё не сохранённые id вариантов.
+        self._deleted_ids: set[int] = set()
+        # Учебные годы для фильтра (по всей истории, не по странице).
+        self._all_years: list[str] = []
+        self._total_all = 0        # всего записей в test_history
+        self._total_filtered = 0   # всего записей под текущий фильтр
+        self._stat_avg = 0.0       # средний балл по всему фильтру
+        self._stat_problems = 0    # проблемных по всему фильтру
+        self._page = 0             # текущая страница, 0-based
+        self._page_count = 1
+        # Пороги оценок читаются один раз на загрузку, а не на каждую строку.
+        self._grade_thresholds: dict[str, int] = {}
         self._computer_colors: dict[str, str] = {}
         self.current_record_index = -1
         self.edited = False
@@ -461,6 +482,27 @@ class RecordsPage(QWidget):
         left_title = QLabel("Ученики и попытки")
         left_title.setStyleSheet(f"font-weight: bold; font-size: {Theme.FONT_SIZE_BODY}px;")
         left_head.addWidget(left_title, 1)
+        # Постраничный переход: история читается из БД страницами.
+        self.page_label = QLabel("")
+        self.page_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
+        )
+        left_head.addWidget(self.page_label)
+        self._prev_page_btn = make_button(
+            "", "secondary", icon="fa5s.chevron-left", height=24
+        )
+        self._prev_page_btn.setFixedWidth(32)
+        self._prev_page_btn.setToolTip("Предыдущая страница")
+        self._prev_page_btn.clicked.connect(self._go_prev_page)
+        left_head.addWidget(self._prev_page_btn)
+        self._next_page_btn = make_button(
+            "", "secondary", icon="fa5s.chevron-right", height=24
+        )
+        self._next_page_btn.setFixedWidth(32)
+        self._next_page_btn.setToolTip("Следующая страница")
+        self._next_page_btn.clicked.connect(self._go_next_page)
+        left_head.addWidget(self._next_page_btn)
         self.records_count_label = QLabel("0 записей")
         self.records_count_label.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
@@ -864,48 +906,62 @@ class RecordsPage(QWidget):
         self._load_records()
 
     def _load_records(self) -> None:
-        self.records = []
-        self._record_finished = []
-        try:
-            for fields, finished in test_history_repo.iter_editor_rows(
-                self.db_path, include_blocked=True
-            ):
-                self.records.append([field.strip() for field in fields])
-                self._record_finished.append(finished)
-        except Exception as exc:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить test_history: {exc}")
-        self._record_years = [
-            self._record_academic_year(record) for record in self.records
-        ]
-        self._computer_colors = self._build_computer_colors()
+        """Справочные данные фильтров и первая страница списка.
+
+        Сама история читается страницами (:meth:`_reload_page`), поэтому
+        полного разбора JSON по всей таблице при открытии раздела нет.
+        """
+        self._edited.clear()
+        self._deleted_ids.clear()
         self._session_cache = {}
         self._task_answer_map = None
+        self._grade_thresholds = self._read_grade_thresholds()
+        try:
+            self._total_all = test_history_repo.count_records(
+                self.db_path, include_blocked=True
+            )
+            self._all_years = self._load_years()
+            self._computer_colors = self._build_computer_colors()
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить test_history: {exc}")
+            self._total_all = 0
+            self._all_years = []
+            self._computer_colors = {}
         self._refresh_filter_options()
-        self.apply_filter()
+        self._page = 0
+        self._reload_page()
 
     def _build_computer_colors(self) -> dict[str, str]:
         """Стабильный цвет для каждого имени компьютера.
 
-        Имена сортируются, поэтому при фильтрации и повторной загрузке
-        один и тот же компьютер сохраняет свой цвет.
+        Имена берутся из всей истории (не из страницы), поэтому при
+        переходах и повторной загрузке компьютер сохраняет свой цвет.
         """
-        names = sorted(
-            {
-                record[49].strip()
-                for record in self.records
-                if len(record) > 49 and record[49].strip()
-            }
-        )
-        return {
-            name: _computer_background(index)
-            for index, name in enumerate(names)
-        }
+        try:
+            names = test_history_repo.distinct_computer_names(self.db_path)
+        except Exception:
+            names = []
+        return {name: _computer_background(index) for index, name in enumerate(names)}
+
+    def _load_years(self) -> list[str]:
+        """Учебные годы, для которых есть записи (учитывая вывод из даты)."""
+        years: set[str] = set()
+        try:
+            sources = test_history_repo.distinct_year_sources(self.db_path)
+        except Exception:
+            sources = []
+        for test_date, academic_year in sources:
+            year = self._year_from_parts(academic_year, test_date)
+            if year:
+                years.add(year)
+        return sorted(years, reverse=True)
 
     def _refresh_filter_options(self) -> None:
-        classes = sorted(
-            {r[3].strip() for r in self.records if len(r) > 3 and r[3].strip()}
-        )
-        years = sorted({year for year in self._record_years if year}, reverse=True)
+        try:
+            classes = test_history_repo.existing_classes(self.db_path)
+        except Exception:
+            classes = []
+        years = list(self._all_years)
         default_year = self._default_year()
         for combo, values in ((self.class_filter, classes), (self.year_filter, years)):
             current = combo.currentText()
@@ -922,8 +978,7 @@ class RecordsPage(QWidget):
     def _default_year(self) -> str:
         """Учебный год из админ-настроек, если для него есть записи."""
         current = str(getattr(_state, "current_academic_year", "") or "").strip()
-        years = {year for year in getattr(self, "_record_years", []) if year}
-        if current and current in years:
+        if current and current in self._all_years:
             return current
         return "Все"
 
@@ -936,44 +991,280 @@ class RecordsPage(QWidget):
             return "—"
         return finished.split("T", 1)[1][:5] or "—"
 
-    def _display_order_key(self, item: tuple[int, list[str]]) -> tuple[str, str]:
-        """Ключ сортировки списка: порядок решения вариантов.
+    @staticmethod
+    def _sort_key(record: list[str], finished: str) -> tuple[str, str]:
+        """Порядок решения вариантов — тот же, что ORDER BY в SQL-странице.
 
         id варианта случайный, поэтому опорой служит момент сдачи;
         у старых записей без него — дата теста.
         """
-        index, record = item
-        finished = (
-            self._record_finished[index] if index < len(self._record_finished) else ""
-        )
         if not finished:
             finished = f"{record[2] if len(record) > 2 else ''}T00:00:00"
         return (finished, str(record[0] if record else "").lstrip("#"))
 
     @staticmethod
     def _record_academic_year(record: list[str]) -> str:
-        if len(record) > 52 and record[52].strip():
-            return record[52].strip()
-        if len(record) > 2 and record[2].strip():
-            raw = record[2].strip()
-            if len(raw) >= 10 and raw[4] == "-" and raw[7] == "-":
-                try:
-                    year, month = int(raw[:4]), int(raw[5:7])
-                except ValueError:
-                    pass
-                else:
-                    if month >= 9:
-                        return f"{year}-{year + 1}"
-                    return f"{year - 1}-{year}"
-            for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d-%m-%Y", "%Y.%m.%d"):
-                try:
-                    dt = datetime.strptime(raw, fmt)
-                    if dt.month >= 9:
-                        return f"{dt.year}-{dt.year + 1}"
-                    return f"{dt.year - 1}-{dt.year}"
-                except ValueError:
-                    continue
+        academic_year = record[52] if len(record) > 52 else ""
+        test_date = record[2] if len(record) > 2 else ""
+        return RecordsPage._year_from_parts(academic_year, test_date)
+
+    @staticmethod
+    def _year_from_parts(academic_year: str, test_date: str) -> str:
+        """Учебный год: из поля записи, иначе выводится из даты теста."""
+        if academic_year and str(academic_year).strip():
+            return str(academic_year).strip()
+        raw = str(test_date or "").strip()
+        if not raw:
+            return ""
+        if len(raw) >= 10 and raw[4] == "-" and raw[7] == "-":
+            try:
+                year, month = int(raw[:4]), int(raw[5:7])
+            except ValueError:
+                pass
+            else:
+                if month >= 9:
+                    return f"{year}-{year + 1}"
+                return f"{year - 1}-{year}"
+        for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%d-%m-%Y", "%Y.%m.%d"):
+            try:
+                dt = datetime.strptime(raw, fmt)
+                if dt.month >= 9:
+                    return f"{dt.year}-{dt.year + 1}"
+                return f"{dt.year - 1}-{dt.year}"
+            except ValueError:
+                continue
         return ""
+
+    # ------------------------------------------------------------- страницы
+    def _go_prev_page(self) -> None:
+        if self._page > 0:
+            self._page -= 1
+            self._reload_page()
+
+    def _go_next_page(self) -> None:
+        if self._page + 1 < self._page_count:
+            self._page += 1
+            self._reload_page()
+
+    def has_next_page(self) -> bool:
+        return self._page + 1 < self._page_count
+
+    def jump_to_first_page(self) -> None:
+        if self._page != 0:
+            self._page = 0
+            self._reload_page()
+
+    @staticmethod
+    def _plain_id(record: list[str]) -> int | None:
+        """Числовой id варианта из первого поля записи (без «#»)."""
+        if not record:
+            return None
+        try:
+            return int(str(record[0]).lstrip("#").strip())
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _read_grade_thresholds() -> dict[str, int]:
+        """Пороги оценок читаются один раз на загрузку, а не на строку."""
+        try:
+            from app.core import settings_repo
+
+            return settings_repo.get_grade_thresholds(_state.filepath)
+        except Exception:
+            return {"grade_3_min": 4, "grade_4_min": 6, "grade_5_min": 9}
+
+    def _current_filters(self) -> tuple[str | None, str | None, bool, bool, str]:
+        klass = self.class_filter.currentText().strip()
+        year = self.year_filter.currentText().strip()
+        return (
+            klass if klass and klass != "Все" else None,
+            year if year and year != "Все" else None,
+            self.problem_check.isChecked(),
+            self.practice_check.isChecked(),
+            self.search_entry.text().strip(),
+        )
+
+    def _reload_page(self) -> None:
+        """Читает текущую страницу из БД и перерисовывает список."""
+        klass, year, only_problem, show_practice, query = self._current_filters()
+        if query:
+            # Поиск идёт и по содержимому JSON (поля 48..53), в SQL его не
+            # выразить — читаем суженный набор целиком и фильтруем в памяти.
+            self._reload_page_full(klass, year, only_problem, show_practice, query)
+            return
+        try:
+            rows, total, avg, problems = test_history_repo.iter_records_page(
+                self.db_path,
+                limit=PAGE_SIZE,
+                offset=self._page * PAGE_SIZE,
+                klass=klass,
+                academic_year=year,
+                include_blocked=True,
+                exclude_practice=not show_practice,
+                only_problem=only_problem,
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить test_history: {exc}")
+            rows, total, avg, problems = [], 0, 0.0, 0
+        self._total_filtered = total
+        self._stat_avg = avg
+        self._stat_problems = problems
+        self._page_count = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+        self._page = min(self._page, self._page_count - 1)
+        self._apply_page_rows(rows)
+        self._render_page()
+
+    def _apply_page_rows(self, rows) -> None:
+        """Записи страницы с учётом несохранённых правок и удалений."""
+        records: list[list[str]] = []
+        finished: list[str] = []
+        for fields, fin in rows:
+            record = [field.strip() for field in fields]
+            record_id = self._plain_id(record)
+            if record_id is not None and record_id in self._deleted_ids:
+                continue
+            if record_id is not None and record_id in self._edited:
+                record = self._edited[record_id]
+            records.append(record)
+            finished.append(fin)
+        self.records = records
+        self._record_finished = finished
+
+    def _reload_page_full(
+        self, klass, year, only_problem, show_practice, query
+    ) -> None:
+        """Запасной путь: суженный SQL-фильтр читается целиком, фильтр в памяти.
+
+        Нужен для фильтров, которые нельзя выразить в SQL (текст по ФИО и
+        по содержимому JSON). Набор строк здесь намеренно небольшой —
+        обычно его сужает класс или учебный год.
+        """
+        try:
+            source = list(
+                test_history_repo.iter_editor_rows(self.db_path, include_blocked=True)
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить test_history: {exc}")
+            source = []
+        filtered: list[tuple[list[str], str]] = []
+        for fields, fin in source:
+            record = [field.strip() for field in fields]
+            record_id = self._plain_id(record)
+            if record_id is not None and record_id in self._deleted_ids:
+                continue
+            if record_id is not None and record_id in self._edited:
+                record = self._edited[record_id]
+            if not show_practice and self._is_practice_record(record):
+                continue
+            if klass is not None and (len(record) <= 3 or record[3].strip() != klass):
+                continue
+            if year is not None and self._record_academic_year(record) != year:
+                continue
+            if only_problem and not self._is_problem_record(
+                record, self._grade_thresholds
+            ):
+                continue
+            if query:
+                haystack = " ".join(str(v) for v in record[:7]).lower()
+                haystack += " " + " ".join(str(v) for v in record[48:53]).lower()
+                if query.lower() not in haystack:
+                    continue
+            filtered.append((record, fin))
+        filtered.sort(key=lambda item: self._sort_key(item[0], item[1]), reverse=True)
+        self._total_filtered = len(filtered)
+        total_sum = sum(self._record_total(record) for record, _fin in filtered)
+        self._stat_avg = total_sum / len(filtered) if filtered else 0.0
+        self._stat_problems = sum(
+            1
+            for record, _fin in filtered
+            if self._is_problem_record(record, self._grade_thresholds)
+        )
+        self._page_count = max(1, (self._total_filtered + PAGE_SIZE - 1) // PAGE_SIZE)
+        self._page = min(self._page, self._page_count - 1)
+        start = self._page * PAGE_SIZE
+        page = filtered[start:start + PAGE_SIZE]
+        self.records = [record for record, _fin in page]
+        self._record_finished = [fin for _record, fin in page]
+        self._render_page()
+
+    def _render_page(self) -> None:
+        """Перерисовка списка текущей страницы и сводных плашек."""
+        rows = [
+            self._build_row(index, record)
+            for index, record in enumerate(self.records)
+        ]
+        self._loading = True
+        self._records_model.set_rows(rows)
+        self._loading = False
+
+        self.chip_total_val.setText(str(self._total_all))
+        self.chip_visible_val.setText(str(self._total_filtered))
+        self.chip_avg_val.setText(f"{self._stat_avg:.1f}")
+        self.chip_problem_val.setText(str(self._stat_problems))
+        self.records_count_label.setText(
+            f"{self._total_filtered} из {self._total_all} записей"
+        )
+        self._update_pager()
+        self.empty_label.setVisible(not self.records)
+        self.table.setVisible(bool(self.records))
+
+        if rows:
+            row = self._records_model.row_for_record(self.current_record_index)
+            if row < 0:
+                row = 0
+            if self.table.currentIndex().row() != row:
+                self._select_row(row)
+        else:
+            self.current_record_index = -1
+            self._clear_details()
+
+        QTimer.singleShot(0, self._fit_records_columns)
+
+    def _update_pager(self) -> None:
+        self._page_count = max(1, (self._total_filtered + PAGE_SIZE - 1) // PAGE_SIZE)
+        self._page = min(self._page, self._page_count - 1)
+        self.page_label.setText(f"Стр. {self._page + 1} из {self._page_count}")
+        self._prev_page_btn.setEnabled(self._page > 0)
+        self._next_page_btn.setEnabled(self._page + 1 < self._page_count)
+
+    def _build_row(
+        self, index: int, record: list[str]
+    ) -> tuple[int, tuple[str, ...], int, str | None]:
+        variant = record[0] if len(record) > 0 else ""
+        is_blocked = variant.startswith("#")
+        student = (
+            f"{record[4] if len(record) > 4 else ''} "
+            f"{record[5] if len(record) > 5 else ''}"
+        ).strip() or "—"
+        total = self._record_total(record)
+        grade = self._record_grade(record, self._grade_thresholds)
+        is_practice = self._is_practice_record(record)
+        is_problem = self._is_problem_record(record, self._grade_thresholds)
+
+        if is_practice:
+            status = "🌱"
+        else:
+            status = "⚠" if is_blocked else ("!" if is_problem else "✓")
+        state = (
+            _ROW_BLOCKED if is_blocked else (_ROW_PROBLEM if is_problem else _ROW_NORMAL)
+        )
+        if is_practice:
+            state = _ROW_NORMAL
+        computer = record[49].strip() if len(record) > 49 else ""
+        computer_color = self._computer_colors.get(computer)
+        values = (
+            record[2] if len(record) > 2 else "",
+            record[1] if len(record) > 1 else "",
+            record[3] if len(record) > 3 else "",
+            student,
+            variant.lstrip("#"),
+            str(total),
+            grade,
+            status,
+            self._finished_time(index),
+        )
+        return (index, values, state, computer_color)
 
     @staticmethod
     def _record_total(record: list[str]) -> int:
@@ -993,7 +1284,7 @@ class RecordsPage(QWidget):
         return total
 
     @staticmethod
-    def _record_grade(record: list[str]) -> str:
+    def _record_grade(record: list[str], thresholds: dict | None = None) -> str:
         if len(record) > 48 and str(record[48]).strip():
             return str(record[48]).strip()
         total = RecordsPage._record_total(record)
@@ -1002,9 +1293,9 @@ class RecordsPage(QWidget):
                 return str(_state.utils.calculate_grade(total))
         except Exception:
             pass
+        if thresholds is None:
+            thresholds = RecordsPage._read_grade_thresholds()
         try:
-            from app.core import settings_repo
-            thresholds = settings_repo.get_grade_thresholds(_state.filepath)
             if total >= thresholds.get("grade_5_min", 9):
                 return "5"
             if total >= thresholds.get("grade_4_min", 6):
@@ -1015,13 +1306,13 @@ class RecordsPage(QWidget):
             pass
         return "2"
 
-    def _is_problem_record(self, record: list[str]) -> bool:
+    def _is_problem_record(self, record: list[str], thresholds: dict | None = None) -> bool:
         variant = str(record[0]).strip() if record else ""
         if self._is_practice_record(record):
             return False
         if variant.startswith("#"):
             return True
-        return self._record_grade(record) == "2"
+        return self._record_grade(record, thresholds) == "2"
 
     @staticmethod
     def _is_practice_record(record: list[str]) -> bool:
@@ -1171,19 +1462,19 @@ class RecordsPage(QWidget):
             if len(row) > 37:
                 row[37] = str(total)
             if len(row) > 48:
-                row[48] = self._grade_for_total(total)
+                row[48] = self._grade_for_total(total, self._grade_thresholds)
         except Exception:
             pass
 
     @staticmethod
-    def _grade_for_total(total: int) -> str:
+    def _grade_for_total(total: int, thresholds: dict | None = None) -> str:
         if _state.utils is not None:
             try:
                 return str(_state.utils.calculate_grade(total))
             except Exception:
                 pass
-        from app.core import settings_repo
-        thresholds = settings_repo.get_grade_thresholds(_state.filepath)
+        if thresholds is None:
+            thresholds = RecordsPage._read_grade_thresholds()
         if total >= thresholds.get("grade_5_min", 9):
             return "5"
         if total >= thresholds.get("grade_4_min", 6):
@@ -1194,34 +1485,9 @@ class RecordsPage(QWidget):
 
     # ------------------------------------------------------------- фильтры
     def apply_filter(self) -> None:
-        query = self.search_entry.text().strip().lower()
-        selected_class = self.class_filter.currentText().strip()
-        selected_year = self.year_filter.currentText().strip()
-        only_problem = self.problem_check.isChecked()
-        show_practice = self.practice_check.isChecked()
-
-        filtered: list[int] = []
-        for index, record in enumerate(self.records):
-            if not show_practice and self._is_practice_record(record):
-                continue
-            if selected_year and selected_year != "Все":
-                if self._record_years[index] != selected_year:
-                    continue
-            if selected_class and selected_class != "Все" and (
-                len(record) <= 3 or record[3].strip() != selected_class
-            ):
-                continue
-            if only_problem and not self._is_problem_record(record):
-                continue
-            if query:
-                haystack = " ".join(str(v) for v in record[:7]).lower()
-                haystack += " " + " ".join(str(v) for v in record[48:53]).lower()
-                if query not in haystack:
-                    continue
-            filtered.append(index)
-
-        self.filtered_indices = filtered
-        self.update_display(filtered)
+        """Смена фильтра всегда возвращает на первую страницу."""
+        self._page = 0
+        self._reload_page()
 
     def clear_filter(self) -> None:
         self.search_entry.clear()
@@ -1230,84 +1496,12 @@ class RecordsPage(QWidget):
         self.problem_check.setChecked(False)
         self.practice_check.setChecked(False)
         self.filtered_indices = None
-        self.update_display()
+        self.apply_filter()
 
     # ------------------------------------------------------------- список
     def update_display(self, filtered_indices: list[int] | None = None) -> None:
-        if filtered_indices is not None:
-            display = [(i, self.records[i]) for i in filtered_indices]
-        else:
-            display = list(enumerate(self.records))
-        # Порядок решения: сверху только что сданные, снизу старые.
-        # id варианта случайный, поэтому опорой служит момент сдачи;
-        # у записей без него — дата теста.
-        display.sort(key=self._display_order_key, reverse=True)
-
-        total_sum = 0
-        problem_count = 0
-        rows: list[tuple[int, tuple[str, ...], int, str | None]] = []
-        for original_idx, record in display:
-            variant = record[0] if len(record) > 0 else ""
-            is_blocked = variant.startswith("#")
-            student = (
-                f"{record[4] if len(record) > 4 else ''} "
-                f"{record[5] if len(record) > 5 else ''}"
-            ).strip() or "—"
-            total = self._record_total(record)
-            grade = self._record_grade(record)
-            is_practice = self._is_practice_record(record)
-            is_problem = self._is_problem_record(record)
-            total_sum += total
-            if is_problem:
-                problem_count += 1
-
-            if is_practice:
-                status = "🌱"
-            else:
-                status = "⚠" if is_blocked else ("!" if is_problem else "✓")
-            state = _ROW_BLOCKED if is_blocked else (_ROW_PROBLEM if is_problem else _ROW_NORMAL)
-            if is_practice:
-                state = _ROW_NORMAL
-            computer = record[49].strip() if len(record) > 49 else ""
-            computer_color = self._computer_colors.get(computer)
-            values = (
-                record[2] if len(record) > 2 else "",
-                record[1] if len(record) > 1 else "",
-                record[3] if len(record) > 3 else "",
-                student,
-                variant.lstrip("#"),
-                str(total),
-                grade,
-                status,
-                self._finished_time(original_idx),
-            )
-            rows.append((original_idx, values, state, computer_color))
-        self._loading = True
-        self._records_model.set_rows(rows)
-        self._loading = False
-
-        average = total_sum / len(display) if display else 0
-        self.chip_total_val.setText(str(len(self.records)))
-        self.chip_visible_val.setText(str(len(display)))
-        self.chip_avg_val.setText(f"{average:.1f}")
-        self.chip_problem_val.setText(str(problem_count))
-        self.records_count_label.setText(
-            f"{len(display)} из {len(self.records)} записей"
-        )
-        self.empty_label.setVisible(not display)
-        self.table.setVisible(bool(display))
-
-        if rows:
-            row = self._records_model.row_for_record(self.current_record_index)
-            if row < 0:
-                row = 0
-            if self.table.currentIndex().row() != row:
-                self._select_row(row)
-        else:
-            self.current_record_index = -1
-            self._clear_details()
-
-        QTimer.singleShot(0, self._fit_records_columns)
+        """Перерисовка текущей страницы (совместимость с прежним вызовом)."""
+        self._render_page()
 
     def _fit_records_columns(self) -> None:
         """«Ученик» добирает остаток ширины — колонки остаются перетаскиваемыми."""
@@ -1398,14 +1592,14 @@ class RecordsPage(QWidget):
             f"Вариант №{variant or '—'}"
         )
         total = self._record_total(record)
-        grade = self._record_grade(record)
+        grade = self._record_grade(record, self._grade_thresholds)
         self.detail_score_label.setText(f"{total} б.")
         self.detail_grade_label.setText(f"Оценка {grade}" if grade else "")
         self._show_anti_cheat(variant)
         if record[0].startswith("#"):
             self.detail_status_label.setText("⚠ Запись заблокирована")
             self.detail_status_label.setStyleSheet("font-size: 11px; font-weight: bold; color: #DC2626;")
-        elif self._is_problem_record(record):
+        elif self._is_problem_record(record, self._grade_thresholds):
             self.detail_status_label.setText("! Проблемная запись")
             self.detail_status_label.setStyleSheet("font-size: 11px; font-weight: bold; color: #EA580C;")
         else:
@@ -1480,7 +1674,7 @@ class RecordsPage(QWidget):
 
         tasks_dict: dict = {}
         total_score = self._record_total(record)
-        grade = self._record_grade(record)
+        grade = self._record_grade(record, self._grade_thresholds)
         student_id = None
 
         if test_id:
@@ -1808,13 +2002,17 @@ class RecordsPage(QWidget):
         self.edited = True
         self.save_btn.setEnabled(True)
         self._session_cache.clear()
-        self.update_display(self.filtered_indices)
+        record_id = self._plain_id(record)
+        if record_id is not None:
+            self._edited[record_id] = record
+        self.update_display()
         self._reselect_current_record()
 
     def delete_record(self) -> None:
         if self.current_record_index == -1:
             return
-        label = _record_label(self.records[self.current_record_index])
+        record = self.records[self.current_record_index]
+        label = _record_label(record)
         # Удаление строки журнала одним кликом слишком легко нажать случайно.
         if not ask_yes_no(
             self,
@@ -1824,9 +2022,11 @@ class RecordsPage(QWidget):
             yes_text="Удалить",
         ):
             return
+        record_id = self._plain_id(record)
+        if record_id is not None:
+            self._deleted_ids.add(record_id)
+            self._edited.pop(record_id, None)
         del self.records[self.current_record_index]
-        if self.current_record_index < len(self._record_years):
-            del self._record_years[self.current_record_index]
         if self.current_record_index < len(self._record_finished):
             del self._record_finished[self.current_record_index]
         self.edited = True
@@ -1837,7 +2037,9 @@ class RecordsPage(QWidget):
         self.cancel_btn.setEnabled(False)
         self.export_test_btn.setEnabled(False)
         self._clear_details()
-        self.apply_filter()
+        # Остаёмся на текущей странице: пересчитываем только её.
+        self._total_filtered = max(0, self._total_filtered - 1)
+        self._render_page()
         self._pending_actions.append(f"Удалена запись: {label}")
 
     def export_test_for_student(self) -> None:
@@ -1934,9 +2136,8 @@ class RecordsPage(QWidget):
     def _select_imported_record(self, test_id) -> None:
         """Перечитывает записи из БД и выделяет только что импортированную.
 
-        ``apply_filter()`` фильтрует уже загруженный в память список, поэтому
-        после импорта нужен именно ``refresh()`` — иначе новая строка не
-        появится до повторного входа в раздел.
+        После импорта нужен именно ``refresh()`` — новая строка должна
+        появиться из БД, а не искаться среди уже загруженной страницы.
         """
         self.refresh()
         if test_id is None:
@@ -1951,16 +2152,24 @@ class RecordsPage(QWidget):
             -1,
         )
         if index < 0:
-            return
-        visible = self.filtered_indices if self.filtered_indices is not None else []
-        if index not in visible:
             # Свежая запись не должна теряться за активными фильтрами.
             self.search_entry.clear()
             self.class_filter.setCurrentText("Все")
             self.year_filter.setCurrentText("Все")
             self.problem_check.setChecked(False)
+            self.refresh()
+            index = next(
+                (
+                    i
+                    for i, record in enumerate(self.records)
+                    if str(record[0]).lstrip("#") == target
+                ),
+                -1,
+            )
+        if index < 0:
+            return
         self.current_record_index = index
-        self.apply_filter()
+        self._render_page()
 
     def cancel_changes(self) -> None:
         if self.current_record_index != -1:
@@ -2009,21 +2218,53 @@ class RecordsPage(QWidget):
         self._recalculate_single_row(record)
         return changes_for_cascade
 
+    def _collect_records_to_save(self) -> list[list[str]]:
+        """Полный набор записей для ``save_legacy_lines``.
+
+        На руках лишь текущая страница, а ``save_legacy_lines`` удаляет
+        строки, которых нет в наборе: остальную историю читаем из БД и
+        накладываем несохранённые правки по id варианта.
+        """
+        by_id: dict[int, list[str]] = {}
+        try:
+            for fields, _finished in test_history_repo.iter_editor_rows(
+                self.db_path, include_blocked=True
+            ):
+                record = [field.strip() for field in fields]
+                record_id = self._plain_id(record)
+                if record_id is not None:
+                    by_id[record_id] = record
+        except Exception:
+            pass
+        # Сначала правки с уже покинутых страниц, затем записи текущей
+        # страницы (они свежее и могли быть изменены только что).
+        for record_id, record in self._edited.items():
+            by_id[record_id] = record
+        for record in self.records:
+            record_id = self._plain_id(record)
+            if record_id is not None:
+                by_id[record_id] = record
+        for record_id in self._deleted_ids:
+            by_id.pop(record_id, None)
+        return list(by_id.values())
+
     def save_to_file(self) -> None:
-        if not self.records:
+        if not self.records and not self._edited and not self._deleted_ids:
             return
-        label = (
-            _record_label(self.records[self.current_record_index])
+        current = (
+            self.records[self.current_record_index]
             if 0 <= self.current_record_index < len(self.records)
-            else ""
+            else None
         )
+        label = _record_label(current) if current is not None else ""
         was_edited = self.edited
         changes_for_cascade = self._collect_field_changes()
+        records = self._collect_records_to_save()
 
         if changes_for_cascade:
             affected = []
-            for r in self.records:
-                if r is self.records[self.current_record_index]:
+            for r in records:
+                if r is current:
                     continue
                 student_changes = []
                 for c in changes_for_cascade:
@@ -2097,7 +2338,7 @@ class RecordsPage(QWidget):
                     )
 
         try:
-            test_history_repo.save_legacy_lines(self.db_path, self.records)
+            test_history_repo.save_legacy_lines(self.db_path, records)
             try:
                 drafts_repo.cleanup_orphan_drafts(self.filepath)
             except Exception:
@@ -2106,6 +2347,8 @@ class RecordsPage(QWidget):
             self.save_btn.setEnabled(False)
             self._reset_edited_marker()
             self._session_cache.clear()
+            self._edited.clear()
+            self._deleted_ids.clear()
             if changes_for_cascade and label:
                 self._pending_actions.append(
                     f"Изменена запись: {label}; "
@@ -2117,7 +2360,8 @@ class RecordsPage(QWidget):
                 log_action(action)
             self._pending_actions.clear()
             QMessageBox.information(self, "Сохранение", "Записи успешно сохранены")
-            self._load_records()
+            # Сохранение не должно сбрасывать список на первую страницу.
+            self._reload_page()
             self._reselect_current_record()
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить записи: {exc}")

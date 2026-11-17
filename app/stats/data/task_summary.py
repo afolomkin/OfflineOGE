@@ -9,8 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from app.core import test_history_repo
-from app.stats.data.task_slots import task_count_for_records
+from app.core import ref_cache, test_history_repo
+from app.stats.data.task_slots import default_task_count, task_count_for_records
 
 
 @dataclass(frozen=True)
@@ -87,4 +87,43 @@ def load_task_records(
     return records
 
 
-__all__ = ["TaskRecord", "load_task_records"]
+def load_task_records_cached(
+    db_path: str,
+    klass: str | None,
+    date_from: date | None,
+    date_to: date | None,
+    *,
+    academic_year: str | None = None,
+    task_count: int | None = None,
+) -> list[TaskRecord]:
+    """Как :func:`load_task_records`, но с кэшем на время работы окна.
+
+    Три вкладки страницы «Статистика по заданиям» запрашивают одну и ту же
+    выборку класса за период; без кэша каждая вкладка заново читала всю
+    историю. Свежесть проверяет ``ref_cache``: отпечаток файла базы по
+    mtime и размеру. Число заданий профиля входит в ключ: смена профиля
+    меняет длину ``results``, а файл базы при этом не трогается, и по
+    отпечатку такую правку не увидеть.
+    """
+    base = task_count if task_count and task_count > 0 else default_task_count()
+    name = (
+        f"task_records:{klass or ''}:"
+        f"{date_from.isoformat() if date_from else ''}:"
+        f"{date_to.isoformat() if date_to else ''}:"
+        f"{academic_year or ''}:{base}"
+    )
+    return ref_cache.get(
+        db_path,
+        name,
+        lambda: load_task_records(
+            db_path,
+            klass,
+            date_from,
+            date_to,
+            academic_year=academic_year,
+            task_count=task_count,
+        ),
+    )
+
+
+__all__ = ["TaskRecord", "load_task_records", "load_task_records_cached"]
