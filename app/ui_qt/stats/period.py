@@ -130,6 +130,7 @@ class PeriodSelector(QWidget):
         *,
         default_key: str = DEFAULT_KEY,
         allow_custom: bool = False,
+        default_range: tuple[dt.date, dt.date] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setStyleSheet("background: transparent;")
@@ -185,6 +186,10 @@ class PeriodSelector(QWidget):
         self._set_custom_visible(False)
         self._last_preset_range = self._preset_period()
         self._update_range()
+        # Исходный диапазон (например, период из админ-настроек) показывается
+        # сразу, чтобы страница открывалась в уже выбранном промежутке.
+        if default_range is not None:
+            self.set_period(*default_range)
 
     # ------------------------------------------------------------- API
     def period(self) -> tuple[dt.date, dt.date]:
@@ -208,6 +213,33 @@ class PeriodSelector(QWidget):
             if item[1] == key:
                 self.combo.setCurrentIndex(index)
                 return
+
+    def set_period(self, start: dt.date, end: dt.date) -> None:
+        """Показать заданный диапазон.
+
+        Если диапазон совпадает с готовым пресетом, выбирается он; иначе
+        (при ``allow_custom``) включается режим «Свой период» с этими
+        датами. Сигнал ``changed`` не выдаётся: вызывать до первого refresh.
+        """
+        for index, item in enumerate(self._presets):
+            if item[2] == start and item[3] == end:
+                self.combo.blockSignals(True)
+                self.combo.setCurrentIndex(index)
+                self.combo.blockSignals(False)
+                self._last_preset_range = (start, end)
+                self._set_custom_visible(False)
+                self._update_range()
+                return
+        if not self._allow_custom:
+            return
+        self._custom_range = (start, end)
+        self._set_dates(start, end)
+        self.combo.blockSignals(True)
+        self.combo.setCurrentIndex(len(self._presets))
+        self.combo.blockSignals(False)
+        self._last_preset_range = (start, end)
+        self._set_custom_visible(True)
+        self._update_range()
 
     # --------------------------------------------------------- internal
     def _make_date_edit(self) -> QDateEdit:

@@ -8,13 +8,11 @@
 from __future__ import annotations
 
 import csv
-from datetime import date
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox,
-    QDateEdit,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -49,6 +47,7 @@ from app.ui_qt.stats.report_common import (
     format_day,
     note_label,
 )
+from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
 WINDOWS = (("14 дней", 14), ("30 дней", 30), ("60 дней", 60))
@@ -71,7 +70,7 @@ class TrainingEffectPage(QWidget):
         self._loading = True
         self._build_ui()
         self._load_classes()
-        self._apply_period()
+        self.refresh()
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
@@ -120,18 +119,14 @@ class TrainingEffectPage(QWidget):
         self.class_combo.currentIndexChanged.connect(self.refresh)
         filters.addWidget(self.class_combo)
 
-        filters.addWidget(filter_label("Период с:"))
-        self.start_edit = QDateEdit()
-        self.end_edit = QDateEdit()
-        for edit in (self.start_edit, self.end_edit):
-            edit.setCalendarPopup(True)
-            edit.setDisplayFormat("dd.MM.yyyy")
-            edit.setFixedHeight(34)
-            edit.setStyleSheet(combo_style())
-            edit.dateChanged.connect(self.refresh)
-        filters.addWidget(self.start_edit)
-        filters.addWidget(filter_label("по:"))
-        filters.addWidget(self.end_edit)
+        filters.addWidget(filter_label("Период:"))
+        # По умолчанию — период из админ-настроек; учитель может выбрать
+        # свой, не меняя настройки школы.
+        self.period = PeriodSelector(
+            allow_custom=True, default_range=scope.admin_period()
+        )
+        self.period.changed.connect(self.refresh)
+        filters.addWidget(self.period)
 
         filters.addWidget(filter_label("Окно:"))
         self.window_combo = QComboBox()
@@ -220,20 +215,6 @@ class TrainingEffectPage(QWidget):
         self.class_combo.blockSignals(False)
         self._loading = False
 
-    def _apply_period(self) -> None:
-        start, end = scope.admin_period()
-        self.start_edit.blockSignals(True)
-        self.end_edit.blockSignals(True)
-        self.start_edit.setDate(QDate(start.year, start.month, start.day))
-        self.end_edit.setDate(QDate(end.year, end.month, end.day))
-        self.start_edit.blockSignals(False)
-        self.end_edit.blockSignals(False)
-        self.refresh()
-
-    @staticmethod
-    def _to_date(value: QDate) -> date:
-        return date(value.year(), value.month(), value.day())
-
     # ------------------------------------------------------------- данные
     def refresh(self) -> None:
         if self._loading:
@@ -243,8 +224,7 @@ class TrainingEffectPage(QWidget):
             self._report = None
             self._render()
             return
-        start = self._to_date(self.start_edit.date())
-        end = self._to_date(self.end_edit.date())
+        start, end = self.period.period()
         if start > end:
             start, end = end, start
         window_days = int(self.window_combo.currentData() or 30)

@@ -12,12 +12,14 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QGridLayout,
+    QLabel,
     QVBoxLayout,
     QWidget,
 )
 
 from app import _state
 from app.core.data_manager import read_students_from_db
+from app.core.error_log import log_ui_error
 from app.ui_qt.design.widgets import filter_label
 from app.ui_qt.stats.common import combo_style
 from app.ui_qt.theme import Theme
@@ -53,6 +55,17 @@ class StudentSelector(QWidget):
         grid.addWidget(self.surname_combo, 0, 1)
         grid.addWidget(self.name_combo, 1, 0)
         grid.addWidget(self.patronymic_combo, 1, 1)
+
+        # Строка состояния: отличает «база не прочитана» от пустого списка
+        # учеников, чтобы селектор не выглядел просто пустым.
+        self.status_label = QLabel("")
+        self.status_label.setWordWrap(True)
+        self.status_label.setVisible(False)
+        self.status_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.DANGER};"
+            "background: transparent;"
+        )
+        grid.addWidget(self.status_label, 2, 0, 1, 2)
 
     def _make_combo(self, label: str) -> QWidget:
         wrapper = QWidget()
@@ -98,7 +111,7 @@ class StudentSelector(QWidget):
             if not students and academic_year:
                 students = read_students_from_db(db_path)
         except Exception as ex:  # noqa: BLE001
-            print(f"Ошибка загрузки учеников: {ex}")
+            log_ui_error("Не удалось прочитать список учеников из базы", ex)
             students = []
             read_ok = False
 
@@ -142,6 +155,17 @@ class StudentSelector(QWidget):
         # Сбой чтения не считается загрузкой: следующий ленивый reload
         # обязан снова сходить в базу, иначе список останется пустым.
         self._loaded = read_ok
+        # Пустой список учеников — это не сбой: сообщение показываем только
+        # когда базу прочитать не удалось.
+        if read_ok:
+            self.status_label.setText("")
+            self.status_label.setVisible(False)
+        else:
+            self.status_label.setText(
+                "Не удалось прочитать базу учеников: список пуст. "
+                "Проверьте, что папка с базой доступна, и обновите экран."
+            )
+            self.status_label.setVisible(True)
         self.changed.emit()
 
     # -------------------------------------------------------------- handlers

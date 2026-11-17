@@ -24,6 +24,7 @@ from PySide6.QtGui import QPainter, QPixmap
 from app import _state
 from app.core.data_manager import read_students_from_db
 from app.core.db_pool import SCREEN_TIMEOUT, get_connection
+from app.core.error_log import log_ui_error
 from app.core.subject_profile import current_profile
 from app.core.tasks_repository import count_tasks
 from app.core.test_history_repo import count_records
@@ -319,6 +320,8 @@ class _ChartData:
         # Признак сбоя чтения базы: такие данные остаются в памяти, но в
         # локальный кэш не пишутся.
         self._load_failed = False
+        # Ошибка сборки динамики: график покажет причину, а не пустоту.
+        self.dyn_error = ""
         if self._restore_from_cache():
             return
 
@@ -332,17 +335,19 @@ class _ChartData:
                 self._records = load_chart_records(
                     self.stats_db, self.filter_start, sql_to
                 )
-            except Exception:
+            except Exception as ex:
                 # Сбой чтения базы: пустые данные нельзя записывать в кэш,
                 # иначе главный экран будет показывать «Нет данных», пока
                 # не изменится сам файл базы (ключ кэша — его mtime).
+                log_ui_error("Не удалось прочитать историю тестов", ex)
                 self._records = []
                 self._load_failed = True
             try:
                 self._student_rows = read_students_from_db(
                     self.stats_db, academic_year=self.academic_year or None
                 )
-            except Exception:
+            except Exception as ex:
+                log_ui_error("Не удалось прочитать список учеников для графиков", ex)
                 self._student_rows = []
                 self._load_failed = True
 
@@ -562,7 +567,8 @@ class _ChartData:
                 int(sid): raw
                 for sid, raw in conn.execute("SELECT id, skills FROM students")
             }
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
+            log_ui_error("Не удалось прочитать навыки учеников", exc)
             return
         by_class: dict[str, float] = {}
         for klass, ids in classes.items():
@@ -632,8 +638,11 @@ class _ChartData:
                 pairs = sorted(theory.items())
                 self.theory_names = [x[0] for x in pairs]
                 self.theory_counts = [x[1] for x in pairs]
-        except Exception:
-            pass
+        except Exception as ex:
+            # Пустой график без объяснения хуже ошибки: сохраняем причину,
+            # её покажет карточка динамики.
+            self.dyn_error = str(ex)
+            log_ui_error("Не удалось собрать динамику тестов и теории", ex)
 
     def _top_bar_stats(self):
         self.total_tasks = 0
@@ -643,8 +652,8 @@ class _ChartData:
         try:
             # Тренажёр считает только задания, которые реально выпадают в тестах.
             self.total_tasks = max(0, count_tasks(_state.filepath, active_only=True))
-        except Exception:
-            pass
+        except Exception as ex:
+            log_ui_error("Не удалось посчитать число заданий", ex)
         if not self.stats_db:
             return
         try:
@@ -656,8 +665,8 @@ class _ChartData:
             if counts:
                 self.top_student, self.top_tests = max(counts.items(), key=lambda x: x[1])
             self.total_tests = count_records(self.stats_db)
-        except Exception:
-            pass
+        except Exception as ex:
+            log_ui_error("Не удалось собрать показатели главного экрана", ex)
 
 
 class ChartPanel(QWidget):
@@ -713,7 +722,8 @@ class ChartPanel(QWidget):
         try:
             data = _ChartData()
             data.collect()
-        except Exception:
+        except Exception as ex:
+            log_ui_error("Не удалось собрать данные графиков", ex)
             return
         self._pending_data = (data, signature)
         try:
@@ -900,11 +910,19 @@ class ChartPanel(QWidget):
         try:
             card = builder()
         except Exception as exc:  # noqa: BLE001 — одна карточка не должна ломать экран
-            print(f"[ChartPanel] не удалось построить график: {exc}")
-            card = None
+            message = log_ui_error(
+                "Не удалось построить график статистики", exc, show=True
+            )
+            card = self._error_card(message)
         if card is not None:
             self.grid.addWidget(card)
         QTimer.singleShot(0, self._build_next_card)
+
+    def _error_card(self, text: str):
+        """Карточка-заглушка: видно, что график не построен, и почему."""
+        card, fig, _ = self._card("График недоступен", "fa5s.exclamation-triangle")
+        show_empty(fig.add_subplot(111), text or "Не удалось построить график")
+        return card
 
     def _card(self, title, icon, slot=""):
         card = ChartCard(title, icon, elevated=True)
@@ -1120,7 +1138,14 @@ class ChartPanel(QWidget):
         has_theory = bool(d.theory_names)
 
         if not has_dyn and not has_theory:
-            show_empty(fig.add_subplot(111), "Нет активности за выбранный период")
+            error = getattr(d, "dyn_error", "")
+            if error:
+                show_empty(
+                    fig.add_subplot(111),
+                    "Не удалось построить динамику: " + error,
+                )
+            else:
+                show_empty(fig.add_subplot(111), "Нет активности за выбранный период")
             return card
 
         axes = fig.subplots(2, 1) if has_dyn and has_theory else [fig.add_subplot(111)]

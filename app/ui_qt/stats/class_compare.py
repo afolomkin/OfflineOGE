@@ -8,12 +8,10 @@
 from __future__ import annotations
 
 import csv
-from datetime import date
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QDateEdit,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -37,7 +35,6 @@ from app.ui_qt.design.widgets import make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     build_header,
-    combo_style,
     db_path,
     filter_label,
     page_background,
@@ -51,6 +48,7 @@ from app.ui_qt.stats.report_common import (
     note_label,
     percent_color,
 )
+from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
 
@@ -74,7 +72,6 @@ class ClassComparePage(QWidget):
         page_background(self)
         self._report: ClassCompare | None = None
         self._build_ui()
-        self._apply_period()
         self.refresh()
 
     # ------------------------------------------------------------------ UI
@@ -115,18 +112,14 @@ class ClassComparePage(QWidget):
         layout.addLayout(chips)
 
         filter_card, filters = build_filter_card()
-        filters.addWidget(filter_label("Период с:"))
-        self.start_edit = QDateEdit()
-        self.end_edit = QDateEdit()
-        for edit in (self.start_edit, self.end_edit):
-            edit.setCalendarPopup(True)
-            edit.setDisplayFormat("dd.MM.yyyy")
-            edit.setFixedHeight(34)
-            edit.setStyleSheet(combo_style())
-            edit.dateChanged.connect(self.refresh)
-        filters.addWidget(self.start_edit)
-        filters.addWidget(filter_label("по:"))
-        filters.addWidget(self.end_edit)
+        filters.addWidget(filter_label("Период:"))
+        # По умолчанию — период из админ-настроек; учитель может выбрать
+        # готовый промежуток или задать свой, не меняя настройки школы.
+        self.period = PeriodSelector(
+            allow_custom=True, default_range=scope.admin_period()
+        )
+        self.period.changed.connect(self.refresh)
+        filters.addWidget(self.period)
         show_btn = make_button("Показать", "success", "fa5s.filter", 34)
         show_btn.clicked.connect(self.refresh)
         filters.addWidget(show_btn)
@@ -194,23 +187,9 @@ class ClassComparePage(QWidget):
         )
         return label
 
-    def _apply_period(self) -> None:
-        start, end = scope.admin_period()
-        self.start_edit.blockSignals(True)
-        self.end_edit.blockSignals(True)
-        self.start_edit.setDate(QDate(start.year, start.month, start.day))
-        self.end_edit.setDate(QDate(end.year, end.month, end.day))
-        self.start_edit.blockSignals(False)
-        self.end_edit.blockSignals(False)
-
-    @staticmethod
-    def _to_date(value: QDate) -> date:
-        return date(value.year(), value.month(), value.day())
-
     # ------------------------------------------------------------- данные
     def refresh(self) -> None:
-        start = self._to_date(self.start_edit.date())
-        end = self._to_date(self.end_edit.date())
+        start, end = self.period.period()
         if start > end:
             start, end = end, start
         try:

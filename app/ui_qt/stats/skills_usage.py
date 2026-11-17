@@ -25,11 +25,43 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.ui.theme import Theme as TkTheme
 from app.ui_qt.stats.skill_tasks_dialog import SkillTasksDialog
 from app.ui_qt.design.widgets import PageHeader, fit_table_columns, make_button
 from app.ui_qt.stats.common import db_path, stats_table
 from app.ui_qt.theme import Theme
+
+
+# Бледный градиент фона строки: доля от максимума (0.0–1.0) → цвет.
+# Раньше за ним ходили в Tk/customtkinter-тему ``app.ui.theme``, из-за чего
+# Qt-раздел тянул весь Tk-стек ради одной функции. Формула и остановки взяты
+# оттуда без изменений — цвет строки обязан совпадать с прежним.
+_GRADIENT_STOPS = (
+    (0.0, (250, 251, 252)),
+    (0.35, (246, 248, 250)),
+    (0.70, (240, 242, 246)),
+    (1.0, (232, 235, 240)),
+)
+
+
+def _gradient_background(ratio: float) -> QColor:
+    """Фон строки таблицы по доле использования (0.0–1.0)."""
+    try:
+        ratio = max(0.0, min(1.0, float(ratio)))
+    except (TypeError, ValueError):
+        ratio = 0.0
+    for index in range(len(_GRADIENT_STOPS) - 1):
+        left_pos, left_rgb = _GRADIENT_STOPS[index]
+        right_pos, right_rgb = _GRADIENT_STOPS[index + 1]
+        if ratio <= right_pos:
+            span = right_pos - left_pos
+            factor = 0.0 if span <= 0 else (ratio - left_pos) / span
+            return QColor(
+                *(
+                    int(round(left + (right - left) * factor))
+                    for left, right in zip(left_rgb, right_rgb)
+                )
+            )
+    return QColor(232, 235, 240)
 
 
 # Считаются только активные задания: выключенные после импорта остались в
@@ -122,7 +154,7 @@ class SkillsUsagePage(QWidget):
                 str(usage_count),
             )
             ratio = min(max(usage_count, 0) / max(self._max_count, 1), 1.0)
-            bg = QColor(TkTheme.gray_blue_gradient(ratio))
+            bg = _gradient_background(ratio)
             for col, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 if col != 2:

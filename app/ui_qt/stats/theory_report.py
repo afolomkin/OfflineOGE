@@ -11,11 +11,10 @@ from __future__ import annotations
 import csv
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QDate
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox,
-    QDateEdit,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -39,6 +38,7 @@ from app.ui_qt.stats.common import (
     page_background,
     stats_table,
 )
+from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
 
@@ -110,18 +110,13 @@ class TheoryReportPage(QWidget):
         self.student_combo.setMinimumWidth(220)
         frow.addWidget(self.student_label)
         frow.addWidget(self.student_combo)
-        frow.addWidget(QLabel("С:"))
-        self.date_from = QDateEdit()
-        self.date_from.setCalendarPopup(True)
-        self.date_from.setDisplayFormat("yyyy-MM-dd")
-        self.date_from.setStyleSheet(combo_style())
-        frow.addWidget(self.date_from)
-        frow.addWidget(QLabel("По:"))
-        self.date_to = QDateEdit()
-        self.date_to.setCalendarPopup(True)
-        self.date_to.setDisplayFormat("yyyy-MM-dd")
-        self.date_to.setStyleSheet(combo_style())
-        frow.addWidget(self.date_to)
+        frow.addWidget(QLabel("Период:"))
+        # По умолчанию — период из админ-настроек; меняется на странице.
+        self.period = PeriodSelector(
+            allow_custom=True, default_range=scope.admin_period()
+        )
+        self.period.changed.connect(self._on_period_changed)
+        frow.addWidget(self.period)
         show_btn = make_button("Показать", "primary", "fa5s.search")
         show_btn.clicked.connect(self._run_report)
         frow.addWidget(show_btn)
@@ -179,7 +174,8 @@ class TheoryReportPage(QWidget):
 
     # ---------------------------------------------------------------- data
     def _load_data(self) -> None:
-        date_from, date_to = scope.admin_period_iso()
+        start, end = self.period.period()
+        date_from, date_to = start.isoformat(), end.isoformat()
         self._records = list(
             test_history_repo.iter_records(
                 self.db,
@@ -210,10 +206,6 @@ class TheoryReportPage(QWidget):
         self.class_combo.blockSignals(False)
         self._on_class_changed()
 
-        start, end = scope.admin_period()
-        self.date_from.setDate(QDate(start.year, start.month, start.day))
-        self.date_to.setDate(QDate(end.year, end.month, end.day))
-
     def _on_class_changed(self) -> None:
         students = self._students_map.get(self.class_combo.currentText(), [])
         self.student_combo.blockSignals(True)
@@ -224,6 +216,14 @@ class TheoryReportPage(QWidget):
     def _refresh(self) -> None:
         self._load_data()
         self._clear_results()
+
+    def _on_period_changed(self) -> None:
+        """Смена периода: перечитать записи и пересобрать открытый отчёт."""
+        self._load_data()
+        # Признак показанного отчёта — собранные строки: isVisible() в
+        # невидимом окне всегда False, а отчёт при смене периода нужен.
+        if self._last_headers:
+            self._run_report()
 
     def _clear_results(self) -> None:
         self.table.hide()
@@ -260,19 +260,15 @@ class TheoryReportPage(QWidget):
         """Число заданий профиля, расширенное номерами из самих записей."""
         return task_count_for_records(self._records)
 
-    def _period(self) -> tuple | None:
-        return (
-            self.date_from.date(),
-            self.date_to.date(),
-        )
+    def _period(self) -> tuple:
+        return self.period.period()
 
     def _record_in_period(self, rec: dict, d_from, d_to) -> bool:
         try:
             rec_date = datetime.strptime(rec.get("test_date", "").strip(), "%Y-%m-%d").date()
         except (ValueError, TypeError):
             return False
-        q = QDate(rec_date.year, rec_date.month, rec_date.day)
-        return d_from <= q <= d_to
+        return d_from <= rec_date <= d_to
 
     # ------------------------------------------------------------- отчёты
     def _run_report(self) -> None:

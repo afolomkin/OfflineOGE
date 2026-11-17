@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.stats import scope
 from app.stats.data.teacher_reports import load_weekly_progress
 from app.ui_qt.design.charts import ChartCard, polish_axes
 from app.ui_qt.design.icons import set_icon
@@ -32,6 +33,7 @@ from app.ui_qt.stats.common import (
     load_class_list,
     make_figure,
 )
+from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
 
@@ -66,6 +68,16 @@ class ClassProgressPage(QWidget):
         self.class_combo.setFixedHeight(34)
         self.class_combo.setStyleSheet(combo_style())
         filters.addWidget(self.class_combo)
+
+        filters.addSpacing(8)
+        filters.addWidget(filter_label("Период:"))
+        # По умолчанию — период из админ-настроек; учитель может выбрать
+        # свой, не меняя настройки школы.
+        self.period = PeriodSelector(
+            allow_custom=True, default_range=scope.admin_period()
+        )
+        self.period.changed.connect(self.refresh)
+        filters.addWidget(self.period)
 
         filters.addStretch()
         build_btn = make_button("Построить", "primary", "fa5s.sync-alt")
@@ -107,8 +119,6 @@ class ClassProgressPage(QWidget):
         outer.addLayout(controls)
 
     def _init_defaults(self) -> None:
-        from app.stats import scope
-
         values = load_class_list()
         self.class_combo.addItems(values)
         selected = scope.pick_default_class(values)
@@ -124,10 +134,9 @@ class ClassProgressPage(QWidget):
             self._show_empty("Класс не выбран")
             return
 
-        # Период — админ-настройки (как в legacy).
-        from app.stats import scope
-
-        date_from, date_to = scope.admin_period_iso()
+        # Период задаётся на странице; по умолчанию — админ-настройки.
+        start, end = self.period.period()
+        date_from, date_to = start.isoformat(), end.isoformat()
 
         try:
             data, error = load_weekly_progress(

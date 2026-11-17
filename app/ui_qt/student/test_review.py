@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core import test_history_repo
+from app.core.error_log import log_ui_error
 from app.core.task_storage import TaskStorage
 from app.ui_qt.design.widgets import Card, build_header, make_button
 from app.ui_qt.stats.common import open_file, stats_table, summary_chip
@@ -57,15 +58,13 @@ def _format_seconds(value) -> str:
 
 
 def _load_record(filepath: str, student_id: int, test_id: int) -> dict | None:
+    """Находит запись теста. Ошибку чтения caller пишет в журнал."""
     db_path = os.path.join(filepath, "database.db")
-    try:
-        for record in test_history_repo.iter_records(
-            db_path, student_id=int(student_id)
-        ):
-            if int(record.get("id") or 0) == int(test_id):
-                return record
-    except Exception as exc:  # noqa: BLE001
-        print(f"[test_review] {exc}")
+    for record in test_history_repo.iter_records(
+        db_path, student_id=int(student_id)
+    ):
+        if int(record.get("id") or 0) == int(test_id):
+            return record
     return None
 
 
@@ -83,7 +82,13 @@ class TestReviewDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self._filepath = filepath
-        self._record = _load_record(filepath, student_id, test_id)
+        self._load_error = False
+        try:
+            self._record = _load_record(filepath, student_id, test_id)
+        except Exception as exc:  # noqa: BLE001 — диалог должен открыться
+            self._record = None
+            self._load_error = True
+            log_ui_error("Не удалось прочитать результат теста для разбора", exc)
         self._tasks: list[dict] = []
         self._active_number = 0
         self._theory_cache: dict[int, str] = {}
@@ -212,9 +217,16 @@ class TestReviewDialog(QDialog):
     def _fill_data(self) -> None:
         record = self._record
         if record is None:
-            self.hint.setText(
-                "В базе нет этого теста. Возможно, запись удалили в админке."
-            )
+            if self._load_error:
+                # Отличает сбой чтения базы от отсутствующей записи.
+                self.hint.setText(
+                    "Не удалось прочитать результат из базы. Проверьте, что "
+                    "папка с базой доступна, и откройте разбор снова."
+                )
+            else:
+                self.hint.setText(
+                    "В базе нет этого теста. Возможно, запись удалили в админке."
+                )
             self.practice_btn.setEnabled(False)
             self.theory_btn.setEnabled(False)
             self.mistakes_btn.setEnabled(False)
@@ -361,7 +373,8 @@ class TestReviewDialog(QDialog):
             try:
                 storage = TaskStorage(self._filepath)
                 path = storage.resolve_abs(f"{task['number']}/{image}")
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 — картинка не критична
+                log_ui_error("Не удалось открыть изображение задания", exc)
                 path = None
         if not path:
             self.image_label.setPixmap(QPixmap())

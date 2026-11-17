@@ -1,13 +1,36 @@
-Pillow
-reportlab
-matplotlib
-numpy
-scipy
-pandas
-seaborn
-plotly
-chardet
-PySide6
-customtkinter
-qtawesome
-qtpy
+# Рантайм-зависимости OfflineOGE (гуи + импорт/экспорт данных + отчёты).
+# Стиль пинов: == (точные версии). Приложение поставляется как замороженная
+# сборка PyInstaller (release/*/_internal), её окружение должно
+# воспроизводиться бит-в-бит, поэтому диапазоны здесь вредны: патч-апдейт
+# numpy/matplotlib/plotly уже ломал отрисовку. Версии сняты из рабочего .venv
+# (Windows, cp312) и сверены с release/OfflineOGE_4.0.1-031126ai_2025-2026/_internal.
+# Проверка сходимости: python tools/check_env.py
+
+# --- ГУИ (Qt) ---
+PySide6==6.12.0
+qtawesome==1.4.2
+
+# --- Легаси-ГУИ (Tk) ---
+customtkinter==6.0.0
+
+# --- Графики и вычисления ---
+matplotlib==3.11.2
+numpy==2.5.4
+scipy==1.18.1
+
+# --- Данные ---
+pandas==3.1.0
+pandastable==0.14.0
+chardet==7.7.0
+openpyxl==3.1.5
+
+# --- Документы, картинки, экспорт ---
+Pillow==13.0.0
+reportlab==5.1.0
+plotly==7.1.0
+
+# --- SSL ---
+# start.py -> _fix_ssl_for_pyinstaller() вызывает certifi.where() только в ветке
+# `if sys.frozen`, поэтому в dev-запуске пакет не нужен, а в exe обязателен.
+# Пометка frozen-only: tools/check_env.py не считает отсутствие ошибкой вне сборки.
+certifi==2026.10.23  # frozen-only

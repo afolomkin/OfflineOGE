@@ -134,6 +134,57 @@ def tail(max_lines: int = 300) -> str:
     return "".join(lines[-limit:])
 
 
+def log_ui_error(
+    context: str,
+    exc: BaseException | str,
+    *,
+    show: bool = False,
+) -> str | None:
+    """Пишет нефатальную ошибку интерфейса в журнал.
+
+    В собранном exe ``sys.stdout`` пуст, поэтому ``print`` из обработчиков
+    не видит никто: сбой чтения, автосохранения или построения графика
+    уходит в никуда. Здесь он получает ту же метку времени, окружение и
+    трассировку, что и необработанные исключения. Функция не падает сама —
+    недоступный журнал не повод ломать сценарий. При ``show=True``
+    возвращает короткую строку для показа пользователю, иначе ``None``.
+    """
+    title = str(context or "").strip() or "Ошибка интерфейса"
+    if isinstance(exc, BaseException):
+        try:
+            body = "".join(
+                traceback.format_exception(type(exc), exc, exc.__traceback__)
+            )
+        except Exception:  # noqa: BLE001 — испорченный traceback не мешает записи
+            body = f"{type(exc).__name__}: {exc}"
+    else:
+        body = str(exc)
+    parts = [
+        "ОШИБКА ИНТЕРФЕЙСА",
+        _environment(),
+        title,
+        body.rstrip() or "описание недоступно",
+        "=" * 70,
+    ]
+    try:
+        write("\n".join(parts))
+    except Exception:  # noqa: BLE001 — журнал не должен ломать программу
+        pass
+    if not show:
+        return None
+    # Для показа годится только суть ошибки, без строк traceback.
+    if isinstance(exc, BaseException):
+        try:
+            detail = "".join(
+                traceback.format_exception_only(type(exc), exc)
+            ).strip()
+        except Exception:  # noqa: BLE001 — текст ошибки может быть любым
+            detail = f"{type(exc).__name__}: {exc}"
+    else:
+        detail = str(exc).strip()
+    return f"{title}: {detail}" if detail else title
+
+
 # --------------------------------------------------------------------------- #
 # Обработчики исключений
 # --------------------------------------------------------------------------- #
@@ -280,6 +331,7 @@ __all__ = [
     "install",
     "is_installed",
     "log_path",
+    "log_ui_error",
     "tail",
     "write",
 ]

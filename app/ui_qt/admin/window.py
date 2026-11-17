@@ -123,9 +123,6 @@ def _try_import_page(section: str) -> QWidget | None:
     return cls()
 
 
-STUB_TEXTS = {}
-
-
 class PasswordDialog(QDialog):
     """Пароль администратора (из settings.admin_password), как в Тк-админке."""
 
@@ -315,19 +312,19 @@ class AdminWindow(ShellWindow):
             )
 
     def _create_page(self, section: str) -> QWidget:
-        if section in STUB_TEXTS:
-            title, text = STUB_TEXTS[section]
-            return StubPage(title, text, "fa5s.star", Theme.WARNING)
         page = _try_import_page(section)
-        if page is None:
-            page = StubPage(
-                "Раздел переносится",
-                "Старая (Tk) версия остаётся доступной: env "
-                "OGE_TK_ADMIN=1, вкладка «Администратор» главного окна.",
-                "fa5s.hourglass-half",
-                Theme.TEXT_MUTED,
-            )
-        return page
+        if page is not None:
+            return page
+        module = PAGE_MODULES.get(section, ("", ""))[0] or section
+        return StubPage(
+            "Раздел недоступен",
+            f"Не удалось загрузить раздел «{section}»: модуль {module} "
+            "отсутствует. Проверьте установку программы — возможно, сборка "
+            "не включила файлы программы или они повреждены. Подробности "
+            "ошибки печатаются в консоли запуска.",
+            "fa5s.file-circle-exclamation",
+            Theme.TEXT_MUTED,
+        )
 
     # --------------------------------------------------------------- window
     def closeEvent(self, event) -> None:  # noqa: N802

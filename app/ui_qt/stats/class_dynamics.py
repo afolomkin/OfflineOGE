@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import datetime
-
-from PySide6.QtCore import QDate, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QComboBox,
-    QDateEdit,
     QFrame,
     QHBoxLayout,
     QMessageBox,
@@ -35,11 +32,8 @@ from app.ui_qt.stats.common import (
     make_figure,
     summary_chip,
 )
+from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
-
-
-def _qdate_to_date(value: QDate) -> datetime.date:
-    return datetime.date(value.year(), value.month(), value.day())
 
 
 def _grade(score: float) -> int:
@@ -61,7 +55,6 @@ class ClassDynamicsPage(QWidget):
         super().__init__(parent)
         self._build_ui()
         self._load_classes()
-        self._apply_period()
         QTimer.singleShot(0, self.refresh)
 
     # ------------------------------------------------------------------ UI
@@ -88,21 +81,14 @@ class ClassDynamicsPage(QWidget):
         filters.addWidget(self.class_combo)
 
         filters.addSpacing(8)
-        filters.addWidget(filter_label("Период с:"))
-        self.start_edit = QDateEdit()
-        self.start_edit.setCalendarPopup(True)
-        self.start_edit.setDisplayFormat("yyyy-MM-dd")
-        self.start_edit.setFixedHeight(34)
-        self.start_edit.setStyleSheet(combo_style())
-        filters.addWidget(self.start_edit)
-
-        filters.addWidget(filter_label("по:"))
-        self.end_edit = QDateEdit()
-        self.end_edit.setCalendarPopup(True)
-        self.end_edit.setDisplayFormat("yyyy-MM-dd")
-        self.end_edit.setFixedHeight(34)
-        self.end_edit.setStyleSheet(combo_style())
-        filters.addWidget(self.end_edit)
+        filters.addWidget(filter_label("Период:"))
+        # По умолчанию — период из админ-настроек; учитель может сменить
+        # его прямо на странице.
+        self.period = PeriodSelector(
+            allow_custom=True, default_range=scope.admin_period()
+        )
+        self.period.changed.connect(self.refresh)
+        filters.addWidget(self.period)
 
         filters.addStretch()
 
@@ -146,11 +132,6 @@ class ClassDynamicsPage(QWidget):
             if index >= 0:
                 self.class_combo.setCurrentIndex(index)
 
-    def _apply_period(self) -> None:
-        start, end = scope.admin_period()
-        self.start_edit.setDate(QDate(start.year, start.month, start.day))
-        self.end_edit.setDate(QDate(end.year, end.month, end.day))
-
     # --------------------------------------------------------------- render
     def refresh(self) -> None:
         klass = self.class_combo.currentText().strip()
@@ -158,8 +139,7 @@ class ClassDynamicsPage(QWidget):
             self._show_empty("Класс не выбран — данных для отображения нет")
             return
 
-        start = _qdate_to_date(self.start_edit.date())
-        end = _qdate_to_date(self.end_edit.date())
+        start, end = self.period.period()
         if start > end:
             self._show_empty("Начало периода позже конца — проверьте даты")
             return

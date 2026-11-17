@@ -37,6 +37,7 @@ from app.ui_qt.stats.common import (
     filter_label,
     load_class_list,
 )
+from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
 CLUSTER_COLORS = ["#E11D48", "#F97316", "#8B5CF6", "#2563EB", "#0EA5E9", "#10B981"]
@@ -80,6 +81,16 @@ class ErrorAnalysisPage(QWidget):
         self.class_combo.setFixedHeight(34)
         self.class_combo.setStyleSheet(combo_style())
         filters.addWidget(self.class_combo)
+
+        filters.addSpacing(8)
+        filters.addWidget(filter_label("Период:"))
+        # По умолчанию — период из админ-настроек; период меняется здесь,
+        # без правки настроек школы.
+        self.period = PeriodSelector(
+            allow_custom=True, default_range=scope.admin_period()
+        )
+        self.period.changed.connect(self.refresh)
+        filters.addWidget(self.period)
 
         filters.addStretch()
         self.info_label = QLabel("")
@@ -137,7 +148,8 @@ class ErrorAnalysisPage(QWidget):
 
         from app.stats import scope as scope_mod
 
-        date_from, date_to = scope_mod.admin_period_iso()
+        start, end = self.period.period()
+        date_from, date_to = start.isoformat(), end.isoformat()
         try:
             data, error = load_error_matrix(
                 db_path(),

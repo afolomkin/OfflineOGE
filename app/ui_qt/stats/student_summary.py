@@ -8,15 +8,12 @@ CSV-экспорт — позже.
 
 from __future__ import annotations
 
-import datetime
-
 import numpy as np
 
-from PySide6.QtCore import QDate, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QBrush
 from PySide6.QtWidgets import (
     QComboBox,
-    QDateEdit,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -47,6 +44,7 @@ from app.ui_qt.stats.common import (
     make_figure,
     stats_table,
 )
+from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
 DANGER_SOFT = "#FEF2F2"
@@ -59,10 +57,6 @@ def _table_headers(num_tasks: int) -> list[str]:
     )
 
 
-def _qdate_to_date(value: QDate) -> datetime.date:
-    return datetime.date(value.year(), value.month(), value.day())
-
-
 class StudentSummaryPage(QWidget):
     """Повторяет Tk-панель `StudentSummaryPanel` на Qt (MVP)."""
 
@@ -73,7 +67,6 @@ class StudentSummaryPage(QWidget):
         self._num_tasks = current_profile().task_count
         self._build_ui()
         self._load_students()
-        self._apply_periods()
         QTimer.singleShot(0, self.refresh)
 
     # ------------------------------------------------------------------ UI
@@ -138,27 +131,23 @@ class StudentSummaryPage(QWidget):
 
         # Строка 2: периоды + счётчики
         period_card, row2 = build_filter_card()
+        # По умолчанию — половины периода из админ-настроек, как и раньше;
+        # каждый период можно сменить на странице.
+        (start1, end1), (start2, end2) = scope.split_admin_period()
         row2.addWidget(filter_label("Период 1:"))
-        self.start1 = QDateEdit()
-        self.end1 = QDateEdit()
-        self.start2 = QDateEdit()
-        self.end2 = QDateEdit()
-        for date_edit in (self.start1, self.end1, self.start2, self.end2):
-            date_edit.setCalendarPopup(True)
-            date_edit.setDisplayFormat("yyyy-MM-dd")
-            date_edit.setFixedHeight(34)
-            date_edit.setStyleSheet(combo_style())
-        row2.addWidget(filter_label("с:"))
-        row2.addWidget(self.start1)
-        row2.addWidget(filter_label("по:"))
-        row2.addWidget(self.end1)
+        self.period1 = PeriodSelector(
+            allow_custom=True, default_range=(start1, end1)
+        )
+        self.period1.changed.connect(self.refresh)
+        row2.addWidget(self.period1)
 
         row2.addSpacing(12)
         row2.addWidget(filter_label("Период 2:"))
-        row2.addWidget(filter_label("с:"))
-        row2.addWidget(self.start2)
-        row2.addWidget(filter_label("по:"))
-        row2.addWidget(self.end2)
+        self.period2 = PeriodSelector(
+            allow_custom=True, default_range=(start2, end2)
+        )
+        self.period2.changed.connect(self.refresh)
+        row2.addWidget(self.period2)
 
         self.count1 = QLabel("П1: 0")
         self.count2 = QLabel("П2: 0")
@@ -360,16 +349,6 @@ class StudentSummaryPage(QWidget):
         self._fill_names()
         self.refresh()
 
-    def _apply_periods(self) -> None:
-        (start1, end1), (start2, end2) = scope.split_admin_period()
-        for date_edit, value in (
-            (self.start1, start1),
-            (self.end1, end1),
-            (self.start2, start2),
-            (self.end2, end2),
-        ):
-            date_edit.setDate(QDate(value.year, value.month, value.day))
-
     # --------------------------------------------------------------- render
     def refresh(self) -> None:
         klass = self.class_combo.currentText().strip()
@@ -390,14 +369,8 @@ class StudentSummaryPage(QWidget):
                 db_path(),
                 klass or None,
                 fio_filter or None,
-                (
-                    _qdate_to_date(self.start1.date()),
-                    _qdate_to_date(self.end1.date()),
-                ),
-                (
-                    _qdate_to_date(self.start2.date()),
-                    _qdate_to_date(self.end2.date()),
-                ),
+                self.period1.period(),
+                self.period2.period(),
                 academic_year=scope.current_academic_year() or None,
             )
         except Exception as exc:

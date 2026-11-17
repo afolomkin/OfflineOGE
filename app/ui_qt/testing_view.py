@@ -16,6 +16,7 @@ from app.core import pending_sessions
 from app.core import test_history_repo
 from app.core.action_log import log_action
 from app.core.db_pool import open_read_connection
+from app.core.error_log import log_ui_error
 from app.core.offline_exchange import import_test_from_file, PACKAGE_EXTENSION
 from app.core.utils import Utils
 from app.testing.adaptive_variant import build_adaptive_variant
@@ -280,8 +281,8 @@ class TestingView(QWidget):
             main.showMaximized()
             try:
                 main.chart_panel.refresh()
-            except Exception:
-                pass
+            except Exception as exc:
+                log_ui_error("Не удалось обновить графики после теста", exc)
         self._go_home()
 
     def _on_import_test(self) -> None:
@@ -365,8 +366,28 @@ class TestingView(QWidget):
                         _state.filepath, student_key
                     )
         except Exception as ex:
-            print(f"Ошибка проверки черновика: {ex}")
+            message = log_ui_error(
+                "Не удалось проверить черновик ученика", ex, show=True
+            )
+            self._notify_problem(message)
         return False
+
+    def _notify_problem(self, text: str) -> None:
+        """Немодальное сообщение о нефатальном сбое.
+
+        Учитель уже нажал «Приступить»: модальное окно сбивало бы запуск,
+        поэтому уведомление уходит во всплывашку главного окна, а при её
+        отсутствии — в обычное предупреждение.
+        """
+        main = self.window()
+        toast = getattr(main, "show_toast", None)
+        if callable(toast):
+            try:
+                toast(text, 8000)
+                return
+            except Exception:  # noqa: BLE001 — всплывашка не критична
+                pass
+        QMessageBox.warning(self, "Предупреждение", text)
 
     def _resume_state(self, student_key: str, *, used_ids=None) -> dict | None:
         """Самая свежая копия черновика: локальный автосейв или общая папка.

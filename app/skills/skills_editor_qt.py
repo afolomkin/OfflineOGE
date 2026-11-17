@@ -5,7 +5,6 @@ import json
 import os
 import sqlite3
 import sys
-import webbrowser
 from datetime import datetime
 
 import qtawesome as qta
@@ -62,6 +61,27 @@ from app.core.tasks_repository import active_task_filenames
 from app.ui_qt.bridge import app_bridge
 from app.ui_qt.design.widgets import remove_window_close_button
 from app.ui_qt.theme import Theme
+from app.version import APP_VERSION
+
+
+def skill_stats_path() -> str:
+    """Единый путь к ``skill_stats.json`` для редактора и генератора графиков.
+
+    Файл пишет расчёт статистики (``StatsCalculationDialog``) и читают
+    визуализация редактора и ``SkillLabeler``. Раньше путь считался в двух
+    местах по-разному: редактор — от ``__file__``, генератор — от
+    ``sys.executable`` при ``sys.frozen``. В собранном exe это разные
+    каталоги, и сохранённая статистика не находилась.
+
+    Dev: рядом с исходниками пакета (``app/skill_stats.json``).
+    Frozen: рядом с ``.exe`` — ``__file__`` внутри PyInstaller указывает
+    во временный каталог распаковки, который удаляется при выходе.
+    """
+    if getattr(sys, "frozen", False):
+        base_dir = os.path.dirname(os.path.abspath(sys.executable))
+    else:
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base_dir, "skill_stats.json")
 
 
 def _shadow(widget, blur=Theme.CARD_SHADOW_BLUR, offset_y=3):
@@ -1964,11 +1984,11 @@ class SkillsEditorQt(QMainWindow):
 
     def __init__(self, parent=None, base_path=None):
         super().__init__(parent)
-        self.setWindowTitle("Редактор навыков заданий v.5.0")
+        self.setWindowTitle(f"Редактор навыков заданий v.{APP_VERSION}")
         remove_window_close_button(self)
         self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
 
-        # Determine path
+        # Каталог данных: папка с database.db и картинками заданий.
         if base_path:
             self.image_base = base_path
         elif _state.filepath:
@@ -1981,9 +2001,7 @@ class SkillsEditorQt(QMainWindow):
 
         self.image_base = self.image_base.rstrip("/").rstrip("\\")
         self.db_file = os.path.join(self.image_base, "database.db")
-        self.skill_stats_output = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "skill_stats.json"
-        )
+        self.skill_stats_output = skill_stats_path()
 
         screen = QApplication.primaryScreen().geometry()
         w = min(1280, int(screen.width() * 0.94))
@@ -2071,7 +2089,7 @@ class SkillsEditorQt(QMainWindow):
         t_label.setStyleSheet(f"font-size: 18px; font-weight: bold; color: {Theme.TEXT_PRIMARY}; border: none;")
         title_row.addWidget(t_label)
 
-        ver_badge = QLabel("v.5.0 • PySide6")
+        ver_badge = QLabel(f"PySide6 • v{APP_VERSION}")
         ver_badge.setStyleSheet(f"""
             QLabel {{
                 background-color: {Theme.PRIMARY_LIGHT};

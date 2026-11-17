@@ -539,7 +539,7 @@ class ParentMeetingPage(QWidget):
         report = self._report
         if report is None or not report.rows:
             QMessageBox.information(
-                self, "PDF", "Нет данных. Выберите класс и период с тестами."
+                self, "Экспорт PDF", "Нет данных. Выберите класс и период с тестами."
             )
             return
         path, _ = QFileDialog.getSaveFileName(
@@ -556,7 +556,7 @@ class ParentMeetingPage(QWidget):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Ошибка", f"Не удалось создать PDF:\n{exc}")
             return
-        QMessageBox.information(self, "PDF", f"Сводка сохранена:\n{path}")
+        QMessageBox.information(self, "Экспорт PDF", f"Сводка сохранена:\n{path}")
 
     def _export_csv(self) -> None:
         report = self._report

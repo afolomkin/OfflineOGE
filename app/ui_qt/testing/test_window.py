@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import sys
 import threading
 import time
 from functools import partial
@@ -30,6 +29,7 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core import anti_cheat
 from app.core import pending_sessions
+from app.core.error_log import log_ui_error
 from app.ui_qt.design.widgets import (
     Card,
     apply_card,
@@ -611,6 +611,9 @@ class TestWindow(QMainWindow):
         self._last_autosave_at = 0.0
         #: Отложенный повтор автосохранения, если запись шла слишком часто.
         self._autosave_pending = False
+        #: Последнее сообщение о сбое сохранения: не показываем его повторно,
+        #: пока проблема не исчезнет.
+        self._save_problem = ""
 
         title = _state.oge_title or "Тестирование"
         if self.session.practice:
@@ -877,6 +880,20 @@ class TestWindow(QMainWindow):
             "font-size: 13px; font-weight: bold;"
         )
         ll.addWidget(self.focus_banner)
+
+        # Полоса о сбое сохранения: автосохранение повторяется часто, поэтому
+        # окно на каждый сбой не показываем — только этот баннер.
+        self.save_banner = QLabel("")
+        self.save_banner.setWordWrap(True)
+        self.save_banner.setVisible(False)
+        self.save_banner.setStyleSheet(
+            f"background-color: {tint(Theme.DANGER, 0.16)};"
+            f"color: {Theme.TEXT_PRIMARY};"
+            f"border: 1px solid {tint(Theme.DANGER, 0.45)};"
+            f"border-radius: {Theme.RADIUS_MD}px; padding: 8px 12px;"
+            "font-size: 13px; font-weight: bold;"
+        )
+        ll.addWidget(self.save_banner)
 
         self.canvas_card = QFrame()
         apply_card(self.canvas_card, Theme.RADIUS_LG)
@@ -1420,11 +1437,15 @@ class TestWindow(QMainWindow):
                 focus_lost_count=lost, focus_away_seconds=away
             )
         except Exception as ex:  # noqa: BLE001 — автосейв не прерывает тест
-            print(f"[TestWindow] Автосохранение не удалось: {ex}", file=sys.stderr)
+            message = log_ui_error(
+                "Не удалось автосохранить ответы ученика", ex, show=True
+            )
+            self._notify_save_problem(message)
             return
         if saved:
             self._last_autosave_at = time.monotonic()
             self._dirty = False
+            self._clear_save_problem()
 
     def _autosave_deferred(self) -> None:
         """Повтор автосохранения, отложенный из-за минимального интервала."""
@@ -1441,6 +1462,37 @@ class TestWindow(QMainWindow):
             timer = getattr(self, name, None)
             if timer is not None:
                 timer.stop()
+
+    def _notify_save_problem(self, text: str) -> None:
+        """Показывает сбой сохранения без модального окна.
+
+        Автосохранение повторяется каждые несколько секунд: окно на каждый
+        сбой сделало бы тест невыносимым. Поэтому — баннер в окне теста и
+        уведомление главного окна, один раз до устранения проблемы.
+        """
+        if not text or self._save_problem == text:
+            return
+        self._save_problem = text
+        banner = getattr(self, "save_banner", None)
+        if banner is not None:
+            banner.setText(text)
+            banner.show()
+        main = self.window()
+        toast = getattr(main, "show_toast", None)
+        if callable(toast):
+            try:
+                toast(text, 8000)
+            except Exception:  # noqa: BLE001 — уведомление не главное
+                pass
+
+    def _clear_save_problem(self) -> None:
+        """Убирает сообщение о сбое сохранения после успешной записи."""
+        if not self._save_problem:
+            return
+        self._save_problem = ""
+        banner = getattr(self, "save_banner", None)
+        if banner is not None:
+            banner.hide()
 
     # ------------------------------------------------------------------ theory
     def _open_theory(self) -> None:
@@ -1496,7 +1548,7 @@ class TestWindow(QMainWindow):
             self._chat_win.raise_()
             self._chat_win.activateWindow()
         except Exception as ex:
-            print(f"[TestWindow] Ошибка открытия чата: {ex}")
+            log_ui_error("Не удалось открыть окно чата", ex)
             QMessageBox.warning(
                 self,
                 "Почта",
@@ -1516,8 +1568,8 @@ class TestWindow(QMainWindow):
             manager = MessageManager(self.session.db_path)
             unread = manager.get_unread_count(self.session.student_id, for_student=True)
             self.chat_btn.setText(f"Почта ({unread})" if unread else "Почта")
-        except Exception:
-            pass
+        except Exception as ex:
+            log_ui_error("Не удалось обновить счётчик непрочитанных сообщений", ex)
 
     # ------------------------------------------------------------------ focus
     def _on_app_state_changed(self, state) -> None:
@@ -1564,6 +1616,7 @@ class TestWindow(QMainWindow):
                 focus_lost_count=lost, focus_away_seconds=away
             )
         except Exception as ex:  # noqa: BLE001 — показываем ученику
+            log_ui_error("Не удалось сохранить тест в черновики", ex)
             QMessageBox.critical(
                 self, "Ошибка", f"Не удалось сохранить тест:\n{ex}"
             )
@@ -1613,6 +1666,7 @@ class TestWindow(QMainWindow):
                 focus_lost_count=lost, focus_away_seconds=away
             )
         except Exception as ex:
+            log_ui_error("Не удалось сдать работу (записать результат)", ex)
             QApplication.restoreOverrideCursor()
             self._set_busy(False)
             # Сдача не удалась — продолжаем страховать ответы автосохранением.
@@ -1744,8 +1798,7 @@ class TestWindow(QMainWindow):
                 self.session.filepath, self.session.student_key
             )
         except Exception as ex:  # noqa: BLE001 — выход важнее уборки
-            print(f"[TestWindow] Не удалось удалить черновик: {ex}",
-                  file=sys.stderr)
+            log_ui_error("Не удалось удалить черновик попытки", ex)
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if not self._finished and not self._closing:

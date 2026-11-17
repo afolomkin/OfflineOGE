@@ -7,13 +7,10 @@
 
 from __future__ import annotations
 
-import datetime
-
-from PySide6.QtCore import QDate, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDateEdit,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -39,11 +36,8 @@ from app.ui_qt.stats.common import (
     make_figure,
     chart_color,
 )
+from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
-
-
-def _qdate_to_date(value: QDate) -> datetime.date:
-    return datetime.date(value.year(), value.month(), value.day())
 
 
 class FatigueAnalysisPage(QWidget):
@@ -86,17 +80,12 @@ class FatigueAnalysisPage(QWidget):
         panel.addWidget(self.class_combo)
 
         panel.addWidget(filter_label("Период:"))
-        self.start_edit = QDateEdit()
-        self.end_edit = QDateEdit()
-        for edit in (self.start_edit, self.end_edit):
-            edit.setCalendarPopup(True)
-            edit.setDisplayFormat("yyyy-MM-dd")
-            edit.setFixedHeight(34)
-            edit.setStyleSheet(combo_style())
-        row = QHBoxLayout()
-        row.addWidget(self.start_edit, 1)
-        row.addWidget(self.end_edit, 1)
-        panel.addLayout(row)
+        # По умолчанию — период из админ-настроек; меняется на странице.
+        self.period = PeriodSelector(
+            allow_custom=True, default_range=scope.admin_period()
+        )
+        self.period.changed.connect(self.refresh)
+        panel.addWidget(self.period)
 
         select_row = QHBoxLayout()
         select_all_btn = make_button("Все", "secondary", height=28)
@@ -156,9 +145,6 @@ class FatigueAnalysisPage(QWidget):
             index = self.class_combo.findText(selected)
             if index >= 0:
                 self.class_combo.setCurrentIndex(index)
-        start, end = scope.admin_period()
-        self.start_edit.setDate(QDate(start.year, start.month, start.day))
-        self.end_edit.setDate(QDate(end.year, end.month, end.day))
         self._on_class_changed()
         self.chart_layout.addWidget(
             empty_state("Выберите учеников и постройте график")
@@ -216,8 +202,7 @@ class FatigueAnalysisPage(QWidget):
             self.chart_layout.addStretch()
             return
 
-        start = _qdate_to_date(self.start_edit.date())
-        end = _qdate_to_date(self.end_edit.date())
+        start, end = self.period.period()
         try:
             data, error = load_fatigue_data(
                 db_path(),

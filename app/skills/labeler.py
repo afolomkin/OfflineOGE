@@ -1,6 +1,7 @@
 """Auto-split from start.py (classes: SkillLabeler)."""
 
 from app._deps import *  # noqa: F401,F403
+import tempfile
 import tkinter as tk
 import tkinter.ttk as ttk
 import customtkinter as ctk
@@ -15,6 +16,27 @@ from app.core import ref_cache, test_history_repo
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import active_task_filenames
+
+
+def _chart_output_dir() -> str:
+    """Каталог для HTML-графиков редактора навыков.
+
+    Раньше файл писался относительным путём, то есть в текущий рабочий
+    каталог процесса: у Qt-редактора и у встроенного Tk-редактора он
+    получался разным, а при запуске из ярлыка — непредсказуемым. Складываем
+    графики в пользовательский каталог приложения рядом с кэшем графиков.
+    """
+    base = (
+        os.environ.get("LOCALAPPDATA")
+        or os.environ.get("APPDATA")
+        or tempfile.gettempdir()
+    )
+    return os.path.join(base, "OfflineOGE", "charts")
+
+
+def _chart_output_path(filename: str) -> str:
+    """Абсолютный путь для HTML-файла графика."""
+    return os.path.join(_chart_output_dir(), os.path.basename(filename))
 
 
 def _message(kind, title, text):
@@ -95,7 +117,11 @@ class SkillLabeler:
         self.image_base = self.image_base.rstrip("/").rstrip("\\")
 
         self.db_file = os.path.join(self.image_base, "database.db")
-        self.skill_stats_output = os.path.join(base_dir, "skill_stats.json")
+        # Путь к статистике общий с Qt-редактором (см. skill_stats_path):
+        # иначе запись и чтение уходили в разные файлы в собранном exe.
+        from app.skills.skills_editor_qt import skill_stats_path
+
+        self.skill_stats_output = skill_stats_path()
 
         self.embedded = bool(embedded)
         self.container = container
@@ -1901,15 +1927,21 @@ class SkillLabeler:
         self._save_and_show_html(fig, "summary_dashboard_new.html")
 
     def _save_and_show_html(self, fig, filename):
-        """Сохранение графика в HTML и открытие в браузере."""
+        """Сохранение графика в HTML и открытие в браузере.
+
+        Файл кладём в отдельный каталог и открываем по абсолютному пути:
+        относительный путь зависел от рабочего каталога процесса.
+        """
+        path = _chart_output_path(filename)
         try:
-            plot(fig, filename=filename, auto_open=False, include_plotlyjs="cdn")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            plot(fig, filename=path, auto_open=False, include_plotlyjs="cdn")
 
             result = _message(
-                "askyesno", "Готово", f"График сохранён: {filename}\n\nОткрыть в браузере?"
+                "askyesno", "Готово", f"График сохранён: {path}\n\nОткрыть в браузере?"
             )
             if result:
-                webbrowser.open(filename)
+                webbrowser.open(path)
         except Exception as e:
             _message("showerror", "Ошибка", f"Не удалось создать график: {e}")
 

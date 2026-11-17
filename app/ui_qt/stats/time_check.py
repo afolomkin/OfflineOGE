@@ -7,13 +7,10 @@
 
 from __future__ import annotations
 
-import datetime
-
-from PySide6.QtCore import QDate, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox,
-    QDateEdit,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -36,6 +33,7 @@ from app.ui_qt.stats.common import (
     load_class_list,
     stats_table,
 )
+from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
 # Быстро и неверно — ошибка (красный), быстро и верно — подозрительно (янтарный).
@@ -48,10 +46,6 @@ def _table_headers(num_tasks: int) -> list[str]:
         + [str(index) for index in range(1, num_tasks + 1)]
         + ["Общее время", "Сумма", "Теория"]
     )
-
-
-def _qdate_to_date(value: QDate) -> datetime.date:
-    return datetime.date(value.year(), value.month(), value.day())
 
 
 class TimeCheckPage(QWidget):
@@ -87,17 +81,13 @@ class TimeCheckPage(QWidget):
         filters.addWidget(self.class_combo)
 
         filters.addSpacing(8)
-        filters.addWidget(filter_label("Период с:"))
-        self.start_edit = QDateEdit()
-        self.end_edit = QDateEdit()
-        for edit in (self.start_edit, self.end_edit):
-            edit.setCalendarPopup(True)
-            edit.setDisplayFormat("yyyy-MM-dd")
-            edit.setFixedHeight(34)
-            edit.setStyleSheet(combo_style())
-        filters.addWidget(self.start_edit)
-        filters.addWidget(filter_label("по:"))
-        filters.addWidget(self.end_edit)
+        filters.addWidget(filter_label("Период:"))
+        # По умолчанию — период из админ-настроек; меняется на странице.
+        self.period = PeriodSelector(
+            allow_custom=True, default_range=scope.admin_period()
+        )
+        self.period.changed.connect(self.refresh)
+        filters.addWidget(self.period)
 
         filters.addSpacing(8)
         filters.addWidget(filter_label("Порог (мин):"))
@@ -148,9 +138,6 @@ class TimeCheckPage(QWidget):
             index = self.class_combo.findText(selected)
             if index >= 0:
                 self.class_combo.setCurrentIndex(index)
-        start, end = scope.admin_period()
-        self.start_edit.setDate(QDate(start.year, start.month, start.day))
-        self.end_edit.setDate(QDate(end.year, end.month, end.day))
         self.refresh()
 
     def refresh(self) -> None:
@@ -167,8 +154,7 @@ class TimeCheckPage(QWidget):
             )
             return
 
-        start = _qdate_to_date(self.start_edit.date())
-        end = _qdate_to_date(self.end_edit.date())
+        start, end = self.period.period()
         try:
             rows = load_time_check(
                 db_path(),

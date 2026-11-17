@@ -11,12 +11,11 @@ import datetime
 
 import numpy as np
 
-from PySide6.QtCore import QDate, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDateEdit,
     QFrame,
     QLabel,
     QMessageBox,
@@ -44,6 +43,7 @@ from app.ui_qt.stats.common import (
     radio_style,
     stats_table,
 )
+from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
 TREND_COLORS = {
@@ -51,19 +51,6 @@ TREND_COLORS = {
     "decline": "#BE123C",
     "stable": Theme.TEXT_MUTED,
 }
-
-
-def _qdate_to_date(value: QDate) -> datetime.date:
-    return datetime.date(value.year(), value.month(), value.day())
-
-
-def _make_date_edit() -> QDateEdit:
-    edit = QDateEdit()
-    edit.setCalendarPopup(True)
-    edit.setDisplayFormat("yyyy-MM-dd")
-    edit.setFixedHeight(34)
-    edit.setStyleSheet(combo_style())
-    return edit
 
 
 class TheoryAnalysisPage(QWidget):
@@ -98,22 +85,21 @@ class TheoryAnalysisPage(QWidget):
         filters.addWidget(self.class_combo)
 
         filters.addSpacing(8)
+        (start1, end1), (start2, end2) = scope.split_admin_period()
         filters.addWidget(filter_label("Период 1:"))
-        filters.addWidget(filter_label("с:"))
-        self.start1 = _make_date_edit()
-        filters.addWidget(self.start1)
-        filters.addWidget(filter_label("по:"))
-        self.end1 = _make_date_edit()
-        filters.addWidget(self.end1)
+        self.period1 = PeriodSelector(
+            allow_custom=True, default_range=(start1, end1)
+        )
+        self.period1.changed.connect(self.refresh)
+        filters.addWidget(self.period1)
 
         filters.addSpacing(8)
         filters.addWidget(filter_label("Период 2:"))
-        filters.addWidget(filter_label("с:"))
-        self.start2 = _make_date_edit()
-        filters.addWidget(self.start2)
-        filters.addWidget(filter_label("по:"))
-        self.end2 = _make_date_edit()
-        filters.addWidget(self.end2)
+        self.period2 = PeriodSelector(
+            allow_custom=True, default_range=(start2, end2)
+        )
+        self.period2.changed.connect(self.refresh)
+        filters.addWidget(self.period2)
 
         filters.addStretch()
         analyze_btn = make_button("Анализировать", "primary", "fa5s.search")
@@ -147,14 +133,6 @@ class TheoryAnalysisPage(QWidget):
             index = self.class_combo.findText(selected)
             if index >= 0:
                 self.class_combo.setCurrentIndex(index)
-        (start1, end1), (start2, end2) = scope.split_admin_period()
-        for edit, value in (
-            (self.start1, start1),
-            (self.end1, end1),
-            (self.start2, start2),
-            (self.end2, end2),
-        ):
-            edit.setDate(QDate(value.year, value.month, value.day))
         self.refresh()
 
     def refresh(self) -> None:
@@ -168,14 +146,8 @@ class TheoryAnalysisPage(QWidget):
             summary = load_theory_summary(
                 db_path(),
                 klass,
-                (
-                    _qdate_to_date(self.start1.date()),
-                    _qdate_to_date(self.end1.date()),
-                ),
-                (
-                    _qdate_to_date(self.start2.date()),
-                    _qdate_to_date(self.end2.date()),
-                ),
+                self.period1.period(),
+                self.period2.period(),
                 academic_year=scope.current_academic_year() or None,
             )
         except Exception as exc:
@@ -248,19 +220,20 @@ class TheoryGraphPage(QWidget):
         outer.addWidget(classes_card)
 
         periods_card, periods_row = build_filter_card()
+        (start1, end1), (start2, end2) = scope.split_admin_period()
         periods_row.addWidget(filter_label("Период 1:"))
-        self.start1 = _make_date_edit()
-        periods_row.addWidget(self.start1)
-        periods_row.addWidget(filter_label("по:"))
-        self.end1 = _make_date_edit()
-        periods_row.addWidget(self.end1)
+        self.period1 = PeriodSelector(
+            allow_custom=True, default_range=(start1, end1)
+        )
+        self.period1.changed.connect(self.refresh)
+        periods_row.addWidget(self.period1)
         periods_row.addSpacing(16)
         periods_row.addWidget(filter_label("Период 2:"))
-        self.start2 = _make_date_edit()
-        periods_row.addWidget(self.start2)
-        periods_row.addWidget(filter_label("по:"))
-        self.end2 = _make_date_edit()
-        periods_row.addWidget(self.end2)
+        self.period2 = PeriodSelector(
+            allow_custom=True, default_range=(start2, end2)
+        )
+        self.period2.changed.connect(self.refresh)
+        periods_row.addWidget(self.period2)
         outer.addWidget(periods_card)
 
         controls_card, controls_row = build_filter_card()
@@ -313,15 +286,6 @@ class TheoryGraphPage(QWidget):
         if default in self._class_checks:
             self._class_checks[default].setChecked(True)
 
-        (start1, end1), (start2, end2) = scope.split_admin_period()
-        for edit, value in (
-            (self.start1, start1),
-            (self.end1, end1),
-            (self.start2, start2),
-            (self.end2, end2),
-        ):
-            edit.setDate(QDate(value.year, value.month, value.day))
-
         self.refresh()
 
     def _save_png(self) -> None:
@@ -332,7 +296,7 @@ class TheoryGraphPage(QWidget):
             cls for cls, check in self._class_checks.items() if check.isChecked()
         ]
         if not selected_classes:
-            QMessageBox.information(self, "Инфо", "Выбери классы!")
+            QMessageBox.information(self, "Инфо", "Выберите классы")
             return
         count = len(selected_classes)
         default_name = f"2периода_{count}_классов.png"
@@ -349,10 +313,8 @@ class TheoryGraphPage(QWidget):
 
     def _export_figures(self, path: str) -> None:
         """Отрисовать выбранные классы в PNG-файл."""
-        start1 = _qdate_to_date(self.start1.date())
-        end1 = _qdate_to_date(self.end1.date())
-        start2 = _qdate_to_date(self.start2.date())
-        end2 = _qdate_to_date(self.end2.date())
+        start1, end1 = self.period1.period()
+        start2, end2 = self.period2.period()
         use_smooth = self.smooth_radio.isChecked()
         show_sum = self.show_sum.isChecked()
         periods = (
@@ -384,14 +346,12 @@ class TheoryGraphPage(QWidget):
             cls for cls, check in self._class_checks.items() if check.isChecked()
         ]
         if not selected_classes:
-            self.chart_layout.addWidget(empty_state("Выбери классы!"))
+            self.chart_layout.addWidget(empty_state("Выберите классы"))
             self.chart_layout.addStretch()
             return
 
-        start1 = _qdate_to_date(self.start1.date())
-        end1 = _qdate_to_date(self.end1.date())
-        start2 = _qdate_to_date(self.start2.date())
-        end2 = _qdate_to_date(self.end2.date())
+        start1, end1 = self.period1.period()
+        start2, end2 = self.period2.period()
         if start1 > end1 or start2 > end2:
             self.chart_layout.addWidget(
                 empty_state("Ошибка даты: начало позже конца")

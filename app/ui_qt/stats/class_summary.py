@@ -109,7 +109,7 @@ class ClassSummaryPage(QWidget):
         journal_btn = make_button("Журнал", "primary", "fa5s.table", height=32)
         journal_btn.setToolTip("Открыть журнал класса")
         journal_btn.clicked.connect(self._open_journal)
-        csv_btn = make_button("CSV", "secondary", height=32)
+        csv_btn = make_button("Экспорт CSV", "secondary", height=32)
         csv_btn.setToolTip("Экспорт таблицы в CSV")
         csv_btn.clicked.connect(self._export_csv)
         variant_btn = make_button("Разбор проблемных заданий", "warning", "fa5s.play-circle", height=32)

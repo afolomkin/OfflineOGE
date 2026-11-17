@@ -8,12 +8,9 @@
 
 from __future__ import annotations
 
-import datetime
-
-from PySide6.QtCore import QDate, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
-    QDateEdit,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -43,6 +40,7 @@ from app.ui_qt.stats.common import (
     load_class_list,
     make_figure,
 )
+from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
 ISSUE_STYLE = {
@@ -58,10 +56,6 @@ def _risk(severity: int) -> tuple[str, str]:
     if severity >= 3:
         return "Средний риск", Theme.WARNING
     return "Низкий риск", Theme.PRIMARY
-
-
-def _qdate_to_date(value: QDate) -> datetime.date:
-    return datetime.date(value.year(), value.month(), value.day())
 
 
 class PatternAnalysisPage(QWidget):
@@ -96,17 +90,13 @@ class PatternAnalysisPage(QWidget):
         filters.addWidget(self.class_combo)
 
         filters.addSpacing(8)
-        filters.addWidget(filter_label("Период с:"))
-        self.start_edit = QDateEdit()
-        self.end_edit = QDateEdit()
-        for edit in (self.start_edit, self.end_edit):
-            edit.setCalendarPopup(True)
-            edit.setDisplayFormat("yyyy-MM-dd")
-            edit.setFixedHeight(34)
-            edit.setStyleSheet(combo_style())
-        filters.addWidget(self.start_edit)
-        filters.addWidget(filter_label("по:"))
-        filters.addWidget(self.end_edit)
+        filters.addWidget(filter_label("Период:"))
+        # По умолчанию — период из админ-настроек; меняется на странице.
+        self.period = PeriodSelector(
+            allow_custom=True, default_range=scope.admin_period()
+        )
+        self.period.changed.connect(self.refresh)
+        filters.addWidget(self.period)
 
         filters.addStretch()
         self.info_label = QLabel("")
@@ -147,9 +137,6 @@ class PatternAnalysisPage(QWidget):
             index = self.class_combo.findText(selected)
             if index >= 0:
                 self.class_combo.setCurrentIndex(index)
-        start, end = scope.admin_period()
-        self.start_edit.setDate(QDate(start.year, start.month, start.day))
-        self.end_edit.setDate(QDate(end.year, end.month, end.day))
         self.refresh()
 
     def _clear(self, layout) -> None:
@@ -167,8 +154,7 @@ class PatternAnalysisPage(QWidget):
             self.info_label.setText("Класс не выбран")
             return
 
-        start = _qdate_to_date(self.start_edit.date())
-        end = _qdate_to_date(self.end_edit.date())
+        start, end = self.period.period()
         try:
             data, error = load_pattern_data(
                 db_path(),

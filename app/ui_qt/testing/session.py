@@ -25,6 +25,7 @@ from app.core import (
     settings_repo,
 )
 from app.core.db_pool import SCREEN_TIMEOUT, get_connection
+from app.core.error_log import log_ui_error, write as log_line
 from app.core.subject_profile import current_profile
 from app.core.tasks_repository import get_answer_map
 from app.core.utils import Utils
@@ -336,12 +337,15 @@ class TestSession:
                 self.level = int(row[0] or 0)
                 self.plant_stage = int(row[1] or 0)
         except Exception as ex:
-            print(f"[TestSession] Не удалось прочитать данные ученика: {ex}")
+            log_ui_error(
+                "Не удалось прочитать уровень и стадию растения ученика", ex
+            )
 
         try:
             perm = settings_repo.get_int_setting(self.filepath, "theory_perm_level", -1)
             self.theory_available = perm != -1 and self.level <= perm
-        except Exception:
+        except Exception as ex:
+            log_ui_error("Не удалось прочитать доступ к теории", ex)
             self.theory_available = False
 
     def _prepare_state(self) -> None:
@@ -519,7 +523,7 @@ class TestSession:
                 self._last_saved_at = time.time()
             return saved
         except Exception as ex:
-            print(f"[TestSession] Ошибка сохранения отложенной сессии: {ex}")
+            log_ui_error("Не удалось сохранить отложенную сессию", ex)
             return False
 
     def _load_newest_state(self) -> tuple[dict | None, float]:
@@ -532,24 +536,28 @@ class TestSession:
         """
         try:
             shared_at = self._pending_saved_at()
-        except Exception:
+        except Exception as ex:
+            log_ui_error("Не удалось узнать время отложенной сессии", ex)
             shared_at = 0.0
         try:
             local_at = self._local_saved_at()
-        except Exception:
+        except Exception as ex:
+            log_ui_error("Не удалось узнать время локального автосохранения", ex)
             local_at = 0.0
 
         if local_at and (not shared_at or local_at > shared_at):
             try:
                 local = pending_sessions.load_autosave(self.student_key)
-            except Exception:
+            except Exception as ex:
+                log_ui_error("Не удалось прочитать локальное автосохранение", ex)
                 local = None
             if local:
                 return local, local_at
 
         try:
             shared = pending_sessions.load_session(self.filepath, self.student_key)
-        except Exception:
+        except Exception as ex:
+            log_ui_error("Не удалось прочитать отложенную сессию", ex)
             shared = None
         if shared:
             return shared, shared_at
@@ -589,8 +597,8 @@ class TestSession:
                 f"Тест отложен: {self.lname} {self.fname} ({self.klass}), "
                 f"вариант №{self.variant}"
             )
-        except Exception:
-            pass
+        except Exception as ex:
+            log_ui_error("Не удалось записать в файловый журнал", ex)
 
     def _write_autosave(self, total_spent: float) -> bool:
         """Пишет ход теста на диск этого компьютера, не трогая сеть.
@@ -607,7 +615,7 @@ class TestSession:
             )
             return pending_sessions.save_autosave(self.student_key, payload)
         except Exception as ex:
-            print(f"[TestSession] Ошибка автосохранения: {ex}")
+            log_ui_error("Не удалось записать автосохранение ответов", ex)
             return False
 
     def autosave(
@@ -658,7 +666,7 @@ class TestSession:
             # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
             return int(row[0]) if row else 0
         except Exception as ex:
-            print(f"[TestSession] Ошибка поиска student_id: {ex}")
+            log_ui_error("Не удалось определить id ученика", ex)
             return 0
 
     @staticmethod
@@ -715,8 +723,10 @@ class TestSession:
             if not self.no_save:
                 try:
                     self.save_for_later()
-                except Exception:
-                    pass
+                except Exception as save_ex:
+                    log_ui_error(
+                        "Не удалось сохранить ответы перед сдачей", save_ex
+                    )
             raise RuntimeError(f"Не удалось загрузить ответы к заданиям: {ex}") from ex
 
         task_results: list[tuple[int, str, bool]] = []
@@ -802,8 +812,11 @@ class TestSession:
             except Exception as ex:
                 try:
                     self.save_for_later()
-                except Exception:
-                    pass
+                except Exception as save_ex:
+                    log_ui_error(
+                        "Не удалось сохранить ответы при сбое записи результата",
+                        save_ex,
+                    )
                 raise RuntimeError(f"Не удалось сохранить результат теста: {ex}") from ex
 
             if not self.queued_result:
@@ -819,7 +832,7 @@ class TestSession:
                 try:
                     self.utils.delete_student_session(self.student_key)
                 except Exception as ex:
-                    print(f"[TestSession] Ошибка удаления сессии: {ex}")
+                    log_ui_error("Не удалось удалить отложенную сессию", ex)
 
             self._pending_analytics = (task_results, current_ay, saved_test_id)
         else:
@@ -837,18 +850,20 @@ class TestSession:
                         student_id=self.student_id or None,
                     )
                 except Exception as ex:
-                    print(f"[TestSession] Ошибка обновления навыков: {ex}")
+                    log_ui_error("Не удалось обновить навыки ученика", ex)
                     try:
                         self.utils.filelog(f"Ошибка обновления навыков: {ex}")
-                    except Exception:
-                        pass
+                    except Exception as log_ex:
+                        log_ui_error(
+                            "Не удалось записать ошибку навыков в журнал", log_ex
+                        )
             drafts_to_save = self._collect_drafts(image_names, user_ans_log)
 
         if not self.no_save and self.offline_mode:
             try:
                 self.utils.filelog(self._finish_log_text(total_score, grade))
-            except Exception:
-                pass
+            except Exception as ex:
+                log_ui_error("Не удалось записать итог теста в журнал", ex)
 
         # Результат ушёл в базу, в очередь или в отложенную сессию — локальная
         # копия хода больше не нужна. Исключение: queued_local, когда результат
@@ -1003,7 +1018,9 @@ class TestSession:
             _state.skills_updated_flag = False
             try:
                 path = result_queue.enqueue(job)
-                print(f"[TestSession] база занята ({exc}); результат в очереди: {path}")
+                log_ui_error(
+                    "База занята: результат теста отложен в очередь", exc
+                )
             except (OSError, sqlite3.Error, RuntimeError) as queue_exc:
                 # Очередь тоже недоступна: держим результат в отложенной
                 # сессии — она уйдёт в базу при следующем старте.
@@ -1012,15 +1029,16 @@ class TestSession:
                     include_drawings=True,
                     total_spent=self.elapsed_total(),
                 )
-                print(
-                    f"[TestSession] очередь недоступна ({queue_exc}); "
-                    "результат в отложенной сессии"
+                log_ui_error(
+                    "Очередь результатов недоступна: результат в отложенной "
+                    "сессии ученика",
+                    queue_exc,
                 )
             # Будим фон: как только база освободится, запись уедет в неё.
             try:
                 result_queue.notify()
             except (OSError, RuntimeError) as notify_exc:
-                print(f"[TestSession] не удалось разбудить очередь: {notify_exc}")
+                log_ui_error("Не удалось разбудить очередь результатов", notify_exc)
             return None
 
         if plant_stage is not None:
@@ -1075,13 +1093,13 @@ class TestSession:
             return
         try:
             if len(presence.read_entries(self.filepath)) > 1:
-                print(
-                    "[TestSession] автокорректировка уровней пропущена: "
+                log_line(
+                    "Автокорректировка уровней заданий пропущена: "
                     "работают другие копии программы"
                 )
                 return
-        except Exception:
-            pass
+        except Exception as ex:
+            log_ui_error("Не удалось проверить активные копии программы", ex)
         try:
             changes = adaptive.recalculate_task_levels_after_test(
                 self.filepath,
@@ -1095,10 +1113,12 @@ class TestSession:
                 )
                 try:
                     self.utils.filelog(f"Автокорректировка уровней заданий: {summary}")
-                except Exception:
-                    pass
+                except Exception as log_ex:
+                    log_ui_error(
+                        "Не удалось записать автокорректировку в журнал", log_ex
+                    )
         except Exception as ex:
-            print(f"[TestSession] Ошибка автокорректировки уровней: {ex}")
+            log_ui_error("Ошибка автокорректировки уровней заданий", ex)
 
     def _build_compliment(self) -> str:
         try:
@@ -1111,7 +1131,7 @@ class TestSession:
                 scores=self.scores,
             )
         except Exception as ex:
-            print(f"[TestSession] Ошибка комплимента: {ex}")
+            log_ui_error("Не удалось подобрать комплимент", ex)
             return ""
 
     def _build_recommendations(
@@ -1139,5 +1159,5 @@ class TestSession:
                 duration_minutes=self.duration_minutes,
             )
         except Exception as ex:
-            print(f"[TestSession] Ошибка рекомендаций: {ex}")
+            log_ui_error("Не удалось построить рекомендации", ex)
             return []
