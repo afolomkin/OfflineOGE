@@ -41,10 +41,12 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import sqlite3
 from datetime import datetime
 from typing import Iterable, Iterator
 
+from app.core import schema_probe
 from app.core.db_pool import (
     READ_TIMEOUT,
     SCREEN_TIMEOUT,
@@ -94,22 +96,62 @@ def _connect(db_path: str) -> sqlite3.Connection:
     return get_connection(db_path)
 
 
+#: Базы, в которых наличие и колонки ``test_history`` уже проверены. Проверка
+#: делает два запроса (sqlite_master + PRAGMA table_info) и вызывалась при
+#: каждом чтении истории — на сетевой базе это лишние сетевые запросы на каждый
+#: экран; поэтому положительный результат кэшируется. Ключ — отпечаток файла
+#: (:mod:`app.core.schema_probe`): если поверх базы положили копию со старой
+#: схемой, отпечаток не совпадёт, проверка выполнится заново и колонки
+#: до-мигрируются.
+_schema_checked = schema_probe.SchemaCache()
+
+
 def _reset_connection(db_path: str) -> None:
+    """Закрывает соединение и снимает отметку о проверенной схеме.
+
+    Разовый сбой запроса (блокировка, подмена файла, откат схемы) не должен
+    оставлять модуль с ложным «схема проверена» до перезапуска приложения:
+    следующая попытка проверит схему заново и до-мигрирует.
+    """
     close_connection(db_path)
+    _schema_checked.forget(db_path)
 
 
-#: Базы, в которых наличие и колонки ``test_history`` уже проверены.
-#: Проверка делает два запроса (sqlite_master + PRAGMA table_info) и
-#: вызывалась при каждом чтении истории — на сетевой базе это лишние
-#: сетевые запросы на каждый экран. Таблица не удаляется, поэтому
-#: положительный результат кэшируется до конца работы программы.
-_schema_checked: set[str] = set()
+def _backfill_finished_at(c: sqlite3.Cursor) -> None:
+    """Заливает момент сдачи старым записям по журналу действий.
+
+    Повторяет одноимённый шаг ``app.core.schema``: в ``app_log`` каждая сдача
+    оставила строку «Тест завершён: … вариант №<id>» со временем. Журнал
+    короче истории, поэтому у самых старых записей время остаётся пустым — они
+    встают по дате (это уже умеет сортировка записей).
+    """
+    try:
+        rows = c.execute(
+            "SELECT created_at, action FROM app_log "
+            "WHERE action LIKE 'Тест завершён%' ORDER BY created_at"
+        ).fetchall()
+    except sqlite3.Error:
+        return
+    stamps: dict[int, str] = {}
+    for created_at, action in rows:
+        match = re.search(r"вариант\s*№\s*(\d+)", action or "")
+        if not match or not created_at:
+            continue
+        stamps[int(match.group(1))] = str(created_at)
+    for variant_id, stamp in stamps.items():
+        try:
+            c.execute(
+                "UPDATE test_history SET finished_at = ? "
+                "WHERE id = ? AND COALESCE(finished_at, '') = ''",
+                (stamp, variant_id),
+            )
+        except sqlite3.Error:
+            continue
 
 
 def _table_exists(conn: sqlite3.Connection, db_path: str | None = None) -> bool:
     """Проверяет наличие таблицы ``test_history`` в базе."""
-    key = os.path.abspath(db_path) if db_path else ""
-    if key and key in _schema_checked:
+    if db_path and _schema_checked.is_fresh(db_path):
         return True
     c = conn.cursor()
     c.execute(
@@ -155,13 +197,25 @@ def _table_exists(conn: sqlite3.Connection, db_path: str | None = None) -> bool:
                     "WHERE client_uid <> ''"
                 )
                 changed = True
+            if "finished_at" not in cols:
+                # Момент сдачи: без него записи нельзя выстроить по порядку
+                # решения (id варианта случайный). Колонку добавляет и
+                # ``app.core.schema``, но тот заливает её из журнала только у
+                # колонки, которую добавил сам, — а база со старой схемой,
+                # подложенная без перезапуска, до ``ensure_full_schema`` не
+                # дойдёт. Поэтому до-мигрируем здесь и сразу заливаем.
+                c.execute(
+                    "ALTER TABLE test_history ADD COLUMN finished_at TEXT NOT NULL DEFAULT ''"
+                )
+                _backfill_finished_at(c)
+                changed = True
             if changed:
                 conn.commit()
         except sqlite3.Error:
             pass
         else:
-            if key:
-                _schema_checked.add(key)
+            if db_path:
+                _schema_checked.remember(db_path)
     return exists
 
 

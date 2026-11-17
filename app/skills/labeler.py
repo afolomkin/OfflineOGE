@@ -11,7 +11,7 @@ from app.ui import icons as ui_icons
 from app import _state
 
 from app.core.utils import Utils
-from app.core import test_history_repo
+from app.core import ref_cache, test_history_repo
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import active_task_filenames
@@ -2281,6 +2281,8 @@ class SkillLabeler:
                 )
 
         self.conn.commit()
+        # Связи задания переписаны — снимок набора task_skills устарел.
+        ref_cache.invalidate(self.db_file)
         self.unsaved_changes = False
         self._apply_priority_tags()
 

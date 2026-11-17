@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import sqlite3
 
+from app.core import schema_probe
 from app.core.db_pool import (
     DEFAULT_TIMEOUT,
     SCREEN_TIMEOUT,
@@ -43,18 +44,30 @@ _TASK_COLUMNS = {
 #: Базы, в которых схема ``tasks`` уже проверена в этом процессе.
 #: Проверка — три запроса (``sqlite_master``, ``PRAGMA table_info``, индекс) —
 #: выполнялась перед каждым чтением таблицы: на старте приложения это 4 пробы
-#: подряд, а на сетевой папке каждая проба стоит сетевого обхода. Таблица
-#: приложением не удаляется, поэтому положительный результат держим до конца
-#: работы процесса. Ключ — абсолютный путь: рабочую папку можно переключить на
-#: другую базу, и её схема проверяется заново.
-_schema_ready_paths: set[str] = set()
+#: подряд, а на сетевой папке каждая проба стоит сетевого обхода. Поэтому
+#: положительный результат держим в кэше. Ключ — отпечаток файла
+#: (:mod:`app.core.schema_probe`): если поверх базы положили копию со старой
+#: схемой, отпечаток не совпадёт и колонки до-мигрируются заново. Рабочую
+#: папку можно переключить на другую базу — её отпечаток другой, и схема
+#: проверяется заново.
+_schema_ready = schema_probe.SchemaCache()
+
+
+def _reset_connection(db_path) -> None:
+    """Закрывает соединение и снимает отметку о проверенной схеме.
+
+    Разовый сбой запроса (блокировка, подмена файла) не должен оставлять
+    модуль с ложным «схема проверена» до перезапуска приложения: следующая
+    попытка проверит схему заново.
+    """
+    _schema_ready.forget(db_path)
+    close_connection(db_path)
 
 
 def _tasks_schema_ready(
     conn: sqlite3.Connection, db_path: str | None = None
 ) -> bool:
-    key = os.path.abspath(db_path) if db_path else ""
-    if key and key in _schema_ready_paths:
+    if db_path and _schema_ready.is_fresh(db_path):
         return True
     row = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tasks'"
@@ -70,8 +83,8 @@ def _tasks_schema_ready(
     ).fetchone()
     if index is None:
         return False
-    if key:
-        _schema_ready_paths.add(key)
+    if db_path:
+        _schema_ready.remember(db_path)
     return True
 
 
@@ -103,12 +116,11 @@ def ensure_tasks_table(db_path, *, timeout=DEFAULT_TIMEOUT):
         )
         conn.commit()
         # Схема доведена до нужной — дальше проверки не нужны.
-        _schema_ready_paths.add(os.path.abspath(db_path))
+        _schema_ready.remember(db_path)
     except sqlite3.Error:
         # Запись/ALTER могли упасть на середине: доверять кэшу для этой базы
         # больше нельзя, следующая попытка должна проверить схему заново.
-        _schema_ready_paths.discard(os.path.abspath(db_path))
-        close_connection(db_path)
+        _reset_connection(db_path)
         raise
 
 
@@ -250,7 +262,7 @@ def delete_tasks_without_files(base_path):
         )
         conn.commit()
     except sqlite3.Error:
-        close_connection(db_path)
+        _reset_connection(db_path)
         raise
     return paths
 
@@ -321,7 +333,7 @@ def upsert_task(
             )
         conn.commit()
     except sqlite3.Error:
-        close_connection(db_path)
+        _reset_connection(db_path)
         raise
 
 
@@ -343,7 +355,7 @@ def set_task_active(base_path, task_id, active):
         conn.commit()
         return cursor.rowcount > 0
     except sqlite3.Error:
-        close_connection(db_path)
+        _reset_connection(db_path)
         raise
 
 
@@ -391,7 +403,7 @@ def update_task_level(base_path, image_path, level):
         )
         conn.commit()
     except sqlite3.Error:
-        close_connection(db_path)
+        _reset_connection(db_path)
         raise
 
 
@@ -425,7 +437,7 @@ def reset_all_levels_to_reference(base_path):
         changed = cursor.rowcount if cursor.rowcount is not None else 0
         conn.commit()
     except sqlite3.Error:
-        close_connection(db_path)
+        _reset_connection(db_path)
         raise
     return int(changed)
 
@@ -444,7 +456,7 @@ def list_tasks(base_path):
             """
         ).fetchall()
     except sqlite3.Error:
-        close_connection(db_path)
+        _reset_connection(db_path)
         raise
     return [
         {
@@ -470,7 +482,7 @@ def count_tasks(base_path, *, timeout=SCREEN_TIMEOUT, active_only=False):
         conn = get_connection(db_path, timeout=timeout)
         return int(conn.execute(sql).fetchone()[0])
     except sqlite3.Error:
-        close_connection(db_path)
+        _reset_connection(db_path)
         raise
 
 
@@ -668,7 +680,7 @@ def replace_tasks_from_text(base_path, tasks_text):
         )
         conn.commit()
     except sqlite3.Error:
-        close_connection(db_path)
+        _reset_connection(db_path)
         raise
     return skipped
 
@@ -714,6 +726,6 @@ def migrate_lines_to_tasks(base_path, lines):
         conn.commit()
         migrated_count = int(conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0])
     except sqlite3.Error:
-        close_connection(db_path)
+        _reset_connection(db_path)
         raise
     return migrated_count

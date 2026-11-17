@@ -54,7 +54,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core.action_log import log_action
-from app.core import test_history_repo
+from app.core import ref_cache, test_history_repo
 from app.core.app_paths import read_set_txt
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
@@ -648,6 +648,9 @@ class AddSkillDialog(QDialog):
                 )
                 conn.commit()
                 conn.close()
+                # Набор task_skills собирается с join по skills — правка
+                # справочника меняет и его, поэтому сброс сразу после записи.
+                ref_cache.invalidate(self.db_file)
                 log_action(
                     f"Добавлен микронавык «{name}» (задание №{self.task_type}, "
                     f"приоритет {priority})"
@@ -1019,6 +1022,9 @@ class ManageSkillsDialog(QDialog):
                 )
                 conn.commit()
                 conn.close()
+                # Набор task_skills собирается с join по skills — правка
+                # справочника меняет и его, поэтому сброс сразу после записи.
+                ref_cache.invalidate(self.db_file)
                 log_action(
                     f"Добавлен микронавык «{name}» (задание №{t_type}, "
                     f"приоритет {priority})"
@@ -1051,6 +1057,9 @@ class ManageSkillsDialog(QDialog):
                 )
                 conn.commit()
                 conn.close()
+                # Набор task_skills собирается с join по skills — правка
+                # справочника меняет и его, поэтому сброс сразу после записи.
+                ref_cache.invalidate(self.db_file)
                 log_action(
                     f"Изменён микронавык «{current_name}» → «{new_name}» "
                     f"(ID {skill_id}, приоритет {current_prio} → {new_prio})"
@@ -1083,6 +1092,8 @@ class ManageSkillsDialog(QDialog):
                 c.execute("DELETE FROM skills WHERE skill_id = ?", (skill_id,))
                 conn.commit()
                 conn.close()
+                # Удаление рвёт связи task_skills — набор справочника сбрасываем.
+                ref_cache.invalidate(self.db_file)
                 log_action(
                     f"Удалён микронавык «{name}» (ID {skill_id}), "
                     f"связей с заданиями: {usage}"
@@ -2899,6 +2910,8 @@ class SkillsEditorQt(QMainWindow):
 
             conn.commit()
             conn.close()
+            # Связи задания переписаны — снимок набора task_skills устарел.
+            ref_cache.invalidate(self.db_file)
 
             self.unsaved_changes = False
             self._update_status()

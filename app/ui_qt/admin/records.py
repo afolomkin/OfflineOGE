@@ -348,6 +348,9 @@ class RecordsPage(QWidget):
         # Правки, ещё не записанные в БД: id варианта -> запись. Нужны, чтобы
         # правка не терялась при переходе между страницами и смене фильтров.
         self._edited: dict[int, list[str]] = {}
+        # Исходные строки прочитанных страниц: id варианта -> запись из БД.
+        # Нужны, чтобы отличать правку от исходного значения при каскаде.
+        self._db_records: dict[int, list[str]] = {}
         # Удалённые в интерфейсе, но ещё не сохранённые id вариантов.
         self._deleted_ids: set[int] = set()
         # Учебные годы для фильтра (по всей истории, не по странице).
@@ -911,8 +914,15 @@ class RecordsPage(QWidget):
         Сама история читается страницами (:meth:`_reload_page`), поэтому
         полного разбора JSON по всей таблице при открытии раздела нет.
         """
+        # Полная перезагрузка раздела сбрасывает всё несохранённое состояние
+        # согласованно: и правки, и удаления, и журнальные пометки.
         self._edited.clear()
         self._deleted_ids.clear()
+        self._db_records.clear()
+        self._pending_actions.clear()
+        self.edited = False
+        self.save_btn.setEnabled(False)
+        self._reset_edited_marker()
         self._session_cache = {}
         self._task_answer_map = None
         self._grade_thresholds = self._read_grade_thresholds()
@@ -1122,6 +1132,10 @@ class RecordsPage(QWidget):
         for fields, fin in rows:
             record = [field.strip() for field in fields]
             record_id = self._plain_id(record)
+            if record_id is not None:
+                # Запоминаем строку как она есть в БД — до наложения правок.
+                # Копия, а не ссылка: правка мутирует запись в self.records.
+                self._db_records[record_id] = list(record)
             if record_id is not None and record_id in self._deleted_ids:
                 continue
             if record_id is not None and record_id in self._edited:
@@ -1151,6 +1165,10 @@ class RecordsPage(QWidget):
         for fields, fin in source:
             record = [field.strip() for field in fields]
             record_id = self._plain_id(record)
+            if record_id is not None:
+                # См. _apply_page_rows: исходная строка нужна для каскада
+                # (копия, потому что правка мутирует запись на месте).
+                self._db_records[record_id] = list(record)
             if record_id is not None and record_id in self._deleted_ids:
                 continue
             if record_id is not None and record_id in self._edited:
@@ -1975,6 +1993,35 @@ class RecordsPage(QWidget):
             self.fields_changed_label.setStyleSheet(
                 "font-size: 11px; color: #EA580C;"
             )
+        # Правка сразу кладётся в _edited: иначе переход на другую страницу
+        # перечитает запись из БД и правка потеряется.
+        self._capture_current_edit()
+
+    def _write_task_fields(self, record: list[str]) -> None:
+        """Переносит поля заданий (8–48) из виджетов в запись."""
+        if not self.field_entries:
+            return
+        for idx in range(7, 48):
+            value = self.field_entries[idx].text()
+            while len(record) <= idx:
+                record.append("")
+            record[idx] = value
+
+    def _capture_current_edit(self) -> None:
+        """Сохраняет текущую правку в _edited под id выбранной записи."""
+        if self._loading:
+            return
+        if self.current_record_index < 0 or self.current_record_index >= len(self.records):
+            return
+        record = self.records[self.current_record_index]
+        record_id = self._plain_id(record)
+        if record_id is None:
+            return
+        self._write_task_fields(record)
+        if self.field_entries:
+            self._sync_extra_fields(record)
+        self._recalculate_single_row(record)
+        self._edited[record_id] = record
 
     def _reset_edited_marker(self) -> None:
         if self.fields_changed_label is None:
@@ -2041,6 +2088,9 @@ class RecordsPage(QWidget):
         self._total_filtered = max(0, self._total_filtered - 1)
         self._render_page()
         self._pending_actions.append(f"Удалена запись: {label}")
+        # Удаление можно отменить, даже если страница опустела: «Отмена»
+        # должна быть доступна, пока есть несохранённые изменения.
+        self.cancel_btn.setEnabled(self._has_unsaved_changes())
 
     def export_test_for_student(self) -> None:
         """Экспортирует выбранную запись в .oge-файл для передачи ученику."""
@@ -2172,14 +2222,23 @@ class RecordsPage(QWidget):
         self._render_page()
 
     def cancel_changes(self) -> None:
-        if self.current_record_index != -1:
-            self.display_record(self.current_record_index)
-        self.save_btn.setEnabled(False)
-        self.delete_btn.setEnabled(False)
-        self.block_btn.setEnabled(False)
-        self.cancel_btn.setEnabled(False)
+        """Настоящая отмена: правки, блокировки и удаления уходят из памяти.
+
+        Раньше сбрасывались только кнопки, а ``record[0]``, ``_edited``,
+        ``_deleted_ids`` и ``_pending_actions`` оставались — и при следующем
+        сохранении отменённое всё равно применялось.
+        """
+        self._edited.clear()
+        self._deleted_ids.clear()
+        self._pending_actions.clear()
         self.edited = False
+        self._session_cache.clear()
         self._reset_edited_marker()
+        self.save_btn.setEnabled(False)
+        # Строки возвращаем из БД: в self.records не должно остаться ни
+        # правок, ни вырезанных записей.
+        self._reload_page()
+        self._reselect_current_record()
 
     def _collect_field_changes(self) -> list[dict]:
         """Синхронизирует поля заданий в запись и возвращает правки баллов.
@@ -2195,9 +2254,16 @@ class RecordsPage(QWidget):
         if not self.field_entries:
             self._recalculate_single_row(record)
             return []
+        record_id = self._plain_id(record)
+        # «Старое» значение берём из БД: сам record мог быть перезаписан
+        # правкой ещё при вводе (_capture_current_edit), и по нему каскад
+        # уже не отличить.
+        base = self._db_records.get(record_id) if record_id is not None else None
+        if base is None:
+            base = record
         changes_for_cascade = []
         for idx in range(27, 37):
-            old_score = record[idx] if idx < len(record) else "0"
+            old_score = base[idx] if idx < len(base) else "0"
             new_score = self.field_entries[idx].text()
             if old_score != new_score:
                 changes_for_cascade.append(
@@ -2209,21 +2275,19 @@ class RecordsPage(QWidget):
                         "new_score": new_score,
                     }
                 )
-        for idx in range(7, 48):
-            value = self.field_entries[idx].text()
-            while len(record) <= idx:
-                record.append("")
-            record[idx] = value
+        self._write_task_fields(record)
         changes_for_cascade.extend(self._sync_extra_fields(record))
         self._recalculate_single_row(record)
         return changes_for_cascade
 
-    def _collect_records_to_save(self) -> list[list[str]]:
+    def _collect_records_to_save(self) -> list[list[str]] | None:
         """Полный набор записей для ``save_legacy_lines``.
 
         На руках лишь текущая страница, а ``save_legacy_lines`` удаляет
         строки, которых нет в наборе: остальную историю читаем из БД и
-        накладываем несохранённые правки по id варианта.
+        накладываем несохранённые правки по id варианта. Если полный набор
+        прочитать не удалось — возвращаем ``None``: сохранять суженный набор
+        нельзя, иначе остальная история будет стёрта.
         """
         by_id: dict[int, list[str]] = {}
         try:
@@ -2235,7 +2299,7 @@ class RecordsPage(QWidget):
                 if record_id is not None:
                     by_id[record_id] = record
         except Exception:
-            pass
+            return None
         # Сначала правки с уже покинутых страниц, затем записи текущей
         # страницы (они свежее и могли быть изменены только что).
         for record_id, record in self._edited.items():
@@ -2260,6 +2324,16 @@ class RecordsPage(QWidget):
         was_edited = self.edited
         changes_for_cascade = self._collect_field_changes()
         records = self._collect_records_to_save()
+        if records is None:
+            # Полный набор не прочитан: сохранение сузилось бы до текущей
+            # страницы и стёрло бы остальную историю. Правки оставляем в памяти.
+            QMessageBox.critical(
+                self,
+                "Ошибка",
+                "Не удалось прочитать всю историю записей — сохранение "
+                "отменено, изменения остались в памяти.",
+            )
+            return
 
         if changes_for_cascade:
             affected = []
@@ -2471,5 +2545,23 @@ class RecordsPage(QWidget):
         self.search_entry.setFocus()
         self.search_entry.selectAll()
 
+    def _has_unsaved_changes(self) -> bool:
+        return bool(
+            self.edited
+            or self._edited
+            or self._deleted_ids
+            or self._pending_actions
+        )
+
     def _hotkey_refresh(self) -> None:
+        # F5 не должен молча терять несохранённое: спрашиваем и только потом
+        # грузим заново (загрузка сбрасывает всё состояние, включая пометки).
+        if self._has_unsaved_changes() and not ask_yes_no(
+            self,
+            "Обновить",
+            "Есть несохранённые изменения.\n\n"
+            "Обновить и отменить их?",
+            yes_text="Обновить",
+        ):
+            return
         self._load_records()

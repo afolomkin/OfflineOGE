@@ -11,6 +11,8 @@ import os
 import sqlite3
 from typing import Any, Dict, List, Optional
 
+from app.core import schema_probe
+
 
 def get_drafts_db_path(filepath: str) -> str:
     """Возвращает путь к файлу drafts.db в рабочей папке."""
@@ -19,14 +21,20 @@ def get_drafts_db_path(filepath: str) -> str:
 
 #: Базы, в которых схема ``test_drafts`` уже проверена. Проверка — три
 #: запроса (таблица, колонки, индексы) перед каждым сохранением черновиков;
-#: схема создаётся один раз и приложением не пересоздаётся, поэтому
-#: положительный результат кэшируется по пути до конца работы программы.
-_schema_checked: set[str] = set()
+#: поэтому положительный результат кэшируется. Ключ — отпечаток файла
+#: (:mod:`app.core.schema_probe`): если поверх drafts.db положили копию со
+#: старой схемой, отпечаток не совпадёт и колонки до-мигрируются заново.
+_schema_checked = schema_probe.SchemaCache()
 
 
-def _schema_key(db_path: str) -> str:
-    """Ключ кэша схемы: пустая строка, если путь неизвестен (не кэшируем)."""
-    return os.path.abspath(db_path) if db_path else ""
+def _forget_schema(db_path: str) -> None:
+    """Снимает отметку о проверенной схеме.
+
+    Разовый сбой запроса (блокировка, подмена файла) не должен оставлять
+    модуль с ложным «схема проверена» до перезапуска приложения: следующая
+    попытка проверит схему заново и до-мигрирует.
+    """
+    _schema_checked.forget(db_path)
 
 
 def _drafts_schema_ready(conn: sqlite3.Connection) -> bool:
@@ -58,12 +66,11 @@ def _drafts_schema_ready(conn: sqlite3.Connection) -> bool:
 
 def _ensure_drafts_schema(conn: sqlite3.Connection, db_path: str = "") -> bool:
     """Создаёт/дополняет схему. Возвращает True, если что-то изменилось."""
-    key = _schema_key(db_path)
-    if key and key in _schema_checked:
+    if db_path and _schema_checked.is_fresh(db_path):
         return False
     if _drafts_schema_ready(conn):
-        if key:
-            _schema_checked.add(key)
+        if db_path:
+            _schema_checked.remember(db_path)
         return False
     cur = conn.cursor()
     cur.execute(
@@ -97,8 +104,8 @@ def _ensure_drafts_schema(conn: sqlite3.Connection, db_path: str = "") -> bool:
         cur.execute("ALTER TABLE test_drafts ADD COLUMN was_erased INTEGER DEFAULT 0")
     if "erased_strokes_json" not in columns:
         cur.execute("ALTER TABLE test_drafts ADD COLUMN erased_strokes_json TEXT")
-    if key:
-        _schema_checked.add(key)
+    if db_path:
+        _schema_checked.remember(db_path)
     return True
 
 
@@ -109,6 +116,9 @@ def init_drafts_db(filepath: str) -> str:
     try:
         if _ensure_drafts_schema(conn, db_path):
             conn.commit()
+    except Exception:
+        _forget_schema(db_path)
+        raise
     finally:
         conn.close()
     return db_path
@@ -195,6 +205,9 @@ def save_test_drafts(
         saved_count = len(rows)
 
         conn.commit()
+    except Exception:
+        _forget_schema(db_path)
+        raise
     finally:
         conn.close()
     return saved_count
@@ -228,6 +241,7 @@ def delete_drafts_for_test(filepath: str, test_id: int | str) -> int:
         conn.close()
         return deleted
     except Exception as e:
+        _forget_schema(db_path)
         print(f"[drafts_repo] Error deleting drafts for test {test_id}: {e}")
         return 0
 
@@ -275,6 +289,7 @@ def delete_drafts_for_tests(filepath: str, test_ids: Any) -> int:
         conn.close()
         return total_deleted
     except Exception as e:
+        _forget_schema(db_path)
         print(f"[drafts_repo] Error deleting drafts for tests: {e}")
         return 0
 
@@ -353,6 +368,7 @@ def cleanup_orphan_drafts(filepath: str) -> int:
         drafts_conn.close()
         return deleted_count
     except Exception as e:
+        _forget_schema(drafts_path)
         print(f"[drafts_repo] Error in cleanup_orphan_drafts: {e}")
         return 0
 
@@ -393,6 +409,7 @@ def get_all_test_sessions_with_drafts(filepath: str) -> List[Dict[str, Any]]:
         conn.close()
         return rows
     except Exception as e:
+        _forget_schema(db_path)
         print(f"[drafts_repo] Error loading draft sessions: {e}")
         return []
 
@@ -469,5 +486,6 @@ def get_drafts_for_test(
         conn.close()
         return result
     except Exception as e:
+        _forget_schema(db_path)
         print(f"[drafts_repo] Error loading test drafts: {e}")
         return {}

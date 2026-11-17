@@ -14,6 +14,8 @@ from typing import List, Optional
 import chardet
 import openpyxl
 
+from app.core import ref_cache
+
 
 @dataclass
 class ImportStudent:
@@ -520,6 +522,8 @@ def bulk_insert(
             inserted += 1
 
         conn.commit()
+        # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
+        ref_cache.invalidate(db_path)
     except Exception:
         conn.rollback()
         raise

@@ -16,6 +16,7 @@ import getpass
 from app import _state
 
 from app.core.data_manager import read_students_from_db
+from app.core import ref_cache
 from app.core import pending_sessions
 from app.core import test_history_repo
 from app.core import log_repo
@@ -283,6 +284,8 @@ class Utils:
                     [(averages.get(sid, 3.0), sid) for sid in student_ids],
                 )
                 conn.commit()
+                # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
+                ref_cache.invalidate(db_path)
             finally:
                 conn.close()
         except Exception as e:
@@ -305,6 +308,8 @@ class Utils:
             )
             conn.commit()
             conn.close()
+            # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
+            ref_cache.invalidate(db_path)
         except Exception as e:
             print(f"Ошибка при обновлении уровня учеников: {e}")
 
@@ -371,6 +376,10 @@ class Utils:
                 )
             if owns_connection:
                 conn.commit()
+                # Свой запрос не виден кэшу до чужой фиксации — сбрасываем
+                # сразу. При чужом соединении сброс делает вызывающий после
+                # своего commit (см. result_queue).
+                ref_cache.invalidate(db_path)
         except Exception as e:
             print(f"Ошибка при обновлении среднего балла в database.db: {e}")
             if owns_connection:

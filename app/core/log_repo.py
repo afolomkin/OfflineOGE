@@ -37,7 +37,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from app.core import computer_names, db_pool
+from app.core import computer_names, db_pool, schema_probe
 
 
 APP_LOG_TABLE_SQL = """
@@ -87,30 +87,36 @@ def _task_mistakes_ready(conn: sqlite3.Connection) -> bool:
 
 #: Базы, в которых наличие таблиц журнала уже проверено. Проверка — это
 #: минимум два системных запроса (``sqlite_master`` плюс поиск индекса) на
-#: каждую запись журнала и каждую ошибку ученика; таблицы приложением не
-#: удаляются, поэтому положительный результат кэшируется до конца работы.
-_app_log_checked: set[str] = set()
-_task_mistakes_checked: set[str] = set()
+#: каждую запись журнала и каждую ошибку ученика; поэтому положительный
+#: результат кэшируется. Ключ — отпечаток файла
+#: (:mod:`app.core.schema_probe`): если поверх базы положили копию без этих
+#: таблиц, отпечаток не совпадёт и они создадутся заново.
+_app_log_checked = schema_probe.SchemaCache()
+_task_mistakes_checked = schema_probe.SchemaCache()
 
 
-def _schema_key(db_path: str) -> str:
-    """Ключ кэша схемы: пустая строка, если путь неизвестен (не кэшируем)."""
-    return os.path.abspath(db_path) if db_path else ""
+def _forget_schema(db_path: str) -> None:
+    """Снимает отметки о проверенных таблицах журнала.
+
+    Разовый сбой запроса (блокировка, подмена файла) не должен оставлять
+    модуль с ложным «таблицы проверены» до перезапуска приложения: следующая
+    попытка проверит их заново и создаст, если они пропали.
+    """
+    _app_log_checked.forget(db_path)
+    _task_mistakes_checked.forget(db_path)
 
 
 def _ensure_app_log_table(conn: sqlite3.Connection, db_path: str = "") -> None:
-    key = _schema_key(db_path)
-    if key and key in _app_log_checked:
+    if db_path and _app_log_checked.is_fresh(db_path):
         return
     if not _app_log_ready(conn):
         conn.execute(APP_LOG_TABLE_SQL)
-    if key:
-        _app_log_checked.add(key)
+    if db_path:
+        _app_log_checked.remember(db_path)
 
 
 def _ensure_task_mistakes_table(conn: sqlite3.Connection, db_path: str = "") -> None:
-    key = _schema_key(db_path)
-    if key and key in _task_mistakes_checked:
+    if db_path and _task_mistakes_checked.is_fresh(db_path):
         return
     if not _task_mistakes_ready(conn):
         conn.execute(TASK_MISTAKES_TABLE_SQL)
@@ -118,8 +124,8 @@ def _ensure_task_mistakes_table(conn: sqlite3.Connection, db_path: str = "") -> 
             "CREATE INDEX IF NOT EXISTS idx_task_mistakes_task_path "
             "ON task_mistakes(task_path)"
         )
-    if key:
-        _task_mistakes_checked.add(key)
+    if db_path:
+        _task_mistakes_checked.remember(db_path)
 
 
 def _rollback(conn: sqlite3.Connection) -> None:
@@ -181,6 +187,7 @@ def append_log(
         if owns_connection:
             conn.commit()
     except sqlite3.Error:
+        _forget_schema(db_path)
         if not owns_connection:
             raise
         _rollback(conn)
@@ -202,6 +209,7 @@ def append_mistake(base_path: str, task_path: str) -> None:
         )
         conn.commit()
     except sqlite3.Error:
+        _forget_schema(db_path)
         _rollback(conn)
         raise
 
@@ -234,6 +242,7 @@ def append_mistakes(
         if owns_connection:
             conn.commit()
     except sqlite3.Error:
+        _forget_schema(db_path)
         if owns_connection:
             _rollback(conn)
         raise
@@ -249,13 +258,17 @@ def count_mistakes_per_task(base_path: str) -> list[tuple[str, int]]:
     if not os.path.exists(db_path):
         return []
     conn = db_pool.get_connection(db_path)
-    _ensure_task_mistakes_table(conn, db_path)
-    rows = conn.execute(
-        "SELECT task_path, COUNT(*) AS cnt "
-        "FROM task_mistakes "
-        "GROUP BY task_path "
-        "ORDER BY cnt DESC, task_path ASC"
-    ).fetchall()
+    try:
+        _ensure_task_mistakes_table(conn, db_path)
+        rows = conn.execute(
+            "SELECT task_path, COUNT(*) AS cnt "
+            "FROM task_mistakes "
+            "GROUP BY task_path "
+            "ORDER BY cnt DESC, task_path ASC"
+        ).fetchall()
+    except sqlite3.Error:
+        _forget_schema(db_path)
+        raise
     return [(str(row[0]), int(row[1])) for row in rows]
 
 
@@ -263,11 +276,15 @@ def delete_mistakes_by_path(base_path: str, task_path: str) -> int:
     """Удаляет все записи об ошибках конкретного задания. Возвращает число удалённых строк."""
     db_path = get_database_path(base_path)
     conn = db_pool.get_connection(db_path)
-    _ensure_task_mistakes_table(conn, db_path)
-    cur = conn.execute(
-        "DELETE FROM task_mistakes WHERE task_path = ?", (task_path,)
-    )
-    conn.commit()
+    try:
+        _ensure_task_mistakes_table(conn, db_path)
+        cur = conn.execute(
+            "DELETE FROM task_mistakes WHERE task_path = ?", (task_path,)
+        )
+        conn.commit()
+    except sqlite3.Error:
+        _forget_schema(db_path)
+        raise
     return cur.rowcount or 0
 
 
@@ -275,9 +292,13 @@ def delete_all_mistakes(base_path: str) -> int:
     """Очищает таблицу ``task_mistakes``. Возвращает число удалённых строк."""
     db_path = get_database_path(base_path)
     conn = db_pool.get_connection(db_path)
-    _ensure_task_mistakes_table(conn, db_path)
-    cur = conn.execute("DELETE FROM task_mistakes")
-    conn.commit()
+    try:
+        _ensure_task_mistakes_table(conn, db_path)
+        cur = conn.execute("DELETE FROM task_mistakes")
+        conn.commit()
+    except sqlite3.Error:
+        _forget_schema(db_path)
+        raise
     return cur.rowcount or 0
 
 # ---------------------------------------------------------------------- #
@@ -387,6 +408,7 @@ def fetch_log(
             [*params, int(limit)],
         ).fetchall()
     except sqlite3.Error:
+        _forget_schema(db_path)
         return []
     return [
         LogEntry(
@@ -416,6 +438,7 @@ def log_count(base_path: str, *, days: int | None = None) -> int:
         where, params = _log_where(days=days, search="", computer="")
         row = conn.execute(f"SELECT COUNT(*) FROM app_log{where}", params).fetchone()
     except sqlite3.Error:
+        _forget_schema(db_path)
         return 0
     return int(row[0]) if row else 0
 
@@ -437,6 +460,7 @@ def log_computers(base_path: str) -> list[str]:
             "WHERE COALESCE(computer_name, '') <> '' ORDER BY computer_name"
         ).fetchall()
     except sqlite3.Error:
+        _forget_schema(db_path)
         return []
     names = computer_names.load_names(base_path)
     return sorted({computer_names.lookup(names, str(row[0])) for row in rows})
@@ -458,6 +482,7 @@ def log_span(base_path: str) -> tuple[str, str] | None:
             "SELECT MIN(created_at), MAX(created_at) FROM app_log"
         ).fetchone()
     except sqlite3.Error:
+        _forget_schema(db_path)
         return None
     if not row or not row[0]:
         return None

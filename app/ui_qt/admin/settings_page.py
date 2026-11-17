@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import settings_repo
+from app.core import ref_cache, settings_repo
 from app.core.action_log import log_action
 from app.core.app_paths import (
     data_folder_conflict,
@@ -1313,6 +1313,8 @@ class SettingsPage(QWidget):
                 imported += 1
             conn.commit()
             conn.close()
+            # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
+            ref_cache.invalidate(db_path)
             QMessageBox.information(
                 self, "Импорт завершён",
                 f"Импортировано/обновлено: {imported}\n"

@@ -34,7 +34,7 @@ import time
 import uuid
 
 from app import _state
-from app.core import db_guard, db_pool, drafts_repo, test_history_repo
+from app.core import db_guard, db_pool, drafts_repo, ref_cache, test_history_repo
 from app.core.app_paths import atomic_write_text
 from app.core.self_update import log_update
 from app.core.utils import Utils
@@ -455,6 +455,9 @@ def apply_job(
                     lambda: utils.filelog(text, connection=conn),
                 )
             conn.commit()
+            # Собственная фиксация не видна кэшу до чужой: сдача меняет
+            # skills/avg/level/plant_stage ученика — набор сбрасываем сразу.
+            ref_cache.invalidate(db_path)
     except Exception:
         try:
             conn.rollback()

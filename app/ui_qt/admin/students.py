@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import settings_repo
+from app.core import ref_cache, settings_repo
 from app.core.action_log import log_action
 from app.core.data_manager import read_students_from_db
 from app.editors.student_import import ImportStudent, bulk_insert, parse_file
@@ -552,6 +552,8 @@ class StudentsPage(QWidget):
                 cur.execute("UPDATE students SET is_exam=? WHERE id=?", (new_val, sid))
             conn.commit()
             conn.close()
+            # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
+            ref_cache.invalidate(os.path.join(self.filepath, "database.db"))
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Не удалось обновить статус: {exc}")
             return
@@ -708,6 +710,8 @@ class StudentsPage(QWidget):
                 cur.execute("DELETE FROM students WHERE id=?", (sid,))
             conn.commit()
             conn.close()
+            # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
+            ref_cache.invalidate(os.path.join(self.filepath, "database.db"))
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка сохранения", str(exc))
             return
@@ -755,6 +759,8 @@ class StudentsPage(QWidget):
                 cur.execute(f"DELETE FROM students WHERE id IN ({placeholders})", ids)
             conn.commit()
             conn.close()
+            # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
+            ref_cache.invalidate(os.path.join(self.filepath, "database.db"))
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", str(exc))
             return

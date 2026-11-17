@@ -36,7 +36,7 @@ from app.core.action_log import log_action
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import list_tasks, upsert_task
-from app.core import test_history_repo, log_repo
+from app.core import log_repo, ref_cache, test_history_repo
 from app.ui_qt.design.widgets import remove_window_close_button
 from app.ui_qt.theme import Theme
 
@@ -333,6 +333,8 @@ class _AddTaskDialog(QDialog):
                         )
                     conn.commit()
                     conn.close()
+                    # Новые связи задания — снимок набора task_skills устарел.
+                    ref_cache.invalidate(self._db_path)
                 except Exception as db_error:
                     print(f"Ошибка сохранения связей: {db_error}")
             self._image = None
