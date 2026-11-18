@@ -164,19 +164,20 @@ python start.py
 Сверху вниз — от низкоуровневого к высокоуровневому. Каждый слой использует всё, что выше.
 
 ```
-  ui/ (theme, toplevel_mixin, image_viewer, main_panel)
-  core/ (utils, data_manager, network_guard, messaging)
+  core/ (utils, data_manager, db_pragma, ref_cache, schema_probe,
+         network_guard, messaging, single_instance)
       ↑
-  skills/, chat/, editors/
+  skills/, editors/, testing/, stats/data/
       ↑
-  stats/, testing/, admin/
+  ui_qt/ ((main_window), design, theme, stats/, admin/, testing/,
+          student/, main_charts)
       ↑
-  _main_body.py (main window)
+  main_qt.py (bootstrap + single instance + QApplication)
       ↑
-  main.py (splash + bootstrap)
+  start.py (входная точка репозитория)
 ```
 
-Обратные зависимости (например, `ui/` импортирует `admin/`) отсутствуют. Общее состояние — только через `app/_state.py`.
+Обратные зависимости (например, `core/` импортирует `ui_qt/`) отсутствуют. Общее состояние — только через `app/_state.py`.
 
 ---
 
