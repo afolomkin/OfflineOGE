@@ -16,7 +16,7 @@ from app.ui_qt.stats.class_dynamics import ClassDynamicsPage
 
 DEFAULT_SECTION = "class_stats"
 
-# Группы и пункты меню повторяют app/stats/hub.py.
+# Группы и пункты меню «Центра статистики».
 NAV_ITEMS = (
     ("group", "Основное"),
     ("class_stats", "Статистика класса", "fa5s.chart-bar"),
