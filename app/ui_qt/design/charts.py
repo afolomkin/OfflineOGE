@@ -147,7 +147,11 @@ def make_figure(
     return fig, ChartCanvas(fig, expanding=expanding)
 
 
-def _fit_header_label(label: QLabel, text: str, cap: int = 240) -> None:
+#: Потолок ширины заголовка в шапке карточки: дальше текст переносится.
+_HEADER_TEXT_CAP = 240
+
+
+def _fit_header_label(label: QLabel, text: str, cap: int = _HEADER_TEXT_CAP) -> None:
     """Не даёт короткому заголовку переноситься из-за узкого sizeHint.
 
     ``QLabel`` с ``wordWrap`` сообщает заниженную ширину, поэтому текст в
@@ -197,7 +201,10 @@ class ChartCard(QFrame):
         layout.setSpacing(0)
 
         header = QFrame()
-        header.setFixedHeight(44)
+        # Минимум, а не фикс: длинный заголовок переносится на вторую строку,
+        # и при жёстких 44 px нижняя строка («…теория по классам») обрезалась.
+        header.setMinimumHeight(44)
+        header.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
         header.setStyleSheet(
             "background: transparent; border: none;"
             f"border-bottom: 1px solid {Theme.BORDER};"
@@ -233,7 +240,18 @@ class ChartCard(QFrame):
             "background: transparent;"
         )
         _fit_header_label(title_label, title)
-        head.addWidget(title_label)
+        # Длинный заголовок переносится на вторую строку: держим под неё
+        # место в шапке, иначе последняя строка («…по классам») обрезалась.
+        # Проверяем не длиной строки, а реальной высотой при предельной
+        # ширине: у разных шрифтов и масштабов экрана она разная.
+        one_line = title_label.fontMetrics().height()
+        wrapped = title_label.heightForWidth(max(1, title_label.minimumWidth()))
+        if wrapped > one_line:
+            header.setMinimumHeight(max(44, wrapped + 10))
+        # Метка забирает свободную ширину шапки: при 519 px название
+        # «Динамика: тесты по дням, теория по классам» встаёт в одну строку,
+        # а переносится только на действительно узких карточках.
+        head.addWidget(title_label, 1)
         if subtitle:
             subtitle_label = QLabel(subtitle)
             subtitle_label.setWordWrap(True)

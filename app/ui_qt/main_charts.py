@@ -134,7 +134,8 @@ def _charts_dir() -> str:
 
 #: Версия вида графиков. Меняется вместе с оформлением карточек, чтобы
 #: после обновления программы не показывать кадры прошлого дизайна.
-CHART_FRAME_VERSION = 2
+#: 3 — ось динамики строится по фактическим тестам (13.10–12.11, а не весь год).
+CHART_FRAME_VERSION = 3
 
 
 #: Сколько готовых кадров держим на диске. Кадр весит 40–100 КБ, старые
@@ -146,10 +147,24 @@ CHART_CACHE_MAX_AGE = 30 * 24 * 3600
 def _chart_signature_tag(signature) -> str:
     # Версия отрисовки: при изменении вида графиков увеличить, иначе после
     # обновления программы показывался бы кадр старого дизайна.
-    payload = [CHART_FRAME_VERSION, list(signature)]
+    payload = [_render_version(), list(signature)]
     return hashlib.sha1(
         json.dumps(payload, ensure_ascii=False).encode("utf-8")
     ).hexdigest()[:10]
+
+
+def _render_version():
+    """Версия отрисовки: ручной номер + время правки этого файла.
+
+    Кадр находился только по подписи «база + период», поэтому после
+    исправления кода графиков на экране оставался прошлый кадр — ровно это
+    случилось с осью динамики. Время файла делает такой кадр недостижимым.
+    """
+    try:
+        stamp = int(os.path.getmtime(__file__))
+    except OSError:
+        stamp = 0
+    return [CHART_FRAME_VERSION, stamp]
 
 
 def _chart_cache_file(signature, slot: str, width: int, height: int, ratio: float) -> str:
@@ -259,6 +274,11 @@ def _prune_chart_cache() -> None:
             pass
 
 
+#: Сколько разных дней с тестами ещё рисуем отдельными точками (без нулей
+#: между ними). Если дней больше — ось бьётся на равные интервалы.
+SPARSE_DAYS_LIMIT = 14
+
+
 class _ChartData:
     #: Поля, которые нужны панели графиков. Ими же заполняется локальный кэш.
     CACHE_FIELDS = (
@@ -278,7 +298,9 @@ class _ChartData:
         "theory_counts": [], "total_tasks": 0, "top_student": "Нет данных",
         "top_tests": 0, "total_tests": 0,
     }
-    CACHE_VERSION = 1
+    # 2 — ось динамики строится по фактическим тестам, а не по всему периоду.
+    # 3 — при редких тестах точки ставятся только по дням с тестами.
+    CACHE_VERSION = 3
 
     def collect(self):
         self.stats_db = os.path.join(_state.filepath, "database.db") if _state.filepath else ""
@@ -608,31 +630,50 @@ class _ChartData:
             theory = {}
             dyn_start = self.filter_start or (self.today - timedelta(days=29))
             dyn_end = self.filter_end or self.today
+            # Даты фактических тестов: по ним сужается ось графика.
+            test_days = []
             for record in self._records:
                 if (
                     record.record_date is not None
                     and dyn_start <= record.record_date <= dyn_end
                 ):
-                    ds = record.record_date.strftime("%d.%m")
-                    daily[ds] = daily.get(ds, 0) + 1
+                    # Ключ — сама дата, а не «дд.мм»: иначе тесты разных лет
+                    # с одинаковым днём и месяцем складывались в один столбик.
+                    day = record.record_date
+                    daily[day] = daily.get(day, 0) + 1
+                    test_days.append(day)
                     if record.klass:
                         theory[record.klass] = theory.get(record.klass, 0) + record.theory_total
-            total_days = (dyn_end - dyn_start).days + 1
-            step = max(1, total_days // 10)
-            dates, cnts = [], []
-            # Бакет — интервал из ``step`` дней: суммируем все дни внутри,
-            # иначе теряются все дни кроме первого в каждом интервале.
-            for start in range(0, total_days, step):
-                day = dyn_start + timedelta(days=start)
-                total = 0
-                for offset in range(step):
-                    moment = day + timedelta(days=offset)
-                    if moment > dyn_end:
-                        break
-                    total += daily.get(moment.strftime("%d.%m"), 0)
-                # Подпись — начало интервала: по ней видно, откуда бакет.
-                dates.append(day.strftime("%d.%m"))
-                cnts.append(total)
+            # Ось — от первого теста периода до последнего: раньше график
+            # тянулся до конца учебного года (31.08) и половина карточки
+            # оставалась пустой. Период из настроек остаётся рамкой.
+            if test_days:
+                dyn_start = max(dyn_start, min(test_days))
+                dyn_end = min(dyn_end, max(test_days))
+            # Разреженные данные: тестов мало и они стоят отдельными днями.
+            # Бакеты тогда дают «равнину» из нулей и график выглядит пустым,
+            # поэтому показываем ровно дни с тестами (ось — подписи дат).
+            if len(daily) <= SPARSE_DAYS_LIMIT:
+                days = sorted(daily)
+                dates = [day.strftime("%d.%m") for day in days]
+                cnts = [daily[day] for day in days]
+            else:
+                total_days = (dyn_end - dyn_start).days + 1
+                step = max(1, total_days // 10)
+                dates, cnts = [], []
+                # Бакет — интервал из ``step`` дней: суммируем все дни внутри,
+                # иначе теряются все дни кроме первого в каждом интервале.
+                for start in range(0, total_days, step):
+                    day = dyn_start + timedelta(days=start)
+                    total = 0
+                    for offset in range(step):
+                        moment = day + timedelta(days=offset)
+                        if moment > dyn_end:
+                            break
+                        total += daily.get(moment, 0)
+                    # Подпись — начало интервала: по ней видно, откуда бакет.
+                    dates.append(day.strftime("%d.%m"))
+                    cnts.append(total)
             self.dyn_dates, self.dyn_counts = dates, cnts
             if theory:
                 pairs = sorted(theory.items())
