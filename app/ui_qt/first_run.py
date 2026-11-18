@@ -1,4 +1,8 @@
-"""Мастер первого запуска: выбор папки предмета и базовые настройки."""
+"""Мастер первого запуска: выбор папки школы и базовые настройки.
+
+Раскладка: ``<школа>/base`` — база и задания, рядом с ``base`` —
+``start.exe``, ``_internal`` и ``set.txt``.
+"""
 
 from __future__ import annotations
 
@@ -9,9 +13,9 @@ from dataclasses import dataclass
 
 import qtawesome as qta
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
+from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
-    QCheckBox,
     QDialog,
     QFileDialog,
     QFrame,
@@ -22,17 +26,20 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from app.core import settings_repo
 from app.core.app_paths import (
+    DATA_DIRNAME,
+    app_base_dir,
     data_folder_conflict,
     has_database,
     normalize_folder,
     read_set_txt,
+    same_path,
+    school_data_folder,
     validate_data_folder,
     write_set_txt,
 )
@@ -56,8 +63,16 @@ from app.ui_qt.design.widgets import (
 from app.ui_qt.theme import Theme
 
 
+#: Пароль администратора, который мастер предлагает по умолчанию.
+DEFAULT_ADMIN_PASSWORD = "12345678"
+
+_DEFAULT_STUDENTS_HINT = (
+    "Обязательно: файл .xlsx, .csv, .txt или .tsv — ученики сразу "
+    "попадут в новую базу."
+)
+
 FIELD_QSS = f"""
-    QLineEdit, QSpinBox {{
+    QLineEdit {{
         background-color: {Theme.BG_PANEL};
         border: 1px solid {Theme.BORDER};
         border-radius: 8px;
@@ -67,8 +82,13 @@ FIELD_QSS = f"""
         color: {Theme.TEXT_PRIMARY};
         selection-background-color: {Theme.PRIMARY};
     }}
-    QLineEdit:focus, QSpinBox:focus {{ border: 1px solid {Theme.PRIMARY}; }}
-    QLineEdit:disabled, QSpinBox:disabled {{
+    /* Поля не должны «оживать» от простого наведения: подсветка только
+       у поля с клавиатурным/кликовым фокусом. */
+    QDialog QLineEdit:hover {{
+        border: 1px solid {Theme.BORDER};
+    }}
+    QLineEdit:focus {{ border: 1px solid {Theme.PRIMARY}; }}
+    QLineEdit:disabled {{
         background-color: {Theme.BG_CARD}; color: {Theme.TEXT_MUTED};
     }}
 """
@@ -84,6 +104,103 @@ NOTE_QSS = (
 )
 
 
+class _WheelGuard(QObject):
+    """Не даёт колесу мыши менять значение поля без фокуса."""
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Wheel and not watched.hasFocus():
+            # Не меняем значение и не перехватываем прокрутку раздела.
+            event.ignore()
+        return False
+
+
+def _calm_field(widget: QWidget) -> None:
+    """Убирает реакцию поля на наведение и колесо мыши."""
+    widget.setFocusPolicy(Qt.StrongFocus)
+    guard = _WheelGuard(widget)
+    widget.installEventFilter(guard)
+    widget._wheel_guard = guard  # type: ignore[attr-defined]
+
+
+class _NumberInput(QLineEdit):
+    """Ручной ввод целого числа вместо ``QSpinBox`` со стрелками.
+
+    Колесо мыши на такое поле не влияет: значение меняется только
+    клавиатурой. Допустимый диапазон проверяется валидатором и при чтении.
+    """
+
+    valueChanged = Signal(int)
+
+    def __init__(
+        self,
+        minimum: int,
+        maximum: int,
+        value: int = 0,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._minimum = int(minimum)
+        self._maximum = int(maximum)
+        self._last_value = int(value)
+        self.setValidator(
+            QIntValidator(self._minimum, self._maximum, self)
+        )
+        self.setAlignment(Qt.AlignLeft)
+        self.setText(str(int(value)))
+        self.textChanged.connect(self._on_text_changed)
+        self.editingFinished.connect(self._normalize_text)
+
+    def value(self) -> int:
+        text = self.text().strip()
+        if not text:
+            return self._minimum
+        try:
+            number = int(text)
+        except ValueError:
+            return self._minimum
+        return max(self._minimum, min(self._maximum, number))
+
+    def setValue(self, value: int) -> None:
+        number = max(self._minimum, min(self._maximum, int(value)))
+        block = self.blockSignals(True)
+        self.setText(str(number))
+        self.blockSignals(block)
+        self._last_value = number
+
+    def setMaximum(self, maximum: int) -> None:
+        self._maximum = max(self._minimum, int(maximum))
+        self.setValidator(
+            QIntValidator(self._minimum, self._maximum, self)
+        )
+        try:
+            raw = int(self.text().strip())
+        except ValueError:
+            raw = self._minimum
+        if raw > self._maximum:
+            self.setValue(self._maximum)
+
+    def setRange(self, minimum: int, maximum: int) -> None:
+        self._minimum = int(minimum)
+        self.setMaximum(maximum)
+
+    def _on_text_changed(self, _text: str) -> None:
+        value = self.value()
+        if value != self._last_value:
+            self._last_value = value
+            self.valueChanged.emit(value)
+
+    def _normalize_text(self) -> None:
+        self.setValue(self.value())
+
+
+def _school_folder_for(folder: str) -> str:
+    """Папка школы для выбранного пути (``<школа>/base`` → ``<школа>``)."""
+    value = normalize_folder(folder)
+    if value and os.path.basename(value).lower() == DATA_DIRNAME:
+        return os.path.dirname(value)
+    return value
+
+
 @dataclass(frozen=True)
 class SetupConfig:
     folder: str
@@ -96,6 +213,9 @@ class SetupConfig:
     copy_from: str = ""
     deploy_program: bool = False
     program_folder: str = ""
+    school_folder: str = ""
+    institution_name: str = ""
+    students_file: str = ""
 
 
 def _icon_label(name: str, color: str = Theme.PRIMARY, size: int = 16) -> QLabel:
@@ -137,7 +257,7 @@ def _separator() -> QFrame:
 
 
 class FirstRunWizard(QDialog):
-    """Собирает папку данных, предмет, пороги оценок и пароль администратора."""
+    """Собирает папку школы, учреждение, учеников, предмет и пароль."""
 
     def __init__(
         self,
@@ -169,12 +289,26 @@ class FirstRunWizard(QDialog):
         self._updating = False
         self._thresholds_custom = False
         self._copy_from = ""
+        self._data_folder = ""
+        self._school_folder = ""
+        self._students_file_path = ""
         current_data = source_folder.strip() or read_set_txt()
         default_source = current_data if has_database(current_data) else ""
+        self._default_source = default_source
         copy_available = bool(default_source) and (
             self._count_source_tasks(default_source) > 0
         )
+        self._copy_available = copy_available
         self._program_available = program_source() is not None
+        default_institution = ""
+        if default_source:
+            default_institution = (
+                settings_repo.get_current_school(default_source)
+                or settings_repo.get_setting(
+                    default_source, "organization_name", ""
+                )
+                or ""
+            )
 
         root = QVBoxLayout(self)
         root.setContentsMargins(26, 14, 26, 12)
@@ -185,156 +319,67 @@ class FirstRunWizard(QDialog):
         self.card = Card(margins=(22, 14, 22, 14), spacing=8)
         card = self.card.body
 
-        card.addWidget(_section_header("fa5s.folder-open", "Папка данных"))
+        card.addWidget(_section_header("fa5s.folder-open", "Папка школы"))
         folder_row = QHBoxLayout()
         folder_row.setSpacing(10)
-        self.folder_edit = QLineEdit(initial_folder or "")
-        self.folder_edit.setPlaceholderText("Путь к папке предмета")
+        self.folder_edit = QLineEdit(_school_folder_for(initial_folder))
+        self.folder_edit.setPlaceholderText("Например, D:\\Школа №5")
         browse_btn = make_button("Выбрать…", "secondary", "fa5s.folder-open")
         browse_btn.clicked.connect(self._browse)
         folder_row.addWidget(self.folder_edit, 1)
         folder_row.addWidget(browse_btn)
         card.addLayout(folder_row)
+
+        folder_hint = QLabel(
+            f"Внутри появится папка {DATA_DIRNAME}, рядом — "
+            "start.exe, _internal и set.txt."
+        )
+        folder_hint.setWordWrap(True)
+        folder_hint.setStyleSheet(HINT_QSS)
+        card.addWidget(folder_hint)
         card.addWidget(_separator())
 
-        card.addWidget(_section_header("fa5s.graduation-cap", "Предмет и вариант"))
-        subject_grid = QGridLayout()
-        subject_grid.setHorizontalSpacing(14)
-        subject_grid.setVerticalSpacing(6)
-        subject_grid.addWidget(_caption("НАЗВАНИЕ ПРЕДМЕТА"), 0, 0, 1, 2)
-        self.subject_edit = QLineEdit(
-            (defaults.name if defaults is not None else "") or "Информатике"
-        )
-        subject_grid.addWidget(self.subject_edit, 1, 0, 1, 2)
-        subject_grid.addWidget(_caption("ЗАДАНИЙ В ВАРИАНТЕ"), 2, 0)
-        subject_grid.addWidget(_caption("ДЛИТЕЛЬНОСТЬ"), 2, 1)
-        self.task_count_spin = QSpinBox()
-        self.task_count_spin.setRange(4, 100)
-        self.task_count_spin.setValue(
-            defaults.task_count if defaults is not None else 10
-        )
-        self.duration_spin = QSpinBox()
-        self.duration_spin.setRange(15, 600)
-        self.duration_spin.setValue(
-            defaults.duration_minutes if defaults is not None else 150
-        )
-        self.duration_spin.setSuffix(" мин")
-        subject_grid.addWidget(self.task_count_spin, 3, 0)
-        subject_grid.addWidget(self.duration_spin, 3, 1)
-        subject_grid.setColumnStretch(0, 1)
-        subject_grid.setColumnStretch(1, 1)
-        card.addLayout(subject_grid)
-        card.addWidget(_separator())
-
-        card.addWidget(_section_header("fa5s.copy", "Задания и микронавыки"))
-        self.copy_check = QCheckBox(
-            "Скопировать задания, уровни и микронавыки из существующей базы"
-        )
-        self.copy_check.setCursor(Qt.PointingHandCursor)
-        self.copy_check.toggled.connect(self._update_copy_state)
-        card.addWidget(self.copy_check)
-
-        self.copy_note = QLabel(
-            "Ученики, тесты, сообщения и настройки не копируются: "
-            "новая школа начинается с пустого списка учеников."
-        )
-        self.copy_note.setWordWrap(True)
-        self.copy_note.setStyleSheet(NOTE_QSS)
-        card.addWidget(self.copy_note)
-
-        source_row = QHBoxLayout()
-        source_row.setSpacing(10)
-        self.source_edit = QLineEdit(default_source)
-        self.source_edit.setPlaceholderText(
-            "Папка с database.db, откуда взять задания"
-        )
-        self.source_edit.textChanged.connect(self._update_copy_state)
-        self.source_btn = make_button(
-            "Выбрать…", "secondary", "fa5s.folder-open"
-        )
-        self.source_btn.clicked.connect(self._browse_source)
-        source_row.addWidget(self.source_edit, 1)
-        source_row.addWidget(self.source_btn)
-        card.addLayout(source_row)
-
-        self.source_hint = QLabel("")
-        self.source_hint.setWordWrap(True)
-        self.source_hint.setStyleSheet(HINT_QSS)
-        card.addWidget(self.source_hint)
-        self.copy_check.setChecked(copy_available)
-        card.addWidget(_separator())
-
-        card.addWidget(_section_header("fa5s.star", "Пороги оценок"))
-        grades_row = QHBoxLayout()
-        grades_row.setSpacing(12)
-        self.grade_spins: dict[int, QSpinBox] = {}
-        for grade in (2, 3, 4, 5):
-            grade_box = QVBoxLayout()
-            grade_box.setSpacing(6)
-            grade_box.addWidget(_caption(f"ОЦЕНКА {grade}"))
-            spin = QSpinBox()
-            spin.setRange(0, 100)
-            spin.setToolTip(
-                "Минимальный балл для оценки. Можно ввести число с клавиатуры "
-                "или изменить стрелками."
+        card.addWidget(
+            _section_header(
+                "fa5s.university", "Название образовательного учреждения"
             )
-            spin.valueChanged.connect(self._mark_custom)
-            self.grade_spins[grade] = spin
-            grade_box.addWidget(spin)
-            grades_row.addLayout(grade_box)
-        card.addLayout(grades_row)
-        grade_hint = QLabel(
-            "Пороги: 2 < 3 < 4 < 5. Значения подставлены из текущей базы "
-            "и их можно изменить здесь или позже в админ-панели."
         )
-        grade_hint.setWordWrap(True)
-        grade_hint.setStyleSheet(HINT_QSS)
-        card.addWidget(grade_hint)
-        reset_grades = make_button(
-            "Сбросить по числу заданий", "ghost", "fa5s.undo"
+        self.institution_edit = QLineEdit(default_institution)
+        self.institution_edit.setPlaceholderText(
+            "Например, МБОУ «Средняя школа №5»"
         )
-        reset_grades.clicked.connect(self._reset_thresholds)
-        card.addWidget(reset_grades, 0, Qt.AlignLeft)
+        card.addWidget(self.institution_edit)
+        institution_hint = QLabel(
+            "Попадёт в настройки, список учеников и документы."
+        )
+        institution_hint.setWordWrap(True)
+        institution_hint.setStyleSheet(HINT_QSS)
+        card.addWidget(institution_hint)
         card.addWidget(_separator())
 
-        card.addWidget(_section_header("fa5s.window-maximize", "Программа"))
-        self.program_check = QCheckBox(
-            "Скопировать программу в отдельную папку"
+        card.addWidget(_section_header("fa5s.users", "Список учеников"))
+        students_row = QHBoxLayout()
+        students_row.setSpacing(10)
+        self.students_edit = QLineEdit()
+        self.students_edit.setPlaceholderText(
+            "Например, D:\\Школа №5\\ученики.xlsx"
         )
-        self.program_check.setCursor(Qt.PointingHandCursor)
-        self.program_check.setChecked(False)
-        self.program_check.setEnabled(self._program_available)
-        card.addWidget(self.program_check)
+        self.students_browse = make_button(
+            "Выбрать…", "secondary", "fa5s.file-import"
+        )
+        self.students_browse.clicked.connect(self._browse_students)
+        students_row.addWidget(self.students_edit, 1)
+        students_row.addWidget(self.students_browse)
+        card.addLayout(students_row)
 
-        program_row = QHBoxLayout()
-        program_row.setSpacing(10)
-        self.program_folder_edit = QLineEdit()
-        self.program_folder_edit.setPlaceholderText(
-            "Папка для start.exe, _internal и set.txt"
+        self.students_hint = QLabel("")
+        self.students_hint.setWordWrap(True)
+        self.students_hint.setStyleSheet(HINT_QSS)
+        self._set_students_hint(
+            _DEFAULT_STUDENTS_HINT,
+            Theme.TEXT_TERTIARY,
         )
-        self.program_browse_btn = make_button(
-            "Выбрать…", "secondary", "fa5s.folder-open"
-        )
-        self.program_browse_btn.clicked.connect(self._browse_program)
-        program_row.addWidget(self.program_folder_edit, 1)
-        program_row.addWidget(self.program_browse_btn)
-        card.addLayout(program_row)
-
-        self.program_check.toggled.connect(self._update_program_state)
-        self.program_check.toggled.connect(self._update_summary)
-        self.copy_check.toggled.connect(self._update_summary)
-        self.program_folder_edit.textChanged.connect(self._update_summary)
-        self.program_hint = QLabel(
-            "В папке программы останутся только start.exe, _internal и set.txt. "
-            "База, задания, теория, картинки, черновики и backup будут лежать "
-            "в папке данных."
-            if self._program_available
-            else "Собранная программа не найдена (нужны start.exe и _internal). "
-            "База будет создана без неё."
-        )
-        self.program_hint.setWordWrap(True)
-        self.program_hint.setStyleSheet(HINT_QSS)
-        card.addWidget(self.program_hint)
+        card.addWidget(self.students_hint)
         card.addWidget(_separator())
 
         card.addWidget(_section_header("fa5s.lock", "Пароль администратора"))
@@ -343,9 +388,9 @@ class FirstRunWizard(QDialog):
         password_grid.setVerticalSpacing(6)
         password_grid.addWidget(_caption("ПАРОЛЬ"), 0, 0)
         password_grid.addWidget(_caption("ПОВТОРИТЕ ПАРОЛЬ"), 0, 1)
-        self.password_edit = QLineEdit()
+        self.password_edit = QLineEdit(DEFAULT_ADMIN_PASSWORD)
         self.password_edit.setEchoMode(QLineEdit.Password)
-        self.password_confirm = QLineEdit()
+        self.password_confirm = QLineEdit(DEFAULT_ADMIN_PASSWORD)
         self.password_confirm.setEchoMode(QLineEdit.Password)
         password_grid.addWidget(self.password_edit, 1, 0)
         password_grid.addWidget(self.password_confirm, 1, 1)
@@ -366,7 +411,7 @@ class FirstRunWizard(QDialog):
 
         self.password_hint = QLabel(
             f"Не менее {settings_repo.MIN_ADMIN_PASSWORD_LENGTH} символов. "
-            "Пароль потребуется для входа в админ-панель."
+            f"По умолчанию — {DEFAULT_ADMIN_PASSWORD}, можно изменить."
         )
         self.password_hint.setWordWrap(True)
         self.password_hint.setStyleSheet(NOTE_QSS)
@@ -375,6 +420,33 @@ class FirstRunWizard(QDialog):
         self.summary = QLabel("")
         self.summary.setWordWrap(True)
         card.addWidget(self.summary)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(10)
+        buttons.addStretch()
+        cancel_btn = make_button("Отмена", "secondary", "fa5s.times")
+        cancel_btn.clicked.connect(self.reject)
+        self.create_btn = make_button(
+            "Создать базу", "primary", "fa5s.check", height=Theme.CONTROL_HEIGHT_LG
+        )
+        self.create_btn.clicked.connect(self._on_accept)
+        buttons.addWidget(cancel_btn)
+        buttons.addWidget(self.create_btn)
+        card.addLayout(buttons)
+
+        self.advanced_toggle = make_button(
+            "Дополнительные параметры (необязательно)",
+            "ghost",
+            "fa5s.chevron-down",
+        )
+        self.advanced_toggle.setCheckable(True)
+        self.advanced_toggle.setCursor(Qt.PointingHandCursor)
+        self.advanced_toggle.toggled.connect(self._toggle_advanced)
+        card.addWidget(self.advanced_toggle, 0, Qt.AlignLeft)
+
+        self.advanced = self._build_advanced(defaults)
+        self.advanced.setVisible(False)
+        card.addWidget(self.advanced)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -385,28 +457,28 @@ class FirstRunWizard(QDialog):
             "QScrollArea > QWidget > QWidget { background: transparent; }"
         )
         scroll.setWidget(self.card)
-        screen = self.screen()
-        available = screen.availableGeometry().height() if screen else 900
-        scroll.setFixedHeight(min(930, max(420, available - 160)))
         self._scroll = scroll
         root.addWidget(scroll)
-        buttons = QHBoxLayout()
-        buttons.setSpacing(10)
-        buttons.addStretch()
-        cancel_btn = make_button("Отмена", "secondary", "fa5s.times")
-        cancel_btn.clicked.connect(self.reject)
-        self.create_btn = make_button(
-            "Создать папку", "primary", "fa5s.check", height=Theme.CONTROL_HEIGHT_LG
-        )
-        self.create_btn.clicked.connect(self._on_accept)
-        buttons.addWidget(cancel_btn)
-        buttons.addWidget(self.create_btn)
-        root.addLayout(buttons)
 
-        self.task_count_spin.valueChanged.connect(self._on_task_count_changed)
+        self.task_count_edit.valueChanged.connect(self._on_task_count_changed)
         self.folder_edit.textChanged.connect(self._update_folder_state)
+        self.students_edit.textChanged.connect(self._on_students_text_changed)
+        self.students_edit.editingFinished.connect(self._refresh_students_hint)
+        for widget in (
+            self.folder_edit,
+            self.students_edit,
+            self.institution_edit,
+            self.subject_edit,
+            self.task_count_edit,
+            self.duration_edit,
+            self.password_edit,
+            self.password_confirm,
+            *self.grade_edits.values(),
+        ):
+            _calm_field(widget)
         self._apply_initial_thresholds(defaults)
         self._update_folder_state()
+        self._fit_scroll_height()
 
     # ------------------------------------------------------------------ style
     def _build_header(self) -> QHBoxLayout:
@@ -429,7 +501,9 @@ class FirstRunWizard(QDialog):
             f"font-size: {Theme.FONT_SIZE_TITLE}px; font-weight: 700;"
             f"color: {Theme.TEXT_PRIMARY}; background: transparent;"
         )
-        subtitle = QLabel("Создайте папку предмета или подключите существующую базу.")
+        subtitle = QLabel(
+            "Папка, учреждение, ученики и пароль — остальное создастся само."
+        )
         subtitle.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
             "background: transparent;"
@@ -447,42 +521,191 @@ class FirstRunWizard(QDialog):
             f" border: 1px solid {border}; border-radius: 8px; padding: 8px 12px;"
         )
 
+    def _build_advanced(self, defaults: SubjectProfile | None) -> QWidget:
+        """Необязательные параметры: предмет, число заданий, пороги оценок."""
+        box = QWidget()
+        box.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(box)
+        layout.setContentsMargins(0, 4, 0, 0)
+        layout.setSpacing(8)
+
+        layout.addWidget(
+            _section_header("fa5s.graduation-cap", "Предмет и вариант")
+        )
+        subject_grid = QGridLayout()
+        subject_grid.setHorizontalSpacing(14)
+        subject_grid.setVerticalSpacing(6)
+        subject_grid.addWidget(_caption("НАЗВАНИЕ ПРЕДМЕТА"), 0, 0, 1, 2)
+        self.subject_edit = QLineEdit(
+            (defaults.name if defaults is not None else "") or "Информатике"
+        )
+        subject_grid.addWidget(self.subject_edit, 1, 0, 1, 2)
+        subject_grid.addWidget(_caption("ЗАДАНИЙ В ВАРИАНТЕ"), 2, 0)
+        subject_grid.addWidget(_caption("ДЛИТЕЛЬНОСТЬ (МИН)"), 2, 1)
+        self.task_count_edit = _NumberInput(
+            4, 100, defaults.task_count if defaults is not None else 10
+        )
+        self.duration_edit = _NumberInput(
+            15, 600, defaults.duration_minutes if defaults is not None else 150
+        )
+        subject_grid.addWidget(self.task_count_edit, 3, 0)
+        subject_grid.addWidget(self.duration_edit, 3, 1)
+        subject_grid.setColumnStretch(0, 1)
+        subject_grid.setColumnStretch(1, 1)
+        layout.addLayout(subject_grid)
+        layout.addWidget(_separator())
+
+        layout.addWidget(_section_header("fa5s.star", "Пороги оценок"))
+        grades_row = QHBoxLayout()
+        grades_row.setSpacing(12)
+        self.grade_edits: dict[int, _NumberInput] = {}
+        for grade in (2, 3, 4, 5):
+            grade_box = QVBoxLayout()
+            grade_box.setSpacing(6)
+            grade_box.addWidget(_caption(f"ОЦЕНКА {grade}"))
+            edit = _NumberInput(0, 100, 0)
+            edit.setToolTip(
+                "Минимальный балл для оценки. Число вводится с клавиатуры."
+            )
+            edit.valueChanged.connect(self._mark_custom)
+            self.grade_edits[grade] = edit
+            grade_box.addWidget(edit)
+            grades_row.addLayout(grade_box)
+        layout.addLayout(grades_row)
+        grade_hint = QLabel(
+            "Пороги: 2 < 3 < 4 < 5. Значения подставлены из текущей базы; "
+            "их можно изменить здесь или позже в админ-панели."
+        )
+        grade_hint.setWordWrap(True)
+        grade_hint.setStyleSheet(HINT_QSS)
+        layout.addWidget(grade_hint)
+        reset_grades = make_button(
+            "Сбросить по числу заданий", "ghost", "fa5s.undo"
+        )
+        reset_grades.clicked.connect(self._reset_thresholds)
+        layout.addWidget(reset_grades, 0, Qt.AlignLeft)
+        return box
+
+    def _toggle_advanced(self, expanded: bool) -> None:
+        self.advanced.setVisible(expanded)
+        self.advanced_toggle.setText(
+            "Скрыть дополнительные параметры"
+            if expanded
+            else "Дополнительные параметры (необязательно)"
+        )
+        self.advanced_toggle.setIcon(
+            qta.icon(
+                "fa5s.chevron-up" if expanded else "fa5s.chevron-down",
+                color=Theme.TEXT_SECONDARY,
+            )
+        )
+        self._fit_scroll_height()
+
+    def _fit_scroll_height(self) -> None:
+        screen = self.screen()
+        available = screen.availableGeometry().height() if screen else 900
+        maximum = min(930, max(420, available - 160))
+        content = self.card.sizeHint().height() + 8
+        self._scroll.setFixedHeight(min(maximum, max(360, content)))
+
     # ------------------------------------------------------------------ logic
     def _browse(self) -> None:
         start = self.folder_edit.text().strip() or os.path.expanduser("~")
-        folder = QFileDialog.getExistingDirectory(self, "Папка данных", start)
+        folder = QFileDialog.getExistingDirectory(self, "Папка школы", start)
         if folder:
             self.folder_edit.setText(os.path.normpath(folder))
 
-    def _browse_source(self) -> None:
+    def _browse_students(self) -> None:
+        current = self.students_edit.text().strip()
         start = (
-            self.source_edit.text().strip()
-            or self.folder_edit.text().strip()
-            or os.path.expanduser("~")
+            os.path.dirname(current)
+            if current
+            else (self.folder_edit.text().strip() or os.path.expanduser("~"))
         )
-        folder = QFileDialog.getExistingDirectory(
-            self, "База-источник заданий", start
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Файл со списком учеников",
+            start,
+            "Все поддерживаемые форматы (*.xlsx *.csv *.txt *.tsv);;"
+            "Книги Excel (*.xlsx);;Файлы CSV (*.csv);;"
+            "Текстовые файлы (*.txt *.tsv);;Все файлы (*.*)",
         )
-        if folder:
-            self.source_edit.setText(os.path.normpath(folder))
+        if path:
+            self.students_edit.setText(os.path.normpath(path))
+            self._refresh_students_hint()
 
-    def _browse_program(self) -> None:
-        start = (
-            self.program_folder_edit.text().strip()
-            or os.path.dirname(self.folder_edit.text().strip())
-            or os.path.expanduser("~")
-        )
-        folder = QFileDialog.getExistingDirectory(
-            self, "Папка программы", start
-        )
-        if folder:
-            self.program_folder_edit.setText(os.path.normpath(folder))
+    def _students_file(self) -> str:
+        path = self.students_edit.text().strip().strip('"')
+        if not path:
+            return ""
+        return os.path.abspath(os.path.expanduser(path))
 
-    def _update_program_state(self) -> None:
-        enabled = self.program_check.isChecked() and not self._existing
-        self.program_folder_edit.setEnabled(enabled)
-        self.program_browse_btn.setEnabled(enabled)
-        self._update_summary()
+    def _set_students_hint(self, text: str, color: str) -> None:
+        self.students_hint.setText(text)
+        self.students_hint.setStyleSheet(
+            f"font-size: 11px; color: {color}; background: transparent;"
+        )
+        if hasattr(self, "_scroll"):
+            self._fit_scroll_height()
+
+    def _on_students_text_changed(self, text: str) -> None:
+        # Файл разбирается только по завершении ввода или через «Выбрать…»:
+        # иначе Excel перечитывался бы на каждую букву пути.
+        if not text.strip():
+            self._set_students_hint(_DEFAULT_STUDENTS_HINT, Theme.TEXT_TERTIARY)
+
+    def _inspect_students(self, path: str) -> tuple[int, int, str]:
+        """Возвращает ``(сколько учеников импортируется, сколько пропустится,
+        текст ошибки)``. Базы ещё нет, поэтому проверяются только сами строки.
+        """
+        from app.editors.student_import import parse_file, validate_students
+
+        result = parse_file(path)
+        if not result.students:
+            detail = result.parse_errors[0] if result.parse_errors else "файл пуст"
+            return 0, 0, detail
+        validate_students(result.students, "")
+        valid = len(result.valid)
+        skipped = len(result.students) - valid
+        if not valid:
+            example = next(
+                (student.error_msg for student in result.errors if student.error_msg),
+                "",
+            )
+            message = "нет корректных учеников: нужны класс, фамилия, имя и отчество"
+            if example:
+                message += f" ({example})"
+            return 0, skipped, message
+        return valid, skipped, ""
+
+    def _refresh_students_hint(self) -> None:
+        path = self._students_file()
+        if not path:
+            self._set_students_hint(_DEFAULT_STUDENTS_HINT, Theme.TEXT_TERTIARY)
+            return
+        if not os.path.isfile(path):
+            self._set_students_hint(
+                "Файл не найден — проверьте путь.", Theme.DANGER
+            )
+            return
+
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            valid, skipped, error = self._inspect_students(path)
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        if error:
+            self._set_students_hint(
+                f"Не удалось прочитать список: {error}", Theme.DANGER
+            )
+            return
+        text = f"Найдено учеников: {valid}."
+        if skipped:
+            text += f" Пропущено строк с ошибками: {skipped}."
+        self._set_students_hint(text, Theme.SUCCESS_DARK)
 
     @staticmethod
     def _count_source_tasks(source: str) -> int:
@@ -499,41 +722,6 @@ class FirstRunWizard(QDialog):
             print(f"[first_run] не удалось прочитать задания источника: {exc}")
             return 0
 
-    def _update_copy_state(self) -> None:
-        active = self.copy_check.isChecked() and not self._existing
-        self.source_edit.setEnabled(active)
-        self.source_btn.setEnabled(active)
-
-        if not active:
-            self.source_hint.setText("")
-            return
-
-        source = self.source_edit.text().strip()
-        if not source:
-            self.source_hint.setText("Укажите папку-источник с database.db.")
-            return
-        if not has_database(source):
-            self.source_hint.setText(
-                "В выбранной папке нет database.db — задания скопировать не получится."
-            )
-            return
-        target = self.folder_edit.text().strip()
-        if target and os.path.normcase(os.path.abspath(source)) == os.path.normcase(
-            os.path.abspath(target)
-        ):
-            self.source_hint.setText(
-                "Источник совпадает с новой папкой. Выберите другую базу."
-            )
-            return
-        task_total = self._count_source_tasks(source)
-        if task_total <= 0:
-            self.source_hint.setText("В выбранной базе нет заданий.")
-            return
-        self.source_hint.setText(
-            f"Будет перенесено заданий: {task_total}. "
-            "Уровни и микронавыки копируются вместе с ними."
-        )
-
     def _toggle_password(self, shown: bool) -> None:
         mode = QLineEdit.Normal if shown else QLineEdit.Password
         self.password_edit.setEchoMode(mode)
@@ -548,9 +736,9 @@ class FirstRunWizard(QDialog):
         self, task_count: int, values: dict[str, int]
     ) -> None:
         self._updating = True
-        for grade, spin in self.grade_spins.items():
-            spin.setMaximum(task_count)
-            spin.setValue(int(values.get(f"grade_{grade}_min", 0)))
+        for grade, edit in self.grade_edits.items():
+            edit.setMaximum(task_count)
+            edit.setValue(int(values.get(f"grade_{grade}_min", 0)))
         self._updating = False
 
     def _apply_default_thresholds(self, task_count: int) -> None:
@@ -559,7 +747,7 @@ class FirstRunWizard(QDialog):
 
     def _apply_initial_thresholds(self, defaults: SubjectProfile | None) -> None:
         """Подставляет пороги из текущей базы, если они корректны."""
-        task_count = self.task_count_spin.value()
+        task_count = self.task_count_edit.value()
         fallback = default_grade_thresholds(task_count)
         values = fallback
         if defaults is not None:
@@ -580,42 +768,42 @@ class FirstRunWizard(QDialog):
         self._thresholds_custom = values != fallback
 
     def _reset_thresholds(self) -> None:
-        self._apply_default_thresholds(self.task_count_spin.value())
+        self._apply_default_thresholds(self.task_count_edit.value())
 
     def _on_task_count_changed(self, value: int) -> None:
         if self._thresholds_custom:
-            for spin in self.grade_spins.values():
-                spin.setMaximum(value)
+            for edit in self.grade_edits.values():
+                edit.setMaximum(value)
         else:
             self._apply_default_thresholds(value)
         self._update_summary()
 
     def _update_folder_state(self) -> None:
-        folder = self.folder_edit.text().strip()
-        conflict = data_folder_conflict(folder) if folder else ""
-        existing = bool(folder) and not conflict and has_database(folder)
+        school = normalize_folder(self.folder_edit.text())
+        # Старые базы могли лежать прямо в выбранной папке, без base.
+        legacy = bool(school) and has_database(school)
+        target = school if legacy else (school_data_folder(school) if school else "")
+        conflict = data_folder_conflict(target) if target else ""
+        existing = bool(target) and not conflict and has_database(target)
+        was_existing = self._existing
         self._existing = existing
+        self._school_folder = school
+        self._data_folder = target
 
         fields = [
+            self.institution_edit,
+            self.students_edit,
+            self.students_browse,
             self.subject_edit,
-            self.task_count_spin,
-            self.duration_spin,
+            self.task_count_edit,
+            self.duration_edit,
             self.password_edit,
             self.password_confirm,
             self.show_password,
-            self.copy_check,
-            self.program_check,
-            *self.grade_spins.values(),
+            *self.grade_edits.values(),
         ]
         for widget in fields:
             widget.setEnabled(not existing)
-        self.program_check.setEnabled(
-            not existing and self._program_available and not conflict
-        )
-        if conflict:
-            self.program_check.setChecked(False)
-            self.program_folder_edit.clear()
-        self._update_program_state()
         if hasattr(self, "create_btn"):
             self.create_btn.setEnabled(not conflict)
 
@@ -632,33 +820,49 @@ class FirstRunWizard(QDialog):
                 "Пароль существующей базы не меняется при подключении. "
                 "Его можно сменить в админ-панели."
             )
+            self._set_students_hint(
+                "Существующая база: ученики уже внутри, файл не требуется.",
+                Theme.TEXT_MUTED,
+            )
+            existing_institution = (
+                settings_repo.get_current_school(target)
+                or settings_repo.get_setting(target, "organization_name", "")
+            )
+            if existing_institution:
+                self.institution_edit.setText(existing_institution)
             self.create_btn.setText("Подключить базу")
         else:
+            if not self.password_edit.text() and not self.password_confirm.text():
+                self.password_edit.setText(DEFAULT_ADMIN_PASSWORD)
+                self.password_confirm.setText(DEFAULT_ADMIN_PASSWORD)
             self.password_edit.setPlaceholderText(
                 f"Не менее {settings_repo.MIN_ADMIN_PASSWORD_LENGTH} символов"
             )
             self.password_confirm.setPlaceholderText("Ещё раз")
             self.password_hint.setText(
                 f"Не менее {settings_repo.MIN_ADMIN_PASSWORD_LENGTH} символов. "
-                "Пароль потребуется для входа в админ-панель."
+                f"По умолчанию — {DEFAULT_ADMIN_PASSWORD}, можно изменить."
             )
-            self.create_btn.setText("Создать папку")
+            if was_existing:
+                self._refresh_students_hint()
+            self.create_btn.setText("Создать базу")
 
-        self._update_copy_state()
         self._update_summary()
 
     def _update_summary(self) -> None:
-        folder = self.folder_edit.text().strip()
-        if not folder:
+        school = normalize_folder(self.folder_edit.text())
+        if not school:
             self._set_summary(
-                "Укажите папку данных, чтобы продолжить.",
+                "Укажите папку школы, чтобы продолжить.",
                 tint(Theme.WARNING, 0.12),
                 tint(Theme.WARNING, 0.40),
                 "#9A3412",
             )
             return
 
-        conflict = data_folder_conflict(folder)
+        legacy = has_database(school)
+        target = school if legacy else school_data_folder(school)
+        conflict = data_folder_conflict(target)
         if conflict:
             self._set_summary(
                 conflict,
@@ -668,45 +872,35 @@ class FirstRunWizard(QDialog):
             )
             return
 
-        if has_database(folder):
+        if has_database(target):
             self._set_summary(
-                "В папке найдена database.db. Настройки предмета, пороги оценок "
-                "и пароль будут взяты из существующей базы.",
+                "Найдена существующая database.db. Настройки предмета, пороги "
+                "оценок и пароль будут взяты из существующей базы.",
                 tint(Theme.SUCCESS, 0.12),
                 tint(Theme.SUCCESS, 0.35),
                 Theme.SUCCESS_DARK,
             )
             return
 
-        count = self.task_count_spin.value()
         copy_note = ""
-        if self.copy_check.isChecked():
-            source = self.source_edit.text().strip()
-            if source and has_database(source):
-                copy_note = (
-                    f" Из «{source}» будут скопированы задания, уровни и микронавыки."
-                )
-        program_note = ""
-        if self.program_check.isChecked() and self._program_available:
-            program_folder = self.program_folder_edit.text().strip()
-            if program_folder:
-                program_note = (
-                    f" Программа будет скопирована в отдельную папку "
-                    f"«{program_folder}»; set.txt укажет на папку данных."
-                )
-            else:
-                program_note = " Укажите отдельную папку программы."
-        if os.path.isdir(folder):
-            text = (
-                f"В папке будет создана база предмета, профиль и tasks/1…{count}. "
-                "Существующие файлы не удаляются." + copy_note + program_note
+        if self._copy_available:
+            copy_note = (
+                " Задания, уровни и микронавыки скопируются из текущей базы."
             )
+        if not self._program_available:
+            program_note = " Программа не найдена: будут созданы только данные."
+        elif same_path(school, app_base_dir()):
+            program_note = " Программа уже лежит в этой папке."
         else:
-            text = (
-                f"Папка будет создана. Внутри появятся database.db, drafts.db, "
-                f"subject.json, базовые картинки и tasks/1…{count}."
-                + copy_note + program_note
+            program_note = (
+                f" Рядом с {DATA_DIRNAME} появятся start.exe, _internal "
+                "и set.txt."
             )
+        text = (
+            f"База будет создана в «{os.path.join(school, DATA_DIRNAME)}»."
+            + copy_note
+            + program_note
+        )
         self._set_summary(
             text,
             tint(Theme.PRIMARY, 0.08),
@@ -714,40 +908,100 @@ class FirstRunWizard(QDialog):
             "#1E40AF",
         )
 
-    def _on_accept(self) -> None:
-        folder = self.folder_edit.text().strip()
-        if not folder:
-            QMessageBox.warning(self, "Папка данных", "Выберите папку данных.")
-            return
-        try:
-            folder = validate_data_folder(folder)
-        except ValueError as exc:
-            QMessageBox.warning(self, "Папка данных", str(exc))
-            return
+    def _deploy_planned(self, school: str) -> bool:
+        """Нужно ли копировать программу в папку школы.
 
-        if has_database(folder):
+        Если программа уже запущена из этой папки, копировать её некуда
+        и незачем: ``start.exe`` и ``_internal`` уже на месте.
+        """
+        if self._existing or not self._program_available or not school:
+            return False
+        return not same_path(school, app_base_dir())
+
+    def _on_accept(self) -> None:
+        school_text = self.folder_edit.text().strip()
+        if not school_text:
+            QMessageBox.warning(self, "Папка школы", "Выберите папку школы.")
+            return
+        school = normalize_folder(school_text)
+        legacy = has_database(school)
+        data = school if legacy else school_data_folder(school)
+        try:
+            data = validate_data_folder(data)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Папка школы", str(exc))
+            return
+        self._school_folder = school
+        self._data_folder = data
+
+        if has_database(data):
             reply = QMessageBox.question(
                 self,
                 "Существующая база",
-                "В выбранной папке уже есть database.db.\n"
+                f"В папке уже есть database.db:\n{data}\n\n"
                 "Подключиться к ней без пересоздания?",
                 QMessageBox.Yes | QMessageBox.No,
             )
             if reply != QMessageBox.Yes:
                 return
             self._existing = True
-            self.folder_edit.setText(folder)
+            self.folder_edit.setText(school)
             self.accept()
             return
 
-        if not os.path.isdir(folder):
+        institution = self.institution_edit.text().strip()
+        if not institution:
+            QMessageBox.warning(
+                self,
+                "Образовательное учреждение",
+                "Укажите название образовательного учреждения.",
+            )
+            self.institution_edit.setFocus()
+            return
+
+        students_file = self._students_file()
+        if not students_file:
+            QMessageBox.warning(
+                self,
+                "Список учеников",
+                "Выберите файл со списком учеников — без него база не создаётся.",
+            )
+            self.students_edit.setFocus()
+            return
+        if not os.path.isfile(students_file):
+            QMessageBox.warning(
+                self,
+                "Список учеников",
+                f"Файл не найден:\n{students_file}",
+            )
+            self.students_edit.setFocus()
+            return
+        _valid, _skipped, students_error = self._inspect_students(students_file)
+        if students_error:
+            QMessageBox.warning(
+                self,
+                "Список учеников",
+                f"Не удалось прочитать список учеников:\n{students_error}",
+            )
+            return
+        self._students_file_path = students_file
+
+        if not os.path.isdir(school):
             reply = QMessageBox.question(
                 self,
                 "Создать папку",
-                f"Папка не существует:\n{folder}\n\nСоздать её?",
+                f"Папка не существует:\n{school}\n\nСоздать её?",
                 QMessageBox.Yes | QMessageBox.No,
             )
             if reply != QMessageBox.Yes:
+                return
+
+        # Программа кладётся рядом с base — отдельный путь не спрашиваем.
+        if self._deploy_planned(school):
+            try:
+                validate_program_folder(school, data)
+            except ValueError as exc:
+                QMessageBox.warning(self, "Программа", str(exc))
                 return
 
         subject_name = self.subject_edit.text().strip()
@@ -756,42 +1010,17 @@ class FirstRunWizard(QDialog):
             return
 
         copy_from = ""
-        if self.copy_check.isChecked():
-            source = self.source_edit.text().strip()
-            if not source:
-                QMessageBox.warning(
-                    self,
-                    "Задания и микронавыки",
-                    "Укажите папку-источник с database.db или снимите галочку.",
-                )
-                return
-            source = os.path.abspath(os.path.expanduser(source))
-            if not has_database(source):
-                QMessageBox.warning(
-                    self,
-                    "Задания и микронавыки",
-                    f"В папке нет database.db:\n{source}",
-                )
-                return
-            if os.path.normcase(source) == os.path.normcase(folder):
-                QMessageBox.warning(
-                    self,
-                    "Задания и микронавыки",
-                    "Источник совпадает с новой папкой. Выберите другую базу.",
-                )
-                return
-            if self._count_source_tasks(source) <= 0:
-                QMessageBox.warning(
-                    self,
-                    "Задания и микронавыки",
-                    "В выбранной базе нет заданий. Выберите другую базу "
-                    "или снимите галочку.",
-                )
-                return
-            copy_from = source
+        if self._copy_available:
+            source = normalize_folder(self._default_source)
+            if (
+                has_database(source)
+                and os.path.normcase(source) != os.path.normcase(data)
+                and self._count_source_tasks(source) > 0
+            ):
+                copy_from = source
         self._copy_from = copy_from
 
-        grades = {grade: spin.value() for grade, spin in self.grade_spins.items()}
+        grades = {grade: edit.value() for grade, edit in self.grade_edits.items()}
         if not (grades[2] < grades[3] < grades[4] < grades[5]):
             QMessageBox.warning(
                 self,
@@ -799,7 +1028,7 @@ class FirstRunWizard(QDialog):
                 "Пороги должны строго возрастать: 2 < 3 < 4 < 5.",
             )
             return
-        task_count = self.task_count_spin.value()
+        task_count = self.task_count_edit.value()
         if grades[5] > task_count:
             QMessageBox.warning(
                 self,
@@ -827,57 +1056,79 @@ class FirstRunWizard(QDialog):
             self.password_confirm.setFocus()
             return
 
-        if self.program_check.isChecked():
-            if not self._program_available:
-                QMessageBox.warning(
-                    self,
-                    "Программа",
-                    "Собранная программа не найдена: нужны start.exe и _internal.",
-                )
-                return
-            program_folder = self.program_folder_edit.text().strip()
-            if not program_folder:
-                QMessageBox.warning(
-                    self,
-                    "Папка программы",
-                    "Укажите отдельную папку для start.exe, _internal и set.txt.",
-                )
-                self.program_folder_edit.setFocus()
-                return
-            try:
-                validate_program_folder(program_folder, folder)
-            except ValueError as exc:
-                QMessageBox.warning(self, "Папка программы", str(exc))
-                return
-
         self._existing = False
-        self.folder_edit.setText(folder)
+        self.folder_edit.setText(school)
         self.accept()
 
     def config(self) -> SetupConfig:
+        school = normalize_folder(
+            self._school_folder or _school_folder_for(self.folder_edit.text())
+        )
+        data = normalize_folder(self._data_folder)
+        if not data:
+            data = school if has_database(school) else school_data_folder(school)
+        deploy = self._deploy_planned(school)
         return SetupConfig(
-            folder=normalize_folder(self.folder_edit.text()),
+            folder=data,
             existing=self._existing,
             subject_name=self.subject_edit.text().strip() or "Информатике",
-            task_count=self.task_count_spin.value(),
-            duration_minutes=self.duration_spin.value(),
+            task_count=self.task_count_edit.value(),
+            duration_minutes=self.duration_edit.value(),
             grade_thresholds={
-                f"grade_{grade}_min": spin.value()
-                for grade, spin in self.grade_spins.items()
+                f"grade_{grade}_min": edit.value()
+                for grade, edit in self.grade_edits.items()
             },
             admin_password="" if self._existing else self.password_edit.text().strip(),
             copy_from="" if self._existing else self._copy_from,
-            deploy_program=(
-                False
-                if self._existing
-                else self.program_check.isChecked() and self._program_available
-            ),
-            program_folder=(
-                ""
-                if self._existing or not self.program_check.isChecked()
-                else normalize_folder(self.program_folder_edit.text())
+            deploy_program=deploy,
+            program_folder=school if deploy else "",
+            school_folder=school,
+            institution_name=self.institution_edit.text().strip(),
+            students_file=(
+                "" if self._existing
+                else (self._students_file_path or self._students_file())
             ),
         )
+
+
+def _import_students_into(folder: str, file_path: str, school_name: str) -> int:
+    """Импортирует учеников из файла в только что созданную базу."""
+    from app.editors.student_import import (
+        bulk_insert,
+        parse_file,
+        validate_students,
+    )
+
+    database = os.path.join(folder, "database.db")
+    result = parse_file(file_path)
+    if not result.students:
+        detail = result.parse_errors[0] if result.parse_errors else "файл пуст"
+        raise ValueError(f"Не удалось прочитать список учеников: {detail}")
+    validate_students(result.students, database)
+    students = result.valid
+    if not students:
+        example = next(
+            (student.error_msg for student in result.errors if student.error_msg),
+            "",
+        )
+        raise ValueError(
+            "В списке нет корректных учеников: нужны класс, фамилия, имя "
+            "и отчество."
+            + (f" Пример: {example}" if example else "")
+        )
+    year = settings_repo.get_current_academic_year(folder)
+    school = school_name.strip() or settings_repo.get_current_school(folder)
+    if school:
+        # Название учреждения из мастера важнее колонки «Школа» в файле:
+        # одна школа не должна получать разные названия из старых списков.
+        for student in students:
+            student.school = school
+    return bulk_insert(
+        database,
+        students,
+        academic_year=year,
+        school=school,
+    )
 
 
 def apply_setup_config(
@@ -885,18 +1136,24 @@ def apply_setup_config(
     *,
     progress=None,
     write_current_pointer: bool = True,
-) -> None:
+) -> int:
     """Создаёт/подключает папку по настройкам мастера и пишет ``set.txt``.
 
-    Данные всегда создаются в отдельной папке. Если выбрано копирование
-    программы, она попадает в другую папку; ``set.txt`` в ней указывает на
-    папку данных. Рядом с ``start.exe`` не появляются база и задания.
+    Раскладка школы: ``<школа>/base`` — база и задания, а рядом с ``base``
+    лежат ``start.exe``, ``_internal`` и ``set.txt``. ``set.txt`` указывает
+    на папку ``base``; база и задания в папку программы не попадают.
 
     ``write_current_pointer=False`` нужен при создании новой школы: тогда
     текущая установка продолжает смотреть в свою папку данных, а ``set.txt``
-    создаётся только в новой папке программы.
+    создаётся только в новой папке школы.
+
+    Возвращает число импортированных учеников (0 при подключении готовой
+    базы или если список не выбран). Название учреждения записывается в
+    ``current_school`` и ``organization_name``, а ученики из списка получают
+    его в поле ``school``.
     """
     folder = validate_data_folder(config.folder)
+    imported = 0
     if config.existing:
         open_existing_workspace(folder)
     else:
@@ -915,6 +1172,26 @@ def apply_setup_config(
             admin_password=config.admin_password,
             copy_from=config.copy_from,
         )
+        institution = config.institution_name.strip()
+        if institution:
+            # Название учреждения сразу попадает и в «Школу», и в
+            # «Организацию», чтобы его не пришлось вводить повторно.
+            settings_repo.set_settings(
+                folder,
+                {
+                    "current_school": institution,
+                    "organization_name": institution,
+                },
+            )
+        if config.students_file:
+            school_name = institution or (
+                os.path.basename(os.path.normpath(config.school_folder))
+                if config.school_folder
+                else os.path.basename(os.path.dirname(folder))
+            )
+            imported = _import_students_into(
+                folder, config.students_file, school_name
+            )
         if config.deploy_program:
             program_folder = validate_program_folder(
                 config.program_folder, folder
@@ -926,6 +1203,7 @@ def apply_setup_config(
             )
     if write_current_pointer:
         write_set_txt(folder)
+    return imported
 
 
 def apply_setup_config_with_progress(
@@ -933,19 +1211,18 @@ def apply_setup_config_with_progress(
     parent: QWidget | None = None,
     *,
     write_current_pointer: bool = True,
-) -> None:
+) -> int:
     """То же, что :func:`apply_setup_config`, но с окном прогресса копирования."""
     if config.existing or not config.deploy_program:
-        apply_setup_config(
+        return apply_setup_config(
             config, write_current_pointer=write_current_pointer
         )
-        return
 
     from PySide6.QtWidgets import QApplication, QProgressDialog
 
     application = QApplication.instance()
     dialog = QProgressDialog(
-        "Копирование программы в отдельную папку…", "", 0, 0, parent
+        "Копирование программы в папку школы…", "", 0, 0, parent
     )
     dialog.setWindowTitle("Подготовка программы")
     dialog.setCancelButton(None)
@@ -963,7 +1240,7 @@ def apply_setup_config_with_progress(
             application.processEvents()
 
     try:
-        apply_setup_config(
+        return apply_setup_config(
             config,
             progress=on_progress,
             write_current_pointer=write_current_pointer,
@@ -1021,7 +1298,7 @@ def ensure_first_run() -> bool:
 
     config = dialog.config()
     try:
-        apply_setup_config_with_progress(
+        imported = apply_setup_config_with_progress(
             config,
             dialog,
             write_current_pointer=not config.deploy_program,
@@ -1039,7 +1316,13 @@ def ensure_first_run() -> bool:
             "Программа скопирована",
             "Программа и set.txt находятся в папке:\n"
             f"{config.program_folder}\n\n"
-            "Запустите start.exe из этой папки. Текущая папка не изменена.",
+            f"База создана в подпапке {DATA_DIRNAME}.\n"
+            + (
+                f"Ученики импортированы: {imported}.\n"
+                if config.students_file
+                else ""
+            )
+            + "Запустите start.exe из этой папки. Текущая папка не изменена.",
         )
         return False
     return True

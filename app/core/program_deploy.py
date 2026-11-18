@@ -1,9 +1,8 @@
 """Копирование программы в отдельную папку установки.
 
-Папка программы содержит только ``start.exe``, ``_internal`` и ``set.txt``.
-``set.txt`` указывает на папку данных, которая может лежать локально или на
-сервере. База, задания, теория, картинки, черновики и backup в папку
-программы не попадают.
+В раскладке школы рядом с ``start.exe`` лежат ``_internal``, ``set.txt``
+и папка ``base`` с базой. ``set.txt`` указывает на ``base``; база, задания,
+теория, картинки, черновики и backup в папку программы напрямую не попадают.
 
 Источник программы:
 
@@ -20,6 +19,7 @@ import time
 from collections.abc import Callable
 
 from app.core.app_paths import (
+    DATA_DIRNAME,
     app_base_dir,
     atomic_write_text,
     normalize_folder,
@@ -74,11 +74,22 @@ def validate_program_folder(program_dir: str, data_dir: str) -> str:
             "Папка программы не может совпадать с папкой данных. "
             "start.exe, _internal и set.txt должны лежать отдельно."
         )
-    if path_is_within(program, data) or path_is_within(data, program):
+    if path_is_within(program, data):
         raise ValueError(
             "Папка программы и папка данных не должны находиться одна внутри "
             "другой. Выберите отдельные каталоги."
         )
+    if path_is_within(data, program):
+        # Допустимое исключение — раскладка школы: ``<школа>/base`` с базой
+        # и ``start.exe``, ``_internal``, ``set.txt`` рядом с ``base``.
+        nested_ok = same_path(os.path.dirname(data), program) and (
+            os.path.basename(data).lower() == DATA_DIRNAME
+        )
+        if not nested_ok:
+            raise ValueError(
+                "Папка программы и папка данных не должны находиться одна "
+                "внутри другой. Выберите отдельные каталоги."
+            )
     return program
 
 

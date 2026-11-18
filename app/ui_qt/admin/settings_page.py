@@ -1,7 +1,7 @@
 """Раздел «Настройка» Qt-админки.
 
 Порт Tk-настроек из `app/admin/panel.py` (_open_settings): разделы
-Организация, Путь к данным, Теория, Интернет, Год и школа (уч. год,
+Организация, Данные и импорт, Теория, Интернет, Год и школа (уч. год,
 школа, период дат, импорт учеников), Предмет, Оценки (шкала перевода),
 Пароль администратора. Сохранение — одна кнопка на все разделы, как в Тк.
 """
@@ -41,6 +41,7 @@ from app.core.app_paths import (
     normalize_folder,
     read_set_txt,
     same_path,
+    school_data_folder,
     validate_data_folder,
     write_set_txt,
 )
@@ -107,7 +108,7 @@ class SettingsPage(QWidget):
 
     SECTIONS = (
         ("org", "Организация", "fa5s.building"),
-        ("path", "Путь к данным", "fa5s.folder-open"),
+        ("path", "Данные и импорт", "fa5s.folder-open"),
         ("theory", "Теория", "fa5s.book"),
         ("internet", "Интернет", "fa5s.globe"),
         ("year", "Год и школа", "fa5s.graduation-cap"),
@@ -234,7 +235,7 @@ class SettingsPage(QWidget):
         return self._page_scroll(page)
 
     def _build_path_page(self) -> QWidget:
-        page, layout = _section("Путь к данным")
+        page, layout = _section("Данные и импорт")
         caption = QLabel("Путь к рабочей директории:")
         caption.setStyleSheet(CAPTION_QSS)
         layout.addWidget(caption)
@@ -250,7 +251,8 @@ class SettingsPage(QWidget):
         row.addStretch()
         layout.addLayout(row)
         note = QLabel(
-            "Путь к папке, в которой находится database.db. "
+            "Путь к папке, в которой находится database.db (обычно base). "
+            "Можно указать папку школы — подпапка base подставится сама. "
             "После изменения сохраните настройки и перезапустите программу."
         )
         note.setWordWrap(True)
@@ -269,9 +271,10 @@ class SettingsPage(QWidget):
         )
         layout.addWidget(new_caption)
         new_note = QLabel(
-            "Создайте отдельную папку данных для новой школы. Можно сразу "
-            "скопировать задания, уровни и микронавыки из текущей базы — "
-            "ученики и результаты тестов не переносятся."
+            "Выберите папку школы: внутри появится base с базой, а рядом — "
+            "start.exe, _internal и set.txt. Можно сразу скопировать задания, "
+            "уровни и микронавыки из текущей базы — ученики и результаты "
+            "тестов не переносятся."
         )
         new_note.setWordWrap(True)
         new_note.setStyleSheet(NOTE_QSS)
@@ -301,8 +304,8 @@ class SettingsPage(QWidget):
         layout.addWidget(prep_caption)
         prep_note = QLabel(
             "Подключите готовую базу или загрузите пользователей из файла. "
-            "База, задания и backup хранятся только в папке данных из set.txt — "
-            "рядом с start.exe остаются только start.exe, set.txt и _internal."
+            "База, задания и backup хранятся в папке base рядом с start.exe — "
+            "её путь записан в set.txt."
         )
         prep_note.setWordWrap(True)
         prep_note.setStyleSheet(NOTE_QSS)
@@ -352,7 +355,7 @@ class SettingsPage(QWidget):
         config = dialog.config()
         write_current = not config.deploy_program
         try:
-            apply_setup_config_with_progress(
+            imported = apply_setup_config_with_progress(
                 config, self, write_current_pointer=write_current
             )
         except Exception as exc:
@@ -372,21 +375,21 @@ class SettingsPage(QWidget):
             )
         if config.deploy_program:
             message += (
-                "Программа и set.txt скопированы в отдельную папку "
-                f"«{config.program_folder}»: там только start.exe, _internal "
-                "и set.txt. Данные лежат в папке из set.txt.\n"
+                "Программа и set.txt скопированы в папку "
+                f"«{config.program_folder}»: там start.exe, _internal, set.txt "
+                "и подпапка base с данными.\n"
                 "Запустите start.exe из этой папки.\n"
             )
+        if config.students_file:
+            message += f"Ученики импортированы из файла: {imported}.\n"
         if write_current:
             message += (
-                "Перезапустите программу, чтобы начать работу с новой базой.\n\n"
-                "Пользователей можно загрузить из раздела «Подготовка базы» "
-                "или через импорт списка."
+                "Перезапустите программу, чтобы начать работу с новой базой."
             )
-        else:
+        if not config.students_file:
             message += (
-                "Пользователей можно загрузить в новой программе через "
-                "раздел «Подготовка базы» или через импорт списка."
+                "\n\nПользователей можно загрузить из раздела «Подготовка "
+                "базы» или через импорт списка."
             )
         QMessageBox.information(self, "Новая база", message)
 
@@ -398,6 +401,10 @@ class SettingsPage(QWidget):
         )
         if not folder:
             return
+        # Можно указать папку школы: база в ней лежит в подпапке base.
+        nested = school_data_folder(folder)
+        if not has_database(folder) and has_database(nested):
+            folder = nested
         try:
             folder = validate_data_folder(folder)
         except ValueError as exc:
@@ -1048,6 +1055,10 @@ class SettingsPage(QWidget):
                 raise Exception("Путь к данным не может быть пустым!")
 
             normalized_data_path = normalize_folder(path)
+            # Можно указать папку школы: база в ней лежит в подпапке base.
+            nested = school_data_folder(normalized_data_path)
+            if not has_database(normalized_data_path) and has_database(nested):
+                normalized_data_path = nested
             conflict = data_folder_conflict(normalized_data_path)
             if conflict:
                 raise Exception(conflict)

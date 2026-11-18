@@ -9,6 +9,7 @@ from __future__ import annotations
 TITLES: dict[tuple[int, str], str] = {
     # №1 — кодирование текста
     (1, "word_removal"): "Вычеркнуть слово",
+    (1, "text_volume"): "Объём предложения",
     (1, "volume"): "Объём статьи",
     (1, "reverse"): "Обратная задача: страницы",
     # №2 — коды и декодирование

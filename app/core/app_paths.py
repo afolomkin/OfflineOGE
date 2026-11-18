@@ -12,6 +12,16 @@ import sys
 import tempfile
 import time
 
+#: Папка с базой внутри папки школы: ``<школа>/base``. Рядом с ней лежат
+#: ``start.exe``, ``_internal`` и ``set.txt``.
+DATA_DIRNAME = "base"
+
+
+def school_data_folder(school_folder: str) -> str:
+    """Путь к папке данных внутри папки школы (``<школа>/base``)."""
+    school = normalize_folder(school_folder)
+    return os.path.join(school, DATA_DIRNAME) if school else ""
+
 
 def atomic_write_text(path: str, text: str) -> str:
     """Атомарно записывает текст: временный файл рядом и ``os.replace``.
@@ -127,8 +137,9 @@ def data_folder_conflict(folder: str) -> str:
     """Проверяет, что папка данных отделена от папки программы.
 
     Рядом с ``start.exe`` должны оставаться только ``start.exe``,
-    ``set.txt`` и ``_internal``. Поэтому база, задания, теория, картинки,
-    backup и черновики не должны попадать в каталог программы.
+    ``set.txt``, ``_internal`` и папка ``base``. Поэтому база, задания,
+    теория, картинки, backup и черновики не должны попадать в каталог
+    программы напрямую — только внутрь ``base``.
     """
     data_folder = normalize_folder(folder)
     if not data_folder:
@@ -137,14 +148,20 @@ def data_folder_conflict(folder: str) -> str:
     if same_path(data_folder, program_folder):
         return (
             "Папка данных не может совпадать с папкой программы. "
-            "Рядом с start.exe должны оставаться только start.exe, set.txt "
-            "и _internal. Выберите отдельную папку данных."
+            "Рядом с start.exe должны оставаться только start.exe, set.txt, "
+            "_internal и папка base. Выберите отдельную папку данных."
         )
     if path_is_within(data_folder, program_folder):
-        return (
-            "Папка данных не может находиться внутри папки программы. "
-            "Выберите отдельную папку — локальную или на сервере."
-        )
+        # Исключение — раскладка школы: <папка программы>/base. Рядом с
+        # start.exe остаются только start.exe, set.txt, _internal и base.
+        school_layout = same_path(
+            os.path.dirname(data_folder), program_folder
+        ) and os.path.basename(data_folder).lower() == DATA_DIRNAME
+        if not school_layout:
+            return (
+                "Папка данных не может находиться внутри папки программы. "
+                "Выберите отдельную папку — локальную или на сервере."
+            )
     if path_is_within(program_folder, data_folder):
         return (
             "Папка программы не должна находиться внутри папки данных. "

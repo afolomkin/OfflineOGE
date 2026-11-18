@@ -15,6 +15,7 @@
                        "edges": [("A", "B", 5), ...],
                        "width": 420, "height": 160, "directed": False}),
             ("code", {"lines": [...], "caption": "Python"}),
+            ("list", ["А) .pdf", "Б) sotr", ...]),
             ("draw", callable(draw, x, y, width) -> height),
         ],
         "answer": "42",
@@ -48,6 +49,13 @@ WATERMARK_TAGS = (
 )
 
 FONT_CANDIDATES = (
+    # Windows (кириллица в стандартном шрифте Pillow отсутствует)
+    r"C:\Windows\Fonts\georgia.ttf",
+    r"C:\Windows\Fonts\times.ttf",
+    r"C:\Windows\Fonts\cambria.ttc",
+    r"C:\Windows\Fonts\constan.ttf",
+    r"C:\Windows\Fonts\DejaVuSerif.ttf",
+    # Linux
     "/usr/share/fonts/TTF/DejaVuSerif.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
     "/usr/share/fonts/dejavu/DejaVuSerif.ttf",
@@ -57,6 +65,11 @@ FONT_CANDIDATES = (
 )
 
 MONO_CANDIDATES = (
+    # Windows
+    r"C:\Windows\Fonts\consola.ttf",
+    r"C:\Windows\Fonts\cour.ttf",
+    r"C:\Windows\Fonts\lucon.ttf",
+    # Linux
     "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
     "/usr/share/fonts/dejavu/DejaVuSansMono.ttf",
@@ -155,6 +168,14 @@ def draw_plain(draw, y: int, text: str, font) -> int:
         draw.text((PADDING + BADGE_INDENT, y), line, font=font, fill="black")
         y += LINE_HEIGHT
     return LINE_HEIGHT * len(lines)
+
+
+def draw_list(draw, y: int, lines, font) -> int:
+    """Список строк слева: без рамки, выравнивания по ширине и отступа."""
+    for line in lines or []:
+        draw.text((PADDING + BADGE_INDENT, y), str(line), font=font, fill="black")
+        y += LINE_HEIGHT
+    return LINE_HEIGHT * len(lines or [])
 
 
 def draw_formula(draw, y: int, text: str, font) -> int:
@@ -409,6 +430,8 @@ def measure(spec: dict, font, mono) -> list[int]:
             heights.append(22 * len(lines) + TABLE_PAD_Y * 2 + (
                 22 if payload.get("caption") else 0
             ))
+        elif kind == "list":
+            heights.append(LINE_HEIGHT * len(payload or []))
         elif kind == "draw":
             if callable(payload):
                 heights.append(180)
@@ -454,6 +477,8 @@ def render(
             draw_graph(draw, y, payload, font)
         elif kind == "code":
             draw_code(draw, y, payload, mono)
+        elif kind == "list":
+            draw_list(draw, y, payload, font)
         elif kind == "draw" and callable(payload):
             payload(draw, PADDING + BADGE_INDENT, y, TEXT_WIDTH)
         y += heights[index] + PARAGRAPH_GAP

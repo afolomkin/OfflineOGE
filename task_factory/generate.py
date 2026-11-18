@@ -9,6 +9,12 @@
 Каждое семейство — модуль ``task_factory/families/taskNN.py`` с функциями
 ``generate(rng)`` (спецификация бланка) и ``verify(data)`` (независимый
 пересчёт ответа). Подробности формата — в ``task_factory/core.py``.
+
+Если у семейства есть ``plan(count, rng)``, он вызывается один раз и задаёт
+точный состав банка: пункт плана ``{"family", "subtype", "level"}``
+передаётся вторым аргументом в ``generate(rng, item)``, а уровень берётся из
+пункта. Без ``plan`` всё работает по-прежнему — случайный выбор и
+``level_for(index, count)``.
 """
 
 from __future__ import annotations
@@ -242,6 +248,8 @@ def statement_text(spec: dict) -> str:
     for kind, payload in spec.get("blocks") or []:
         if kind in ("text", "raw", "formula"):
             parts.append(str(payload))
+        elif kind == "list":
+            parts.append("\n".join(str(line) for line in payload or []))
         elif kind == "table":
             rows = payload.get("rows") or []
             header = payload.get("header") or []
@@ -261,12 +269,23 @@ def generate(tasks: list[int], count: int, seed: int) -> int:
         module = load_family(task_num)
         valid_skills = {s["skill_id"] for s in skills if s["task_type"] == task_num}
         rng = random.Random(f"{seed}-{task_num}")
+        plan_fn = getattr(module, "plan", None)
+        plan_items = list(plan_fn(count, rng)) if callable(plan_fn) else None
+        if plan_items is not None and len(plan_items) != count:
+            raise SystemExit(
+                f"№{task_num}: plan() вернул {len(plan_items)} пунктов "
+                f"вместо {count}"
+            )
         seen: set[str] = set()
         duplicates = 0
         for index in range(count):
+            item = plan_items[index] if plan_items is not None else None
             spec = None
             for _ in range(120):
-                candidate = module.generate(rng)
+                if plan_items is not None:
+                    candidate = module.generate(rng, item)
+                else:
+                    candidate = module.generate(rng)
                 key = json.dumps(
                     candidate.get("scheme") or candidate.get("data") or {},
                     sort_keys=True,
@@ -279,7 +298,10 @@ def generate(tasks: list[int], count: int, seed: int) -> int:
                 break
             if spec is None:
                 duplicates += 1
-                spec = module.generate(rng)
+                if plan_items is not None:
+                    spec = module.generate(rng, item)
+                else:
+                    spec = module.generate(rng)
             answer = str(spec["answer"]).strip()
             expected = str(module.verify(spec["data"])).strip()
             if answer != expected:
@@ -296,6 +318,14 @@ def generate(tasks: list[int], count: int, seed: int) -> int:
                     raise SystemExit(
                         f"№{task_num}: вес навыка {weight} вне диапазона 0.4-0.95"
                     )
+            if plan_items is not None:
+                level = int(item["level"])
+                if level not in (0, 1, 2):
+                    raise SystemExit(
+                        f"№{task_num}: в плане недопустимый уровень {level!r}"
+                    )
+            else:
+                level = level_for(index, count)
             family = str(spec.get("family") or f"task{task_num}")
             family_title = family_titles.title(task_num, family)
             if family_title == family:
@@ -311,7 +341,7 @@ def generate(tasks: list[int], count: int, seed: int) -> int:
                     "task_num": task_num,
                     "image_path": image_rel,
                     "answer": answer,
-                    "level": level_for(index, count),
+                    "level": level,
                     "family": family,
                     "family_title": family_title,
                     "statement": statement_text(spec),
