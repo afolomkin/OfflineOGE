@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import sqlite3
 
-from app.core import schema_probe
+from app.core import ref_cache, schema_probe
 from app.core.db_pool import (
     DEFAULT_TIMEOUT,
     SCREEN_TIMEOUT,
@@ -261,6 +261,8 @@ def delete_tasks_without_files(base_path):
             [(task_id,) for task_id in ids],
         )
         conn.commit()
+        # Навыки и ошибки удалённых заданий убраны — кэш справочника устарел.
+        ref_cache.invalidate(db_path)
     except sqlite3.Error:
         _reset_connection(db_path)
         raise

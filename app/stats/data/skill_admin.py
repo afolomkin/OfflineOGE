@@ -7,40 +7,32 @@
 from __future__ import annotations
 
 import os
-import threading
 
-from app.core import test_history_repo
+from app.core import ref_cache, test_history_repo
 from app.core.db_pool import SCREEN_TIMEOUT, get_connection
 
-_CACHE_LOCK = threading.Lock()
-_CACHE: dict[str, tuple[tuple, object]] = {}
+#: Префикс имён наборов в общем кэше справочников. Общий, чтобы имя набора
+#: нельзя было перепутать с набором другого модуля, и чтобы сброс по имени
+#: ``skill_admin:*`` оставался возможным.
+_CACHE_PREFIX = "skill_admin"
 
 
-def _db_signature(db_path: str) -> tuple:
-    path = os.path.abspath(db_path)
-    try:
-        stat = os.stat(path)
-    except OSError:
-        return path, None, None
-    return path, stat.st_mtime_ns, stat.st_size
+def _get(db_path: str, kind: str, loader):
+    """Набор из общего кэша справочников под именем ``skill_admin:<kind>``.
 
-
-def _cached(kind: str, db_path: str, loader):
-    """Читает данные один раз до изменения файла БД (mtime/size)."""
-    signature = _db_signature(db_path)
-    with _CACHE_LOCK:
-        entry = _CACHE.get(kind)
-        if entry is not None and entry[0] == signature:
-            return entry[1]
-    value = loader(db_path)
-    with _CACHE_LOCK:
-        _CACHE[kind] = (signature, value)
-    return value
+    Свежесть проверяет :mod:`app.core.ref_cache`: ``PRAGMA data_version``
+    плюс отпечаток файла. Собственный отпечаток по mtime/размеру, который был
+    здесь раньше, на сетевой папке не видел ``UPDATE`` без смены размера —
+    клиент SMB кэширует атрибуты, и экран «Приоритеты» показывал старые
+    значения до перезапуска. Заодно :func:`ref_cache.invalidate` после записи
+    в ``skills`` теперь достаёт и до этих наборов.
+    """
+    return ref_cache.get(db_path, f"{_CACHE_PREFIX}:{kind}", lambda: loader(db_path))
 
 
 def load_task_to_skills(db_path: str) -> dict[int, list[str]]:
     """Карта «номер задания → [skill_id, …]» из task_skills."""
-    return _cached("task_to_skills", db_path, _read_task_to_skills)
+    return _get(db_path, "task_to_skills", _read_task_to_skills)
 
 
 def _read_task_to_skills(db_path: str) -> dict[int, list[str]]:
@@ -62,7 +54,8 @@ def _read_task_to_skills(db_path: str) -> dict[int, list[str]]:
 
 
 def load_skill_names(db_path: str) -> dict[str, str]:
-    return _cached("skill_names", db_path, _read_skill_names)
+    """Кэшированная карта skill_id → название."""
+    return _get(db_path, "skill_names", _read_skill_names)
 
 
 def _read_skill_names(db_path: str) -> dict[str, str]:
@@ -79,7 +72,7 @@ def _read_skill_names(db_path: str) -> dict[str, str]:
 
 def load_skill_info(db_path: str) -> dict[str, dict]:
     """skill_id → {name, priority}."""
-    return _cached("skill_info", db_path, _read_skill_info)
+    return _get(db_path, "skill_info", _read_skill_info)
 
 
 def _read_skill_info(db_path: str) -> dict[str, dict]:
@@ -101,8 +94,9 @@ def load_student_tests(db_path: str) -> dict[tuple, list[dict]]:
 
     Ключ — (класс, фамилия, имя); значение — список тестов по датам:
     {date, tasks: {num: 0/1}, theory_used: set, score}.
+    Свежесть набора — на :mod:`app.core.ref_cache`.
     """
-    return _cached("student_tests", db_path, _read_student_tests)
+    return _get(db_path, "student_tests", _read_student_tests)
 
 
 def _read_student_tests(db_path: str) -> dict[tuple, list[dict]]:

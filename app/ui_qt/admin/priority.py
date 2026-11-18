@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
+from app.core import ref_cache
 from app.core.db_pragma import apply_open_pragmas
 from app.ui_qt.common import apply_card, ask_yes_no
 from app.ui_qt.design.widgets import (
@@ -77,6 +78,8 @@ def ensure_reference_priority_column(conn: sqlite3.Connection) -> None:
             "UPDATE skills SET reference_priority = COALESCE(priority, 'средний')"
         )
         conn.commit()
+        # Справочник skills переписан своей фиксацией — снимок набора устарел.
+        ref_cache.invalidate(get_db_path())
 
 
 def load_skills(conn: sqlite3.Connection) -> list[dict]:
@@ -221,6 +224,8 @@ class PriorityEditDialog(QDialog):
                 (self.ref_value, self._skill["skill_id"]),
             )
             conn.commit()
+            # Приоритеты записаны — кэш справочника иначе отдаст старое.
+            ref_cache.invalidate(get_db_path())
             self.accept()
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", str(exc))
@@ -508,6 +513,8 @@ class PriorityPage(QWidget):
                 (skill["skill_id"],),
             )
             self._conn.commit()
+            # Откат — тоже запись в skills: сброс кэша до перечитывания.
+            ref_cache.invalidate(get_db_path())
             self._load_data()
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", str(exc))
@@ -528,6 +535,8 @@ class PriorityPage(QWidget):
                 " WHERE priority != reference_priority"
             )
             self._conn.commit()
+            # Массовый откат меняет приоритеты всех навыков — кэш сбрасываем.
+            ref_cache.invalidate(get_db_path())
             QMessageBox.information(
                 self, "Готово", f"Откатано навыков: {cur.rowcount or 0}"
             )

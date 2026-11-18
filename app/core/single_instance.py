@@ -702,18 +702,8 @@ def _notify_native(title: str, text: str) -> None:
     if _IS_WINDOWS:
         _user32.MessageBoxW(None, text, title, 0x00000000 | _MB_ICONWARNING)
         return
-    try:
-        import tkinter as tk
-        from tkinter import messagebox
-
-        root = tk.Tk()
-        root.withdraw()
-        try:
-            messagebox.showwarning(title, text)
-        finally:
-            root.destroy()
-    except Exception:
-        print(f"[single_instance] {title}: {text}")
+    # Показывать нечем (нет Qt-колбэка) — остаётся консоль/журнал.
+    print(f"[single_instance] {title}: {text}")
 
 
 def _ask_native(instances: list[InstanceInfo]) -> bool:
@@ -737,25 +727,9 @@ def _ask_native(instances: list[InstanceInfo]) -> bool:
             _MB_YESNO | _MB_ICONWARNING | _MB_DEFBUTTON2,
         )
         return result == _IDYES
-    try:
-        import tkinter as tk
-        from tkinter import messagebox
-
-        root = tk.Tk()
-        root.withdraw()
-        try:
-            return bool(
-                messagebox.askyesno(
-                    "OfflineOGE",
-                    text,
-                    default=messagebox.NO,
-                )
-            )
-        finally:
-            root.destroy()
-    except Exception:
-        print(text)
-        return False
+    # Спросить некого — печатаем вопрос и не закрываем уже работающие копии.
+    print(text)
+    return False
 
 
 def _notify(

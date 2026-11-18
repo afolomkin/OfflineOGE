@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import ctypes
 import json
 import os
 import random
 import socket
 import sqlite3
-import sys
 from collections import defaultdict
 from datetime import datetime
 import getpass
@@ -406,154 +404,6 @@ class Utils:
             return test_history_repo.existing_classes(db_path)
         except Exception:
             return []
-
-    @staticmethod
-    def create_scrollable_canvas(parent, vertical_only=True):
-        """Создаёт Canvas с прокруткой для использования в разных местах."""
-        import tkinter as tk
-        import tkinter.ttk as ttk
-
-        canvas = tk.Canvas(parent, highlightthickness=0)
-        if vertical_only:
-            scrollbar = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
-            scrollbar.pack(side="right", fill="y")
-            canvas.pack(side="left", fill="both", expand=True)
-            canvas.configure(yscrollcommand=scrollbar.set)
-        else:
-            v_scroll = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
-            h_scroll = ttk.Scrollbar(parent, orient="horizontal", command=canvas.xview)
-            v_scroll.pack(side="right", fill="y")
-            h_scroll.pack(side="bottom", fill="x")
-            canvas.pack(side="left", fill="both", expand=True)
-            canvas.configure(yscrollcommand=v_scroll.set, xscrollcommand=h_scroll.set)
-
-        def _on_mousewheel(event):
-            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-
-        canvas.bind("<MouseWheel>", _on_mousewheel)
-        canvas.bind("<Button-4>", lambda e: canvas.yview_scroll(-1, "units"))
-        canvas.bind("<Button-5>", lambda e: canvas.yview_scroll(1, "units"))
-
-        return canvas
-
-    @staticmethod
-    def setup_treeview_style(style=None):
-        """Настраивает стиль Stats.Treeview в палитре раздела «Администратор»."""
-        import tkinter.ttk as ttk
-        from app.ui.theme import Theme
-
-        if style is None:
-            style = ttk.Style()
-        style.theme_use("clam")
-        style.configure(
-            "Stats.Treeview",
-            background="#FFFFFF",
-            fieldbackground="#FFFFFF",
-            foreground="#0F172A",
-            rowheight=34,
-            borderwidth=0,
-            font=Theme.FONT_NORMAL,
-        )
-        style.configure(
-            "Stats.Treeview.Heading",
-            background="#2563EB",
-            foreground="white",
-            relief="flat",
-            borderwidth=0,
-            padding=(5, 6),
-            font=Theme.FONT_NORMAL_BOLD,
-        )
-        style.map(
-            "Stats.Treeview.Heading",
-            background=[("active", "#1D4ED8")],
-        )
-        style.map(
-            "Stats.Treeview",
-            background=[("selected", "#DBEAFE")],
-            foreground=[("selected", "#1D4ED8")],
-        )
-        return style
-
-    @staticmethod
-    def check_single_instance():
-        """Проверка, что программа запущена в одном экземпляре."""
-        if sys.platform == "win32":
-            try:
-                from tkinter import messagebox
-
-                _state._mutex = ctypes.windll.kernel32.CreateMutexW(
-                    None, False, "Global\\OGE_MATH_MUTEX"
-                )
-                last_error = ctypes.windll.kernel32.GetLastError()
-                if last_error == 183:
-                    messagebox.showwarning("Внимание", "Программа уже запущена.")
-                    sys.exit(0)
-            except Exception:
-                pass
-
-    @staticmethod
-    def safe_grab_set(win):
-        """Безопасный ``grab_set`` с поддержкой Linux.
-
-        На Windows ``grab_set`` срабатывает сразу после создания Toplevel.
-        На Linux (X11) окно должно быть уже отрисовано WM, иначе Tk бросает
-        ``TclError: grab failed: window not viewable``. Сначала пробуем
-        обработать отложенные операции через ``update_idletasks``; если этого
-        недостаточно, откладываем установку grab через ``after`` до момента,
-        когда окно действительно станет viewable.
-        """
-        import tkinter as tk
-
-        try:
-            win.update_idletasks()
-            win.grab_set()
-            return
-        except tk.TclError:
-            pass
-
-        def _retry():
-            try:
-                if not win.winfo_exists():
-                    return
-                if win.winfo_viewable():
-                    win.grab_set()
-                else:
-                    win.after(50, _retry)
-            except tk.TclError:
-                pass
-
-        try:
-            win.after(50, _retry)
-        except tk.TclError:
-            pass
-
-    @staticmethod
-    def maximize_window(win):
-        """Кроссплатформенная максимизация окна tkinter/customtkinter.
-
-        На Windows работает ``state('zoomed')``; на Linux — атрибут ``-zoomed``;
-        если оба варианта недоступны, окно растягивается по размеру экрана.
-        Тихо возвращает управление при любых ошибках Tk, чтобы не падать
-        при недоступном WM (например, в headless-окружении).
-        """
-        import tkinter as tk
-
-        try:
-            win.state("zoomed")
-            return
-        except tk.TclError:
-            pass
-        try:
-            win.attributes("-zoomed", True)
-            return
-        except tk.TclError:
-            pass
-        try:
-            win.geometry(
-                f"{win.winfo_screenwidth()}x{win.winfo_screenheight()}+0+0"
-            )
-        except tk.TclError:
-            pass
 
     @staticmethod
     def process_statistics(start_date_str, end_date_str):

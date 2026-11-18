@@ -13,6 +13,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap, QColor
 
 from app import _state
+from app.core import ref_cache
 from app.core.action_log import log_action
 from app.core.app_paths import read_set_txt
 from app.core.db_pool import DEFAULT_TIMEOUT, get_connection
@@ -942,6 +943,8 @@ class TasksEditorQt(QMainWindow):
             c.execute("UPDATE tasks SET image_path = ? WHERE image_path = ?", (new_path, old_path))
             c.execute("UPDATE task_skills SET task_id = ? WHERE task_id = ?", (new_path, old_path))
             conn.commit()
+            # Связи задания переехали на новый путь — снимок набора устарел.
+            ref_cache.invalidate(db_file)
 
             task["image_path"] = new_path
             self._refresh_text()

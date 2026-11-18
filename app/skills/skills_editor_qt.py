@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import sys
+import webbrowser
 from datetime import datetime
 
 import qtawesome as qta
@@ -68,7 +69,7 @@ def skill_stats_path() -> str:
     """Единый путь к ``skill_stats.json`` для редактора и генератора графиков.
 
     Файл пишет расчёт статистики (``StatsCalculationDialog``) и читают
-    визуализация редактора и ``SkillLabeler``. Раньше путь считался в двух
+    визуализация редактора и генератор графиков. Раньше путь считался в двух
     местах по-разному: редактор — от ``__file__``, генератор — от
     ``sys.executable`` при ``sys.frozen``. В собранном exe это разные
     каталоги, и сохранённая статистика не находилась.
@@ -76,12 +77,13 @@ def skill_stats_path() -> str:
     Dev: рядом с исходниками пакета (``app/skill_stats.json``).
     Frozen: рядом с ``.exe`` — ``__file__`` внутри PyInstaller указывает
     во временный каталог распаковки, который удаляется при выходе.
+
+    Реализация живёт в :mod:`app.skills.skill_charts` — единственном месте,
+    которое читает этот файл; здесь оставлен прежний публичный алиас.
     """
-    if getattr(sys, "frozen", False):
-        base_dir = os.path.dirname(os.path.abspath(sys.executable))
-    else:
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    return os.path.join(base_dir, "skill_stats.json")
+    from app.skills.skill_charts import skill_stats_path as _chart_stats_path
+
+    return _chart_stats_path()
 
 
 def _shadow(widget, blur=Theme.CARD_SHADOW_BLUR, offset_y=3):
@@ -1853,14 +1855,34 @@ class VisualizationDialog(QDialog):
                 selected_viz = code
                 break
 
-        # Delegate visualization generation to SkillLabeler plotly logic
+        # Построение вынесено в app.skills.skill_charts (Plotly, без Tk).
         try:
-            from app.skills.labeler import SkillLabeler
-            labeler = SkillLabeler(base_path=_state.filepath)
-            labeler.visualize_statistics(selected_tasks, selected_viz, show_percent=True)
-            self.accept()
+            from app.skills.skill_charts import ChartError, build_chart
+
+            path = build_chart(
+                os.path.dirname(self.db_file),
+                selected_tasks,
+                selected_viz,
+                show_percent=True,
+                stats_path=self.stats_file,
+            )
+        except ChartError as ex:
+            QMessageBox.warning(self, "Визуализация", str(ex))
+            return
         except Exception as ex:
             QMessageBox.critical(self, "Ошибка визуализации", f"Не удалось сгенерировать график: {ex}")
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Готово",
+            f"График сохранён: {path}\n\nОткрыть в браузере?",
+            QMessageBox.Yes | QMessageBox.No,
+        )
+        if answer == QMessageBox.Yes:
+            webbrowser.open(path)
+
+        self.accept()
 
 
 # ---------------------------------------------------------------------------

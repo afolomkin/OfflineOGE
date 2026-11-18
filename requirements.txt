@@ -10,9 +10,6 @@
 PySide6==6.12.0
 qtawesome==1.4.2
 
-# --- Легаси-ГУИ (Tk) ---
-customtkinter==6.0.0
-
 # --- Графики и вычисления ---
 matplotlib==3.11.2
 numpy==2.5.4
@@ -20,7 +17,6 @@ scipy==1.18.1
 
 # --- Данные ---
 pandas==3.1.0
-pandastable==0.14.0
 chardet==7.7.0
 openpyxl==3.1.5
 
