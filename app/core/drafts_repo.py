@@ -3,10 +3,13 @@
 Изолирует хранение рисунков и рукописных решений от основной database.db,
 чтобы не увеличивать размер и не замедлять запросы статистики.
 
-``strokes_json``/``erased_strokes_json`` пишутся сжатыми zlib (BLOB); старые
-записи лежат обычным JSON (TEXT) и читаются без изменений — формат различается
-по типу значения, а не по дате. Устаревшие черновики убираются
-:func:`purge_old_drafts`, место на диске возвращает :func:`compact_drafts_db`.
+``strokes_json``/``erased_strokes_json`` пишутся сжатыми zlib (BLOB) и с
+координатами, округлёнными до 0.1; старые записи лежат обычным JSON (TEXT) с
+полной точностью и читаются без изменений — формат различается по типу
+значения, а не по дате. Переписать старые записи в текущий вид —
+:func:`compress_stored_drafts` (``tools/compress_drafts.py``). Устаревшие
+черновики убираются вручную - :func:`purge_old_drafts`, место на диске
+возвращает :func:`compact_drafts_db`.
 """
 
 from __future__ import annotations
@@ -34,6 +37,30 @@ _ZLIB_LEVEL = 6
 #: Сколько дней черновики хранятся по умолчанию. Учебный год — 180 дней:
 #: кнопка очистки в админке подставляет это число, дальше решает учитель.
 DEFAULT_PURGE_DAYS = 180
+
+
+#: Знаков после запятой у координат штрихов. Полная точность float (16–17
+#: знаков) раздувала черновик до ~150 КБ: на диск пишется 16 байт на число
+#: вместо 5, а холст всё равно масштабируется под экран, где шаг — пиксель.
+_STROKE_DIGITS = 1
+
+
+def _round_coords(value: Any) -> Any:
+    """Округляет числа в штрихах, сохраняя структуру списков."""
+    if isinstance(value, list):
+        return [_round_coords(item) for item in value]
+    if isinstance(value, float):
+        return round(value, _STROKE_DIGITS)
+    return value
+
+
+def _strokes_text(strokes: Any) -> str:
+    """JSON штрихов в компактном виде: координаты округлены, без пробелов."""
+    return json.dumps(
+        _round_coords(strokes or []),
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
 
 
 def _pack_strokes(text: str) -> bytes:
@@ -200,12 +227,8 @@ def save_test_drafts(
         # отдельный вызов — лишний поход в базу.
         rows = []
         for task_idx, tdata in valid_tasks.items():
-            strokes_json = _pack_strokes(
-                json.dumps(tdata.get("strokes") or [], ensure_ascii=False)
-            )
-            erased_json = _pack_strokes(
-                json.dumps(tdata.get("erased_strokes") or [], ensure_ascii=False)
-            )
+            strokes_json = _pack_strokes(_strokes_text(tdata.get("strokes")))
+            erased_json = _pack_strokes(_strokes_text(tdata.get("erased_strokes")))
             was_erased = int(
                 tdata.get("was_erased_by_student", 0)
                 or tdata.get("was_erased", 0)
@@ -526,12 +549,29 @@ def compact_drafts_db(base_path: str) -> tuple[int, int]:
     return (before, os.path.getsize(db_path))
 
 
-def compress_stored_drafts(db_path: str) -> tuple[int, int]:
-    """Дожимает уже сохранённые записи в указанном файле drafts.db.
+def _repack_strokes(value: Any) -> Any:
+    """Приводит значение любой записи к текущему формату (округление + zlib).
 
-    Возвращает ``(просмотрено, сжато)``. Нужно один раз при переходе на сжатый
-    формат: чтение старые записи понимает и так, но место они занимают как
-    раньше. Повторный запуск безопасен — BLOB пропускается по типу.
+    Если разобрать не удалось (битые данные, неожиданный тип) — возвращает
+    значение как есть, чтобы перепаковка никогда не теряла черновик.
+    """
+    text = _unpack_strokes(value)
+    if not text:
+        return value
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return value
+    return _pack_strokes(_strokes_text(data))
+
+
+def compress_stored_drafts(db_path: str) -> tuple[int, int]:
+    """Переписывает уже сохранённые записи в компактный формат.
+
+    Возвращает ``(просмотрено, переписано)``. Нужно один раз при переходе на
+    сжатый с округлением формат: чтение записи любого вида понимает и так, но
+    место старые занимают как раньше. Повторный запуск безопасен: записи,
+    которые уже в текущем виде, не трогаются (сравниваются байты).
     """
     if not os.path.exists(db_path):
         return (0, 0)
@@ -542,13 +582,9 @@ def compress_stored_drafts(db_path: str) -> tuple[int, int]:
         rows = cur.fetchall()
         updates = []
         for row_id, strokes, erased in rows:
-            new_strokes = (
-                _pack_strokes(strokes) if isinstance(strokes, str) else strokes
-            )
-            new_erased = (
-                _pack_strokes(erased) if isinstance(erased, str) else erased
-            )
-            if new_strokes is not strokes or new_erased is not erased:
+            new_strokes = _repack_strokes(strokes)
+            new_erased = _repack_strokes(erased)
+            if new_strokes != strokes or new_erased != erased:
                 updates.append((new_strokes, new_erased, row_id))
         if updates:
             cur.executemany(
