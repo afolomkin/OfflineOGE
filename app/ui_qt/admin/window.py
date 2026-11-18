@@ -33,7 +33,7 @@ from app.ui_qt.theme import Theme
 
 DEFAULT_SECTION = "records"
 
-# Группы и пункты меню повторяют сайдбар Тк-админки (app/admin/panel.py).
+# Группы и пункты меню Qt-админки.
 NAV_ITEMS = (
     ("group", "Данные"),
     ("records", "Записи", "fa5s.table"),

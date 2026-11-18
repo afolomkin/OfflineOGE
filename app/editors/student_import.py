@@ -1,6 +1,7 @@
 """Сервис импорта учеников из файлов (.txt, .csv, .xlsx).
 
-Чистая логика без UI-зависимостей. Используется из import_preview.py.
+Чистая логика без UI-зависимостей. Вызывается из `ui_qt/admin/students.py`
+и мастером первого запуска (`ui_qt/first_run.py`).
 """
 from __future__ import annotations
 
