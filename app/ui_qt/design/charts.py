@@ -25,6 +25,8 @@ from PySide6.QtWidgets import (
 
 from app.ui_qt.theme import Theme
 
+#: Запасная палитра, если тема ещё не инициализирована. Рабочие цвета берутся
+#: из ``Theme.CHART_PALETTE``: в тёмной теме они насыщеннее.
 CHART_COLORS = (
     "#2563EB",
     "#0EA5E9",
@@ -59,7 +61,9 @@ def configure_matplotlib() -> None:
 
 
 def chart_color(index: int) -> str:
-    return CHART_COLORS[index % len(CHART_COLORS)]
+    """Цвет палитры активной темы: в тёмной теме оттенки насыщеннее."""
+    palette = Theme.CHART_PALETTE or CHART_COLORS
+    return palette[index % len(palette)]
 
 
 def gradient_barh(

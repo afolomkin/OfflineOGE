@@ -135,7 +135,8 @@ def _charts_dir() -> str:
 #: Версия вида графиков. Меняется вместе с оформлением карточек, чтобы
 #: после обновления программы не показывать кадры прошлого дизайна.
 #: 3 — ось динамики строится по фактическим тестам (13.10–12.11, а не весь год).
-CHART_FRAME_VERSION = 3
+#: 4 — цвета лидеров и средних зависят от темы (в тёмной теме насыщеннее).
+CHART_FRAME_VERSION = 4
 
 
 #: Сколько готовых кадров держим на диске. Кадр весит 40–100 КБ, старые
@@ -742,7 +743,15 @@ class ChartPanel(QWidget):
             db_part = (stat.st_mtime_ns, stat.st_size)
         except OSError:
             db_part = (None, None)
-        return (path, *db_part, _state.GRAPH_START_DATE, _state.GRAPH_END_DATE)
+        # Тема входит в подпись: палитры лидеров и средних у неё разные,
+        # и после переключения график перерисовывается.
+        return (
+            path,
+            *db_part,
+            _state.GRAPH_START_DATE,
+            _state.GRAPH_END_DATE,
+            Theme.mode,
+        )
 
     def refresh(self):
         signature = self._signature()
