@@ -28,8 +28,7 @@
 
 ## Контекст проекта
 
-- Точка входа: `python start.py` → `app.main_qt` (PySide6 + скрытый Tk-root для легаси-окон).
-- `app/main.py` и `app/_main_body.py` — легаси-путь на Tkinter/customtkinter.
+- Точка входа: `python start.py` → `app.main_qt` (PySide6). Легаси-путь на Tkinter удалён.
 - Python 3.11+, БД — SQLite (`app/core/*_repo.py`, `app/core/db_pool.py`).
 - Формального набора тестов нет; проверка — ручной запуск GUI.
 
