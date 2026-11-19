@@ -1,12 +1,13 @@
 """Мгновенная смена светлой и тёмной темы без перезапуска программы.
 
 Виджеты подставляют цвета темы в свои ``setStyleSheet`` в момент создания,
-поэтому перекрасить уже нарисованные окна на месте нельзя. Смена темы
-пересобирает главное окно с теми же размерами и открытой страницей: это доли
-секунды, а не перезапуск процесса.
+поэтому перекрасить уже нарисованные виджеты нельзя. Смена темы пересобирает
+содержимое главного окна (:meth:`MainWindow.rebuild_ui`): само окно — рамка,
+размер, заголовок, панель задач — остаётся тем же, меняется только то, что
+внутри. Визуально это перерисовка, а не перезапуск.
 
 Порядок важен: сначала переключаются токены :class:`Theme`, затем палитра,
-общий QSS и rcParams matplotlib, и только потом создаётся новое окно —
+общий QSS и rcParams matplotlib, и только потом создаётся новое содержимое —
 иначе новые виджеты успеют прочитать старые цвета.
 """
 
@@ -37,11 +38,11 @@ def apply_theme(app: QApplication | None = None, mode: str | None = None) -> str
 
 
 def switch_theme(window, mode: str):
-    """Переключает тему и возвращает новое главное окно.
+    """Переключает тему и пересобирает содержимое окна.
 
-    Старое окно скрывается и удаляется отложенно: вызывать пересборку прямо
-    из обработчика клика нельзя — окно удалилось бы из-под собственного
-    сигнала. Вызывать через ``QTimer.singleShot(0, ...)``.
+    Окно не пересоздаётся: возвращается тот же объект, что передан.
+    Вызывать через ``QTimer.singleShot(0, ...)`` — обработчик кнопки не
+    должен пересобирать виджеты из-под собственного сигнала.
     """
     app = QApplication.instance()
     if app is None:
@@ -54,74 +55,17 @@ def switch_theme(window, mode: str):
         return window
     if getattr(window, "_cabinet_open", False):
         # Кабинет ученика — это сеанс. После пересборки возвращаемся на
-        # главную, а не тащим чужой профиль в новое окно.
+        # главную, а не тащим чужой профиль в новое содержимое.
         try:
             window.close_cabinet("theme")
         except Exception as exc:  # noqa: BLE001
             print(f"[theme] кабинет не закрыт: {exc}")
 
-    state = _snapshot(window)
-    _detach_bridge(window)
     _close_aux_windows(window)
     apply_theme(app, target)
-    return _rebuild(window, state)
-
-
-def _snapshot(window) -> dict:
-    """Запоминает то, что переживает пересборку окна."""
-    page = "home"
-    stacked = getattr(window, "stacked", None)
-    if stacked is not None and stacked.currentWidget() is getattr(
-        window, "testing_panel", None
-    ):
-        page = "testing"
-    return {
-        "geometry": window.geometry(),
-        "maximized": window.isMaximized(),
-        "page": page,
-    }
-
-
-def _rebuild(old_window, state: dict):
-    from app.ui_qt.main_window import MainWindow
-
-    new_window = MainWindow()
-    _restore_page(new_window, state["page"])
-    if state["maximized"]:
-        new_window.showMaximized()
-    else:
-        new_window.setGeometry(state["geometry"])
-        new_window.show()
-    _reattach_guard(new_window)
-    old_window.hide()
-    old_window.deleteLater()
-    return new_window
-
-
-def _restore_page(window, page: str) -> None:
-    """Возвращает ту же страницу главного окна."""
-    if page != "testing":
-        return
-    try:
-        window.sidebar.set_current("testing")
-        window._nav_click("testing")
-    except Exception as exc:  # noqa: BLE001 — остаёмся на главной
-        print(f"[theme] страница «Тестирование» не восстановлена: {exc}")
-
-
-def _detach_bridge(window) -> None:
-    """Снимает подписку старого окна на мост.
-
-    Окно статистики при закрытии испускает ``charts_refresh``: если старое
-    окно ещё подписано, оно запустит перерисовку графиков у себя — ровно
-    в момент, когда его скрывают и удаляют.
-    """
-    try:
-        from app.ui_qt.bridge import app_bridge
-
-        app_bridge.charts_refresh.disconnect(window._on_charts_refresh)
-    except Exception:  # noqa: BLE001 — подписки могло не быть
-        pass
+    if hasattr(window, "rebuild_ui"):
+        window.rebuild_ui()
+    return window
 
 
 def _close_aux_windows(window) -> None:
@@ -135,16 +79,6 @@ def _close_aux_windows(window) -> None:
         except Exception as exc:  # noqa: BLE001
             print(f"[theme] окно {name} не закрыто: {exc}")
         setattr(window, name, None)
-
-
-def _reattach_guard(window) -> None:
-    """Сторож базы показывает тосты в главное окно — переводим на новое."""
-    try:
-        from app.main_qt import _guard_notifier
-    except Exception:  # noqa: BLE001 — сторож не обязателен
-        return
-    if _guard_notifier is not None:
-        _guard_notifier.attach_window(window)
 
 
 __all__ = ["apply_theme", "switch_theme"]

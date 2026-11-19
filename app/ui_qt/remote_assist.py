@@ -15,6 +15,7 @@ Qt это замирание окна на каждом такте.
 
 from __future__ import annotations
 
+import atexit
 import os
 import sys
 import time
@@ -53,6 +54,26 @@ def _warn(message: str) -> None:
 #: выходе. Ссылки держим сами: уничтожение работающего QThread или его
 #: воркера роняет программу, а ждать мёртвую шару бесконечно нельзя.
 _DETACHED_THREADS: list[tuple[QThread, QObject]] = []
+
+
+def _terminate_detached() -> None:
+    """Добивает зависшие потоки перед выходом из процесса.
+
+    Без этого PySide уничтожает работающий QThread при сборке мусора на
+    завершении интерпретатора, и Qt завершает программу с ненулевым кодом
+    («QThread: Destroyed while thread is still running»).
+    """
+    for thread, _worker in _DETACHED_THREADS:
+        try:
+            if thread.isRunning():
+                thread.terminate()
+                thread.wait(300)
+        except RuntimeError:
+            pass  # поток уже уничтожен — добивать нечего
+    _DETACHED_THREADS.clear()
+
+
+atexit.register(_terminate_detached)
 
 
 class RemoteOverlay(QWidget):
@@ -678,11 +699,17 @@ class RemoteAssistController(QObject):
         if not stopped:
             thread.quit()
             stopped = thread.wait(500)
+        if not stopped:
+            # Сеть не отвечает: слот воркера висит в записи на шаре, quit()
+            # до него не доходит. terminate() — единственный способ не
+            # оставить работающий QThread: его уничтожение роняет программу
+            # с «QThread: Destroyed while thread is still running».
+            thread.terminate()
+            stopped = thread.wait(500)
         self._thread = None
         if not stopped:
-            # Сеть могла подвиснуть: поток не ждём и не удаляем — вместе с
-            # воркером он доживёт до конца процесса. Ссылки держим сами:
-            # уничтожение работающего QThread роняет программу.
+            # terminate() тоже не сработал — поток «вечный». Ссылки держим
+            # сами, а на выходе из процесса добиваем их из atexit.
             thread.setParent(None)
             _DETACHED_THREADS.append((thread, self._worker))
         # Воркер отпускаем только после остановки потока.
