@@ -6,11 +6,12 @@ import os
 import shutil
 import sqlite3
 import sys
-from datetime import date
+from datetime import date, datetime
 
-from app.core import drafts_repo, settings_repo
+from app.core import drafts_repo, program_sync, settings_repo
 from app.core.app_paths import app_base_dir, validate_data_folder
 from app.core.backup import create_backup
+from app.core.db_pool import sqlite_uri
 from app.core.schema import SCHEMA_VERSION, ensure_full_schema, schema_version
 from app.core.subject_profile import (
     SubjectProfile,
@@ -103,6 +104,13 @@ def seed_workspace_defaults(
 #: Таблицы, которые переносятся в новую базу: задания, уровни и микронавыки.
 CONTENT_TABLES = ("skills", "tasks", "task_skills")
 
+#: Таблицы, которые очищаются в импортированной (новой) базе: выполненные
+#: тесты и журналы. Задания, микронавыки, ученики и настройки не трогаются.
+CLEARED_TABLES = ("test_history", "app_log", "task_mistakes")
+
+#: Метка копии базы, откладываемой перед очисткой при импорте.
+BEFORE_IMPORT_TAG = ".before-import_"
+
 
 def _column_names(conn: sqlite3.Connection, table: str) -> list[str]:
     return [str(row[1]) for row in conn.execute(f'PRAGMA table_info("{table}")')]
@@ -110,7 +118,7 @@ def _column_names(conn: sqlite3.Connection, table: str) -> list[str]:
 
 def _copy_content_tables(source_db: str, target_db: str) -> dict[str, int]:
     """Копирует ``skills``, ``tasks`` и ``task_skills`` в пустую новую базу."""
-    src = sqlite3.connect(f"file:{source_db}?mode=ro", uri=True, timeout=30)
+    src = sqlite3.connect(sqlite_uri(source_db), uri=True, timeout=30)
     dst = sqlite3.connect(target_db, timeout=30)
     counts: dict[str, int] = {}
     try:
@@ -263,6 +271,8 @@ def create_subject_workspace(
             base_path,
             task_numbers=profile.task_numbers(),
         )
+    # Папка обновления рядом с базой: памятка о том, что сюда класть сборку.
+    program_sync.prepare_source_folder(base_path)
     return base_path
 
 
@@ -304,4 +314,92 @@ def open_existing_workspace(base_path: str) -> str:
         print(f"[workspace] не удалось прочитать профиль: {exc}")
     else:
         seed_workspace_defaults(base_path, profile)
+    # Импорт и обычное открытие: папка обновления с памяткой должна быть
+    # на месте сразу, в том числе в уже существующих установках.
+    program_sync.prepare_source_folder(base_path)
     return base_path
+
+
+def _save_before_import(db_path: str) -> str:
+    """Копия базы перед очисткой импорта.
+
+    Очистка необратима, а импортируемая папка может оказаться своей же
+    рабочей базой: копия рядом — единственный способ вернуть результаты.
+    """
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    target = f"{db_path}{BEFORE_IMPORT_TAG}{stamp}"
+    try:
+        shutil.copy2(db_path, target)
+    except OSError as exc:
+        print(f"[workspace] копия перед импортом не создана: {exc}")
+        return ""
+    return target
+
+
+def _invalidate_after_import(base_path: str) -> None:
+    """Сбрасывает соединения пула и кэш справочников после очистки баз."""
+    try:
+        from app.core import db_pool, ref_cache
+    except Exception:
+        return
+    for name in ("database.db", "drafts.db"):
+        path = os.path.join(base_path, name)
+        try:
+            db_pool.close_connection(path)
+        except Exception:
+            pass
+        try:
+            ref_cache.invalidate(path)
+        except Exception:
+            pass
+
+
+def clear_imported_results(base_path: str) -> dict[str, int]:
+    """Готовит импортированную базу к работе: убирает чужие результаты.
+
+    Очищаются выполненные тесты (``test_history``), журналы (``app_log``,
+    ``task_mistakes``) и все черновики из ``drafts.db``. Производные от
+    тестов поля учеников (``avg``, ``level``, ``skills``) обнуляются, иначе
+    отчёты показывали бы баллы удалённых работ. Сами ученики, задания,
+    микронавыки и настройки остаются: при импорте список класса для новой
+    школы загружается заново.
+
+    Перед очисткой рядом кладётся копия
+    ``database.db.before-import_<штамп>``. Возвращает число удалённых строк
+    по таблицам плюс ``drafts``.
+    """
+    db_path = os.path.join(base_path, "database.db")
+    if not os.path.isfile(db_path):
+        raise FileNotFoundError(f"нет database.db: {base_path}")
+    _save_before_import(db_path)
+
+    counts: dict[str, int] = {}
+    conn = sqlite3.connect(db_path, timeout=30)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        for table in CLEARED_TABLES:
+            if not _column_names(conn, table):
+                counts[table] = 0
+                continue
+            counts[table] = int(
+                conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+            )
+            conn.execute(f'DELETE FROM "{table}"')
+        if _column_names(conn, "students"):
+            rows = conn.execute(
+                "SELECT COUNT(*) FROM students "
+                "WHERE COALESCE(avg, 0) <> 0 OR COALESCE(level, 0) <> 0 "
+                "OR COALESCE(skills, '{}') NOT IN ('', '{}')"
+            ).fetchone()[0]
+            counts["students_reset"] = int(rows)
+            conn.execute("UPDATE students SET avg = 0, level = 0, skills = '{}'")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+    counts["drafts"] = drafts_repo.clear_all_drafts(base_path)
+    _invalidate_after_import(base_path)
+    return counts

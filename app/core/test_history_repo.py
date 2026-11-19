@@ -52,6 +52,7 @@ from app.core.db_pool import (
     SCREEN_TIMEOUT,
     close_connection,
     get_connection,
+    sqlite_uri,
 )
 
 
@@ -695,7 +696,7 @@ def recent_task_filenames(
     own_connection = connection is None
     try:
         if own_connection:
-            uri = f"file:{os.path.abspath(db_path).replace(os.sep, '/')}?mode=ro"
+            uri = sqlite_uri(db_path)
             conn = sqlite3.connect(uri, uri=True, timeout=READ_TIMEOUT)
         else:
             conn = connection

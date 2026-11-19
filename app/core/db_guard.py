@@ -53,6 +53,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable
 
+from app.core.db_pool import sqlite_uri
+
 #: Через сколько секунд запись считается зависшей.
 DEFAULT_STUCK_SECONDS = 60.0
 
@@ -783,7 +785,7 @@ def probe_lock(base_path: str, *, timeout: float = 1.5) -> LockStatus:
         reader = None
         try:
             reader = _real_connect(
-                f"file:{database}?mode=ro", uri=True, timeout=0.5
+                sqlite_uri(database), uri=True, timeout=0.5
             )
             row = reader.execute("PRAGMA journal_mode").fetchone()
             journal_mode = str(row[0]) if row else ""

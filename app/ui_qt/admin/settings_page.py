@@ -437,9 +437,16 @@ class SettingsPage(QWidget):
         if reply != QMessageBox.Yes:
             return
         try:
-            from app.core.workspace import open_existing_workspace
+            from app.core.workspace import (
+                clear_imported_results,
+                open_existing_workspace,
+            )
 
             open_existing_workspace(folder)
+            # Новая база должна начинаться без чужих результатов: чистим
+            # тесты, журналы и черновики. Задания, микронавыки и ученики
+            # остаются — список класса для новой школы загружается отдельно.
+            cleared = clear_imported_results(folder)
             write_set_txt(folder)
         except Exception as exc:
             QMessageBox.critical(
@@ -451,11 +458,20 @@ class SettingsPage(QWidget):
         self._pending_data_path = folder
         self.path_entry.setText(folder)
         log_action(f"Подключена база данных: {folder}")
+        details = ""
+        if any(cleared.values()):
+            details = (
+                "\n\nВ новой базе очищено: тестов — "
+                f"{cleared.get('test_history', 0)}, записей журнала — "
+                f"{cleared.get('app_log', 0)}, ошибок по заданиям — "
+                f"{cleared.get('task_mistakes', 0)}, черновиков — "
+                f"{cleared.get('drafts', 0)}."
+            )
         QMessageBox.information(
             self,
             "Импорт базы данных",
             "База подключена, путь сохранён в set.txt.\n\n"
-            "Перезапустите программу, чтобы начать работу с ней.",
+            "Перезапустите программу, чтобы начать работу с ней." + details,
         )
 
     def _import_users(self) -> None:

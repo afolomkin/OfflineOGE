@@ -6,6 +6,7 @@ import sqlite3
 import threading
 import weakref
 from dataclasses import dataclass
+from urllib.parse import quote
 
 from app.core.db_pragma import (
     apply_open_pragmas,
@@ -39,6 +40,25 @@ def _normalize_path(filepath: str) -> str:
     # realpath: одна и та же база, открытая по относительному пути, по
     # абсолютному и через ярлык каталога, должна попадать в один ключ.
     return os.path.realpath(filepath)
+
+
+def sqlite_uri(filepath: str, *, mode: str = "ro") -> str:
+    """``file:``-URI для ``sqlite3.connect(..., uri=True)``, включая UNC-пути.
+
+    SQLite не принимает непустой authority в ``file:``-URI и падает с
+    ``invalid uri authority`` на сетевом пути ``\\\\сервер\\папка\\база.db``.
+    Поэтому такой путь превращается в ``file:////сервер/папка/база.db``:
+    лишние две косые черты оставляют authority пустым, а путь начинается
+    с ``//`` — Windows читает его как UNC. Локальный путь получает
+    привычный вид ``file:///C:/папка/база.db``.
+    """
+    path = os.path.abspath(filepath).replace(os.sep, "/")
+    encoded = quote(path, safe="/:")
+    if path.startswith("//"):
+        base = f"file://{encoded}"
+    else:
+        base = f"file:///{encoded.lstrip('/')}"
+    return f"{base}?mode={mode}" if mode else base
 
 
 def _close_entry(key: tuple[int, str], entry: _ConnectionEntry) -> None:
@@ -153,7 +173,7 @@ def open_read_connection(
     db_path = _normalize_path(filepath)
     if not os.path.isfile(db_path):
         raise sqlite3.OperationalError(f"нет файла базы: {db_path}")
-    uri = f"file:{db_path.replace(os.sep, '/')}?mode=ro"
+    uri = sqlite_uri(db_path)
     connection = sqlite3.connect(uri, uri=True, timeout=timeout)
     # Режим журнала и optimize пропускаются: запись в базу здесь запрещена.
     apply_read_pragmas(connection)

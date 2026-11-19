@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core import settings_repo
+from app.core.db_pool import sqlite_uri
 from app.core.app_paths import (
     DATA_DIRNAME,
     app_base_dir,
@@ -713,7 +714,7 @@ class FirstRunWizard(QDialog):
             return 0
         database = os.path.join(source, "database.db")
         try:
-            conn = sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=10)
+            conn = sqlite3.connect(sqlite_uri(database), uri=True, timeout=10)
             try:
                 return int(conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0])
             finally:

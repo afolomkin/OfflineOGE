@@ -13,6 +13,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from app.core.backup import check_integrity
+from app.core.db_pool import sqlite_uri
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,7 @@ def _connect(base_path: str) -> sqlite3.Connection | None:
     if not base_path or not os.path.isfile(path):
         return None
     try:
-        return sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1.0)
+        return sqlite3.connect(sqlite_uri(path), uri=True, timeout=1.0)
     except sqlite3.Error:
         return None
 

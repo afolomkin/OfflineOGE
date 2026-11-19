@@ -523,6 +523,49 @@ def purge_old_drafts(base_path: str, older_than_days: int) -> int:
         return 0
 
 
+def clear_all_drafts(base_path: str) -> int:
+    """Удаляет все черновики. Возвращает число удалённых записей.
+
+    Нужна при импорте базы: рисунки и рукописные решения относятся к записям
+    прежней школы и после очистки ``test_history`` всё равно стали бы
+    сиротами. Файл пересобирается ``VACUUM``, поэтому ``drafts.db`` после
+    очистки снова занимает килобайты. Ошибки не пробрасываются: импорт не
+    должен срываться из-за занятого файла.
+    """
+    db_path = get_drafts_db_path(base_path)
+    if not os.path.exists(db_path):
+        return 0
+    removed = 0
+    try:
+        conn = sqlite3.connect(db_path, timeout=30)
+        try:
+            if _ensure_drafts_schema(conn, db_path):
+                conn.commit()
+            removed = int(
+                conn.execute("SELECT COUNT(*) FROM test_drafts").fetchone()[0]
+            )
+            if removed:
+                conn.execute("DELETE FROM test_drafts")
+                try:
+                    # Нумерация новых черновиков снова начнётся с 1.
+                    conn.execute(
+                        "DELETE FROM sqlite_sequence WHERE name = 'test_drafts'"
+                    )
+                except sqlite3.Error:
+                    pass
+                conn.commit()
+        finally:
+            conn.close()
+    except Exception as e:
+        _forget_schema(db_path)
+        print(f"[drafts_repo] Error clearing drafts: {e}")
+        return 0
+    if removed:
+        _forget_schema(db_path)
+        compact_drafts_db(base_path)
+    return removed
+
+
 def compact_drafts_db(base_path: str) -> tuple[int, int]:
     """Пересобирает файл drafts.db (``VACUUM``). Возвращает ``(до, после)``.
 

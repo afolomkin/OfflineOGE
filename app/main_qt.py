@@ -11,7 +11,7 @@ from app import _state
 from app.core import db_guard
 from app.core import settings_repo, tasks_repository, test_history_repo  # noqa: F401 — triggers _deps before Qt
 from app.core import single_instance
-from app.core.app_paths import read_set_txt
+from app.core.app_paths import read_set_txt, resource_path
 from app.core.data_manager import read_students_from_db  # noqa: F401 — triggers _deps before Qt
 from app.core.schema import ensure_full_schema
 from app.core.subject_profile import load_subject_profile
@@ -20,7 +20,7 @@ from app.version import APP_VERSION
 
 from PySide6.QtWidgets import QApplication, QMessageBox
 from PySide6.QtCore import Qt, QTimer, QObject, Signal, Slot
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QIcon
 
 from app.ui_qt.first_run import ensure_first_run
 from app.ui_qt.theme import Theme
@@ -178,6 +178,13 @@ def _create_app():
     """Создаёт QApplication и применяет шрифт/тему до первого окна."""
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication.instance() or QApplication(sys.argv)
+
+    # Иконка окна и панели задач. В exe она уже встроена, но Qt берёт
+    # значок из QApplication: без этого в заголовке окна остаётся пустой
+    # квадрат, хотя у файла иконка есть.
+    icon_path = resource_path("chart.ico")
+    if os.path.isfile(icon_path):
+        app.setWindowIcon(QIcon(icon_path))
 
     _compute_scale()
     # Любое окно, открытое позже, не должно оказаться больше рабочей

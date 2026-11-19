@@ -40,6 +40,8 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 
+from app.core.db_pool import sqlite_uri
+
 BACKUP_DIRNAME = "backup"
 BACKUP_EXT = ".db"
 
@@ -160,7 +162,7 @@ def _verify_copy(path: str) -> None:
     недописанный файл даёт другой ответ (или ``sqlite3.Error``) и не
     переименовывается в готовую копию.
     """
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=3)
+    conn = sqlite3.connect(sqlite_uri(path), uri=True, timeout=3)
     try:
         row = conn.execute("PRAGMA quick_check").fetchone()
     finally:
@@ -384,7 +386,7 @@ def check_integrity(base_path: str) -> tuple[bool, str]:
     if not os.path.isfile(path):
         return False, "файл базы не найден"
     try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=1.0)
+        conn = sqlite3.connect(sqlite_uri(path), uri=True, timeout=1.0)
         try:
             row = conn.execute("PRAGMA quick_check").fetchone()
         finally:

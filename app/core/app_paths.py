@@ -68,6 +68,17 @@ def app_base_dir() -> str:
     return os.path.dirname(package_dir)
 
 
+def resource_path(name: str) -> str:
+    """Путь к служебному файлу программы (иконка и т.п.).
+
+    В PyInstaller onedir ресурсы лежат не рядом с ``start.exe``, а внутри
+    ``_internal`` — этот каталог приходит в ``sys._MEIPASS``. В dev-режиме
+    файлы ищутся в корне репозитория.
+    """
+    base = getattr(sys, "_MEIPASS", "") or app_base_dir()
+    return os.path.join(base, name)
+
+
 def set_txt_path() -> str:
     """Основной путь к ``set.txt``."""
     return os.path.join(app_base_dir(), "set.txt")

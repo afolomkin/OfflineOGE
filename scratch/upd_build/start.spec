@@ -1,11 +1,17 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
+
+#: Иконка окна и exe лежит в корне репозитория. Путь считается от spec-файла,
+#: чтобы сборка не зависела от текущего каталога.
+ICON = os.path.normpath(os.path.join(SPECPATH, '..', '..', 'chart.ico'))
+
 
 a = Analysis(
     ['..\\..\\start.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[(ICON, '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -32,6 +38,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=[ICON],
 )
 coll = COLLECT(
     exe,

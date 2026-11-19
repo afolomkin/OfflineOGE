@@ -13,10 +13,10 @@ import os
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from urllib.parse import quote
 
 from app import _state
 from app.core import cabinet_rewards, settings_repo
+from app.core.db_pool import sqlite_uri
 
 # Порог освоенности совпадает с app/testing/adaptive_variant.MASTERED_THRESHOLD.
 MASTERED_THRESHOLD = 0.85
@@ -299,7 +299,7 @@ def _connect_readonly(db_path: str) -> sqlite3.Connection | None:
     if not os.path.exists(db_path):
         return None
     path = os.path.abspath(db_path).replace(os.sep, "/")
-    uri = f"file:{quote(path, safe='/:')}?mode=ro"
+    uri = sqlite_uri(path)
     try:
         conn = sqlite3.connect(uri, uri=True, timeout=3)
     except sqlite3.Error:
