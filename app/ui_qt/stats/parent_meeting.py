@@ -52,21 +52,33 @@ from app.ui_qt.stats.common import (
 from app.ui_qt.theme import Theme
 
 
-GRADE_COLORS = {
-    5: Theme.SUCCESS,
-    4: Theme.INFO,
-    3: "#F59E0B",
-    2: Theme.DANGER,
-}
-STATUS_COLORS = {
-    "активен": Theme.SUCCESS,
-    "нет тестов": "#D97706",
-    "ни разу": Theme.DANGER,
-}
-STATUS_BG = {
-    "нет тестов": QColor("#FFF7ED"),
-    "ни разу": QColor("#FEF2F2"),
-}
+def _grade_color(grade: int) -> str:
+    """Цвет оценки под текущую тему."""
+    if grade == 5:
+        return Theme.SUCCESS
+    if grade == 4:
+        return Theme.INFO
+    if grade == 3:
+        return Theme.WARNING if Theme.is_dark() else "#F59E0B"
+    return Theme.DANGER
+
+
+def _status_colors() -> dict[str, str]:
+    """Цвета статусов под текущую тему."""
+    return {
+        "активен": Theme.SUCCESS,
+        "нет тестов": Theme.WARNING if Theme.is_dark() else "#D97706",
+        "ни разу": Theme.DANGER,
+    }
+
+
+def _status_background(status: str) -> QColor | None:
+    """Фон строки по статусу: в тёмной теме — приглушённый оттенок."""
+    if status == "нет тестов":
+        return QColor(Theme.WARNING_LIGHT)
+    if status == "ни разу":
+        return QColor(Theme.DANGER_LIGHT)
+    return None
 
 
 def _note(text: str) -> QLabel:
@@ -395,7 +407,7 @@ class ParentMeetingPage(QWidget):
             mark.setFixedWidth(16)
             mark.setAlignment(Qt.AlignCenter)
             mark.setStyleSheet(
-                f"font-size: 13px; font-weight: bold; color: {GRADE_COLORS[grade]};"
+                f"font-size: 13px; font-weight: bold; color: {_grade_color(grade)};"
                 "background: transparent;"
             )
             row.addWidget(mark)
@@ -408,7 +420,7 @@ class ParentMeetingPage(QWidget):
             bar.setStyleSheet(
                 f"QProgressBar {{ background-color: {Theme.BG_CARD}; border: none;"
                 " border-radius: 4px; }"
-                f" QProgressBar::chunk {{ background-color: {GRADE_COLORS[grade]};"
+                f" QProgressBar::chunk {{ background-color: {_grade_color(grade)};"
                 " border-radius: 4px; }"
             )
             row.addWidget(bar, 1)
@@ -476,6 +488,7 @@ class ParentMeetingPage(QWidget):
     def _render_table(self, report: ParentMeetingReport) -> None:
         rows = report.rows
         self.table.setRowCount(len(rows))
+        status_colors = _status_colors()
         for index, row in enumerate(rows):
             values = (
                 row.fio + (" · ОГЭ" if row.is_exam else ""),
@@ -486,7 +499,7 @@ class ParentMeetingPage(QWidget):
                 _format_iso(row.last_date) if row.last_date else "—",
                 row.status,
             )
-            background = STATUS_BG.get(row.status)
+            background = _status_background(row.status)
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setTextAlignment(
@@ -497,7 +510,7 @@ class ParentMeetingPage(QWidget):
                 if background is not None:
                     item.setBackground(background)
                 if column == 6:
-                    item.setForeground(QColor(STATUS_COLORS[row.status]))
+                    item.setForeground(QColor(status_colors[row.status]))
                 self.table.setItem(index, column, item)
 
         header = self.table.horizontalHeader()

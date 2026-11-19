@@ -63,14 +63,20 @@ from app.ui_qt.design.widgets import (
 from app.ui_qt.theme import Theme
 
 
-CAPTION_QSS = (
-    f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_TERTIARY};"
-    "background: transparent;"
-)
-NOTE_QSS = (
-    f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_MUTED};"
-    "background: transparent;"
-)
+def caption_qss() -> str:
+    """Стиль подписи под полем — цвета берутся под текущую тему."""
+    return (
+        f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_TERTIARY};"
+        "background: transparent;"
+    )
+
+
+def note_qss() -> str:
+    """Стиль пояснения — цвета берутся под текущую тему."""
+    return (
+        f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_MUTED};"
+        "background: transparent;"
+    )
 
 
 def _section(title: str) -> tuple[Card, QVBoxLayout]:
@@ -230,7 +236,7 @@ class SettingsPage(QWidget):
     def _build_org_page(self) -> QWidget:
         page, layout = _section("Организация")
         caption = QLabel("Введите название вашей организации:")
-        caption.setStyleSheet(CAPTION_QSS)
+        caption.setStyleSheet(caption_qss())
         layout.addWidget(caption)
         self.org_entry = QLineEdit()
         self.org_entry.setMaximumWidth(480)
@@ -242,7 +248,7 @@ class SettingsPage(QWidget):
     def _build_path_page(self) -> QWidget:
         page, layout = _section("Данные и импорт")
         caption = QLabel("Путь к рабочей директории:")
-        caption.setStyleSheet(CAPTION_QSS)
+        caption.setStyleSheet(caption_qss())
         layout.addWidget(caption)
         row = QHBoxLayout()
         row.setSpacing(8)
@@ -261,7 +267,7 @@ class SettingsPage(QWidget):
             "После изменения сохраните настройки и перезапустите программу."
         )
         note.setWordWrap(True)
-        note.setStyleSheet(NOTE_QSS)
+        note.setStyleSheet(note_qss())
         note.setMaximumWidth(560)
         layout.addWidget(note)
 
@@ -282,7 +288,7 @@ class SettingsPage(QWidget):
             "тестов не переносятся."
         )
         new_note.setWordWrap(True)
-        new_note.setStyleSheet(NOTE_QSS)
+        new_note.setStyleSheet(note_qss())
         new_note.setMaximumWidth(560)
         layout.addWidget(new_note)
         create_row = QHBoxLayout()
@@ -313,7 +319,7 @@ class SettingsPage(QWidget):
             "её путь записан в set.txt."
         )
         prep_note.setWordWrap(True)
-        prep_note.setStyleSheet(NOTE_QSS)
+        prep_note.setStyleSheet(note_qss())
         prep_note.setMaximumWidth(620)
         layout.addWidget(prep_note)
 
@@ -587,7 +593,7 @@ class SettingsPage(QWidget):
             "Управление проверкой наличия интернет-соединения во время тестирования:"
         )
         caption.setWordWrap(True)
-        caption.setStyleSheet(CAPTION_QSS)
+        caption.setStyleSheet(caption_qss())
         layout.addWidget(caption)
 
         layout.addWidget(_info_box(
@@ -629,7 +635,7 @@ class SettingsPage(QWidget):
         page, layout = _section("Год и школа")
 
         cap = QLabel("Текущий учебный год:")
-        cap.setStyleSheet(CAPTION_QSS)
+        cap.setStyleSheet(caption_qss())
         layout.addWidget(cap)
         self.year_combo = QComboBox()
         self.year_combo.setEditable(True)
@@ -644,7 +650,7 @@ class SettingsPage(QWidget):
         layout.addWidget(self.year_combo)
 
         cap = QLabel("Школа:")
-        cap.setStyleSheet(CAPTION_QSS)
+        cap.setStyleSheet(caption_qss())
         layout.addSpacing(6)
         layout.addWidget(cap)
         self.school_entry = QLineEdit()
@@ -654,7 +660,7 @@ class SettingsPage(QWidget):
         layout.addWidget(self.school_entry)
 
         note = QLabel("Год и школа проставляются новым ученикам при импорте.")
-        note.setStyleSheet(NOTE_QSS)
+        note.setStyleSheet(note_qss())
         layout.addWidget(note)
 
         period_title = QLabel("Период вывода данных")
@@ -665,7 +671,7 @@ class SettingsPage(QWidget):
         layout.addSpacing(8)
         layout.addWidget(period_title)
         period_note = QLabel("За этот период показываются статистика и отчёты.")
-        period_note.setStyleSheet(NOTE_QSS)
+        period_note.setStyleSheet(note_qss())
         layout.addWidget(period_note)
 
         start_str, end_str = settings_repo.get_date_range(
@@ -695,7 +701,7 @@ class SettingsPage(QWidget):
             "периода показывается только общее число пройденных тестов."
         )
         dates_note.setWordWrap(True)
-        dates_note.setStyleSheet(NOTE_QSS)
+        dates_note.setStyleSheet(note_qss())
         layout.addWidget(dates_note)
 
         self.year_combo.currentTextChanged.connect(self._on_year_selected)
@@ -708,7 +714,7 @@ class SettingsPage(QWidget):
         layout.addSpacing(6)
         layout.addWidget(import_btn, 0, Qt.AlignLeft)
         import_note = QLabel("(TXT/TSV/CSV: класс, фамилия, имя, отчество [, балл, уровень])")
-        import_note.setStyleSheet(NOTE_QSS)
+        import_note.setStyleSheet(note_qss())
         layout.addWidget(import_note)
         layout.addStretch()
         return self._page_scroll(page)
@@ -810,7 +816,7 @@ class SettingsPage(QWidget):
     def _build_subject_page(self) -> QWidget:
         page, layout = _section("Предмет")
         cap = QLabel("Название предмета:")
-        cap.setStyleSheet(CAPTION_QSS)
+        cap.setStyleSheet(caption_qss())
         layout.addWidget(cap)
         self.subject_entry = QLineEdit()
         self.subject_entry.setMaximumWidth(480)
@@ -819,11 +825,11 @@ class SettingsPage(QWidget):
         note = QLabel(
             "Например: Информатике, Физике. В программе будет отображаться «ОГЭ по …»."
         )
-        note.setStyleSheet(NOTE_QSS)
+        note.setStyleSheet(note_qss())
         layout.addWidget(note)
 
         cap = QLabel("Количество вопросов в предмете:")
-        cap.setStyleSheet(CAPTION_QSS)
+        cap.setStyleSheet(caption_qss())
         layout.addSpacing(8)
         layout.addWidget(cap)
         self.task_count_spin = QSpinBox()
@@ -834,11 +840,11 @@ class SettingsPage(QWidget):
         note = QLabel(
             "Количество вопросов — сколько заданий формируется в одном варианте (4–100)."
         )
-        note.setStyleSheet(NOTE_QSS)
+        note.setStyleSheet(note_qss())
         layout.addWidget(note)
 
         cap = QLabel("Длительность варианта:")
-        cap.setStyleSheet(CAPTION_QSS)
+        cap.setStyleSheet(caption_qss())
         layout.addSpacing(8)
         layout.addWidget(cap)
         self.duration_spin = QSpinBox()
@@ -850,7 +856,7 @@ class SettingsPage(QWidget):
         note = QLabel(
             "Используется для цветовых порогов таймера и оценки темпа."
         )
-        note.setStyleSheet(NOTE_QSS)
+        note.setStyleSheet(note_qss())
         layout.addWidget(note)
         layout.addStretch()
         return self._page_scroll(page)
@@ -861,7 +867,7 @@ class SettingsPage(QWidget):
             "Укажите минимальное количество первичных баллов для каждой оценки.\n"
             "Шкала используется при завершении тестирования и отображении успеваемости."
         )
-        caption.setStyleSheet(CAPTION_QSS)
+        caption.setStyleSheet(caption_qss())
         layout.addWidget(caption)
 
         thresholds = self._load_thresholds()
@@ -924,7 +930,7 @@ class SettingsPage(QWidget):
             "Пароль нужен для входа в режимы администратора и для пересчёта уровней заданий."
         )
         caption.setWordWrap(True)
-        caption.setStyleSheet(CAPTION_QSS)
+        caption.setStyleSheet(caption_qss())
         layout.addWidget(caption)
 
         self.password_current = QLineEdit()
@@ -954,7 +960,7 @@ class SettingsPage(QWidget):
             f"Новый пароль должен содержать не менее "
             f"{settings_repo.MIN_ADMIN_PASSWORD_LENGTH} символов."
         )
-        note.setStyleSheet(NOTE_QSS)
+        note.setStyleSheet(note_qss())
         layout.addSpacing(4)
         layout.addWidget(note)
         layout.addWidget(_info_box(

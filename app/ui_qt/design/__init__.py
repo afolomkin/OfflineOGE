@@ -26,7 +26,6 @@ _EXPORTS = {
     "NavItem": "app.ui_qt.design.shell",
     "ShellWindow": "app.ui_qt.design.shell",
     "Sidebar": "app.ui_qt.design.shell",
-    "TABLE_STYLE": "app.ui_qt.design.widgets",
     "Card": "app.ui_qt.design.widgets",
     "FilterBar": "app.ui_qt.design.widgets",
     "KpiCard": "app.ui_qt.design.widgets",
@@ -42,6 +41,7 @@ _EXPORTS = {
     "make_table": "app.ui_qt.design.widgets",
     "page_background": "app.ui_qt.design.widgets",
     "summary_chip": "app.ui_qt.design.widgets",
+    "table_style": "app.ui_qt.design.widgets",
 }
 
 

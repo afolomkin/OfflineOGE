@@ -43,11 +43,14 @@ from app.ui_qt.stats.common import (
 from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
-ISSUE_STYLE = {
-    "recurring_error": ("🔄 ", Theme.DANGER),
-    "too_fast": ("⚡ ", Theme.WARNING),
-    "too_slow": ("🐢 ", Theme.PRIMARY),
-}
+
+def _issue_style() -> dict[str, tuple[str, str]]:
+    """Значки и цвета типов проблем под текущую тему."""
+    return {
+        "recurring_error": ("🔄 ", Theme.DANGER),
+        "too_fast": ("⚡ ", Theme.WARNING),
+        "too_slow": ("🐢 ", Theme.PRIMARY),
+    }
 
 
 def _risk(severity: int) -> tuple[str, str]:
@@ -377,8 +380,9 @@ class PatternAnalysisPage(QWidget):
         text_layout = QVBoxLayout(text_area)
         text_layout.setContentsMargins(15, 0, 15, 8)
         text_layout.setSpacing(2)
+        issue_style = _issue_style()
         for issue in result.issues:
-            icon, issue_color = ISSUE_STYLE.get(
+            icon, issue_color = issue_style.get(
                 issue.type, ("", Theme.TEXT_SECONDARY)
             )
             label = QLabel(icon + issue.detail)

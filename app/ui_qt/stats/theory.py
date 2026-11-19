@@ -46,11 +46,15 @@ from app.ui_qt.stats.common import (
 from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
-TREND_COLORS = {
-    "growth": "#047857",
-    "decline": "#BE123C",
-    "stable": Theme.TEXT_MUTED,
-}
+
+def _trend_colors() -> dict[str, str]:
+    """Цвета трендов под текущую тему."""
+    dark = Theme.is_dark()
+    return {
+        "growth": Theme.SUCCESS if dark else "#047857",
+        "decline": Theme.DANGER if dark else "#BE123C",
+        "stable": Theme.TEXT_MUTED,
+    }
 
 
 class TheoryAnalysisPage(QWidget):
@@ -160,6 +164,7 @@ class TheoryAnalysisPage(QWidget):
             return
 
         self.table.setRowCount(len(summary.rows))
+        trend_colors = _trend_colors()
         for row_index, row in enumerate(summary.rows):
             if row.change > 0:
                 trend, tag = "↑ Рост", "growth"
@@ -174,7 +179,7 @@ class TheoryAnalysisPage(QWidget):
                 f"{row.change:+d}",
                 trend,
             )
-            color = QColor(TREND_COLORS[tag])
+            color = QColor(trend_colors[tag])
             for column, text in enumerate(values):
                 item = QTableWidgetItem(text)
                 if column == 0:

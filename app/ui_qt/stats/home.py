@@ -315,7 +315,9 @@ class ClickableCard(QFrame):
         super().mouseReleaseEvent(event)
 
 
-_LINK_QSS = f"""
+def _link_qss() -> str:
+    """Стиль ссылки-кнопки под текущую тему."""
+    return f"""
 QPushButton {{
     background: transparent; border: none; text-align: left;
     padding: 3px 2px; color: {Theme.TEXT_SECONDARY};
@@ -324,7 +326,10 @@ QPushButton {{
 QPushButton:hover {{ color: {Theme.PRIMARY}; }}
 """
 
-_MORE_QSS = f"""
+
+def _more_qss() -> str:
+    """Стиль «показать ещё» под текущую тему."""
+    return f"""
 QPushButton {{
     background: transparent; border: none; text-align: left;
     padding: 0; color: {Theme.PRIMARY};
@@ -338,7 +343,7 @@ def _link_button(text: str, tooltip: str, callback) -> QPushButton:
     button = QPushButton(text)
     button.setCursor(Qt.PointingHandCursor)
     button.setFixedHeight(24)
-    button.setStyleSheet(_LINK_QSS)
+    button.setStyleSheet(_link_qss())
     button.setToolTip(tooltip)
     button.clicked.connect(lambda _checked=False, cb=callback: cb())
     return button
@@ -417,7 +422,7 @@ class CategoryCard(ClickableCard):
                 f"{_plural(remaining, ('отчёт', 'отчёта', 'отчётов'))}"
             )
             more.setCursor(Qt.PointingHandCursor)
-            more.setStyleSheet(_MORE_QSS)
+            more.setStyleSheet(_more_qss())
             more.setFixedHeight(22)
             more.clicked.connect(
                 lambda _checked=False, current=group: self.group_selected.emit(current)

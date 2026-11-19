@@ -44,16 +44,23 @@ from app.ui_qt.theme import Theme
 PERIODS: tuple[int, ...] = (7, 14, 30, 60)
 MODES = ("Только выпавшие", "Все ученики")
 
-STATUS_COLORS = {
-    "ни разу": Theme.DANGER,
-    "выпал": "#D97706",
-    "активен": Theme.SUCCESS,
-}
-STATUS_BG = {
-    "ни разу": QColor("#FEF2F2"),
-    "выпал": QColor("#FFF7ED"),
-    "активен": None,
-}
+
+def _status_colors() -> dict[str, str]:
+    """Цвета статусов под текущую тему."""
+    return {
+        "ни разу": Theme.DANGER,
+        "выпал": Theme.WARNING if Theme.is_dark() else "#D97706",
+        "активен": Theme.SUCCESS,
+    }
+
+
+def _status_background(status: str) -> QColor | None:
+    """Фон строки по статусу: в тёмной теме — приглушённый оттенок."""
+    if status == "ни разу":
+        return QColor(Theme.DANGER_LIGHT)
+    if status == "выпал":
+        return QColor(Theme.WARNING_LIGHT)
+    return None
 
 
 def _format_day(value: str) -> str:
@@ -254,6 +261,7 @@ class MissingStudentsPage(QWidget):
         self._visible = rows
 
         self.table.setRowCount(len(rows))
+        status_colors = _status_colors()
         for index, row in enumerate(rows):
             values = (
                 row.fio + (" · ОГЭ" if row.is_exam else ""),
@@ -266,7 +274,7 @@ class MissingStudentsPage(QWidget):
                 else "—",
                 row.status,
             )
-            background = STATUS_BG.get(row.status)
+            background = _status_background(row.status)
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setTextAlignment(
@@ -277,7 +285,7 @@ class MissingStudentsPage(QWidget):
                 if background is not None:
                     item.setBackground(background)
                 if column == 6:
-                    item.setForeground(QColor(STATUS_COLORS[row.status]))
+                    item.setForeground(QColor(status_colors[row.status]))
                 self.table.setItem(index, column, item)
 
         fit_table_columns(self.table, min_width=80, max_width=360, fill_column=0)

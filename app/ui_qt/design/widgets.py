@@ -765,7 +765,14 @@ def empty_state(text: str, hint: str = "") -> QLabel:
 # Таблицы
 # ---------------------------------------------------------------------- #
 
-TABLE_STYLE = f"""
+def table_style() -> str:
+    """QSS таблиц под текущую тему.
+
+    Стиль собирается в момент вызова: цвета ``Theme`` меняются при
+    переключении темы, поэтому модульная константа зафиксировала бы светлую
+    палитру ещё до ``Theme.apply``.
+    """
+    return f"""
     QTableWidget, QTableView {{
         background-color: {Theme.BG_PANEL};
         alternate-background-color: {Theme.BG_CARD};
@@ -793,7 +800,7 @@ TABLE_STYLE = f"""
 
 
 def apply_table_style(table: QTableWidget) -> None:
-    table.setStyleSheet(TABLE_STYLE)
+    table.setStyleSheet(table_style())
     table.setAlternatingRowColors(True)
     table.verticalHeader().setVisible(False)
     table.verticalHeader().setDefaultSectionSize(30)
@@ -872,7 +879,6 @@ __all__ = [
     "FilterBar",
     "KpiCard",
     "PageHeader",
-    "TABLE_STYLE",
     "apply_card",
     "apply_table_style",
     "available_geometry",
@@ -893,4 +899,5 @@ __all__ = [
     "remove_window_close_button",
     "set_icon",
     "summary_chip",
+    "table_style",
 ]

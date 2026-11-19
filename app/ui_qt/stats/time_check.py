@@ -36,9 +36,6 @@ from app.ui_qt.stats.common import (
 from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
-# Быстро и неверно — ошибка (красный), быстро и верно — подозрительно (янтарный).
-FAST_WRONG_BG = Theme.DANGER
-FAST_RIGHT_BG = Theme.WARNING
 
 def _table_headers(num_tasks: int) -> list[str]:
     return (
@@ -103,9 +100,9 @@ class TimeCheckPage(QWidget):
 
         # Легенда
         legend = QLabel(
-            f"<span style='color:{FAST_WRONG_BG};font-size:14px'>■</span> быстро и неверно"
+            f"<span style='color:{Theme.DANGER};font-size:14px'>■</span> быстро и неверно"
             "&nbsp;&nbsp;&nbsp;"
-            f"<span style='color:{FAST_RIGHT_BG};font-size:14px'>■</span> быстро и верно"
+            f"<span style='color:{Theme.WARNING};font-size:14px'>■</span> быстро и верно"
         )
         legend.setStyleSheet(f"color: {Theme.TEXT_TERTIARY}; background: transparent;")
         filters.addWidget(legend)
@@ -199,14 +196,14 @@ class TimeCheckPage(QWidget):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(Qt.AlignCenter)
                 if is_too_fast and not row.solved[index]:
-                    item.setBackground(QColor(FAST_WRONG_BG))
+                    item.setBackground(QColor(Theme.DANGER))
                     item.setForeground(QColor("black"))
                     font = item.font()
                     font.setBold(True)
                     item.setFont(font)
                 elif is_too_fast:
-                    item.setBackground(QColor(FAST_RIGHT_BG))
-                    item.setForeground(QColor(Theme.TEXT_PRIMARY))
+                    item.setBackground(QColor(Theme.WARNING))
+                    item.setForeground(QColor("black"))
                     font = item.font()
                     font.setBold(True)
                     item.setFont(font)

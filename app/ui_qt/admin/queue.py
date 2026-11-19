@@ -56,12 +56,15 @@ STATUS_TEXT = {
 }
 STATUS_SENT = "отправлено"
 
-STATUS_COLOR = {
-    result_queue.STATUS_WAITING: Theme.TEXT_SECONDARY,
-    result_queue.STATUS_ERROR: Theme.DANGER,
-    result_queue.STATUS_QUARANTINE: Theme.WARNING,
-    STATUS_SENT: Theme.SUCCESS,
-}
+
+def _status_color() -> dict[str, str]:
+    """Цвета статусов очереди под текущую тему."""
+    return {
+        result_queue.STATUS_WAITING: Theme.TEXT_SECONDARY,
+        result_queue.STATUS_ERROR: Theme.DANGER,
+        result_queue.STATUS_QUARANTINE: Theme.WARNING,
+        STATUS_SENT: Theme.SUCCESS,
+    }
 
 
 def _format_time(timestamp: float) -> str:
@@ -293,6 +296,7 @@ class QueuePage(QWidget):
         rows = self._all_rows()
         self._display_rows = rows
         self.table.setRowCount(len(rows))
+        status_color = _status_color()
         for row_idx, entry in enumerate(rows):
             sent = self._key(entry) in self._sent
             status = STATUS_SENT if sent else STATUS_TEXT.get(entry.status, entry.status)
@@ -312,7 +316,7 @@ class QueuePage(QWidget):
                 if col != 6:
                     item.setTextAlignment(Qt.AlignCenter)
                 if col == 5:
-                    color = STATUS_COLOR.get(
+                    color = status_color.get(
                         STATUS_SENT if sent else entry.status, Theme.TEXT_SECONDARY
                     )
                     item.setForeground(QColor(color))

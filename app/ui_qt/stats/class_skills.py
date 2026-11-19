@@ -38,10 +38,10 @@ from app.stats.data.skills import (
 from app.ui_qt.design.charts import ChartCard, polish_axes, truncate_label
 from app.ui_qt.design.widgets import (
     FilterBar,
-    TABLE_STYLE,
     fit_table_columns,
     make_button,
     page_background,
+    table_style,
 )
 from app.ui_qt.stats.common import (
     build_filter_card,
@@ -689,7 +689,7 @@ class ClassSkillsPage(QWidget):
         header = table.horizontalHeader()
         if compact:
             table.setStyleSheet(
-                TABLE_STYLE
+                table_style()
                 + "QTableWidget { font-size: 9px; }"
                 + "QTableWidget::item { padding: 0px 1px; }"
             )
@@ -700,7 +700,7 @@ class ClassSkillsPage(QWidget):
             header.setFixedHeight(96)
             table.verticalHeader().setVisible(False)
         else:
-            table.setStyleSheet(TABLE_STYLE)
+            table.setStyleSheet(table_style())
             header.setFont(QFont(self._base_header_font))
             header.setMinimumHeight(0)
             header.setMaximumHeight(16_777_215)

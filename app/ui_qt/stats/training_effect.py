@@ -51,13 +51,17 @@ from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
 WINDOWS = (("14 дней", 14), ("30 дней", 30), ("60 дней", 60))
-STATUS_COLORS = {
-    "ок": Theme.SUCCESS,
-    "нет «до»": "#D97706",
-    "нет «после»": "#D97706",
-    "нет данных": Theme.TEXT_TERTIARY,
-    "нет заданий": Theme.DANGER,
-}
+
+
+def _status_colors() -> dict[str, str]:
+    """Цвета статусов под текущую тему."""
+    return {
+        "ок": Theme.SUCCESS,
+        "нет «до»": Theme.WARNING if Theme.is_dark() else "#D97706",
+        "нет «после»": Theme.WARNING if Theme.is_dark() else "#D97706",
+        "нет данных": Theme.TEXT_TERTIARY,
+        "нет заданий": Theme.DANGER,
+    }
 
 
 class TrainingEffectPage(QWidget):
@@ -281,6 +285,7 @@ class TrainingEffectPage(QWidget):
     def _render_students(self, report: TrainingReport) -> None:
         rows = report.students
         self.students_table.setRowCount(len(rows))
+        status_colors = _status_colors()
         for index, row in enumerate(rows):
             values = (
                 row.fio,
@@ -302,7 +307,7 @@ class TrainingEffectPage(QWidget):
                     item.setForeground(QColor(delta_color(row.delta)))
                 if column == 6:
                     item.setForeground(
-                        QColor(STATUS_COLORS.get(row.status, Theme.TEXT_SECONDARY))
+                        QColor(status_colors.get(row.status, Theme.TEXT_SECONDARY))
                     )
                 self.students_table.setItem(index, column, item)
 

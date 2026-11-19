@@ -13,7 +13,6 @@ from app.core import test_history_repo
 from app.ui_qt.design.icons import icon_asset as _icon_asset
 from app.ui_qt.design.icons import set_icon
 from app.ui_qt.design.widgets import (
-    TABLE_STYLE,
     apply_card,
     build_filter_card,
     build_header,
@@ -205,7 +204,6 @@ def __getattr__(name: str):
 __all__ = [
     "CHART_COLORS",
     "SCROLLBAR_STYLE",
-    "TABLE_STYLE",
     "ChartCanvas",
     "apply_card",
     "build_filter_card",

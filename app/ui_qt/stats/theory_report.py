@@ -42,12 +42,21 @@ from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
 
-INTENSITY_COLORS = {
-    "high": QColor("#BE123C"),
-    "medium": QColor("#B45309"),
-    "low": QColor("#047857"),
-    "zero": QColor(Theme.TEXT_MUTED),
-}
+def _intensity_colors() -> dict[str, QColor]:
+    """Цвета интенсивности под текущую тему."""
+    if Theme.is_dark():
+        return {
+            "high": QColor(Theme.DANGER),
+            "medium": QColor(Theme.WARNING),
+            "low": QColor(Theme.SUCCESS),
+            "zero": QColor(Theme.TEXT_MUTED),
+        }
+    return {
+        "high": QColor("#BE123C"),
+        "medium": QColor("#B45309"),
+        "low": QColor("#047857"),
+        "zero": QColor(Theme.TEXT_MUTED),
+    }
 
 
 class TheoryReportPage(QWidget):
@@ -369,17 +378,18 @@ class TheoryReportPage(QWidget):
         self.table.horizontalHeader().setStretchLastSection(False)
         max_total = max((int(r[value_col]) for r in rows), default=1) or 1
         self.table.setRowCount(len(rows))
+        intensity_colors = _intensity_colors()
         for row_idx, row in enumerate(rows):
             total = int(row[value_col])
             ratio = total / max_total
             if total == 0:
-                color = INTENSITY_COLORS["zero"]
+                color = intensity_colors["zero"]
             elif ratio >= 0.66:
-                color = INTENSITY_COLORS["high"]
+                color = intensity_colors["high"]
             elif ratio >= 0.33:
-                color = INTENSITY_COLORS["medium"]
+                color = intensity_colors["medium"]
             else:
-                color = INTENSITY_COLORS["low"]
+                color = intensity_colors["low"]
             for col, value in enumerate(row):
                 item = QTableWidgetItem(value)
                 item.setTextAlignment(Qt.AlignCenter)
