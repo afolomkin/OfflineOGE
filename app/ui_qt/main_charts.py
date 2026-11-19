@@ -147,7 +147,7 @@ CHART_CACHE_MAX_AGE = 30 * 24 * 3600
 def _chart_signature_tag(signature) -> str:
     # Версия отрисовки: при изменении вида графиков увеличить, иначе после
     # обновления программы показывался бы кадр старого дизайна.
-    payload = [_render_version(), list(signature)]
+    payload = [_render_version(), Theme.mode, list(signature)]
     return hashlib.sha1(
         json.dumps(payload, ensure_ascii=False).encode("utf-8")
     ).hexdigest()[:10]
@@ -712,6 +712,8 @@ class _ChartData:
 
 class ChartPanel(QWidget):
     profile_requested = Signal()
+    #: Клик по значку луны/солнца в сводке — переключение темы.
+    theme_toggle_requested = Signal()
     #: Данные графиков пересчитаны в фоновом потоке — можно обновить карточки.
     _data_collected = Signal()
 
@@ -838,6 +840,16 @@ class ChartPanel(QWidget):
         )
         self.profile_btn.clicked.connect(
             lambda _checked=False: self.profile_requested.emit()
+        )
+        # Значок смены темы: только символ, без текста. Луна — включить
+        # тёмную, солнце — вернуть светлую.
+        self.theme_btn = self.summary_strip.add_icon_action(
+            "fa5s.sun" if Theme.is_dark() else "fa5s.moon",
+            "Включить светлую тему" if Theme.is_dark() else "Включить тёмную тему",
+            kind="secondary",
+        )
+        self.theme_btn.clicked.connect(
+            lambda _checked=False: self.theme_toggle_requested.emit()
         )
         root.addWidget(self.summary_strip)
 
@@ -1065,7 +1077,7 @@ class ChartPanel(QWidget):
             ax.plot(
                 x, d.class_avgs, color=Theme.CHART_LINE_CLASS_AVG,
                 linewidth=2.2, marker="o", markersize=5,
-                markerfacecolor="white", markeredgecolor=Theme.CHART_LINE_CLASS_AVG,
+                markerfacecolor=Theme.BG_PANEL, markeredgecolor=Theme.CHART_LINE_CLASS_AVG,
                 markeredgewidth=1.6,
             )
             ax.fill_between(x, d.class_avgs, alpha=0.12, color=Theme.CHART_LINE_CLASS_AVG)
@@ -1086,7 +1098,7 @@ class ChartPanel(QWidget):
             ax.plot(
                 x, d.class_test_counts, color=Theme.CHART_LINE_CLASS_TESTS,
                 linewidth=2.2, marker="o", markersize=5,
-                markerfacecolor="white", markeredgecolor=Theme.CHART_LINE_CLASS_TESTS,
+                markerfacecolor=Theme.BG_PANEL, markeredgecolor=Theme.CHART_LINE_CLASS_TESTS,
                 markeredgewidth=1.6,
             )
             ax.fill_between(x, d.class_test_counts, alpha=0.12, color=Theme.CHART_LINE_CLASS_TESTS)
@@ -1199,7 +1211,7 @@ class ChartPanel(QWidget):
             ax.plot(
                 x, d.dyn_counts, color=Theme.CHART_LINE_DYN_TESTS,
                 linewidth=2.2, marker="o", markersize=4,
-                markerfacecolor="white", markeredgecolor=Theme.CHART_LINE_DYN_TESTS,
+                markerfacecolor=Theme.BG_PANEL, markeredgecolor=Theme.CHART_LINE_DYN_TESTS,
                 markeredgewidth=1.4,
             )
             ax.fill_between(x, d.dyn_counts, alpha=0.16, color=Theme.CHART_LINE_DYN_TESTS)
@@ -1223,7 +1235,7 @@ class ChartPanel(QWidget):
             ax.plot(
                 x, d.theory_counts, color=Theme.CHART_LINE_DYN_THEORY,
                 linewidth=2.2, marker="s", markersize=4,
-                markerfacecolor="white", markeredgecolor=Theme.CHART_LINE_DYN_THEORY,
+                markerfacecolor=Theme.BG_PANEL, markeredgecolor=Theme.CHART_LINE_DYN_THEORY,
                 markeredgewidth=1.4,
             )
             ax.fill_between(x, d.theory_counts, alpha=0.16, color=Theme.CHART_LINE_DYN_THEORY)

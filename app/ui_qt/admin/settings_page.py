@@ -84,8 +84,13 @@ def _section(title: str) -> tuple[Card, QVBoxLayout]:
     return card, card.body
 
 
-def _info_box(text: str, bg: str = Theme.PRIMARY_LIGHT, border: str = "#BFDBFE",
-              color: str = Theme.TEXT_SECONDARY) -> QFrame:
+def _info_box(text: str, bg: str | None = None, border: str | None = None,
+              color: str | None = None) -> QFrame:
+    # Цвета по умолчанию — на момент вызова: в сигнатуре они запомнили бы
+    # светлую тему ещё при импорте модуля.
+    bg = bg or Theme.PRIMARY_LIGHT
+    border = border or Theme.PRIMARY
+    color = color or Theme.TEXT_SECONDARY
     frame = QFrame()
     frame.setStyleSheet(
         f"QFrame {{ background-color: {bg}; border: 1px solid {border};"
@@ -597,9 +602,11 @@ class SettingsPage(QWidget):
             f"{'1 (Контроль включён)' if internet_control == 1 else '0 (Контроль отключён)'}"
         )
         self.current_internet_label.setStyleSheet(
-            "background-color: #FFF3CD; border: 1px solid #FDE68A;"
+            f"background-color: {Theme.WARNING_LIGHT};"
+            f" border: 1px solid {Theme.WARNING};"
             f"border-radius: {Theme.RADIUS_SM}px; padding: 10px;"
-            f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold; color: #856404;"
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
+            f" color: {Theme.TEXT_SECONDARY};"
         )
         layout.addWidget(self.current_internet_label)
 

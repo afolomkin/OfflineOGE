@@ -406,7 +406,7 @@ class ParentMeetingPage(QWidget):
             bar.setTextVisible(False)
             bar.setFixedHeight(9)
             bar.setStyleSheet(
-                "QProgressBar { background-color: #EEF2F7; border: none;"
+                f"QProgressBar {{ background-color: {Theme.BG_CARD}; border: none;"
                 " border-radius: 4px; }"
                 f" QProgressBar::chunk {{ background-color: {GRADE_COLORS[grade]};"
                 " border-radius: 4px; }"

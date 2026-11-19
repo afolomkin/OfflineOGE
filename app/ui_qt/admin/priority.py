@@ -183,7 +183,7 @@ class PriorityEditDialog(QDialog):
             button.setStyleSheet(
                 f"""
                 QPushButton {{
-                    background-color: #F3F4F6; color: {Theme.TEXT_SECONDARY};
+                    background-color: {Theme.BG_CARD}; color: {Theme.TEXT_SECONDARY};
                     border: 1px solid {Theme.BORDER}; border-radius: 8px;
                     padding: 6px 16px; font-size: 12px; font-weight: bold;
                 }}

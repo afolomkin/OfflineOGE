@@ -91,7 +91,7 @@ def btn_style(bg: str, hover: str, fg: str = "white", border: str = "none") -> s
         }}
         QPushButton:hover {{ background-color: {hover}; }}
         QPushButton:pressed {{ background-color: {hover}; }}
-        QPushButton:disabled {{ background-color: #CBD5E1; color: #F8FAFC; }}
+        QPushButton:disabled {{ background-color: {Theme.BORDER}; color: {Theme.TEXT_MUTED}; }}
     """
 
 

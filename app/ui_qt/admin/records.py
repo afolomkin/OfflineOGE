@@ -120,6 +120,23 @@ _ROW_NORMAL, _ROW_BLOCKED, _ROW_PROBLEM = 0, 1, 2
 #: на большой базе заметно тормозит открытие раздела.
 PAGE_SIZE = 50
 
+#: Доля цвета компьютера в фоне строки тёмной темы: пастельная заливка из
+#: списка выше на тёмном фоне выглядела бы белым блоком.
+_DARK_ROW_TINT = 0.22
+
+
+def _row_background(computer_color: str) -> QColor:
+    """Фон строки по цвету компьютера, подогнанный под активную тему."""
+    color = QColor(computer_color)
+    if not Theme.is_dark():
+        return color
+    base = QColor(Theme.BG_PANEL)
+    return QColor(
+        round(base.red() * (1 - _DARK_ROW_TINT) + color.red() * _DARK_ROW_TINT),
+        round(base.green() * (1 - _DARK_ROW_TINT) + color.green() * _DARK_ROW_TINT),
+        round(base.blue() * (1 - _DARK_ROW_TINT) + color.blue() * _DARK_ROW_TINT),
+    )
+
 
 def _record_student(record: list[str]) -> str:
     """ФИО ученика из строки записи для журнала."""
@@ -175,13 +192,14 @@ HOTKEYS_HINT = "Ctrl+S — сохранить · Ctrl+F — поиск · F5 —
 
 
 def metric_chip(
-    caption: str, value: str = "0", color: str = Theme.PRIMARY
+    caption: str, value: str = "0", color: str | None = None
 ) -> tuple[QFrame, QLabel]:
     """Компактная плашка «значение / подпись» для шапки раздела.
 
     Ниже и уже общего ``summary_chip``: в «Записях» шапка не должна
     отъедать высоту у таблиц.
     """
+    color = color or Theme.PRIMARY
     frame = QFrame()
     apply_card(frame, Theme.RADIUS_MD)
     frame.setFixedHeight(40)
@@ -263,18 +281,23 @@ class _RecordsModel(QAbstractTableModel):
             return original_idx
 
         # Бледный фон по имени компьютера. Заблокированные и проблемные
-        # строки оставляем белыми: у них свой цвет текста и значок статуса.
+        # строки остаются фоном панели: у них свой цвет текста и значок
+        # статуса.
         if role == Qt.BackgroundRole:
             if state in (_ROW_BLOCKED, _ROW_PROBLEM):
-                return QColor(Qt.GlobalColor.white)
+                return QColor(Theme.BG_PANEL) if Theme.is_dark() else QColor(
+                    Qt.GlobalColor.white
+                )
             if computer_color:
-                return QColor(computer_color)
+                return _row_background(computer_color)
             return None
 
         if state == _ROW_BLOCKED and role == Qt.ForegroundRole:
-            return QColor(Qt.GlobalColor.darkRed)
+            return QColor(Theme.DANGER) if Theme.is_dark() else QColor(
+                Qt.GlobalColor.darkRed
+            )
         if state == _ROW_PROBLEM and role == Qt.ForegroundRole:
-            return QColor("#9A3412")
+            return QColor(Theme.WARNING) if Theme.is_dark() else QColor("#9A3412")
         return None
 
 
@@ -1865,7 +1888,7 @@ class RecordsPage(QWidget):
         self.image_label.setText(text)
         self.image_label.setAlignment(Qt.AlignCenter)
         self.image_label.setStyleSheet(
-            f"background: #F8FAFC; color: {Theme.TEXT_TERTIARY}; font-size: 12px;"
+            f"background: {Theme.BG_CARD}; color: {Theme.TEXT_TERTIARY}; font-size: 12px;"
             "padding: 30px;"
         )
         self.send_image_btn.setEnabled(False)

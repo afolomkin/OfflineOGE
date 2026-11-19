@@ -174,6 +174,37 @@ def _bootstrap_state():
     print(f"[Qt] Filepath: {_state.filepath}")
 
 
+def _apply_theme(app) -> str:
+    """Применяет сохранённую тему к приложению.
+
+    Вызывается после :func:`_bootstrap_state` (нужна папка данных с
+    настройкой ``ui_theme``) и строго до создания главного окна: окна
+    подставляют цвета в свои стили в момент создания.
+    """
+    mode = "light"
+    if _state.filepath:
+        try:
+            mode = settings_repo.get_setting(_state.filepath, "ui_theme", "light")
+        except Exception as exc:  # noqa: BLE001 — тема не важнее запуска
+            print(f"[Qt] тема не прочитана: {exc}")
+    mode = Theme.apply(mode)
+
+    app.setPalette(Theme.palette())
+    app.setStyleSheet(Theme.qss())
+
+    # Стиль matplotlib задаётся в rcParams на импорте модуля — при смене
+    # темы его нужно пересобрать, иначе оси и фон графиков остаются светлыми.
+    try:
+        from app.ui_qt.design.charts import configure_matplotlib
+
+        configure_matplotlib()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Qt] стиль графиков не обновлён: {exc}")
+
+    print(f"[Qt] тема: {mode}")
+    return mode
+
+
 def _create_app():
     """Создаёт QApplication и применяет шрифт/тему до первого окна."""
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
@@ -324,6 +355,9 @@ def main(ver=""):
         return
 
     _bootstrap_state()
+    # Тема читается из настроек папки данных, поэтому применяется здесь —
+    # до создания главного окна.
+    _apply_theme(app)
     # Схема уже создана — можно запускать суточную копию фоном, не блокируя старт.
     _start_startup_backup()
     # Версия — от запущенного exe, а не из базы: после обновления база

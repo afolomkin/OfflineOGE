@@ -48,9 +48,12 @@ from app.ui_qt.stats.common import combo_style
 from app.ui_qt.theme import Theme
 
 
-def _caption(text: str, color: str = Theme.TEXT_TERTIARY) -> QLabel:
+def _caption(text: str, color: str | None = None) -> QLabel:
     label = QLabel(text)
     label.setWordWrap(True)
+    # Цвет по умолчанию берём на вызове, а не в сигнатуре: иначе он
+    # запоминается при импорте модуля и не меняется вместе с темой.
+    color = color or Theme.TEXT_TERTIARY
     label.setStyleSheet(
         f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {color};"
         "background: transparent;"
@@ -58,10 +61,11 @@ def _caption(text: str, color: str = Theme.TEXT_TERTIARY) -> QLabel:
     return label
 
 
-def _body(text: str, color: str = Theme.TEXT_SECONDARY, bold: bool = False) -> QLabel:
+def _body(text: str, color: str | None = None, bold: bool = False) -> QLabel:
     label = QLabel(text)
     label.setWordWrap(True)
     weight = "600" if bold else "400"
+    color = color or Theme.TEXT_SECONDARY
     label.setStyleSheet(
         f"font-size: {Theme.FONT_SIZE_BODY}px; color: {color}; font-weight: {weight};"
         "background: transparent;"

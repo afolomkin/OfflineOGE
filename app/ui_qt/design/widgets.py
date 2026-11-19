@@ -231,18 +231,35 @@ def show_message(parent: QWidget | None, icon, title: str, text: str) -> int:
 # Кнопки
 # ---------------------------------------------------------------------- #
 
-_BUTTON_KINDS = {
-    "primary": (Theme.PRIMARY, Theme.PRIMARY_HOVER, Theme.TEXT_ON_PRIMARY, Theme.PRIMARY),
-    "success": (Theme.SUCCESS, Theme.SUCCESS_DARK, "#FFFFFF", Theme.SUCCESS),
-    "warning": (Theme.WARNING, "#EA580C", Theme.TEXT_PRIMARY, Theme.WARNING),
-    "danger": (Theme.DANGER, Theme.DANGER_DARK, "#FFFFFF", Theme.DANGER),
-    "secondary": (Theme.BG_PANEL, Theme.BG_CARD, Theme.TEXT_SECONDARY, Theme.BORDER),
-    "ghost": ("transparent", Theme.BG_CARD, Theme.TEXT_SECONDARY, "transparent"),
-}
+def _button_kinds() -> dict[str, tuple[str, str, str, str]]:
+    """Цвета кнопок по активной теме.
+
+    Именно функция, а не словарь на уровне модуля: словарь запоминал цвета
+    в момент импорта, и в тёмной теме все кнопки оставались светлыми.
+    """
+    return {
+        "primary": (
+            Theme.PRIMARY,
+            Theme.PRIMARY_HOVER,
+            Theme.TEXT_ON_PRIMARY,
+            Theme.PRIMARY,
+        ),
+        "success": (Theme.SUCCESS, Theme.SUCCESS_DARK, "#FFFFFF", Theme.SUCCESS),
+        "warning": (Theme.WARNING, "#EA580C", Theme.TEXT_PRIMARY, Theme.WARNING),
+        "danger": (Theme.DANGER, Theme.DANGER_DARK, "#FFFFFF", Theme.DANGER),
+        "secondary": (
+            Theme.BG_PANEL,
+            Theme.BG_CARD,
+            Theme.TEXT_SECONDARY,
+            Theme.BORDER,
+        ),
+        "ghost": ("transparent", Theme.BG_CARD, Theme.TEXT_SECONDARY, "transparent"),
+    }
 
 
 def _button_qss(kind: str) -> str:
-    bg, hover, fg, border = _BUTTON_KINDS.get(kind, _BUTTON_KINDS["secondary"])
+    kinds = _button_kinds()
+    bg, hover, fg, border = kinds.get(kind, kinds["secondary"])
     return f"""
         QPushButton {{
             background-color: {bg}; color: {fg};
@@ -261,7 +278,8 @@ def _button_qss(kind: str) -> str:
 
 
 def _apply_button_icon(button: QPushButton, icon: str, kind: str) -> None:
-    _bg, _hover, fg, _border = _BUTTON_KINDS.get(kind, _BUTTON_KINDS["secondary"])
+    kinds = _button_kinds()
+    _bg, _hover, fg, _border = kinds.get(kind, kinds["secondary"])
     icon_color = fg if fg != "transparent" else Theme.TEXT_SECONDARY
     button.setProperty("designIcon", icon)
     try:
@@ -541,8 +559,11 @@ class SummaryStrip(QFrame):
 
         if version:
             version_label = QLabel(version)
+            version_color = (
+                Theme.TEXT_TERTIARY if Theme.is_dark() else Theme.TEXT_MUTED
+            )
             version_label.setStyleSheet(
-                f"color: {Theme.TEXT_MUTED}; font-size: {Theme.FONT_SIZE_CAPTION}px;"
+                f"color: {version_color}; font-size: {Theme.FONT_SIZE_CAPTION}px;"
                 "background: transparent;"
             )
             self._version_label = version_label
@@ -583,8 +604,11 @@ class SummaryStrip(QFrame):
 
     @staticmethod
     def _caption_html(text: str) -> str:
+        # В тёмной теме приглушённый серый на синем градиенте читается хуже —
+        # подписи делаем на ступень светлее.
+        color = Theme.TEXT_SECONDARY if Theme.is_dark() else Theme.TEXT_TERTIARY
         return (
-            f'<span style="color:{Theme.TEXT_TERTIARY}; font-size:11px;">'
+            f'<span style="color:{color}; font-size:11px;">'
             f"{html.escape(text)}:</span>"
         )
 
@@ -596,6 +620,24 @@ class SummaryStrip(QFrame):
         if self._mode != "full":
             button.setText("")
         button.setToolTip(text)
+        return button
+
+    def add_icon_action(
+        self, icon: str, tooltip: str, kind: str = "ghost"
+    ) -> QPushButton:
+        """Квадратная кнопка только с иконкой (например, смена темы).
+
+        В ``_action_buttons`` не попадает: подписи у неё нет, и в компактном
+        режиме скрывать нечего — иконка остаётся всегда.
+        """
+        button = make_button("", kind, icon, height=Theme.CONTROL_HEIGHT_SM)
+        button.setFixedWidth(Theme.CONTROL_HEIGHT_SM)
+        button.setIconSize(QSize(16, 16))
+        # В общем стиле кнопки боковые отступы под текст — тут они съели бы
+        # всю ширину и иконка пропала бы.
+        button.setStyleSheet(_button_qss(kind) + " QPushButton { padding: 0; }")
+        button.setToolTip(tooltip)
+        self._layout.addWidget(button)
         return button
 
     @staticmethod
@@ -670,7 +712,10 @@ class SummaryStrip(QFrame):
             )
 
     @staticmethod
-    def _value(text: str, color: str = Theme.TEXT_PRIMARY, bold: bool = True) -> str:
+    def _value(text: str, color: str | None = None, bold: bool = True) -> str:
+        # Цвет берём в момент отрисовки: значение по умолчанию в сигнатуре
+        # запомнило бы светлый TEXT_PRIMARY ещё при импорте модуля.
+        color = color or Theme.TEXT_PRIMARY
         weight = "600" if bold else "400"
         return (
             f'<span style="color:{color}; font-size:12px; font-weight:{weight};">'
@@ -679,9 +724,10 @@ class SummaryStrip(QFrame):
 
 
 def summary_chip(
-    caption: str, value: str, color: str = Theme.PRIMARY
+    caption: str, value: str, color: str | None = None
 ) -> tuple[QFrame, QLabel]:
     """Компактная плашка «подпись / значение» для шапок и сводок."""
+    color = color or Theme.PRIMARY
     frame = QFrame()
     apply_card(frame, Theme.RADIUS_MD)
     frame.setMinimumWidth(78)

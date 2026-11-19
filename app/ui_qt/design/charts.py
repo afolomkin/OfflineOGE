@@ -185,7 +185,7 @@ class ChartCard(QFrame):
                     x1: 0, y1: 0, x2: 1, y2: 1,
                     stop: 0 {Theme.BG_PANEL},
                     stop: 0.58 {Theme.BG_PANEL},
-                    stop: 1 #F5F8FF
+                    stop: 1 {Theme.BG_PANEL_SOFT}
                 );
                 border: 1px solid {Theme.BORDER};
                 border-radius: {Theme.RADIUS_LG + 2}px;

@@ -294,8 +294,8 @@ def build_app_qss() -> str:
     }}
 
     QToolTip {{
-        background-color: {Theme.TEXT_PRIMARY};
-        color: #FFFFFF;
+        background-color: {Theme.TOOLTIP_BG};
+        color: {Theme.TOOLTIP_TEXT};
         border: none;
         border-radius: 6px;
         padding: 6px 8px;

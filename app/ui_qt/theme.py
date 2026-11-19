@@ -1,3 +1,16 @@
+"""Цветовые токены интерфейса: светлая и тёмная палитры.
+
+Тема применяется один раз на запуск — до создания первого окна
+(:func:`apply`). Это важно: почти все окна подставляют цвета в свои
+``setStyleSheet`` в момент создания, поэтому «переключить на лету» уже
+нарисованные виджеты нельзя. Смена темы сохраняется в настройках
+(``ui_theme``) и применяется после перезапуска программы.
+
+Класс ``Theme`` хранит текущие значения как обычные атрибуты: код вида
+``f"color: {Theme.TEXT_PRIMARY};"`` работает без изменений, но получает
+цвета активной темы.
+"""
+
 from PySide6.QtGui import QPalette, QColor
 
 
@@ -9,6 +22,7 @@ class Theme:
     FONT_SIZE_XLARGE = 18
     FONT_SIZE_XXLARGE = 24
 
+    # --- Токены светлой темы (значения по умолчанию) ----------------------
     PRIMARY = "#2563EB"
     PRIMARY_HOVER = "#1D4ED8"
     PRIMARY_LIGHT = "#DBEAFE"
@@ -27,6 +41,7 @@ class Theme:
 
     BG_BASE = "#EEF2FF"
     BG_PANEL = "#FFFFFF"
+    BG_PANEL_SOFT = "#F5F8FF"
     BG_CARD = "#F8FAFC"
 
     TEXT_PRIMARY = "#0F172A"
@@ -92,13 +107,99 @@ class Theme:
     SIDEBAR_LIGHT_MUTED = "#4A5567"
     SIDEBAR_LIGHT_BORDER = "#CBD5E3"
 
+    # Подсказки: тёмная плашка и светлый текст в обеих темах читаются лучше
+    # всего, поэтому цвета вынесены отдельно от TEXT_PRIMARY.
+    TOOLTIP_BG = "#0F172A"
+    TOOLTIP_TEXT = "#FFFFFF"
+
+    #: Действующая тема: ``"light"`` или ``"dark"``.
+    mode = "light"
+
+    #: Отличия тёмной темы. Остальные токены (шрифты, отступы, радиусы)
+    #: в темах одинаковы.
+    DARK = {
+        "PRIMARY": "#3B82F6",
+        "PRIMARY_HOVER": "#60A5FA",
+        "PRIMARY_LIGHT": "#1E3A8A",
+        "SUCCESS": "#22C55E",
+        "DANGER": "#F43F5E",
+        "WARNING": "#FB923C",
+        "INFO": "#38BDF8",
+        "SIDEBAR": "#0B1220",
+        "SIDEBAR_HOVER": "#1B2739",
+        "SIDEBAR_PRESSED": "#2563EB",
+        "SIDEBAR_TEXT": "#F8FAFC",
+        "SIDEBAR_TEXT_MUTED": "#CBD5E1",
+        "SIDEBAR_INDICATOR": "#60CDFF",
+        "SIDEBAR_DIVIDER": "#1F2937",
+        "BG_BASE": "#0B1220",
+        "BG_PANEL": "#151E2E",
+        "BG_PANEL_SOFT": "#1A2436",
+        "BG_CARD": "#0F1928",
+        "TEXT_PRIMARY": "#E2E8F0",
+        "TEXT_SECONDARY": "#C7D2E0",
+        "TEXT_TERTIARY": "#94A3B8",
+        "TEXT_MUTED": "#7A8AA0",
+        "TEXT_ON_PRIMARY": "#FFFFFF",
+        "BORDER": "#2A3547",
+        "DIVIDER": "#243044",
+        "CHART_PERIOD_LEFT": "#FB8C00",
+        "CHART_PERIOD_RIGHT": "#64B5F6",
+        "CHART_LINE_CLASS_AVG": "#93C5FD",
+        "CHART_LINE_CLASS_TESTS": "#4ADE80",
+        "CHART_LINE_DYN_TESTS": "#34D399",
+        "CHART_LINE_DYN_THEORY": "#60A5FA",
+        "CHART_SKILLS": ["#93C5FD", "#38BDF8", "#22D3EE", "#A5B4FC", "#C4B5FD", "#D8B4FE", "#60A5FA", "#2DD4BF"],
+        "CARD_BORDER": "rgba(255,255,255,0.08)",
+        "CARD_SHADOW_COLOR": "#80000000",
+        "HOVER": "#1E2A3D",
+        "PRESSED": "#26344A",
+        "FOCUS": "#3B82F6",
+        "SUCCESS_LIGHT": "#14351F",
+        "SUCCESS_DARK": "#4ADE80",
+        "WARNING_LIGHT": "#3B2A12",
+        "DANGER_LIGHT": "#3B1520",
+        "DANGER_DARK": "#FB7185",
+        "INFO_LIGHT": "#0F2E40",
+        "SIDEBAR_LIGHT": "#121B2B",
+        "SIDEBAR_LIGHT_HOVER": "#1B2739",
+        "SIDEBAR_LIGHT_ACTIVE": "#1E3A8A",
+        "SIDEBAR_LIGHT_TEXT": "#E2E8F0",
+        "SIDEBAR_LIGHT_TEXT_ACTIVE": "#BFDBFE",
+        "SIDEBAR_LIGHT_MUTED": "#93A4BA",
+        "SIDEBAR_LIGHT_BORDER": "#243044",
+        "TOOLTIP_BG": "#020617",
+        "TOOLTIP_TEXT": "#E2E8F0",
+    }
+
+    @classmethod
+    def normalize_mode(cls, mode: str | None) -> str:
+        """Приводит значение из настроек к ``light``/``dark``."""
+        value = str(mode or "").strip().lower()
+        return "dark" if value in {"dark", "тёмная", "темная", "night"} else "light"
+
+    @classmethod
+    def apply(cls, mode: str | None = None) -> str:
+        """Переключает палитру. Вызывать до создания окон."""
+        name = cls.normalize_mode(mode)
+        for key in cls.DARK:
+            value = cls.DARK[key] if name == "dark" else cls._LIGHT[key]
+            setattr(cls, key, value)
+        cls.mode = name
+        return name
+
+    @classmethod
+    def is_dark(cls) -> bool:
+        return cls.mode == "dark"
+
     @classmethod
     def palette(cls) -> QPalette:
-        """Светлая палитра приложения.
+        """Палитра приложения под активную тему.
 
         Нужна явно: в тёмной теме Windows Qt отдаёт тёмную системную
         палитру, и виджеты без правил QSS (например, QMessageBox) рисуются
-        чёрными с тёмным текстом.
+        чёрными с тёмным текстом. При светлой теме — наоборот, системная
+        тёмная палитра красит их нечитаемо.
         """
         p = QPalette()
         p.setColor(QPalette.Window, QColor(cls.BG_BASE))
@@ -110,9 +211,9 @@ class Theme:
         p.setColor(QPalette.ButtonText, QColor(cls.TEXT_SECONDARY))
         p.setColor(QPalette.BrightText, QColor(cls.DANGER))
         p.setColor(QPalette.Highlight, QColor(cls.PRIMARY))
-        p.setColor(QPalette.HighlightedText, QColor("#FFFFFF"))
-        p.setColor(QPalette.ToolTipBase, QColor(cls.TEXT_PRIMARY))
-        p.setColor(QPalette.ToolTipText, QColor("#FFFFFF"))
+        p.setColor(QPalette.HighlightedText, QColor(cls.TEXT_ON_PRIMARY))
+        p.setColor(QPalette.ToolTipBase, QColor(cls.TOOLTIP_BG))
+        p.setColor(QPalette.ToolTipText, QColor(cls.TOOLTIP_TEXT))
         p.setColor(QPalette.PlaceholderText, QColor(cls.TEXT_MUTED))
         p.setColor(QPalette.Link, QColor(cls.PRIMARY))
         for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
@@ -124,3 +225,8 @@ class Theme:
         from app.ui_qt.design.qss import build_app_qss
 
         return build_app_qss()
+
+
+#: Снимок светлых значений: нужен, чтобы вернуться из тёмной темы, не
+#: дублируя палитру двумя одинаковыми словарями.
+Theme._LIGHT = {key: getattr(Theme, key) for key in Theme.DARK}

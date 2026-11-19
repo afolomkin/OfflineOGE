@@ -607,6 +607,7 @@ class MainWindow(QMainWindow):
             return
         self._chart_loaded = True
         panel.profile_requested.connect(self.open_cabinet)
+        panel.theme_toggle_requested.connect(self._toggle_theme)
         placeholder = self.chart_panel
         was_current = self.stacked.currentWidget() is placeholder
         self.stacked.insertWidget(0, panel)
@@ -704,6 +705,79 @@ class MainWindow(QMainWindow):
             self._open_admin_window()
             self.sidebar.set_current("home")
             return
+
+    def _toggle_theme(self) -> None:
+        """Переключает светлую и тёмную тему.
+
+        Виджеты запоминают цвета в момент создания (стили в ``__init__``),
+        поэтому применить новую палитру к уже открытым окнам нельзя:
+        выбор сохраняется в настройках и применяется после перезапуска.
+        """
+        if not _state.filepath:
+            QMessageBox.warning(
+                self,
+                "Тема недоступна",
+                "Папка данных не задана — сохранить выбор темы некуда.",
+            )
+            return
+        # Переключаем относительно сохранённого значения: если выбор уже
+        # сделан, но программа ещё не перезапускалась, повторный клик его
+        # отменяет, а не спрашивает то же самое заново.
+        try:
+            stored = settings_repo.get_setting(_state.filepath, "ui_theme", Theme.mode)
+        except Exception:  # noqa: BLE001 — база может быть занята
+            stored = Theme.mode
+        target = "light" if Theme.normalize_mode(stored) == "dark" else "dark"
+        try:
+            settings_repo.set_setting(_state.filepath, "ui_theme", target)
+        except Exception as exc:  # noqa: BLE001 — база может быть занята
+            QMessageBox.warning(
+                self,
+                "Тема не сохранена",
+                f"Не удалось записать настройку темы:\n{exc}",
+            )
+            return
+
+        if target == Theme.mode:
+            # Выбор уже сделан, но перезапуска не было: повторный клик
+            # возвращает прежнюю тему и отменяет отложенную смену.
+            self._show_toast("Смена темы отменена", 4000)
+            return
+
+        name = "тёмную" if target == "dark" else "светлую"
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Смена темы")
+        box.setText(f"Включить {name} тему?")
+        box.setInformativeText(
+            "Интерфейс перерисуется после перезапуска программы."
+        )
+        restart_btn = box.addButton(
+            "Перезапустить", QMessageBox.ButtonRole.AcceptRole
+        )
+        later_btn = box.addButton("Позже", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(restart_btn)
+        box.exec()
+        if box.clickedButton() is restart_btn:
+            self._restart_app()
+        elif box.clickedButton() is later_btn:
+            self._show_toast("Тема применится при следующем запуске", 5000)
+
+    def _restart_app(self) -> None:
+        """Перезапускает программу, чтобы применить новую тему."""
+        from app.core.self_update import relaunch
+
+        if not relaunch():
+            QMessageBox.warning(
+                self,
+                "Не удалось перезапустить",
+                "Закройте программу и запустите её снова — тема применится "
+                "при следующем запуске.",
+            )
+            return
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
     def _open_admin_window(self):
         """Открыть Qt-админку."""

@@ -23,7 +23,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-#: Цвет текста подсказки (фон задаёт правило QToolTip в общем QSS).
+from app.ui_qt.theme import Theme
+
+#: Запасной цвет текста подсказки, если тема ещё не инициализирована
+#: (фон задаёт правило QToolTip в общем QSS).
 TEXT_COLOR = "#FFFFFF"
 
 _filter: "TooltipStyler | None" = None
@@ -39,7 +42,7 @@ def readable(text: str) -> str:
     if not text or text.lstrip().startswith("<"):
         return text
     return (
-        f'<span style="color:{TEXT_COLOR};">'
+        f'<span style="color:{Theme.TOOLTIP_TEXT or TEXT_COLOR};">'
         + html.escape(text).replace("\n", "<br>")
         + "</span>"
     )

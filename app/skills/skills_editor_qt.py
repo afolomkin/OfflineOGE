@@ -913,9 +913,9 @@ class ManageSkillsDialog(QDialog):
         del_btn.setCursor(Qt.PointingHandCursor)
         del_btn.setStyleSheet(f"""
             QPushButton {{
-                background-color: #FEF2F2;
+                background-color: {Theme.DANGER_LIGHT};
                 color: {Theme.DANGER};
-                border: 1px solid #FECACA;
+                border: 1px solid {Theme.DANGER};
                 border-radius: 8px;
                 padding: 8px 16px;
                 font-size: 12px;
@@ -2483,9 +2483,9 @@ class SkillsEditorQt(QMainWindow):
         del_skill_btn.setCursor(Qt.PointingHandCursor)
         del_skill_btn.setStyleSheet(f"""
             QPushButton {{
-                background-color: #FEF2F2;
+                background-color: {Theme.DANGER_LIGHT};
                 color: {Theme.DANGER};
-                border: 1px solid #FECACA;
+                border: 1px solid {Theme.DANGER};
                 border-radius: 8px;
                 font-size: 12px;
             }}

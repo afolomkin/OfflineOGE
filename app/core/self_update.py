@@ -439,6 +439,33 @@ def _launch(exe: str) -> bool:
         return False
 
 
+def relaunch() -> bool:
+    """Перезапускает программу тем же способом, что и после обновления.
+
+    Нужен для смены темы оформления: палитра применяется только на старте.
+    Новая копия поднимается с ``OFFLINEOGE_UPDATE_RESTART=1`` — так
+    :mod:`app.core.single_instance` ждёт завершения текущего процесса, а не
+    показывает диалог «программа уже запущена».
+    """
+    if getattr(sys, "frozen", False):
+        command = [sys.executable, *sys.argv[1:]]
+    else:
+        # Запуск из исходников: ``python start.py`` — скрипт в sys.argv[0].
+        command = [sys.executable, *sys.argv]
+    try:
+        subprocess.Popen(
+            command,
+            cwd=os.getcwd(),
+            stdin=subprocess.DEVNULL,
+            close_fds=True,
+            env={**os.environ, "OFFLINEOGE_UPDATE_RESTART": "1"},
+        )
+        return True
+    except OSError as exc:
+        _log(f"не удалось перезапустить программу: {exc}")
+        return False
+
+
 def _cleanup_files(program_dir: str) -> None:
     """Убирает остатки прошлых обновлений. Занятые файлы пропускает."""
     try:
@@ -796,6 +823,7 @@ __all__ = [
     "log_update",
     "mark_started_ok",
     "read_manifest",
+    "relaunch",
     "release_download_slot",
     "run_startup_update",
     "sha256_file",
