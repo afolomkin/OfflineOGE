@@ -31,6 +31,11 @@ from app.ui_qt.design.widgets import (
     install_window_fit_filter,
     maximize_window,
 )
+from app.ui_qt.window_focus import bring_to_front
+
+#: Флаг, который ставит установщик обновления перед запуском новой копии
+#: (см. :mod:`app.core.program_sync` и :func:`app.core.self_update.relaunch`).
+RESTART_ENV = "OFFLINEOGE_UPDATE_RESTART"
 
 
 class _DbGuardNotifier(QObject):
@@ -99,19 +104,39 @@ def _install_guard_notifier() -> _DbGuardNotifier:
 
 
 def _start_startup_backup() -> None:
-    """Запускает суточную копию базы отдельным потоком.
+    """Запускает суточную копию базы и проверку целостности отдельным потоком.
 
     Копирование и ``quick_check`` читают весь файл (на сетевой папке — секунды),
     поэтому в потоке интерфейса этого делать нельзя. Поток daemon: незавершённая
     копия не должна задерживать закрытие программы.
+
+    Если проверка нашла повреждение, об этом нужно сказать пользователю: без
+    сообщения главный экран просто покажет «Нет данных», и причину никто не
+    узнает.
     """
     from app.core import backup
 
     def _worker() -> None:
         try:
-            backup.run_startup_maintenance(_state.filepath)
+            result = backup.run_startup_maintenance(_state.filepath)
         except Exception as exc:  # noqa: BLE001 — копия не важнее запуска
             print(f"[backup] обслуживание не выполнено: {exc}")
+            return
+        integrity = str(result.integrity or "").strip()
+        if not integrity or integrity.lower() == "ok":
+            return
+        try:
+            from app.core import error_log
+
+            error_log.write(f"Проверка целостности базы: {integrity}")
+        except Exception:  # noqa: BLE001 — журнал не важнее запуска
+            pass
+        first_line = integrity.splitlines()[0][:200]
+        _install_guard_notifier().notify(
+            "Повреждение базы данных",
+            "Проверка целостности базы нашла ошибки: часть данных и графиков "
+            f"может не открываться ({first_line}). Сообщите администратору.",
+        )
 
     threading.Thread(target=_worker, name="startup-backup", daemon=True).start()
 
@@ -261,6 +286,14 @@ def _run_qt(app):
     # применяют showMaximized() до окончательного расчёта рамки.
     maximize_window(win)
     QTimer.singleShot(0, win, win.showMaximized)
+    # После обновления программа запускается из отсоединённого cmd-скрипта:
+    # Windows не отдаёт такому процессу передний план, и окно остаётся за тем,
+    # из которого программу открывали. Просим фокус повторно, когда окно уже
+    # показано (первый кадр, разворот и окончание старта), — иначе запрос
+    # приходится на момент, когда дескриптор окна ещё не готов.
+    if os.environ.get(RESTART_ENV) == "1":
+        for delay_ms in (0, 350, 1200):
+            QTimer.singleShot(delay_ms, win, lambda: bring_to_front(win))
 
     # Окно показано — обновление можно считать удачным. Если программа упала
     # раньше, маркер останется и следующий запуск вернёт прошлую сборку.

@@ -5,6 +5,12 @@
 включается (обоснование — в :func:`apply_open_pragmas`); отдельно решается
 обратная задача: база, приехавшая в WAL на сетевую папку, возвращается в
 DELETE, где WAL не работает.
+
+На сетевом пути выключается memory-mapped I/O: у каждого клиента свой кэш
+SMB, единого буферного кэша между компьютерами нет, а SQLite прямо
+предупреждает, что в такой конфигурации mmap может испортить базу
+(https://sqlite.org/mmap.html). Это же убирает «неиспользуемые страницы»,
+которые остаются после VACUUM: Windows не умеет усекать отображённый файл.
 """
 from __future__ import annotations
 
@@ -16,9 +22,22 @@ import sqlite3
 #: (а не число страниц), поэтому размер не зависит от page_size базы.
 CACHE_SIZE_KIB = -65536
 
-#: mmap на 256 МБ: страницы читаются без системного read(). На части ФС mmap
-#: недоступен, поэтому ставим попыткой и ошибку игнорируем.
+#: mmap на 256 МБ: страницы читаются без системного read(). Только для
+#: локального диска — на шаре он выключается, см. :data:`NETWORK_MMAP_SIZE_BYTES`.
 MMAP_SIZE_BYTES = 268435456
+
+#: mmap для базы на сетевой папке — выключен.
+#:
+#: SQLite предупреждает (https://sqlite.org/mmap.html), что memory-mapped I/O
+#: требует единого буферного кэша у всех процессов, работающих с файлом. На
+#: шаре кэш у каждого компьютера свой: страница, прочитанная одним клиентом
+#: через устаревшее отображение, попадает в его транзакцию и затирает более
+#: свежую версию, записанную другим клиентом. Внешне это выглядит как
+#: «Rowid out of order» и старые страницы на новых местах — то же, что даёт
+#: ``integrity_check`` после порчи базы при параллельной записи.
+#: Дополнительно Windows не может усечь отображённый файл, поэтому после
+#: VACUUM в конце базы остаются неиспользуемые страницы.
+NETWORK_MMAP_SIZE_BYTES = 0
 
 #: Сетевые типы ФС: блокировки и разделяемая память ведут себя по-разному на
 #: разных клиентах. На таких путях WAL недопустим — по этой проверке база
@@ -125,13 +144,26 @@ def is_local_path(filepath: str) -> bool:
     return not _linux_path_is_remote(path)
 
 
-def _apply_page_pragmas(connection: sqlite3.Connection) -> None:
-    """Кэш, временные таблицы и mmap: применимо и к чтению, и к записи."""
-    for statement in (
+def _apply_page_pragmas(connection: sqlite3.Connection, filepath: str) -> None:
+    """Кэш, временные таблицы и mmap: применимо и к чтению, и к записи.
+
+    ``filepath`` нужен, чтобы отличить локальную базу от сетевой. На шаре
+    mmap выключается, а ``synchronous`` явно ставится в FULL: транзакция
+    подтверждается только после того, как запись дошла до сервера, даже если
+    настройка соединения когда-то была изменена.
+    """
+    remote = not is_local_path(filepath)
+    mmap_size = NETWORK_MMAP_SIZE_BYTES if remote else MMAP_SIZE_BYTES
+    statements = [
         f"PRAGMA cache_size = {CACHE_SIZE_KIB}",
         "PRAGMA temp_store = MEMORY",
-        f"PRAGMA mmap_size = {MMAP_SIZE_BYTES}",
-    ):
+        f"PRAGMA mmap_size = {mmap_size}",
+    ]
+    if remote:
+        # На сетевом пути подтверждение транзакции должно означать, что
+        # данные уже на сервере: иначе следующий клиент увидит старую версию.
+        statements.append("PRAGMA synchronous = FULL")
+    for statement in statements:
         try:
             connection.execute(statement)
         except sqlite3.Error:
@@ -186,18 +218,22 @@ def apply_open_pragmas(connection: sqlite3.Connection, filepath: str) -> None:
     режим закрепляется в заголовке файла базы, а школьная папка данных лежит
     на сетевой шаре, где WAL не работает и база может не открыться.
     """
-    _apply_page_pragmas(connection)
+    _apply_page_pragmas(connection, filepath)
     _normalize_journal_mode(connection, filepath)
     _run_optimize(connection)
 
 
-def apply_read_pragmas(connection: sqlite3.Connection) -> None:
+def apply_read_pragmas(connection: sqlite3.Connection, filepath: str = "") -> None:
     """Настройки для соединений ``mode=ro``: только кэш, mmap и temp_store.
 
     Режим журнала и ``optimize`` пропускаются: первое на чтение не влияет,
-    второе требует записи в базу.
+    второе требует записи в базу. ``filepath`` — путь к базе: на сетевой
+    папке mmap выключается так же, как и для пишущих соединений.
+
+    Пустой путь считается сетевым (fail closed): неизвестная ФС не повод
+    включать отображение файла в память.
     """
-    _apply_page_pragmas(connection)
+    _apply_page_pragmas(connection, filepath)
 
 
 __all__ = [

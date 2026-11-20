@@ -132,6 +132,17 @@ def _charts_dir() -> str:
     return os.path.join(os.path.dirname(_cache_path()), "charts")
 
 
+def _load_error_text(exc: BaseException) -> str:
+    """Короткий текст заглушки, когда база не читается.
+
+    Первая строка исключения — обычно «database disk image is malformed» или
+    «database is locked»: по ней сразу видно, повреждение это или занятость.
+    """
+    text = str(exc).strip()
+    reason = text.splitlines()[0] if text else type(exc).__name__
+    return f"База данных не читается\n{reason[:140]}"
+
+
 #: Версия вида графиков. Меняется вместе с оформлением карточек, чтобы
 #: после обновления программы не показывать кадры прошлого дизайна.
 #: 3 — ось динамики строится по фактическим тестам (13.10–12.11, а не весь год).
@@ -302,6 +313,14 @@ class _ChartData:
     # 3 — при редких тестах точки ставятся только по дням с тестами.
     CACHE_VERSION = 3
 
+    #: Причина, по которой база не читается (заполняет :meth:`collect`).
+    #: Пустая строка — чтение прошло успешно.
+    load_error = ""
+
+    def empty_text(self, default: str) -> str:
+        """Текст заглушки: при сбое чтения базы важнее причина, а не пустота."""
+        return self.load_error or default
+
     def collect(self):
         self.stats_db = os.path.join(_state.filepath, "database.db") if _state.filepath else ""
         # Период из настроек — единственный фильтр по датам. Учебный год
@@ -342,6 +361,9 @@ class _ChartData:
         # Признак сбоя чтения базы: такие данные остаются в памяти, но в
         # локальный кэш не пишутся.
         self._load_failed = False
+        # Текст заглушки на случай сбоя: пустой график без причины выглядит
+        # как «данных нет», хотя на самом деле база не читается.
+        self.load_error = ""
         # Ошибка сборки динамики: график покажет причину, а не пустоту.
         self.dyn_error = ""
         if self._restore_from_cache():
@@ -364,6 +386,7 @@ class _ChartData:
                 log_ui_error("Не удалось прочитать историю тестов", ex)
                 self._records = []
                 self._load_failed = True
+                self.load_error = _load_error_text(ex)
             try:
                 self._student_rows = read_students_from_db(
                     self.stats_db, academic_year=self.academic_year or None
@@ -372,6 +395,7 @@ class _ChartData:
                 log_ui_error("Не удалось прочитать список учеников для графиков", ex)
                 self._student_rows = []
                 self._load_failed = True
+                self.load_error = _load_error_text(ex)
 
         self._active_student_ids = self._gather_active_ids()
 
@@ -993,7 +1017,7 @@ class ChartPanel(QWidget):
         card, fig, _ = self._card("Решаемость заданий", "fa5s.chart-bar", "solutions")
         ax = fig.add_subplot(111)
         if not d.sol_left or (not any(d.pct_left) and not any(d.pct_right)):
-            show_empty(ax, "Нет данных за выбранный период")
+            show_empty(ax, d.empty_text("Нет данных за выбранный период"))
             return card
 
         x = np.arange(len(d.sol_left))
@@ -1023,7 +1047,7 @@ class ChartPanel(QWidget):
         ax = fig.add_subplot(111)
         students = d.students[:5]
         if not students:
-            show_empty(ax, "Нет данных об учениках")
+            show_empty(ax, d.empty_text("Нет данных об учениках"))
             return card
 
         ordered = list(reversed(students))
@@ -1064,7 +1088,7 @@ class ChartPanel(QWidget):
         has_tests = bool(d.class_test_names)
 
         if not has_avg and not has_tests:
-            show_empty(fig.add_subplot(111), "Нет данных по классам")
+            show_empty(fig.add_subplot(111), d.empty_text("Нет данных по классам"))
             return card
 
         axes = fig.subplots(2, 1) if has_avg and has_tests else [fig.add_subplot(111)]
@@ -1120,7 +1144,7 @@ class ChartPanel(QWidget):
         card, fig, _ = self._card("Навыки (успеваемость)", "fa5s.chart-pie", "skills")
         ax = fig.add_subplot(111)
         if not d.skill_names:
-            show_empty(ax, "Нет данных о навыках")
+            show_empty(ax, d.empty_text("Нет данных о навыках"))
             return card
 
         positions = list(range(len(d.skill_names)))
@@ -1150,7 +1174,7 @@ class ChartPanel(QWidget):
         ax = fig.add_subplot(111)
         students = sorted(d.students, key=lambda x: x["avg"], reverse=True)[:5]
         if not students:
-            show_empty(ax, "Нет данных об учениках")
+            show_empty(ax, d.empty_text("Нет данных об учениках"))
             return card
 
         ordered = list(reversed(students))

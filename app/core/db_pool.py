@@ -149,7 +149,17 @@ def get_connection(
                     _apply_timeout(entry.connection, timeout)
                     entry.timeout = timeout
                 return entry.connection
-        connection = sqlite3.connect(db_path, timeout=timeout)
+        connection = sqlite3.connect(
+            db_path,
+            timeout=timeout,
+            # Транзакция записи начинается сразу с BEGIN IMMEDIATE, а не
+            # «как получится»: блокировка берётся в начале работы, а не в
+            # момент commit. На сетевой базе это важно — иначе две копии
+            # программы могут одновременно прочитать данные, а потом одна
+            # из них не сможет обновить запись и получит «database is
+            # locked» уже на подтверждении.
+            isolation_level="IMMEDIATE",
+        )
         # Настройки файла и кэша — один раз на соединение, сразу после открытия.
         apply_open_pragmas(connection, db_path)
         _connections[(thread_id, db_path)] = _ConnectionEntry(
@@ -176,7 +186,7 @@ def open_read_connection(
     uri = sqlite_uri(db_path)
     connection = sqlite3.connect(uri, uri=True, timeout=timeout)
     # Режим журнала и optimize пропускаются: запись в базу здесь запрещена.
-    apply_read_pragmas(connection)
+    apply_read_pragmas(connection, db_path)
     return connection
 
 
