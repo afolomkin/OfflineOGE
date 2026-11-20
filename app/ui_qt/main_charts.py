@@ -25,6 +25,7 @@ from app import _state
 from app.core.data_manager import read_students_from_db
 from app.core.db_pool import SCREEN_TIMEOUT, get_connection
 from app.core.error_log import log_ui_error
+from app.core import gui_metrics
 from app.core.subject_profile import current_profile
 from app.core.tasks_repository import count_tasks
 from app.core.test_history_repo import count_records
@@ -745,10 +746,11 @@ class ChartPanel(QWidget):
     def __init__(self, parent=None, *, data=None, incremental: bool = False):
         super().__init__(parent)
         page_background(self)
+        initial_load = data is None
         self.data = data if data is not None else _ChartData()
-        if data is None:
-            self.data.collect()
-        self._data_signature = self._signature()
+        # При первой загрузке подпись вычислит refresh(): повторный stat по
+        # сетевой папке до запуска фонового чтения здесь не нужен.
+        self._data_signature = None if initial_load else self._signature()
         self._incremental = incremental
         self._card_builders: list = []
         self._build_pending = False
@@ -756,7 +758,12 @@ class ChartPanel(QWidget):
         self._refresh_thread = None
         self._pending_data = None
         self._data_collected.connect(self._apply_pending_data)
-        self._setup_ui()
+        if initial_load:
+            # Тот же путь, что и refresh(): даже первый collect с SQL и чтением
+            # локального кэша не должен задерживать построение главного окна.
+            self.refresh()
+        else:
+            self._setup_ui()
 
     @staticmethod
     def _signature():
@@ -795,23 +802,28 @@ class ChartPanel(QWidget):
         self._refresh_thread.start()
 
     def _collect_in_background(self, signature) -> None:
+        error = ""
         try:
             data = _ChartData()
             data.collect()
         except Exception as ex:
-            log_ui_error("Не удалось собрать данные графиков", ex)
-            return
-        self._pending_data = (data, signature)
+            error = log_ui_error("Не удалось собрать данные графиков", ex)
+            data = _ChartData()
+            # None не совпадёт со следующей подписью: повторный вход на
+            # главную разрешит новую попытку вместо постоянной заглушки.
+            signature = None
+        self._pending_data = (data, signature, error)
         try:
             self._data_collected.emit()
         except RuntimeError:
             pass
 
+    @gui_metrics.measure("charts.apply")
     def _apply_pending_data(self) -> None:
         pending, self._pending_data = self._pending_data, None
         if pending is None:
             return
-        data, signature = pending
+        data, signature, error = pending
         # Если карточки ещё строились по одной, прекращаем эту очередь:
         # панель перестроится целиком по свежим данным.
         self._card_builders = []
@@ -820,8 +832,18 @@ class ChartPanel(QWidget):
         self._data_signature = signature
         if not hasattr(self, "grid"):
             self._setup_ui()
+            created = True
+        else:
+            self.summary_strip.update_data(self.data)
+            created = False
+        if error:
+            self.grid.clear()
+            self.grid.addWidget(
+                self._error_card(error or "Не удалось собрать данные графиков")
+            )
             return
-        self.summary_strip.update_data(self.data)
+        if created:
+            return
         self.grid.clear()
         self._rebuild_cards()
 
@@ -900,6 +922,7 @@ class ChartPanel(QWidget):
         else:
             self._rebuild_cards()
 
+    @gui_metrics.measure("charts.rebuild")
     def _rebuild_cards(self):
         self._begin_build()
         try:

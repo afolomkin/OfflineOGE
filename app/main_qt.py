@@ -11,6 +11,7 @@ from app import _state
 from app.core import db_guard, db_pool
 from app.core import settings_repo, tasks_repository, test_history_repo  # noqa: F401 — triggers _deps before Qt
 from app.core import single_instance
+from app.core import gui_metrics
 from app.core.app_paths import read_set_txt, resource_path
 from app.core.data_manager import read_students_from_db  # noqa: F401 — triggers _deps before Qt
 from app.core.schema import DbBusy, ensure_full_schema
@@ -159,7 +160,7 @@ def _probe_busy(filepath: str) -> bool:
         return False
 
 
-def _bootstrap_state():
+def _bootstrap_state(*, probe_busy: bool = True):
     fp = read_set_txt()
     _state.filepath = os.path.normpath(fp) if fp else ""
     if not _state.filepath:
@@ -170,7 +171,9 @@ def _bootstrap_state():
     # базе старт не должен ждать 15 секунд на каждый запрос: окно открывается
     # в безопасном режиме, а настройки подтянутся, когда база освободится.
     db_guard.set_lease_base(_state.filepath, version=APP_VERSION)
-    busy = _probe_busy(_state.filepath)
+    # Фоновая проба уже подтвердила освобождение: повторять её здесь нельзя,
+    # иначе обработчик результата снова заблокирует поток Qt на время таймаута.
+    busy = _probe_busy(_state.filepath) if probe_busy else False
     _state.db_busy = busy
     _state.db_busy_checked = time.monotonic()
     db_pool.set_degraded(busy)
@@ -296,44 +299,134 @@ def _create_app():
     # Подсказки: локальные стили виджетов перекрывают QToolTip из общего QSS,
     # поэтому текст подсказок приводим к читаемому виду глобально.
     tooltips.install(app)
+    gui_metrics.install(app)
     return app
 
 
-def _watch_database_release(window) -> None:
-    """Пока база занята, раз в 15 с проверяет, не освободилась ли она.
+class _DatabaseReleaseWatcher(QObject):
+    """Единственная фоновая проба занятости с polling в потоке Qt."""
 
-    Так учитель не перезапускает программу: как только блокировка снята,
-    настройки перечитываются, полоса «база занята» исчезает, графики
-    обновляются. Проверка идёт в главном потоке и занимает ~1 с.
-    """
-    if not getattr(_state, "db_busy", False):
-        return
-    delay_ms = 15000
+    POLL_INTERVAL_MS = 15000
+    _probe_finished = Signal(bool)
 
-    def _poll() -> None:
-        if not getattr(_state, "db_busy", False):
+    def __init__(self, window) -> None:
+        super().__init__(window)
+        self._window = window
+        self._thread: threading.Thread | None = None
+        self._stopped = False
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(self.POLL_INTERVAL_MS)
+        self._timer.timeout.connect(self._poll)
+        self._probe_finished.connect(
+            self._on_probe_finished, Qt.ConnectionType.QueuedConnection
+        )
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self.stop)
+
+    def start(self) -> None:
+        self._timer.start()
+
+    def _poll(self) -> None:
+        if self._stopped or not getattr(_state, "db_busy", False):
             return
-        if _probe_busy(_state.filepath):
-            QTimer.singleShot(delay_ms, _poll)
+        thread = self._thread
+        if thread is not None and thread.is_alive():
+            # Проба ещё идёт: следующий таймер не создаёт второй поток.
+            self._timer.start()
             return
+        self._thread = threading.Thread(
+            target=self._probe,
+            args=(_state.filepath,),
+            name="database-release-probe",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def _probe(self, filepath: str) -> None:
+        busy = _probe_busy(filepath)
+        if self._stopped:
+            return
+        try:
+            self._probe_finished.emit(busy)
+        except RuntimeError:
+            # Окно и мост уже уничтожены при выходе.
+            pass
+
+    @Slot(bool)
+    def _on_probe_finished(self, busy: bool) -> None:
+        self._thread = None
+        if self._stopped or not getattr(_state, "db_busy", False):
+            return
+        if busy:
+            self._timer.start()
+            return
+
         print("[Qt] база освободилась: перечитываю настройки")
         try:
-            _bootstrap_state()
+            _bootstrap_state(probe_busy=False)
         except Exception as exc:  # noqa: BLE001 — окно уже открыто
             print(f"[Qt] повторное чтение настроек: {exc}")
         db_pool.set_degraded(bool(getattr(_state, "db_busy", False)))
+        if getattr(_state, "db_busy", False):
+            # За время перечитывания базу могли занять снова. Не скрываем
+            # индикатор и продолжаем polling вместо ложного «освобождено».
+            self._timer.start()
+            return
         try:
-            window.show_toast("База освободилась — данные снова доступны", 6000)
+            self._window.show_toast("База освободилась — данные снова доступны", 6000)
         except Exception:  # noqa: BLE001 — тост не важнее работы
             pass
         try:
-            window.refresh_after_db_release()
+            self._window.refresh_after_db_release()
         except Exception:  # noqa: BLE001 — окно могло закрыться
             pass
 
-    QTimer.singleShot(delay_ms, _poll)
+    @Slot()
+    def stop(self) -> None:
+        if self._stopped:
+            return
+        self._stopped = True
+        self._timer.stop()
+        thread = self._thread
+        if (
+            thread is not None
+            and thread.is_alive()
+            and thread is not threading.current_thread()
+        ):
+            # Обычная проба ограничена 1,2 с. SMB может не ответить дольше,
+            # поэтому поток остаётся daemon и выход не блокируется бесконечно.
+            thread.join(timeout=1.5)
+        self._thread = None
 
 
+_database_release_watcher: _DatabaseReleaseWatcher | None = None
+
+
+def _stop_database_release_watcher() -> None:
+    global _database_release_watcher
+    watcher, _database_release_watcher = _database_release_watcher, None
+    if watcher is not None:
+        watcher.stop()
+
+
+def _watch_database_release(window) -> None:
+    """Пока база занята, раз в 15 с проверяет её вне потока Qt.
+
+    Как только блокировка снята, настройки перечитываются, полоса «база
+    занята» исчезает, графики обновляются. Одновременно идёт не более одной
+    пробы; Qt-объекты создаются и используются только в главном потоке.
+    """
+    global _database_release_watcher
+    if not getattr(_state, "db_busy", False):
+        return
+    _stop_database_release_watcher()
+    _database_release_watcher = _DatabaseReleaseWatcher(window)
+    _database_release_watcher.start()
+
+
+@gui_metrics.measure("qt.run")
 def _run_qt(app):
     """Создаёт главное окно в главном потоке (QApplication уже существует)."""
     # Импорт моста в Qt-потоке — QObject создаётся здесь
@@ -432,12 +525,13 @@ def _notify_single_instance(title: str, text: str) -> None:
 
 
 def _shutdown_qt(app) -> None:
-    """Убирает окна и отложенные удаления до выхода из процесса.
+    """Останавливает пробы и убирает Qt-объекты до выхода из процесса.
 
     Иначе Qt-объекты (окна статистики, matplotlib-канвы) разрушаются уже
     после остановки интерпретатора, и на Linux процесс завершается SIGSEGV
     вместо нормального кода возврата.
     """
+    _stop_database_release_watcher()
     try:
         app.closeAllWindows()
     except Exception as exc:  # noqa: BLE001 — выход не должен срываться
