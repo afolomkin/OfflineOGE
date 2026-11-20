@@ -6,6 +6,7 @@ import random
 import sqlite3
 from datetime import datetime
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QDateEdit, QMessageBox
@@ -31,6 +32,7 @@ from app.ui_qt.stats.common import combo_style
 from app.ui_qt.student.selector import StudentSelector
 from app.ui_qt.theme import Theme
 from app.ui_qt.testing.common import ask_yes_no as _ask_yes_no
+from app.ui_qt.testing.prep_worker import TestPrepWorker
 
 
 class DbBusyError(RuntimeError):
@@ -63,6 +65,8 @@ class TestingView(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._test_window = None
+        self._prep_worker: TestPrepWorker | None = None
+        self._preparing = False
         self._build_ui()
 
     def _build_ui(self):
@@ -169,7 +173,28 @@ class TestingView(QWidget):
         self._check_ready()
 
     def _check_ready(self):
-        self.start_btn.setEnabled(self.selector.is_complete())
+        self.start_btn.setEnabled(
+            not self._preparing and self.selector.is_complete()
+        )
+
+    def _set_preparing(self, preparing: bool) -> None:
+        self._preparing = bool(preparing)
+        self.start_btn.setText(
+            "Подготовка…" if self._preparing else "Приступить к тесту"
+        )
+        self.selector.setEnabled(not self._preparing)
+        self.date_edit.setEnabled(not self._preparing)
+        self.import_test_btn.setEnabled(not self._preparing)
+        self._check_ready()
+
+    def _cancel_preparation(self) -> None:
+        # Не запускаем второй подбор поверх ещё выполняющегося первого:
+        # отменяем только применение результата, а кнопку вернём после
+        # фактического завершения worker. Иначе уход со страницы и повторный
+        # клик удвоили бы SQL/SMB-нагрузку.
+        worker = self._prep_worker
+        if worker is not None:
+            worker.cancel()
 
     def select_student(self, student: dict | None) -> bool:
         """Подставляет ученика (например, из кабинета). Тест сам не запускает."""
@@ -181,6 +206,8 @@ class TestingView(QWidget):
         return self.selector.current_student()
 
     def _on_start(self):
+        if self._preparing:
+            return
         cn, sn, fn, pt = self.selector.current_fio()
         if self.selector.current_student() is None:
             QMessageBox.warning(
@@ -192,29 +219,147 @@ class TestingView(QWidget):
         date_str = self.date_edit.date().toString("yyyy-MM-dd")
 
         _state.pending_test_data = None
-        try:
-            # Один снимок занятых номеров на весь запуск: им пользуются и
-            # генерация номера, и проверка черновика ниже.
-            used_ids = self._used_variant_ids()
-            variant_number = self._generate_variant_number(used_ids)
-            self._prepare_test(
-                cn, sn, fn, pt, variant_number, date_str, used_ids=used_ids
+        worker = TestPrepWorker(
+            lambda current: self._prepare_in_worker(
+                current, cn, sn, fn, pt, date_str
             )
-        except DbBusyError as exc:
+        )
+        self._prep_worker = worker
+        worker.completed.connect(
+            self._on_prep_completed, Qt.ConnectionType.QueuedConnection
+        )
+        worker.draftRequested.connect(
+            self._on_draft_requested, Qt.ConnectionType.QueuedConnection
+        )
+        worker.draftProblem.connect(
+            self._on_draft_problem, Qt.ConnectionType.QueuedConnection
+        )
+        self._set_preparing(True)
+        try:
+            worker.start()
+        except Exception as ex:
+            self._prep_worker = None
+            self._set_preparing(False)
+            QMessageBox.critical(
+                self, "Не удалось начать тест", f"Ошибка запуска подготовки:\n{ex}"
+            )
+
+    def _prepare_in_worker(
+        self, worker: TestPrepWorker, cn, sn, fn, pt, date_str: str
+    ) -> dict | None:
+        # Порядок и число обращений совпадают с прежним синхронным запуском:
+        # один снимок used_ids, одна проверка черновика, один подбор варианта.
+        used_ids = self._used_variant_ids()
+        if worker.cancelled:
+            return None
+        variant_number = self._generate_variant_number(used_ids)
+        if worker.cancelled:
+            return None
+        student_key = f"{cn}_{sn}_{fn}_{pt}"
+        try:
+            utils = _state.utils or Utils(_state.filepath)
+            saved = self._resume_state(student_key, used_ids=used_ids)
+            if worker.cancelled:
+                return None
+            if saved:
+                answered_count = _answered_count(saved)
+                if answered_count == 0:
+                    if not worker.cancelled:
+                        pending_sessions.delete_session_anywhere(
+                            _state.filepath, student_key
+                        )
+                else:
+                    resume = worker.ask_draft(saved, answered_count)
+                    if worker.cancelled:
+                        # Отмена во время вопроса — не выбор «начать заново»:
+                        # черновик и автосейв должны остаться на месте.
+                        return None
+                    if resume:
+                        utils.filelog(
+                            f"Возобновлён отложенный тест: {sn} {fn} ({cn}), "
+                            f"вариант №{saved['variant']}"
+                        )
+                        return {
+                            "student": [
+                                cn,
+                                sn,
+                                fn,
+                                pt,
+                                str(saved["variant"]),
+                                str(saved["date"]),
+                            ],
+                            "images": list(saved["images"]),
+                        }
+                    pending_sessions.delete_session_anywhere(
+                        _state.filepath, student_key
+                    )
+        except Exception as ex:
+            worker.report_draft_problem(ex)
+        if worker.cancelled:
+            return None
+        return self._build_test_data(
+            cn, sn, fn, pt, variant_number, date_str, used_ids=used_ids
+        )
+
+    def _on_draft_requested(
+        self, worker: TestPrepWorker, saved: dict, answered_count: int
+    ) -> None:
+        if worker is not self._prep_worker or worker.cancelled:
+            worker.answer_draft(False)
+            return
+        try:
+            resume = _ask_yes_no(
+                self,
+                "Найден черновик",
+                f"Продолжить с теми же заданиями ({answered_count} отвечено) / "
+                "Начать заново (новый набор)?",
+                yes_text="Продолжить с теми же заданиями",
+                no_text="Начать заново (новый набор)",
+            )
+        except Exception as ex:
+            worker.report_draft_problem(ex)
+            resume = False
+        worker.answer_draft(resume)
+
+    def _on_draft_problem(self, worker: TestPrepWorker, error: Exception) -> None:
+        if worker is not self._prep_worker:
+            return
+        message = log_ui_error(
+            "Не удалось проверить черновик ученика", error, show=False
+        )
+        self._notify_problem(message)
+
+    def _on_prep_completed(self, worker: TestPrepWorker, result: dict) -> None:
+        if worker is not self._prep_worker:
+            return
+        self._prep_worker = None
+        self._set_preparing(False)
+        if worker.cancelled:
+            return
+        error = result.get("error")
+        if isinstance(error, DbBusyError):
             QMessageBox.warning(
                 self,
                 "База занята",
                 "Не удалось подготовить тест: база сейчас занята другой копией "
-                f"программы или недоступна.\n\n{exc}\n\n"
+                f"программы или недоступна.\n\n{error}\n\n"
                 "Подождите несколько секунд и нажмите кнопку ещё раз. "
                 "Если не помогает — «Админка → Здоровье базы» → "
                 "«Проверить блокировку».",
             )
             return
+        if error is not None:
+            QMessageBox.critical(
+                self, "Не удалось начать тест", f"Ошибка подготовки теста:\n{error}"
+            )
+            return
+        _state.pending_test_data = result.get("data")
+        self._open_prepared_test(_state.pending_test_data)
 
-        # Словарь уже записан в _prepare_test, поэтому проверять надо не его
-        # наличие, а фактическое число подобранных заданий.
-        data = _state.pending_test_data or {}
+    def _open_prepared_test(self, data: dict | None) -> None:
+        # Словарь уже подготовлен worker, поэтому проверяем фактическое число
+        # подобранных заданий, а не только наличие словаря.
+        data = data or {}
         images = list(data.get("images") or [])
         task_count = 0
         profile = getattr(_state, "subject_profile", None)
@@ -328,50 +473,6 @@ class TestingView(QWidget):
         except sqlite3.Error as exc:
             raise DbBusyError(str(exc)) from exc
 
-    def _check_draft(self, cn, sn, fn, pt, *, used_ids=None):
-        student_key = f"{cn}_{sn}_{fn}_{pt}"
-        try:
-            utils = _state.utils or Utils(_state.filepath)
-            saved = self._resume_state(student_key, used_ids=used_ids)
-            if saved:
-                answered_count = _answered_count(saved)
-                if answered_count == 0:
-                    # Продолжать нечего: тихо убираем попытку и собираем
-                    # новый вариант, без вопроса ученику.
-                    pending_sessions.delete_session_anywhere(
-                        _state.filepath, student_key
-                    )
-                    return False
-                if _ask_yes_no(
-                    self,
-                    "Найден черновик",
-                    f"Продолжить с теми же заданиями ({answered_count} отвечено) / "
-                    "Начать заново (новый набор)?",
-                    yes_text="Продолжить с теми же заданиями",
-                    no_text="Начать заново (новый набор)",
-                ):
-                    _state.pending_test_data = {
-                        "student": [cn, sn, fn, pt, str(saved["variant"]), str(saved["date"])],
-                        "images": list(saved["images"]),
-                    }
-                    utils.filelog(
-                        f"Возобновлён отложенный тест: {sn} {fn} ({cn}), "
-                        f"вариант №{saved['variant']}"
-                    )
-                    # Локальная копия остаётся до сдачи или «Отложить»:
-                    # до этого момента она — самая свежая версия работы.
-                    return True
-                else:
-                    pending_sessions.delete_session_anywhere(
-                        _state.filepath, student_key
-                    )
-        except Exception as ex:
-            message = log_ui_error(
-                "Не удалось проверить черновик ученика", ex, show=True
-            )
-            self._notify_problem(message)
-        return False
-
     def _notify_problem(self, text: str) -> None:
         """Немодальное сообщение о нефатальном сбое.
 
@@ -442,11 +543,12 @@ class TestingView(QWidget):
         except Exception:  # noqa: BLE001 — база занята, черновик не трогаем
             return False
 
-    def _prepare_test(self, cn, sn, fn, pt, variant_number, date_str, *, used_ids=None):
-        if self._check_draft(cn, sn, fn, pt, used_ids=used_ids):
-            return
-
+    def _build_test_data(
+        self, cn, sn, fn, pt, variant_number, date_str, *, used_ids=None
+    ) -> dict | None:
+        """Подбор варианта без обращений к виджетам и ``pending_test_data``."""
         db_path = os.path.join(_state.filepath, "database.db")
+        data = None
 
         # Одно соединение только для чтения на весь подбор варианта: раньше
         # ученик, его навыки, задания и навыки заданий читались отдельными
@@ -486,7 +588,7 @@ class TestingView(QWidget):
                     connection=connection,
                     recent=recent,
                 )
-                _state.pending_test_data = {
+                data = {
                     "student": [cn, sn, fn, pt, str(variant_number), date_str],
                     "images": selected_images,
                 }
@@ -508,6 +610,7 @@ class TestingView(QWidget):
             raise DbBusyError(str(exc)) from exc
         finally:
             connection.close()
+        return data
 
     def _find_uch_record(self, uch_info, db_path=None, *, connection=None):
         """Уровень, id и JSON навыков ученика одной строкой.
@@ -543,6 +646,12 @@ class TestingView(QWidget):
         self.name_combo.combo.setCurrentIndex(0)
         self.patronymic_combo.combo.setCurrentIndex(0)
         self._check_ready()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        # Уход со страницы отменяет применение результата: тест не должен
+        # неожиданно открыться поверх другого раздела после фоновой подготовки.
+        self._cancel_preparation()
+        super().hideEvent(event)
 
     def _go_home(self):
         parent_w = self.window()

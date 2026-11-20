@@ -113,6 +113,14 @@ def _drop_probe(key: tuple[int, str]) -> None:
             pass
 
 
+def close_thread_probes() -> None:
+    """Закрывает проверяющие соединения текущего потока (для worker-потоков)."""
+    thread_id = threading.get_ident()
+    with _probe_lock:
+        for key in [key for key in _probes if key[0] == thread_id]:
+            _drop_probe(key)
+
+
 def _probe_token(path: str) -> tuple[int, int] | None:
     """Токен свежести по ``PRAGMA data_version`` или ``None`` при любом сбое.
 

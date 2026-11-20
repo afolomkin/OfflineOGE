@@ -15,7 +15,7 @@ from __future__ import annotations
 import math
 
 from PIL import Image, ImageFilter
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QWidget
 
@@ -46,6 +46,8 @@ DRAW_TOOLS = {"pen", "line", "eraser", "rect", "ellipse", "arrow"}
 SHAPE_TOOLS = {"rect", "ellipse", "arrow"}
 FREEHAND_STEP = 1.5
 SHAPE_STEP = 2.5
+SCALE_DEBOUNCE_MS = 90
+MAX_STROKE_OVERLAY_PIXELS = 8_000_000
 
 
 def _pixmap_to_pil(pixmap: QPixmap) -> Image.Image:
@@ -75,11 +77,19 @@ class TaskCanvas(QWidget):
         self._pixmap: QPixmap | None = None
         self._scaled: QPixmap | None = None
         self._scaled_key: tuple[int, int, float] | None = None
+        self._view_settled = True
+        self._scale_timer = QTimer(self)
+        self._scale_timer.setSingleShot(True)
+        self._scale_timer.setInterval(SCALE_DEBOUNCE_MS)
+        self._scale_timer.timeout.connect(self._apply_pending_scaled)
         self._placeholder = "Изображение задания не найдено"
         self._compact = False
 
         self._strokes: list[tuple] = []
         self._coord_size: QSize | None = None
+        self._stroke_overlay: QPixmap | None = None
+        self._stroke_overlay_key: tuple | None = None
+        self._stroke_overlay_count = 0
 
         self._base_strokes: list[tuple] = []
         self._base_coord_size: QSize | None = None
@@ -132,10 +142,32 @@ class TaskCanvas(QWidget):
             self._coord_size = self._current_size()
         return self._coord_size
 
-    def set_pixmap(self, pixmap: QPixmap | None, compact: bool | None = None) -> None:
-        self._pixmap = pixmap
+    def _invalidate_scaled_request(self) -> None:
+        self._scale_timer.stop()
+        self._view_settled = True
         self._scaled = None
         self._scaled_key = None
+
+    def _schedule_view_refresh(self) -> None:
+        """Откладывает дорогой ресайз до конца серии zoom/resize."""
+        self._view_settled = False
+        self._scale_timer.start()
+
+    def _apply_pending_scaled(self) -> None:
+        self._view_settled = True
+        self._scaled = None
+        self._scaled_key = None
+        self._invalidate_stroke_overlay()
+        self.update()
+
+    def _invalidate_stroke_overlay(self) -> None:
+        self._stroke_overlay = None
+        self._stroke_overlay_key = None
+        self._stroke_overlay_count = 0
+
+    def set_pixmap(self, pixmap: QPixmap | None, compact: bool | None = None) -> None:
+        self._invalidate_scaled_request()
+        self._pixmap = pixmap
         if compact is not None:
             self._compact = bool(compact)
         self.update()
@@ -145,9 +177,8 @@ class TaskCanvas(QWidget):
         self.update()
 
     def set_compact(self, compact: bool) -> None:
+        self._invalidate_scaled_request()
         self._compact = bool(compact)
-        self._scaled = None
-        self._scaled_key = None
         self.update()
 
     def is_compact(self) -> bool:
@@ -158,11 +189,15 @@ class TaskCanvas(QWidget):
         """Цвет слоя. Явный цвет отключает палитру (штрих остаётся 4-элементным)."""
         self._pen_color = QColor(color)
         self._pen_index = None
+        self._invalidate_stroke_overlay()
+        self.update()
 
     def set_pen_index(self, index: int) -> None:
         """Выбирает цвет из палитры; новые штрихи пишут индекс пятым полем."""
         self._pen_index = max(0, min(int(index), len(PEN_COLORS) - 1))
         self._pen_color = QColor(PEN_COLORS[self._pen_index])
+        self._invalidate_stroke_overlay()
+        self.update()
 
     def pen_index(self) -> int | None:
         return self._pen_index
@@ -221,6 +256,7 @@ class TaskCanvas(QWidget):
         self._undo.clear()
         self._redo.clear()
         self._pending_snapshot = None
+        self._invalidate_stroke_overlay()
         self.history_changed.emit()
         self.update()
 
@@ -230,6 +266,7 @@ class TaskCanvas(QWidget):
         self._push_undo()
         self._strokes = []
         self._last_point = None
+        self._invalidate_stroke_overlay()
         self.update()
         self.history_changed.emit()
         self.strokes_changed.emit()
@@ -339,6 +376,7 @@ class TaskCanvas(QWidget):
         self._last_point = None
         self._line_start = None
         self._line_end = None
+        self._invalidate_stroke_overlay()
         self.update()
         self.history_changed.emit()
         self.strokes_changed.emit()
@@ -352,6 +390,7 @@ class TaskCanvas(QWidget):
         self._last_point = None
         self._line_start = None
         self._line_end = None
+        self._invalidate_stroke_overlay()
         self.update()
         self.history_changed.emit()
         self.strokes_changed.emit()
@@ -362,8 +401,11 @@ class TaskCanvas(QWidget):
         return self._zoom
 
     def reset_view(self) -> None:
+        old_zoom = self._zoom
         self._zoom = 1.0
         self._pan = QPointF(0.0, 0.0)
+        if abs(old_zoom - 1.0) > 1e-6:
+            self._schedule_view_refresh()
         self.update()
 
     def _apply_view(self, painter: QPainter) -> None:
@@ -395,6 +437,7 @@ class TaskCanvas(QWidget):
             pos.y() - center.y() - new * (base_y - center.y()),
         )
         self._zoom = new
+        self._schedule_view_refresh()
         self.update()
 
     # ------------------------------------------------------------------ paint
@@ -449,6 +492,10 @@ class TaskCanvas(QWidget):
             dpr,
         )
         if self._scaled_key != key or self._scaled is None:
+            if not self._view_settled and self._scaled is not None:
+                # Во время серии колёсика/resize показываем прежний кадр;
+                # таймер один раз закажет итоговый LANCZOS/Unsharp.
+                return self._scaled
             scaled = self._scaled_pixmap(QSize(key[0], key[1]))
             if scaled is self._pixmap and dpr != 1.0:
                 # Исходник отдаётся без ресайза — копия нужна, чтобы не менять
@@ -458,6 +505,58 @@ class TaskCanvas(QWidget):
             self._scaled = scaled
             self._scaled_key = key
         return self._scaled
+
+    def _stroke_overlay_for(self, coord_size: QSize) -> QPixmap:
+        """Возвращает кэш штрихов, дописывая только новые точки."""
+        base_pixels = max(1, self.width() * self.height())
+        wanted_dpr = self.devicePixelRatioF() * max(1.0, self._zoom)
+        max_dpr = math.sqrt(MAX_STROKE_OVERLAY_PIXELS / base_pixels)
+        dpr = max(1.0, min(wanted_dpr, max_dpr))
+        key = (
+            self.width(),
+            self.height(),
+            coord_size.width(),
+            coord_size.height(),
+            round(dpr, 3),
+            self._pen_color.rgba(),
+        )
+        count = len(self._strokes)
+        can_reuse_transient = (
+            not self._view_settled
+            and self._stroke_overlay is not None
+            and self._stroke_overlay_count == count
+        )
+        if self._stroke_overlay_key != key or self._stroke_overlay is None:
+            if can_reuse_transient:
+                return self._stroke_overlay
+            self._invalidate_stroke_overlay()
+        elif self._stroke_overlay_count > count:
+            # Защита от нестандартного внешнего изменения списка.
+            self._invalidate_stroke_overlay()
+
+        if self._stroke_overlay is None:
+            overlay = QPixmap(
+                max(1, round(self.width() * dpr)),
+                max(1, round(self.height() * dpr)),
+            )
+            overlay.setDevicePixelRatio(dpr)
+            overlay.fill(Qt.transparent)
+            self._stroke_overlay = overlay
+            self._stroke_overlay_key = key
+            self._stroke_overlay_count = 0
+
+        if self._stroke_overlay_count < count:
+            painter = QPainter(self._stroke_overlay)
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            self._draw_layer(
+                painter,
+                self._strokes[self._stroke_overlay_count :],
+                coord_size,
+                self._pen_color,
+            )
+            painter.end()
+            self._stroke_overlay_count = count
+        return self._stroke_overlay
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = QPainter(self)
@@ -502,12 +601,10 @@ class TaskCanvas(QWidget):
                 self._base_color,
             )
         if self._strokes and self._editable_visible:
-            self._draw_layer(
-                p,
-                self._strokes,
-                self._coord_size or self._current_size(),
-                self._pen_color,
+            overlay = self._stroke_overlay_for(
+                self._coord_size or self._current_size()
             )
+            p.drawPixmap(QPointF(0.0, 0.0), overlay)
 
         self._draw_preview(p)
         p.restore()
@@ -720,6 +817,7 @@ class TaskCanvas(QWidget):
         if erased:
             self._strokes = kept
             self._changed = True
+            self._invalidate_stroke_overlay()
             self.update()
         return erased
 
@@ -858,4 +956,8 @@ class TaskCanvas(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         self._ensure_coord_size()
+        if event.size() != event.oldSize() and self._scaled is not None:
+            self._schedule_view_refresh()
+        else:
+            self._invalidate_stroke_overlay()
         super().resizeEvent(event)

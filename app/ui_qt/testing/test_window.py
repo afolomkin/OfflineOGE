@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
-import os
 import threading
 import time
 from functools import partial
 
 from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence, QLinearGradient, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtGui import (
+    QColor,
+    QImage,
+    QKeySequence,
+    QLinearGradient,
+    QPainter,
+    QPen,
+    QPixmap,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -50,6 +58,7 @@ from app.ui_qt.testing.common import (
     pil_to_pixmap as _pil_to_pixmap,
 )
 from app.ui_qt.testing.draft_review import DraftReviewWindow
+from app.ui_qt.testing.image_cache import TaskImageCache
 from app.ui_qt.testing.session import TestResult, TestSession
 from app.core.offline_exchange import (
     export_result_to_file,
@@ -583,6 +592,16 @@ class TestWindow(QMainWindow):
         super().__init__()
         self.session = TestSession(pending)
         self._current_index: int | None = None
+        self._image_cache = TaskImageCache(self)
+        self._image_cache.decoded.connect(self._on_image_decoded)
+        self._image_generation = 0
+        self._image_request: tuple[int, int, int, str] | None = None
+        self._image_displayed = False
+        self._task_button_styles = {
+            state: _task_button_qss(state)
+            for state in ("current", "filled", "empty")
+        }
+        self._task_button_states: list[str | None] = [None] * self.session.total_tasks
         self._drawing = False
         self._tool = "pen"
         self._pen_index = 0
@@ -1191,12 +1210,19 @@ class TestWindow(QMainWindow):
 
         self.session.switch_to(index)
         self._current_index = index
+        self._image_generation += 1
+        self._image_displayed = False
 
         compact = index in self._compact
         image_path = self.session.images[index]
-        pixmap = QPixmap(image_path) if os.path.exists(image_path) else QPixmap()
-        self.canvas.set_placeholder(f"Не удалось открыть изображение задания №{index + 1}")
-        self.canvas.set_pixmap(pixmap if not pixmap.isNull() else None, compact=compact)
+        self.canvas.set_placeholder("Загрузка изображения…")
+        # Не оставляем прежнее задание на экране, пока worker читает новое.
+        self.canvas.set_pixmap(None, compact=compact)
+        request_id, image = self._image_cache.request(image_path)
+        request = (request_id, self._image_generation, index, image_path)
+        self._image_request = request
+        if image is not None:
+            self._display_task_image(*request, image)
         self.canvas.set_pen_index(self._pen_index)
         self.canvas.set_pen_width(self._pen_width)
         self.canvas.set_tool(self._tool)
@@ -1209,6 +1235,51 @@ class TestWindow(QMainWindow):
         self.task_title.setText(f"Задание № {index + 1}")
         self._update_zoom_button(compact)
         self._update_task_buttons()
+
+    def _on_image_decoded(self, request_id: int, path: str, image: QImage) -> None:
+        request = self._image_request
+        if request is None or request[0] != request_id or request[3] != path:
+            return
+        self._display_task_image(*request, image)
+
+    def _display_task_image(
+        self,
+        request_id: int,
+        generation: int,
+        index: int,
+        path: str,
+        image: QImage,
+    ) -> None:
+        request = (request_id, generation, index, path)
+        if (
+            self._closing
+            or generation != self._image_generation
+            or index != self._current_index
+            or self._image_request != request
+            or not (0 <= index < len(self.session.images))
+            or self.session.images[index] != path
+        ):
+            return
+        if image.isNull():
+            self.canvas.set_placeholder(
+                f"Не удалось открыть изображение задания №{index + 1}"
+            )
+            return
+        pixmap = QPixmap.fromImage(image)
+        if pixmap.isNull():
+            self.canvas.set_placeholder(
+                f"Не удалось открыть изображение задания №{index + 1}"
+            )
+            return
+        self.canvas.set_pixmap(pixmap, compact=index in self._compact)
+        if not self._image_displayed:
+            self._image_displayed = True
+            self._prefetch_adjacent(index)
+
+    def _prefetch_adjacent(self, index: int) -> None:
+        for neighbor in (index - 1, index + 1):
+            if 0 <= neighbor < self.session.total_tasks:
+                self._image_cache.prefetch(self.session.images[neighbor])
 
     def _persist_canvas(self) -> None:
         if self._current_index is None:
@@ -1237,7 +1308,10 @@ class TestWindow(QMainWindow):
                 state = "filled"
             else:
                 state = "empty"
-            btn.setStyleSheet(_task_button_qss(state))
+            if self._task_button_states[i] == state:
+                continue
+            btn.setStyleSheet(self._task_button_styles[state])
+            self._task_button_states[i] = state
 
     def _update_toolbar_compact(self) -> None:
         """На узком окне оставляет у второстепенных кнопок только иконки."""
@@ -1884,6 +1958,9 @@ class TestWindow(QMainWindow):
                 return
             self._closing = True
 
+        self._image_generation += 1
+        self._image_request = None
+        self._image_cache.close()
         self._stop_autosave()
         self._timer.stop()
         self._persist_canvas()
