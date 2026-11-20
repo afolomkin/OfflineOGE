@@ -38,6 +38,7 @@ if REPO_ROOT not in sys.path:
 
 from app.core.app_paths import read_set_txt  # noqa: E402
 from app.core.computer_names import CACHE_FILENAME  # noqa: E402
+from app.core import write_lock  # noqa: E402
 from app.core.db_guard import probe_lock  # noqa: E402
 from app.core.presence import STALE_AFTER_SECONDS, read_entries  # noqa: E402
 from app.core.write_lease import read_entries as read_writers  # noqa: E402
@@ -273,6 +274,26 @@ def _collect_writers(base_path: str) -> list[dict]:
     return rows
 
 
+def _collect_gate(base_path: str) -> dict:
+    """Замок записи: аренда, которую копии программы берут перед записью."""
+    try:
+        state = write_lock.status(base_path)
+    except Exception as exc:  # noqa: BLE001 — отчёт не должен падать
+        return {"enabled": False, "locked": False, "error": str(exc)}
+    holder = state.holder
+    return {
+        "enabled": state.enabled,
+        "locked": state.locked,
+        "stale": state.stale,
+        "age": state.age,
+        "computer": holder.computer_name if holder else "",
+        "user": holder.username if holder else "",
+        "pid": holder.pid if holder else 0,
+        "label": holder.label if holder else "",
+        "version": holder.version if holder else "",
+    }
+
+
 def _integrity_check(database: str) -> str:
     import sqlite3
 
@@ -324,6 +345,7 @@ def _build_report(args: argparse.Namespace) -> dict:
         "modified": modified,
         "journal": journal,
         "probe": probe,
+        "write_lock": _collect_gate(base_path),
         "writers": _collect_writers(base_path),
         "clients": _collect_clients(base_path, max(0.1, args.stale_hours)),
         "checked_at": time.time(),
@@ -403,6 +425,24 @@ def _print_report(report: dict) -> None:
 
     if "integrity" in report:
         print(f"Целостность: {report['integrity']}")
+
+    gate = report.get("write_lock") or {}
+    if not gate.get("enabled"):
+        print("\nЗамок записи: недоступен (папка данных не читается)")
+    elif not gate.get("locked"):
+        print("\nЗамок записи: свободен — запись не занята другой копией")
+    else:
+        who = gate.get("computer") or "неизвестный ПК"
+        if gate.get("user"):
+            who += f" / {gate['user']}"
+        tail = "НЕ ОТВЕЧАЕТ, будет перехвачен" if gate.get("stale") else "работает"
+        line = (
+            f"\nЗамок записи: занят {_age_text(gate.get('age') or 0.0)} · "
+            f"{who} ({tail})"
+        )
+        if gate.get("label"):
+            line += f"\n  операция: {gate['label'][:100]}"
+        print(line)
 
     print(f"Проверено: {_stamp(moment)}")
 

@@ -6,7 +6,13 @@
 только вместе с процессом-владельцем, поэтому одна зависшая копия
 программы может остановить весь класс.
 
-Модуль решает две задачи.
+Модуль решает три задачи.
+
+0. **Замок записи.** Перед первой пишущей инструкцией копия программы
+   занимает файл-аренду ``locks/write.lock`` (см. :mod:`app.core.write_lock`).
+   Если замок держит другая копия, транзакция не начинается вовсе:
+   вызывающий получает ``DbBusy`` и уходит в очередь, вместо того чтобы
+   ждать сетевую блокировку SQLite весь ``busy_timeout``.
 
 1. **Сторож записи.** Все соединения ``sqlite3`` оборачиваются так, чтобы
    запоминать начало записи в базу. Фоновый поток следит за ними: долгая
@@ -53,7 +59,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable
 
-from app.core import write_lease
+from app.core import write_lease, write_lock
 from app.core.db_pool import sqlite_uri
 
 #: Через сколько секунд запись считается зависшей.
@@ -74,6 +80,11 @@ CLINCH_SECONDS = 180.0
 #: Через сколько секунд молчащая операция внутри :func:`long_operation`
 #: всё же оставляет тихую отметку в журнале сторожа.
 LONG_OPERATION_NOTE_SECONDS = 600.0
+
+#: Сколько ждать блокировку SQLite, когда замок записи уже наш (мс).
+#: Живая копия в базу не лезет, поэтому долгое ожидание означает
+#: осиротевшую сессию Samba: лучше быстро отказаться и уйти в очередь.
+GATE_BUSY_TIMEOUT_MS = 2500.0
 
 _LOG_FILENAME = "offlineoge_db_watchdog.log"
 
@@ -243,14 +254,20 @@ def _mark(connection: sqlite3.Connection, label: str) -> _WriteMark | None:
     created = False
     with _marks_lock:
         current = _marks.get(key)
-        # Если по этому id уже есть отметка другого соединения — заменяем.
-        # Если отметка осталась от прошлой транзакции (например, commit
-        # сделал контекстный менеджер ``with conn:``), начинаем отсчёт заново.
-        if (
-            current is None
-            or current.connection is not connection
-            or not _in_transaction(connection)
-        ):
+        if current is not None and current.connection is connection:
+            # Отметка уже есть: транзакция идёт, либо её поставил
+            # track_write до BEGIN IMMEDIATE. Замок записи уже наш,
+            # второй раз его не занимаем.
+            if not _in_transaction(connection):
+                now = time.monotonic()
+                current.started = now
+                current.last_active = now
+                current.label = _short_label(label)
+                current.warned = False
+                current.reported = False
+                current.clinch_logged = False
+                current.long_logged = False
+        else:
             current = _WriteMark(
                 connection=connection,
                 label=_short_label(label),
@@ -260,6 +277,15 @@ def _mark(connection: sqlite3.Connection, label: str) -> _WriteMark | None:
             _marks[key] = current
             created = True
     if created:
+        # Замок записи: пока его держит другая копия, транзакцию не начинаем.
+        # Иначе SQLite сам встанет в ожидание сетевой блокировки на весь
+        # busy_timeout, и урок «зависнет». Вызывающий получит DbBusy и уйдёт
+        # в очередь (результат теста сохранится локально).
+        if not _gate_acquire(connection, label):
+            with _marks_lock:
+                if _marks.get(key) is current:
+                    del _marks[key]
+            raise _busy_error()
         # Заявка «кто пишет» — вне замка: это запись файла на сетевой диск,
         # и держать на ней замок отметок нельзя.
         _lease_start(label)
@@ -295,7 +321,77 @@ def _unmark(connection: sqlite3.Connection) -> None:
             del _marks[key]
             removed = True
     if removed:
+        _gate_release(connection)
         _lease_sync()
+
+
+def _set_busy_timeout(connection: sqlite3.Connection, milliseconds: float) -> None:
+    """Меняет ``busy_timeout`` соединения, не трогая данные."""
+    try:
+        connection.execute(f"PRAGMA busy_timeout = {int(milliseconds)}")
+    except sqlite3.Error:
+        pass
+
+
+def _gate_acquire(connection: sqlite3.Connection, label: str) -> bool:
+    """Занимает замок записи. Ошибка самого замка не должна мешать записи.
+
+    Когда замок наш, ждать блокировку SQLite долго не нужно: живая копия
+    в базу не лезет. Если же блокировка всё-таки висит, это осиротевшая
+    сессия Samba — лучше отказаться за пару секунд и уйти в очередь, чем
+    стоять весь ``busy_timeout``.
+    """
+    try:
+        acquired = write_lock.acquire(label)
+    except Exception:  # noqa: BLE001 — замок не важнее записи в базу
+        return True
+    if acquired and write_lock.is_enabled():
+        previous = getattr(connection, "db_guard_timeout", None)
+        if previous is not None:
+            _set_busy_timeout(connection, GATE_BUSY_TIMEOUT_MS)
+            try:
+                connection.db_guard_gate_timeout = previous
+            except Exception:  # noqa: BLE001 — атрибут не критичен
+                pass
+    return acquired
+
+
+def _gate_release(connection: sqlite3.Connection | None = None) -> None:
+    if connection is not None:
+        previous = getattr(connection, "db_guard_gate_timeout", None)
+        if previous is not None:
+            try:
+                del connection.db_guard_gate_timeout
+            except Exception:  # noqa: BLE001 — атрибут не критичен
+                pass
+            _set_busy_timeout(connection, float(previous) * 1000.0)
+    try:
+        write_lock.release()
+    except Exception:  # noqa: BLE001 — замок не важнее записи в базу
+        pass
+
+
+def _gate_sync(depth: int) -> None:
+    try:
+        write_lock.sync_depth(depth)
+    except Exception:  # noqa: BLE001 — замок не важнее записи в базу
+        pass
+
+
+def _busy_error() -> Exception:
+    """``DbBusy`` с именем того, кто держит замок: понятнее, чем «locked»."""
+    from app.core.schema import DbBusy
+
+    holder = ""
+    try:
+        holder = write_lock.describe_holder()
+    except Exception:  # noqa: BLE001 — сообщение не должно падать
+        pass
+    detail = f" ({holder})" if holder else ""
+    return DbBusy(
+        "database is locked: запись в базу занята другой копией программы"
+        f"{detail}. Повторите через пару секунд — запись уйдёт в очередь."
+    )
 
 
 def _lease_start(label: str) -> None:
@@ -324,6 +420,9 @@ def _lease_sync() -> None:
     """
     with _marks_lock:
         depth = len(_marks)
+    # Сначала приводим замок записи: отметки могли исчезнуть без
+    # commit/rollback (сторож убрал устаревшую), и держать замок нельзя.
+    _gate_sync(depth)
     try:
         write_lease.sync_depth(depth)
     except Exception:  # noqa: BLE001 — диагностика не должна мешать записи
@@ -338,6 +437,7 @@ def set_lease_base(base_path: str, *, version: str = "") -> None:
     """
     try:
         write_lease.configure(base_path, version=version)
+        write_lock.configure(base_path, version=version)
     except Exception:  # noqa: BLE001 — диагностика не должна мешать запуску
         pass
 
@@ -619,7 +719,14 @@ def _guarded_connect(*args, **kwargs):
     """``sqlite3.connect`` с фабрикой отслеживаемых соединений."""
     if "factory" not in kwargs:
         kwargs["factory"] = _TrackedConnection
-    return _real_connect(*args, **kwargs)
+    connection = _real_connect(*args, **kwargs)
+    # Запоминаем штатный таймаут: пока держим замок записи, он временно
+    # сокращается, а после commit/rollback возвращается прежний.
+    try:
+        connection.db_guard_timeout = float(kwargs.get("timeout", 5.0))
+    except Exception:  # noqa: BLE001 — атрибут не критичен
+        pass
+    return connection
 
 
 # --------------------------------------------------------------------------- #
@@ -826,6 +933,23 @@ def probe_lock(base_path: str, *, timeout: float = 1.5) -> LockStatus:
             locked=False,
             waited=0.0,
             error="файл базы не найден",
+            database_modified=modified,
+            journal_exists=os.path.exists(journal),
+            journal_modified=journal_modified,
+            database_size=size,
+        )
+
+    # Замок записи знает владельца: если его держит живая копия, не нужно
+    # ждать полный ``busy_timeout`` на ``BEGIN IMMEDIATE``, чтобы это выяснить.
+    try:
+        gate = write_lock.status(base_path)
+    except Exception:  # noqa: BLE001 — диагностика не должна падать
+        gate = None
+    if gate is not None and gate.locked and not gate.stale:
+        return LockStatus(
+            locked=True,
+            waited=0.0,
+            error=f"пишет {write_lock.describe_holder(gate)}",
             database_modified=modified,
             journal_exists=os.path.exists(journal),
             journal_modified=journal_modified,

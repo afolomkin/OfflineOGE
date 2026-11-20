@@ -18,7 +18,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QLinearGradient
 
 from app import _state
-from app.core import presence, settings_repo, test_history_repo, write_lease
+from app.core import presence, settings_repo, test_history_repo, write_lease, write_lock
 from app.core.student_profile_repo import load_profile
 from app.core.subject_profile import load_subject_profile
 from app.version import APP_VERSION
@@ -152,6 +152,11 @@ def _cleanup_presence_async(filepath: str) -> None:
             write_lease.cleanup_old(filepath)
         except Exception as exc:  # noqa: BLE001 — уборка необязательна
             print(f"[write_lease] очистка старых заявок: {exc}")
+        try:
+            # Heartbeat и пробы замка записи от старых запусков.
+            write_lock.cleanup_old(filepath)
+        except Exception as exc:  # noqa: BLE001 — уборка необязательна
+            print(f"[write_lock] очистка старых файлов замка: {exc}")
 
     threading.Thread(
         target=worker, name="presence-cleanup", daemon=True

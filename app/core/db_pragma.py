@@ -22,6 +22,11 @@ import sqlite3
 #: (а не число страниц), поэтому размер не зависит от page_size базы.
 CACHE_SIZE_KIB = -65536
 
+#: Сколько ждать чужую блокировку при открытии соединения (мс). ``PRAGMA
+#: optimize`` и возврат из WAL могут писать; открытие идёт под общим
+#: мьютексом пула, поэтому ждать 15 секунд нельзя.
+OPEN_PRAGMA_BUSY_MS = 300
+
 #: mmap на 256 МБ: страницы читаются без системного read(). Только для
 #: локального диска — на шаре он выключается, см. :data:`NETWORK_MMAP_SIZE_BYTES`.
 MMAP_SIZE_BYTES = 268435456
@@ -210,6 +215,32 @@ def _run_optimize(connection: sqlite3.Connection) -> None:
         pass
 
 
+def _with_short_busy(connection: sqlite3.Connection, action) -> None:
+    """Выполняет ``action`` с коротким ``busy_timeout`` и возвращает прежний.
+
+    ``PRAGMA optimize`` и смена режима журнала могут потребовать записи.
+    Открытие соединения идёт под общим мьютексом пула, поэтому ждать
+    чужую блокировку весь ``busy_timeout`` (15 с) нельзя: одна занятая
+    база остановила бы открытие соединений во всех потоках. Лучше быстро
+    отказаться — это лишь подсказка, а не данные.
+    """
+    try:
+        row = connection.execute("PRAGMA busy_timeout").fetchone()
+        previous = int(row[0]) if row else None
+    except sqlite3.Error:
+        previous = None
+    try:
+        if previous is not None:
+            connection.execute(f"PRAGMA busy_timeout = {OPEN_PRAGMA_BUSY_MS}")
+        action()
+    finally:
+        if previous is not None:
+            try:
+                connection.execute(f"PRAGMA busy_timeout = {previous}")
+            except sqlite3.Error:
+                pass
+
+
 def apply_open_pragmas(connection: sqlite3.Connection, filepath: str) -> None:
     """Настройки соединения при открытии.
 
@@ -219,8 +250,13 @@ def apply_open_pragmas(connection: sqlite3.Connection, filepath: str) -> None:
     на сетевой шаре, где WAL не работает и база может не открыться.
     """
     _apply_page_pragmas(connection, filepath)
-    _normalize_journal_mode(connection, filepath)
-    _run_optimize(connection)
+    _with_short_busy(
+        connection,
+        lambda: (
+            _normalize_journal_mode(connection, filepath),
+            _run_optimize(connection),
+        ),
+    )
 
 
 def apply_read_pragmas(connection: sqlite3.Connection, filepath: str = "") -> None:
