@@ -137,4 +137,5 @@ if __name__ == "__main__":
 
     from app.main_qt import main
 
-    main(f"{APP_VERSION}")
+    code = main(f"{APP_VERSION}")
+    sys.exit(0 if code is None else code)

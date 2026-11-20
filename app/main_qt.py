@@ -19,7 +19,15 @@ from app.core.utils import Utils
 from app.version import APP_VERSION
 
 from PySide6.QtWidgets import QApplication, QMessageBox
-from PySide6.QtCore import Qt, QTimer, QObject, Signal, Slot
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
+    QObject,
+    QTimer,
+    Qt,
+    Signal,
+    Slot,
+)
 from PySide6.QtGui import QFont, QIcon
 
 from app.ui_qt.first_run import ensure_first_run
@@ -423,6 +431,24 @@ def _notify_single_instance(title: str, text: str) -> None:
     QMessageBox.warning(None, title, text)
 
 
+def _shutdown_qt(app) -> None:
+    """Убирает окна и отложенные удаления до выхода из процесса.
+
+    Иначе Qt-объекты (окна статистики, matplotlib-канвы) разрушаются уже
+    после остановки интерпретатора, и на Linux процесс завершается SIGSEGV
+    вместо нормального кода возврата.
+    """
+    try:
+        app.closeAllWindows()
+    except Exception as exc:  # noqa: BLE001 — выход не должен срываться
+        print(f"[Qt] окна не закрыты: {exc}")
+    for widget in app.topLevelWidgets():
+        widget.deleteLater()
+    app.processEvents()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
 def main(ver=""):
     # Fallback для запуска через ``python -m app.main_qt``: в обычном
     # сценарии сторож уже установлен из start.py до импорта Qt.
@@ -462,7 +488,9 @@ def main(ver=""):
 
     # QApplication.exec() — главный цикл процесса; Qt живёт в главном потоке.
     _run_qt(app)
-    app.exec()
+    code = app.exec()
+    _shutdown_qt(app)
+    return code
 
 
 if __name__ == "__main__":
