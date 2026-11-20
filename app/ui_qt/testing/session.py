@@ -157,6 +157,8 @@ class TestSession:
         self.theory_total = 0
         self.focus_lost_count = 0
         self.focus_away_seconds = 0.0
+        #: Уходы из окна по заданиям: ``{номер: {"count", "seconds"}}``.
+        self.focus_by_task: dict[int, dict] = {}
         self.total_spent_before = 0.0
         self.start_time = time.perf_counter()
         self.restored = False
@@ -232,6 +234,7 @@ class TestSession:
         self.focus_away_seconds = float(
             saved.get("focus_away_seconds", 0) or 0
         )
+        self._set_focus_by_task(saved.get("focus_by_task"))
 
         elapsed = saved.get("elapsed_times") or {}
         self.per_task_seconds = [0.0] * self.total_tasks
@@ -286,6 +289,16 @@ class TestSession:
             except (TypeError, ValueError):
                 continue
         return strokes
+
+    def _set_focus_by_task(self, raw) -> None:
+        """Нормализует уходы по заданиям (восстановление или сдача)."""
+        self.focus_by_task = {
+            int(slot["task"]): {
+                "count": int(slot["count"]),
+                "seconds": float(slot["seconds"]),
+            }
+            for slot in anti_cheat.normalize_focus_tasks(raw)
+        }
 
     def note_strokes(self, index: int, strokes) -> None:
         """Пополняет архив «всё, что когда-либо было на холсте».
@@ -477,6 +490,14 @@ class TestSession:
             "total_spent_before": total_spent,
             "focus_lost_count": int(self.focus_lost_count),
             "focus_away_seconds": round(float(self.focus_away_seconds), 1),
+            "focus_by_task": {
+                str(task): {
+                    "count": int(slot.get("count", 0) or 0),
+                    "seconds": round(float(slot.get("seconds", 0.0) or 0.0), 1),
+                }
+                for task, slot in sorted(self.focus_by_task.items())
+                if isinstance(slot, dict)
+            },
             "canvas_size": list(self.canvas_size),
             "drawings": {},
             "backup_drafts": {},
@@ -575,6 +596,7 @@ class TestSession:
         self,
         focus_lost_count: int | None = None,
         focus_away_seconds: float | None = None,
+        focus_by_task: dict | list | None = None,
     ) -> None:
         self._accumulate()
         self.stop_timer()
@@ -586,6 +608,8 @@ class TestSession:
             self.focus_lost_count = max(0, int(focus_lost_count))
         if focus_away_seconds is not None:
             self.focus_away_seconds = max(0.0, float(focus_away_seconds))
+        if focus_by_task is not None:
+            self._set_focus_by_task(focus_by_task)
 
         saved = self._write_pending(include_drawings=True, total_spent=total)
         if saved:
@@ -622,6 +646,7 @@ class TestSession:
         self,
         focus_lost_count: int | None = None,
         focus_away_seconds: float | None = None,
+        focus_by_task: dict | list | None = None,
     ) -> bool:
         """Тихо сохраняет ход теста, не останавливая таймер задания.
 
@@ -638,6 +663,8 @@ class TestSession:
             self.focus_lost_count = max(0, int(focus_lost_count))
         if focus_away_seconds is not None:
             self.focus_away_seconds = max(0.0, float(focus_away_seconds))
+        if focus_by_task is not None:
+            self._set_focus_by_task(focus_by_task)
         saved = self._write_autosave(total_spent=total)
         if saved:
             # Продолжаем считать время с накопленного значения.
@@ -686,6 +713,7 @@ class TestSession:
         self,
         focus_lost_count: int | None = None,
         focus_away_seconds: float | None = None,
+        focus_by_task: dict | list | None = None,
     ) -> TestResult:
         if self.finished:
             raise RuntimeError("Тест уже завершён")
@@ -694,6 +722,8 @@ class TestSession:
             self.focus_lost_count = max(0, int(focus_lost_count))
         if focus_away_seconds is not None:
             self.focus_away_seconds = max(0.0, float(focus_away_seconds))
+        if focus_by_task is not None:
+            self._set_focus_by_task(focus_by_task)
 
         self._accumulate()
         self.stop_timer()
@@ -778,6 +808,7 @@ class TestSession:
             theory_used=self.theory_used,
             focus_lost_count=self.focus_lost_count,
             focus_away_seconds=self.focus_away_seconds,
+            focus_by_task=self.focus_by_task,
         )
 
         current_ay = getattr(_state, "current_academic_year", "") or ""
@@ -922,11 +953,16 @@ class TestSession:
         )
 
     def _finish_log_text(self, total_score: int, grade: int) -> str:
-        focus = (
-            f", уходов из окна: {self.focus_lost_count}"
-            if self.focus_lost_count
-            else ""
-        )
+        focus = ""
+        if self.focus_lost_count:
+            focus = f", уходов из окна: {self.focus_lost_count}"
+            top = max(
+                self.focus_by_task.items(),
+                key=lambda item: int(item[1].get("count", 0) or 0),
+                default=None,
+            )
+            if top is not None and int(top[1].get("count", 0) or 0) > 0:
+                focus += f" (чаще всего задание №{top[0]})"
         return (
             f"Тест завершён: {self.lname} {self.fname} ({self.klass}), "
             f"вариант №{self.variant}, "

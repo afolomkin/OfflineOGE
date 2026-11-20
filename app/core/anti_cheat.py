@@ -6,7 +6,8 @@
 
 Проверки намеренно мягкие: это не обвинение, а повод посмотреть работу
 внимательнее. Полностью запретить переключение окон средствами Qt нельзя,
-поэтому уходы из окна только считаются и отмечаются.
+поэтому уходы из окна только считаются и отмечаются — в целом по тесту и
+по каждому заданию отдельно.
 """
 
 from __future__ import annotations
@@ -23,6 +24,9 @@ MIN_MEASURED_SECONDS = 1.0
 
 #: Уход из окна дольше этого времени подсвечивается отдельно.
 LONG_FOCUS_AWAY_SECONDS = 60.0
+
+#: Со скольких уходов в одном задании оно считается требующим внимания.
+FOCUS_TASK_ATTENTION_COUNT = 2
 
 
 def _plural_ru(count: int, one: str, few: str, many: str) -> str:
@@ -81,6 +85,62 @@ def _seconds_text(seconds: float) -> str:
     return f"{rest} с"
 
 
+def format_duration(seconds: float) -> str:
+    """Длительность для интерфейса: «2 мин 05 с» или «15 с»."""
+    return _seconds_text(seconds)
+
+
+def normalize_focus_tasks(raw: Any) -> list[dict]:
+    """Приводит уходы по заданиям к списку ``{"task", "count", "seconds"}``.
+
+    Принимает словарь ``{номер: {"count": ..., "seconds": ...}}`` (так уходы
+    копятся во время теста), готовый список таких словарей (так они лежат в
+    JSON-отчёте) либо простой словарь ``{номер: количество}``. Дубликаты
+    складываются, результат отсортирован по номеру задания.
+    """
+    if isinstance(raw, dict):
+        items = list(raw.items())
+    elif isinstance(raw, (list, tuple)):
+        items = [
+            (slot.get("task"), slot)
+            for slot in raw
+            if isinstance(slot, dict)
+        ]
+    else:
+        return []
+
+    merged: dict[int, dict] = {}
+    for raw_task, raw_slot in items:
+        try:
+            task = int(raw_task)
+        except (TypeError, ValueError):
+            continue
+        if task <= 0:
+            continue
+        if isinstance(raw_slot, dict):
+            try:
+                count = int(raw_slot.get("count", 0) or 0)
+            except (TypeError, ValueError):
+                count = 0
+            try:
+                seconds = float(raw_slot.get("seconds", 0) or 0)
+            except (TypeError, ValueError):
+                seconds = 0.0
+        else:
+            try:
+                count = int(raw_slot or 0)
+            except (TypeError, ValueError):
+                count = 0
+            seconds = 0.0
+        if count <= 0 and seconds <= 0:
+            continue
+        slot = merged.setdefault(task, {"task": task, "count": 0, "seconds": 0.0})
+        slot["count"] += max(0, count)
+        slot["seconds"] = round(slot["seconds"] + max(0.0, seconds), 1)
+
+    return [merged[task] for task in sorted(merged)]
+
+
 def build_report(
     *,
     tasks_payload: dict | None,
@@ -90,6 +150,7 @@ def build_report(
     theory_used: dict | None = None,
     focus_lost_count: int = 0,
     focus_away_seconds: float = 0.0,
+    focus_by_task: dict | list | None = None,
 ) -> dict:
     """Собирает отчёт о признаках, которые стоит проверить учителю."""
     tasks = tasks_payload if isinstance(tasks_payload, dict) else {}
@@ -139,6 +200,7 @@ def build_report(
         "theory_tasks": sorted(theory_tasks),
         "focus_lost_count": max(0, int(focus_lost_count or 0)),
         "focus_away_seconds": round(max(0.0, float(focus_away_seconds or 0)), 1),
+        "focus_tasks": normalize_focus_tasks(focus_by_task),
         "elapsed_seconds": round(max(0.0, float(duration_seconds or 0)), 1),
         "time_limit_seconds": limit_seconds,
         "overtime": overtime,
@@ -184,6 +246,33 @@ def describe(report: dict | None) -> list[str]:
             if away >= LONG_FOCUS_AWAY_SECONDS:
                 text += ", долгое отсутствие"
         lines.append(text)
+
+    focus_tasks = normalize_focus_tasks(report.get("focus_tasks"))
+    if focus_tasks:
+        parts: list[str] = []
+        attention: list[int] = []
+        for slot in focus_tasks[:8]:
+            number = int(slot["task"])
+            task_count = int(slot["count"])
+            seconds = float(slot["seconds"])
+            part = f"№{number} — {task_count} {_plural_ru(task_count, 'раз', 'раза', 'раз')}"
+            if seconds > 0:
+                part += f" ({_seconds_text(seconds)})"
+            parts.append(part)
+            if (
+                task_count >= FOCUS_TASK_ATTENTION_COUNT
+                or seconds >= LONG_FOCUS_AWAY_SECONDS
+            ):
+                attention.append(number)
+        line = "Уходы по заданиям: " + ", ".join(parts)
+        if len(focus_tasks) > len(parts):
+            line += f" и ещё {len(focus_tasks) - len(parts)}"
+        lines.append(line)
+        if attention:
+            lines.append(
+                f"Посмотрите задания: {_task_list(attention)} "
+                "(больше уходов или долгое отсутствие)"
+            )
 
     if report.get("overtime"):
         limit = int(report.get("time_limit_seconds", 0) or 0)

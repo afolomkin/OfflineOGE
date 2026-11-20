@@ -711,13 +711,20 @@ class RecordsPage(QWidget):
         layout.addLayout(toolbar)
 
         self.tasks_table = make_table(
-            ["№", "Файл", "Ответ", "Верно", "Балл", "Время", "Итог"]
+            ["№", "Файл", "Ответ", "Верно", "Балл", "Время", "Уходы", "Итог"]
         )
+        focus_header = self.tasks_table.horizontalHeaderItem(6)
+        if focus_header is not None:
+            focus_header.setToolTip(
+                "Сколько раз ученик уходил из окна теста в этом задании "
+                "и сколько времени провёл вне его"
+            )
         self.tasks_table.verticalHeader().setDefaultSectionSize(26)
         self.tasks_table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.tasks_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         for col, width in (
-            (0, 36), (1, 230), (2, 70), (3, 76), (4, 50), (5, 62), (6, 50),
+            (0, 36), (1, 230), (2, 70), (3, 76), (4, 50), (5, 62),
+            (6, 88), (7, 50),
         ):
             self.tasks_table.setColumnWidth(col, width)
         self.tasks_table.itemSelectionChanged.connect(self._on_task_select)
@@ -1665,7 +1672,7 @@ class RecordsPage(QWidget):
             self.detail_flags_label.setText("")
             self.detail_flags_label.setVisible(False)
             return
-        self.detail_flags_label.setText(" · ".join(lines))
+        self.detail_flags_label.setText("\n".join(lines))
         self.detail_flags_label.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
             f"color: {Theme.DANGER_DARK};"
@@ -1714,6 +1721,7 @@ class RecordsPage(QWidget):
             return cached
 
         tasks_dict: dict = {}
+        focus_by_task: dict[int, dict] = {}
         total_score = self._record_total(record)
         grade = self._record_grade(record, self._grade_thresholds)
         student_id = None
@@ -1724,7 +1732,8 @@ class RecordsPage(QWidget):
                 conn = get_connection(self.db_path, timeout=SCREEN_TIMEOUT)
                 cur = conn.cursor()
                 cur.execute(
-                    "SELECT tasks, total_score, grade, student_id "
+                    "SELECT tasks, total_score, grade, student_id, "
+                    "COALESCE(anti_cheat, '') "
                     "FROM test_history WHERE id = ?",
                     (test_id,),
                 )
@@ -1741,6 +1750,12 @@ class RecordsPage(QWidget):
                     if row[2] is not None:
                         grade = row[2]
                     student_id = row[3]
+                    if len(row) > 4 and row[4]:
+                        report = anti_cheat.parse(row[4])
+                        for slot in anti_cheat.normalize_focus_tasks(
+                            report.get("focus_tasks")
+                        ):
+                            focus_by_task[int(slot["task"])] = slot
             except Exception as exc:
                 if _state.utils is not None:
                     _state.utils.filelog(f"[AdminPanel] ошибка загрузки заданий: {exc}")
@@ -1772,6 +1787,7 @@ class RecordsPage(QWidget):
             "grade": grade,
             "student_id": student_id,
             "tasks": tasks_dict,
+            "focus_by_task": focus_by_task,
         }
         self._session_cache[cache_key] = info
         return info
@@ -1784,10 +1800,34 @@ class RecordsPage(QWidget):
                 self._task_answer_map = {}
         return self._task_answer_map
 
+    def _focus_cell(self, slot: dict | None) -> tuple[str, bool]:
+        """Текст колонки «Уходы» и признак «стоит посмотреть»."""
+        if not isinstance(slot, dict):
+            return "—", False
+        try:
+            count = int(slot.get("count", 0) or 0)
+        except (TypeError, ValueError):
+            count = 0
+        try:
+            seconds = float(slot.get("seconds", 0) or 0)
+        except (TypeError, ValueError):
+            seconds = 0.0
+        if count <= 0:
+            return "—", False
+        text = f"{count}×"
+        if seconds >= 1:
+            text += f" · {anti_cheat.format_duration(seconds)}"
+        attention = (
+            count >= anti_cheat.FOCUS_TASK_ATTENTION_COUNT
+            or seconds >= anti_cheat.LONG_FOCUS_AWAY_SECONDS
+        )
+        return text, attention
+
     def _populate_tasks(self, record: list[str]) -> None:
         self._current_tasks = []
         info = self._build_session_info(record)
         tasks_dict = info.get("tasks", {}) or {}
+        focus_by_task = info.get("focus_by_task", {}) or {}
         task_count = max(10, current_profile().task_count, len(tasks_dict))
         answer_map = self._ensure_answer_map()
         solved_count = 0
@@ -1834,28 +1874,59 @@ class RecordsPage(QWidget):
 
             if score > 0:
                 solved_count += 1
-            rows.append((task_num, image, student_answer, correct_answer, score, time_value))
+            focus_text, focus_attention = self._focus_cell(
+                focus_by_task.get(task_num)
+            )
+            rows.append(
+                (
+                    task_num,
+                    image,
+                    student_answer,
+                    correct_answer,
+                    score,
+                    time_value,
+                    focus_text,
+                    focus_attention,
+                )
+            )
             self._current_tasks.append(
                 {
                     "num": task_num, "image": image,
                     "student_answer": student_answer,
                     "correct_answer": correct_answer,
                     "score": score, "time": time_value,
+                    "focus": focus_text,
                 }
             )
 
         self.tasks_table.setRowCount(len(rows))
-        for row_idx, (task_num, image, answer, correct, score, time_value) in enumerate(rows):
+        for row_idx, (
+            task_num,
+            image,
+            answer,
+            correct,
+            score,
+            time_value,
+            focus_text,
+            focus_attention,
+        ) in enumerate(rows):
             values = (
                 str(task_num), image or "—", answer or "—",
                 correct or "—", str(score), time_value or "—",
-                "✓" if score > 0 else "—",
+                focus_text, "✓" if score > 0 else "—",
             )
             for col, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 if col != 1:
                     item.setTextAlignment(Qt.AlignCenter)
-                if col != 1:
+                if col == 6:
+                    if focus_attention:
+                        item.setForeground(QColor("#B91C1C"))
+                    elif focus_text != "—":
+                        item.setForeground(QColor("#B45309"))
+                    else:
+                        item.setForeground(QColor("#6B7280"))
+                elif col != 1:
                     item.setForeground(QColor("#166534" if score > 0 else "#9A3412"))
                 self.tasks_table.setItem(row_idx, col, item)
         self.task_count_label.setText(

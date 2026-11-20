@@ -603,6 +603,21 @@ class TestWindow(QMainWindow):
             getattr(self.session, "focus_away_seconds", 0.0) or 0.0
         )
         self._focus_away_since: float | None = None
+        #: Задание, в котором ученик покинул окно (индекс с нуля).
+        self._focus_task_index: int | None = None
+        #: Уходы по заданиям: ``{номер: {"count": "seconds"}}``.
+        self._focus_by_task: dict[int, dict] = {}
+        for task, slot in (getattr(self.session, "focus_by_task", {}) or {}).items():
+            try:
+                number = int(task)
+            except (TypeError, ValueError):
+                continue
+            if number <= 0 or not isinstance(slot, dict):
+                continue
+            self._focus_by_task[number] = {
+                "count": int(slot.get("count", 0) or 0),
+                "seconds": float(slot.get("seconds", 0.0) or 0.0),
+            }
         self._suppress_focus = False
         self._app = QApplication.instance()
         #: Есть несохранённые изменения ответов или рисунков.
@@ -1434,7 +1449,9 @@ class TestWindow(QMainWindow):
         lost, away = self._focus_stats()
         try:
             saved = self.session.autosave(
-                focus_lost_count=lost, focus_away_seconds=away
+                focus_lost_count=lost,
+                focus_away_seconds=away,
+                focus_by_task=self._focus_stats_by_task(),
             )
         except Exception as ex:  # noqa: BLE001 — автосейв не прерывает тест
             message = log_ui_error(
@@ -1573,27 +1590,63 @@ class TestWindow(QMainWindow):
 
     # ------------------------------------------------------------------ focus
     def _on_app_state_changed(self, state) -> None:
-        """Считает уходы из окна теста (Alt+Tab, сворачивание)."""
+        """Считает уходы из окна теста (Alt+Tab, сворачивание) и их задания."""
         if self._finished or self._closing or self._suppress_focus:
             return
         if state == Qt.ApplicationActive:
             if self._focus_away_since is not None:
-                self._focus_away_seconds += time.monotonic() - self._focus_away_since
+                away = time.monotonic() - self._focus_away_since
+                self._focus_away_seconds += away
+                self._account_focus_away(away)
                 self._focus_away_since = None
                 self._show_focus_banner()
             return
         if self._focus_away_since is None:
             self._focus_away_since = time.monotonic()
             self._focus_lost_count += 1
+            # Запоминаем задание, в котором ученик ушёл из окна: по возвращении
+            # время и счётчик уйдут именно ему, даже если потом он переключится.
+            self._focus_task_index = self._current_index
             # Намеренно не пишем в базу на каждый Alt+Tab: на сетевой
             # папке такие случайные записи сталкиваются со сдачей работ.
             # Счётчик попадёт в результат и в итоговую запись журнала.
+
+    def _account_focus_away(self, seconds: float) -> None:
+        """Добавляет завершившийся уход в копилку задания, где он случился."""
+        index = self._focus_task_index
+        self._focus_task_index = None
+        if index is None or index < 0:
+            return
+        task = index + 1
+        slot = self._focus_by_task.setdefault(task, {"count": 0, "seconds": 0.0})
+        slot["count"] = int(slot.get("count", 0) or 0) + 1
+        slot["seconds"] = float(slot.get("seconds", 0.0) or 0.0) + max(0.0, seconds)
 
     def _focus_stats(self) -> tuple[int, float]:
         away = self._focus_away_seconds
         if self._focus_away_since is not None:
             away += time.monotonic() - self._focus_away_since
         return self._focus_lost_count, max(0.0, away)
+
+    def _focus_stats_by_task(self) -> dict[int, dict]:
+        """Уходы по заданиям с учётом ещё не завершённого отсутствия."""
+        stats = {
+            int(task): {
+                "count": int(slot.get("count", 0) or 0),
+                "seconds": float(slot.get("seconds", 0.0) or 0.0),
+            }
+            for task, slot in self._focus_by_task.items()
+            if int(slot.get("count", 0) or 0) > 0
+            or float(slot.get("seconds", 0.0) or 0.0) > 0
+        }
+        if self._focus_away_since is not None and self._focus_task_index is not None:
+            task = self._focus_task_index + 1
+            slot = stats.setdefault(task, {"count": 0, "seconds": 0.0})
+            slot["count"] += 1
+            slot["seconds"] += max(
+                0.0, time.monotonic() - self._focus_away_since
+            )
+        return stats
 
     def _show_focus_banner(self) -> None:
         count, away = self._focus_stats()
@@ -1613,7 +1666,9 @@ class TestWindow(QMainWindow):
         lost, away = self._focus_stats()
         try:
             self.session.save_for_later(
-                focus_lost_count=lost, focus_away_seconds=away
+                focus_lost_count=lost,
+                focus_away_seconds=away,
+                focus_by_task=self._focus_stats_by_task(),
             )
         except Exception as ex:  # noqa: BLE001 — показываем ученику
             log_ui_error("Не удалось сохранить тест в черновики", ex)
@@ -1663,7 +1718,9 @@ class TestWindow(QMainWindow):
         lost, away = self._focus_stats()
         try:
             result = self.session.finish(
-                focus_lost_count=lost, focus_away_seconds=away
+                focus_lost_count=lost,
+                focus_away_seconds=away,
+                focus_by_task=self._focus_stats_by_task(),
             )
         except Exception as ex:
             log_ui_error("Не удалось сдать работу (записать результат)", ex)
