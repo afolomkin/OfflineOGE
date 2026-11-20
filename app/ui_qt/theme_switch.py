@@ -1,0 +1,84 @@
+"""Мгновенная смена светлой и тёмной темы без перезапуска программы.
+
+Виджеты подставляют цвета темы в свои ``setStyleSheet`` в момент создания,
+поэтому перекрасить уже нарисованные виджеты нельзя. Смена темы пересобирает
+содержимое главного окна (:meth:`MainWindow.rebuild_ui`): само окно — рамка,
+размер, заголовок, панель задач — остаётся тем же, меняется только то, что
+внутри. Визуально это перерисовка, а не перезапуск.
+
+Порядок важен: сначала переключаются токены :class:`Theme`, затем палитра,
+общий QSS и rcParams matplotlib, и только потом создаётся новое содержимое —
+иначе новые виджеты успеют прочитать старые цвета.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtWidgets import QApplication
+
+from app.ui_qt.theme import Theme
+
+
+def apply_theme(app: QApplication | None = None, mode: str | None = None) -> str:
+    """Применяет палитру, общий QSS и стиль графиков под тему ``mode``.
+
+    Возвращает фактическое имя темы: ``light`` или ``dark``.
+    """
+    app = app or QApplication.instance()
+    name = Theme.apply(mode)
+    if app is not None:
+        app.setPalette(Theme.palette())
+        app.setStyleSheet(Theme.qss())
+    try:
+        from app.ui_qt.design.charts import configure_matplotlib
+
+        configure_matplotlib()
+    except Exception as exc:  # noqa: BLE001 — графики не важнее смены темы
+        print(f"[theme] стиль графиков не обновлён: {exc}")
+    return name
+
+
+def switch_theme(window, mode: str):
+    """Переключает тему и пересобирает содержимое окна.
+
+    Окно не пересоздаётся: возвращается тот же объект, что передан.
+    Вызывать через ``QTimer.singleShot(0, ...)`` — обработчик кнопки не
+    должен пересобирать виджеты из-под собственного сигнала.
+    """
+    app = QApplication.instance()
+    if app is None:
+        return window
+    target = Theme.normalize_mode(mode)
+    if target == Theme.mode:
+        return window
+    if getattr(window, "_active_test", None) is not None:
+        window.show_toast("Сначала завершите тест — потом сменим тему", 5000)
+        return window
+    if getattr(window, "_cabinet_open", False):
+        # Кабинет ученика — это сеанс. После пересборки возвращаемся на
+        # главную, а не тащим чужой профиль в новое содержимое.
+        try:
+            window.close_cabinet("theme")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[theme] кабинет не закрыт: {exc}")
+
+    _close_aux_windows(window)
+    apply_theme(app, target)
+    if hasattr(window, "rebuild_ui"):
+        window.rebuild_ui()
+    return window
+
+
+def _close_aux_windows(window) -> None:
+    """Закрывает окна статистики и админки: они держат старые цвета."""
+    for name in ("_stats_window", "_admin_window"):
+        aux = getattr(window, name, None)
+        if aux is None:
+            continue
+        try:
+            aux.close()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[theme] окно {name} не закрыто: {exc}")
+        setattr(window, name, None)
+
+
+__all__ = ["apply_theme", "switch_theme"]

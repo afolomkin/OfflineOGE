@@ -490,7 +490,37 @@ class MainWindow(QMainWindow):
         self._cabinet_student_id: int | None = None
         self._last_activity = time.monotonic()
         self._toast_label: QLabel | None = None
+        self.stacked: QStackedWidget | None = None
 
+        self._build_ui()
+
+        # Отметка «кто сейчас работает» для админ-панели. Запись в базу
+        # откладываем до первого цикла событий, чтобы не задерживать показ окна.
+        self._presence_instance = presence.new_instance_id()
+        self._presence_started = time.time()
+        # Имя компьютера и пользователя не меняются за запуск: спрашиваем
+        # один раз, чтобы сборка heartbeat была дешёвой.
+        self._presence_computer = presence.computer_name()
+        self._presence_user = presence.current_user()
+        self._presence_writer = _PresenceWriter()
+        self._presence_timer = QTimer(self)
+        self._presence_timer.setInterval(presence.HEARTBEAT_INTERVAL_MS)
+        self._presence_timer.timeout.connect(self._presence_beat)
+        QTimer.singleShot(0, self, self._start_presence)
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._presence_stop)
+
+        # Удалённый просмотр экрана: включается только по запросу администратора.
+        self._remote_assist = RemoteAssistController(self)
+
+    def _build_ui(self) -> None:
+        """Создаёт всё содержимое окна: сайдбар, страницы, графики, сигналы.
+
+        Отдельный метод, потому что при смене темы виджеты приходится
+        создавать заново: они подставляют цвета в свои стили в момент
+        создания. Само окно при этом остаётся тем же — см. :meth:`rebuild_ui`.
+        """
         central = QWidget()
         self.setCentralWidget(central)
         outer = QVBoxLayout(central)
@@ -533,26 +563,42 @@ class MainWindow(QMainWindow):
         self._chart_signals.failed.connect(self._on_chart_data_failed)
         QTimer.singleShot(120, self, self._load_chart_panel)
 
-        # Отметка «кто сейчас работает» для админ-панели. Запись в базу
-        # откладываем до первого цикла событий, чтобы не задерживать показ окна.
-        self._presence_instance = presence.new_instance_id()
-        self._presence_started = time.time()
-        # Имя компьютера и пользователя не меняются за запуск: спрашиваем
-        # один раз, чтобы сборка heartbeat была дешёвой.
-        self._presence_computer = presence.computer_name()
-        self._presence_user = presence.current_user()
-        self._presence_writer = _PresenceWriter()
-        self._presence_timer = QTimer(self)
-        self._presence_timer.setInterval(presence.HEARTBEAT_INTERVAL_MS)
-        self._presence_timer.timeout.connect(self._presence_beat)
-        QTimer.singleShot(0, self, self._start_presence)
         self.stacked.currentChanged.connect(lambda _index: self._presence_beat())
-        app = QApplication.instance()
-        if app is not None:
-            app.aboutToQuit.connect(self._presence_stop)
 
-        # Удалённый просмотр экрана: включается только по запросу администратора.
-        self._remote_assist = RemoteAssistController(self)
+    def rebuild_ui(self) -> None:
+        """Пересобирает содержимое окна под текущую тему.
+
+        Окно остаётся тем же: рамка, размер, заголовок и панель задач не
+        меняются, поэтому смена темы выглядит перерисовкой, а не перезапуском.
+        Виджеты создаются заново — иначе они сохранили бы цвета прежней темы,
+        зашитые в их ``setStyleSheet``.
+        """
+        if self._active_test is not None:
+            return
+        if self._cabinet_open:
+            self.close_cabinet("theme")
+        from app.ui_qt.bridge import app_bridge
+
+        for signal, slot in (
+            (app_bridge.charts_refresh, self._on_charts_refresh),
+            (app_bridge.open_draft_review, self._on_open_draft_review),
+        ):
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+        idle = getattr(self, "_idle_timer", None)
+        if idle is not None:
+            idle.stop()
+            idle.deleteLater()
+        old = self.takeCentralWidget()
+        if old is not None:
+            old.setParent(None)
+            old.deleteLater()
+        self._toast_label = None
+        self.stacked = None
+        self._build_ui()
+        self.sidebar.set_current("home")
 
     def showEvent(self, event) -> None:
         """Первый показ всегда разворачивает главное окно.
@@ -713,11 +759,12 @@ class MainWindow(QMainWindow):
             return
 
     def _toggle_theme(self) -> None:
-        """Переключает светлую и тёмную тему.
+        """Переключает светлую и тёмную тему сразу, без перезапуска.
 
-        Виджеты запоминают цвета в момент создания (стили в ``__init__``),
-        поэтому применить новую палитру к уже открытым окнам нельзя:
-        выбор сохраняется в настройках и применяется после перезапуска.
+        Виджеты запоминают цвета в момент создания, поэтому новая палитра
+        применяется к пересобранному главному окну
+        (:mod:`app.ui_qt.theme_switch`). Выбор сохраняется в настройках, так
+        что следующий запуск начнётся с той же темы.
         """
         if not _state.filepath:
             QMessageBox.warning(
@@ -726,14 +773,7 @@ class MainWindow(QMainWindow):
                 "Папка данных не задана — сохранить выбор темы некуда.",
             )
             return
-        # Переключаем относительно сохранённого значения: если выбор уже
-        # сделан, но программа ещё не перезапускалась, повторный клик его
-        # отменяет, а не спрашивает то же самое заново.
-        try:
-            stored = settings_repo.get_setting(_state.filepath, "ui_theme", Theme.mode)
-        except Exception:  # noqa: BLE001 — база может быть занята
-            stored = Theme.mode
-        target = "light" if Theme.normalize_mode(stored) == "dark" else "dark"
+        target = "light" if Theme.mode == "dark" else "dark"
         try:
             settings_repo.set_setting(_state.filepath, "ui_theme", target)
         except Exception as exc:  # noqa: BLE001 — база может быть занята
@@ -743,47 +783,17 @@ class MainWindow(QMainWindow):
                 f"Не удалось записать настройку темы:\n{exc}",
             )
             return
+        # Окно пересобирается целиком: из обработчика кнопки этого делать
+        # нельзя, оно удалится из-под собственного сигнала.
+        QTimer.singleShot(0, self, lambda: self._apply_theme_now(target))
 
-        if target == Theme.mode:
-            # Выбор уже сделан, но перезапуска не было: повторный клик
-            # возвращает прежнюю тему и отменяет отложенную смену.
-            self._show_toast("Смена темы отменена", 4000)
-            return
+    def _apply_theme_now(self, target: str) -> None:
+        """Пересобирает содержимое окна под уже сохранённую тему."""
+        from app.ui_qt.theme_switch import switch_theme
 
-        name = "тёмную" if target == "dark" else "светлую"
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle("Смена темы")
-        box.setText(f"Включить {name} тему?")
-        box.setInformativeText(
-            "Интерфейс перерисуется после перезапуска программы."
-        )
-        restart_btn = box.addButton(
-            "Перезапустить", QMessageBox.ButtonRole.AcceptRole
-        )
-        later_btn = box.addButton("Позже", QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(restart_btn)
-        box.exec()
-        if box.clickedButton() is restart_btn:
-            self._restart_app()
-        elif box.clickedButton() is later_btn:
-            self._show_toast("Тема применится при следующем запуске", 5000)
-
-    def _restart_app(self) -> None:
-        """Перезапускает программу, чтобы применить новую тему."""
-        from app.core.self_update import relaunch
-
-        if not relaunch():
-            QMessageBox.warning(
-                self,
-                "Не удалось перезапустить",
-                "Закройте программу и запустите её снова — тема применится "
-                "при следующем запуске.",
-            )
-            return
-        app = QApplication.instance()
-        if app is not None:
-            app.quit()
+        switch_theme(self, target)
+        name = "Тёмная" if target == "dark" else "Светлая"
+        self.show_toast(f"Тема: {name.lower()}", 3000)
 
     def _open_admin_window(self):
         """Открыть Qt-админку."""

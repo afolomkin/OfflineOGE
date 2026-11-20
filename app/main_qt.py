@@ -239,7 +239,8 @@ def _apply_theme(app) -> str:
 
     Вызывается после :func:`_bootstrap_state` (нужна папка данных с
     настройкой ``ui_theme``) и строго до создания главного окна: окна
-    подставляют цвета в свои стили в момент создания.
+    подставляют цвета в свои стили в момент создания. На лету тему
+    переключает :mod:`app.ui_qt.theme_switch`.
     """
     mode = "light"
     if _state.filepath and not getattr(_state, "db_busy", False):
@@ -247,20 +248,10 @@ def _apply_theme(app) -> str:
             mode = settings_repo.get_setting(_state.filepath, "ui_theme", "light")
         except Exception as exc:  # noqa: BLE001 — тема не важнее запуска
             print(f"[Qt] тема не прочитана: {exc}")
-    mode = Theme.apply(mode)
 
-    app.setPalette(Theme.palette())
-    app.setStyleSheet(Theme.qss())
+    from app.ui_qt.theme_switch import apply_theme
 
-    # Стиль matplotlib задаётся в rcParams на импорте модуля — при смене
-    # темы его нужно пересобрать, иначе оси и фон графиков остаются светлыми.
-    try:
-        from app.ui_qt.design.charts import configure_matplotlib
-
-        configure_matplotlib()
-    except Exception as exc:  # noqa: BLE001
-        print(f"[Qt] стиль графиков не обновлён: {exc}")
-
+    mode = apply_theme(app, mode)
     print(f"[Qt] тема: {mode}")
     return mode
 
