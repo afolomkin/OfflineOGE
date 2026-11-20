@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 import datetime
+from dataclasses import dataclass
+from functools import partial
 
-from PySide6.QtCore import Signal, Qt, QTimer
+from PySide6.QtCore import Signal, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -61,9 +63,40 @@ from app.ui_qt.stats.common import (
     stats_table,
 )
 from app.ui_qt.stats.period import PeriodSelector
+from app.ui_qt.stats.single_flight import SingleFlightLoader
 from app.ui_qt.theme import Theme
 
 DANGER_SOFT = "#FEF2F2"
+
+
+@dataclass(frozen=True)
+class _SummaryQuery:
+    db_path: str
+    klass: str
+    start: datetime.date
+    end: datetime.date
+    only_exam: bool
+    academic_year: str | None
+    task_count: int
+
+
+def _load_summary(query: _SummaryQuery) -> list[ClassSummaryRecord]:
+    """SQLite-загрузка с неизменяемым снимком фильтров (только worker)."""
+    return load_class_summary(
+        query.db_path,
+        query.klass,
+        query.start,
+        query.end,
+        only_exam=query.only_exam,
+        academic_year=query.academic_year,
+        task_count=query.task_count,
+    )
+
+
+def _load_classes() -> list[str]:
+    """Список классов читается в том же worker-паттерне, что и таблица."""
+    return load_class_list()
+
 
 def _table_headers(num_tasks: int) -> list[str]:
     return (
@@ -82,9 +115,33 @@ class ClassSummaryPage(QWidget):
         super().__init__(parent)
         self._records: list[ClassSummaryRecord] = []
         self._num_tasks = current_profile().task_count
+        self._table_num_tasks: int | None = None
+        self._chart_figure = None
+        self._chart_canvas = None
+        self._chart_ax = None
+        self._active_query: _SummaryQuery | None = None
+        self._closed = False
+        self._loader = SingleFlightLoader(self)
+        self._classes_loader = SingleFlightLoader(self)
         self._build_ui()
         self._load_classes()
-        QTimer.singleShot(0, self.refresh)
+
+    # -------------------------------------------------------------- lifetime
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        # Возврат на страницу всегда получает свежий снимок БД.
+        self.refresh()
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self._loader.invalidate()
+        super().hideEvent(event)
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._closed = True
+        self._active_query = None
+        self._loader.close()
+        self._classes_loader.close()
+        super().closeEvent(event)
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
@@ -198,6 +255,9 @@ class ClassSummaryPage(QWidget):
         self.chart_layout = QVBoxLayout(self.chart_holder)
         self.chart_layout.setContentsMargins(10, 4, 10, 4)
         self.chart_layout.setSpacing(0)
+        self._chart_empty = empty_state("Нет данных за выбранный период")
+        self.chart_layout.addWidget(self._chart_empty)
+        self.chart_layout.addStretch()
         chart_card.addWidget(self.chart_holder)
         # График — компактная полоса внизу: фиксированная высота, чтобы
         # всё оставшееся место досталось таблице.
@@ -210,9 +270,16 @@ class ClassSummaryPage(QWidget):
 
     # -------------------------------------------------------------- filters
     def _load_classes(self) -> None:
-        from app.ui_qt.stats.class_dynamics import load_class_list
+        self._classes_loader.submit(
+            "classes",
+            _load_classes,
+            self._on_classes_loaded,
+            self._on_classes_error,
+        )
 
-        values = load_class_list()
+    def _on_classes_loaded(self, values: list[str]) -> None:
+        if self._closed:
+            return
         self.class_combo.blockSignals(True)
         self.class_combo.clear()
         self.class_combo.addItems(values)
@@ -222,61 +289,104 @@ class ClassSummaryPage(QWidget):
             if index >= 0:
                 self.class_combo.setCurrentIndex(index)
         self.class_combo.blockSignals(False)
+        self.refresh()
+
+    def _on_classes_error(self, exc: Exception) -> None:
+        if self._closed:
+            return
+        self.class_combo.blockSignals(True)
+        self.class_combo.clear()
+        self.class_combo.addItem("Нет данных")
+        self.class_combo.blockSignals(False)
+        if self.isVisible():
+            QMessageBox.critical(
+                self, "Ошибка", f"Не удалось загрузить список классов:\n{exc}"
+            )
 
     # --------------------------------------------------------------- render
     def refresh(self) -> None:
+        if self._closed:
+            return
+        if not self.isVisible():
+            # Фильтры могут измениться на скрытой странице: не запускаем SQL,
+            # а активный результат помечаем устаревшим до следующего показа.
+            self._loader.invalidate()
+            return
+
         klass = self.class_combo.currentText().strip()
         if not klass or klass == "Нет данных":
+            self._active_query = None
+            self._loader.invalidate()
             self._set_empty("Класс не выбран — данных для отображения нет")
             return
 
         start, end = self.period.period()
         if start > end:
+            self._active_query = None
+            self._loader.invalidate()
             self._set_empty("Начало периода позже конца — проверьте даты")
             return
 
-        try:
-            self._records = load_class_summary(
-                db_path(),
-                klass,
-                start,
-                end,
-                only_exam=self.only_exam_check.isChecked(),
-                academic_year=scope.current_academic_year() or None,
-            )
-        except Exception as exc:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить данные:\n{exc}")
+        query = _SummaryQuery(
+            db_path=db_path(),
+            klass=klass,
+            start=start,
+            end=end,
+            only_exam=self.only_exam_check.isChecked(),
+            academic_year=scope.current_academic_year() or None,
+            task_count=current_profile().task_count,
+        )
+        self._active_query = query
+        self._loader.submit(
+            query,
+            partial(_load_summary, query),
+            partial(self._on_summary_loaded, query),
+            partial(self._on_summary_error, query),
+        )
+
+    def _on_summary_loaded(
+        self, query: _SummaryQuery, records: list[ClassSummaryRecord]
+    ) -> None:
+        # generation проверяет SingleFlightLoader; ключ дополнительно связывает
+        # результат с полным снимком фильтров, а не только с номером запроса.
+        if self._closed or query != self._active_query:
+            return
+        if not self.isVisible():
             return
 
-        only_exam = self.only_exam_check.isChecked()
-        prefix = "Сдают ОГЭ" if only_exam else "Учеников"
-        self.count_label.setText(f"{prefix}: {len(self._records)}")
-
-        if self._records:
-            self._num_tasks = len(self._records[0].scores)
-        else:
-            self._num_tasks = current_profile().task_count
+        self._records = records
+        prefix = "Сдают ОГЭ" if query.only_exam else "Учеников"
+        self.count_label.setText(f"{prefix}: {len(records)}")
+        self._num_tasks = (
+            len(records[0].scores) if records else query.task_count
+        )
         self._apply_table_layout()
         self._fill_table()
         self._draw_chart()
 
+    def _on_summary_error(self, query: _SummaryQuery, exc: Exception) -> None:
+        if self._closed or query != self._active_query:
+            return
+        if not self.isVisible():
+            return
+        QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить данные:\n{exc}")
+
     def _set_empty(self, text: str) -> None:
         self._records = []
         self.table.setRowCount(0)
-        self._clear_chart()
-        self.chart_layout.addWidget(empty_state(text))
-        self.chart_layout.addStretch()
+        self._set_chart_empty(text)
         self.count_label.setText("Учеников: 0")
 
-    def _clear_chart(self) -> None:
-        while self.chart_layout.count():
-            item = self.chart_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+    def _set_chart_empty(self, text: str) -> None:
+        if self._chart_canvas is not None:
+            self._chart_canvas.hide()
+        self._chart_empty.setText(text)
+        self._chart_empty.show()
 
     # ---------------------------------------------------------------- table
     def _apply_table_layout(self) -> None:
+        if self._table_num_tasks == self._num_tasks:
+            return
         table = self.table
         table.setColumnCount(5 + self._num_tasks + 2)
         table.setHorizontalHeaderLabels(_table_headers(self._num_tasks))
@@ -289,30 +399,36 @@ class ClassSummaryPage(QWidget):
             table.setColumnWidth(column, 48)
         table.setColumnWidth(5 + self._num_tasks, 60)      # Сумма
         table.setColumnWidth(5 + self._num_tasks + 1, 64)  # Теория
+        self._table_num_tasks = self._num_tasks
 
     def _fill_table(self) -> None:
         table = self.table
-        table.setRowCount(len(self._records))
-        for row_index, record in enumerate(self._records):
-            values = (
-                str(row_index + 1),
-                str(record.test_id),
-                f"{record.fio} *".strip() if record.is_exam else record.fio,
-                str(record.grade),
-                record.record_date.strftime("%Y-%m-%d"),
-                *record.scores,
-                str(record.total),
-                str(record.theory_total),
-            )
-            row_background = QColor(DANGER_SOFT) if record.has_zero else None
-            for column, text in enumerate(values):
-                item = QTableWidgetItem(text)
-                if row_background is not None:
-                    item.setBackground(row_background)
-                if column in (2,):
-                    item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-                table.setItem(row_index, column, item)
-        table.resizeRowsToContents()
+        updates_enabled = table.updatesEnabled()
+        table.setUpdatesEnabled(False)
+        try:
+            table.setRowCount(len(self._records))
+            for row_index, record in enumerate(self._records):
+                values = (
+                    str(row_index + 1),
+                    str(record.test_id),
+                    f"{record.fio} *".strip() if record.is_exam else record.fio,
+                    str(record.grade),
+                    record.record_date.strftime("%Y-%m-%d"),
+                    *record.scores,
+                    str(record.total),
+                    str(record.theory_total),
+                )
+                row_background = QColor(DANGER_SOFT) if record.has_zero else None
+                for column, text in enumerate(values):
+                    item = QTableWidgetItem(text)
+                    if row_background is not None:
+                        item.setBackground(row_background)
+                    if column in (2,):
+                        item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+                    table.setItem(row_index, column, item)
+            table.resizeRowsToContents()
+        finally:
+            table.setUpdatesEnabled(updates_enabled)
 
     def _on_row_double_click(self, index) -> None:
         row = index.row() if hasattr(index, "row") else int(index)
@@ -338,11 +454,18 @@ class ClassSummaryPage(QWidget):
 
     # ---------------------------------------------------------------- chart
     def _draw_chart(self) -> None:
-        self._clear_chart()
         if not self._records:
-            self.chart_layout.addWidget(empty_state("Нет данных за выбранный период"))
-            self.chart_layout.addStretch()
+            self._set_chart_empty("Нет данных за выбранный период")
             return
+
+        if self._chart_canvas is None:
+            fig, canvas = make_figure()
+            fig.set_size_inches(12, 1.7)
+            canvas.setFixedHeight(170)
+            self.chart_layout.insertWidget(0, canvas)
+            self._chart_figure = fig
+            self._chart_canvas = canvas
+            self._chart_ax = fig.add_subplot(111)
 
         sums = [0] * self._num_tasks
         for record in self._records:
@@ -352,9 +475,10 @@ class ClassSummaryPage(QWidget):
                 except (IndexError, ValueError):
                     pass
 
-        fig, canvas = make_figure()
-        fig.set_size_inches(12, 1.7)
-        ax = fig.add_subplot(111)
+        self._chart_empty.hide()
+        self._chart_canvas.show()
+        ax = self._chart_ax
+        ax.clear()
         bars = ax.bar(
             range(1, self._num_tasks + 1), sums, color=Theme.PRIMARY, alpha=0.9
         )
@@ -369,11 +493,10 @@ class ClassSummaryPage(QWidget):
                 fontsize=8,
             )
         polish_axes(ax, grid_axis="y")
-        fig.subplots_adjust(left=0.05, right=0.995, top=0.95, bottom=0.14)
-
-        canvas.setFixedHeight(170)
-        self.chart_layout.addWidget(canvas)
-        self.chart_layout.addStretch()
+        self._chart_figure.subplots_adjust(
+            left=0.05, right=0.995, top=0.95, bottom=0.14
+        )
+        self._chart_canvas.draw_idle()
 
     # -------------------------------------------------------------- exports
     def _export_csv(self) -> None:
