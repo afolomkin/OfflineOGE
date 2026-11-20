@@ -107,6 +107,30 @@ SCREEN_TIMEOUT = 3.0
 #: отдельные значения вне пула (лог-экран — 10 с, сообщения — 5 с) заданы
 #: вызывающими модулями и здесь не видны.
 
+#: Потолок таймаута в «безопасном режиме»: база занята, ждать 15 с на каждый
+#: экран бессмысленно — приложение должно открыться и показать диагностику.
+DEGRADED_TIMEOUT = 1.0
+
+#: Включён ли безопасный режим (устанавливается при старте).
+_degraded = False
+
+
+def set_degraded(value: bool) -> None:
+    """Включает/выключает безопасный режим с короткими таймаутами."""
+    global _degraded
+    _degraded = bool(value)
+
+
+def is_degraded() -> bool:
+    return _degraded
+
+
+def _effective_timeout(timeout: float) -> float:
+    """Таймаут с учётом безопасного режима."""
+    if _degraded:
+        return min(float(timeout), DEGRADED_TIMEOUT)
+    return float(timeout)
+
 
 def _apply_timeout(connection: sqlite3.Connection, timeout: float) -> None:
     try:
@@ -131,6 +155,7 @@ def get_connection(
     ``Connection`` с ошибкой «SQLite objects created in a thread...».
     """
     db_path = _normalize_path(filepath)
+    timeout = _effective_timeout(timeout)
     thread_id = threading.get_ident()
     with _lock:
         _purge_dead_thread_entries(thread_id)
@@ -184,7 +209,7 @@ def open_read_connection(
     if not os.path.isfile(db_path):
         raise sqlite3.OperationalError(f"нет файла базы: {db_path}")
     uri = sqlite_uri(db_path)
-    connection = sqlite3.connect(uri, uri=True, timeout=timeout)
+    connection = sqlite3.connect(uri, uri=True, timeout=_effective_timeout(timeout))
     # Режим журнала и optimize пропускаются: запись в базу здесь запрещена.
     apply_read_pragmas(connection, db_path)
     return connection

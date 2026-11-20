@@ -18,6 +18,20 @@ import sqlite3
 #: полную миграцию сама, а готовая не заплатит ни одного лишнего запроса.
 SCHEMA_VERSION = 3
 
+#: Сколько ждать быструю проверку схемы. Если база занята, ждать 15 секунд
+#: на каждую таблицу бессмысленно: приложение должно открыться и показать
+#: «база занята», а миграцию можно повторить позже.
+FAST_PROBE_TIMEOUT = 1.0
+
+
+class DbBusy(sqlite3.OperationalError):
+    """База занята другой копией: миграцию сейчас выполнять нельзя.
+
+    Наследуется от ``sqlite3.OperationalError`` намеренно: старые вызовы,
+    которые ловят ``sqlite3.Error``, продолжают работать, а вызывающий код
+    может отличить занятость от настоящей ошибки схемы.
+    """
+
 _MAIN_SCHEMA = (
     """
     CREATE TABLE IF NOT EXISTS students (
@@ -302,8 +316,18 @@ def _backfill_finished_at(conn: sqlite3.Connection) -> None:
             continue
 
 
-def ensure_full_schema(base_path: str) -> str:
-    """Создаёт/дополняет ``database.db`` и возвращает путь к ней."""
+def _is_busy_error(exc: BaseException) -> bool:
+    """Похоже ли исключение SQLite на занятую базу."""
+    text = str(exc).lower()
+    return "locked" in text or "заблокирован" in text
+
+
+def ensure_full_schema(base_path: str, *, timeout: float = 15.0) -> str:
+    """Создаёт/дополняет ``database.db`` и возвращает путь к ней.
+
+    ``DbBusy`` — база занята другой копией: полную миграцию не начинаем,
+    иначе каждый ``CREATE TABLE IF NOT EXISTS`` ждёт весь ``timeout``.
+    """
     os.makedirs(base_path, exist_ok=True)
     db_path = database_path(base_path)
     # Быстрый путь для сетевой папки: если схема уже актуальна, не выполняем
@@ -312,17 +336,30 @@ def ensure_full_schema(base_path: str) -> str:
     # idx_tasks_image_path не создаётся при дублях, и такая база иначе
     # навсегда осталась бы без индекса.
     if os.path.exists(db_path):
+        probe = None
         try:
-            probe = sqlite3.connect(db_path, timeout=15)
+            probe = sqlite3.connect(db_path, timeout=min(timeout, FAST_PROBE_TIMEOUT))
             try:
                 version = probe.execute("PRAGMA user_version").fetchone()[0]
                 if int(version) >= SCHEMA_VERSION and not _missing_indexes(probe):
                     return db_path
+                # Схема устарела: сейчас начнётся запись. Проверяем, можно ли
+                # её вообще начать, иначе первый же CREATE будет ждать весь
+                # ``timeout`` (15 с) — а база занята надолго.
+                try:
+                    probe.execute("BEGIN IMMEDIATE")
+                    probe.execute("ROLLBACK")
+                except sqlite3.OperationalError as exc:
+                    if _is_busy_error(exc):
+                        raise DbBusy(str(exc)) from exc
             finally:
                 probe.close()
+        except sqlite3.OperationalError as exc:
+            if _is_busy_error(exc):
+                raise DbBusy(str(exc)) from exc
         except (sqlite3.Error, TypeError, ValueError):
             pass
-    conn = sqlite3.connect(db_path, timeout=15)
+    conn = sqlite3.connect(db_path, timeout=timeout)
     try:
         for statement in _MAIN_SCHEMA:
             conn.execute(statement)
@@ -374,6 +411,10 @@ def ensure_full_schema(base_path: str) -> str:
         # путь на следующем запуске снова пойдёт полной миграцией.
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.commit()
+    except sqlite3.OperationalError as exc:
+        if _is_busy_error(exc):
+            raise DbBusy(str(exc)) from exc
+        raise
     finally:
         conn.close()
     return db_path

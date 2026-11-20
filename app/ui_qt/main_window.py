@@ -18,7 +18,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QLinearGradient
 
 from app import _state
-from app.core import presence, settings_repo, test_history_repo
+from app.core import presence, settings_repo, test_history_repo, write_lease
 from app.core.student_profile_repo import load_profile
 from app.core.subject_profile import load_subject_profile
 from app.version import APP_VERSION
@@ -146,6 +146,12 @@ def _cleanup_presence_async(filepath: str) -> None:
             presence.cleanup_old(filepath)
         except Exception as exc:  # noqa: BLE001 — уборка необязательна
             print(f"[presence] очистка старых записей: {exc}")
+        try:
+            # Заявки «кто пишет» от давно закрытых копий: иначе админка
+            # показывала бы их как вероятных держателей блокировки.
+            write_lease.cleanup_old(filepath)
+        except Exception as exc:  # noqa: BLE001 — уборка необязательна
+            print(f"[write_lease] очистка старых заявок: {exc}")
 
     threading.Thread(
         target=worker, name="presence-cleanup", daemon=True
@@ -960,8 +966,77 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        self._db_banner = self._build_db_banner()
+        layout.addWidget(self._db_banner)
         layout.addWidget(self.stacked, 1)
+        self._set_db_busy(bool(getattr(_state, "db_busy", False)))
         return panel
+
+    def _build_db_banner(self) -> QFrame:
+        """Полоса «база занята» над страницами: видна и без чтения базы."""
+        frame = QFrame()
+        frame.setObjectName("db-busy-banner")
+        frame.setStyleSheet(
+            "QFrame#db-busy-banner {"
+            " background-color: #FDECEF;"
+            " border-bottom: 1px solid #F5C2CB;"
+            " }"
+        )
+        row = QHBoxLayout(frame)
+        row.setContentsMargins(16, 8, 16, 8)
+        row.setSpacing(10)
+
+        icon = QLabel()
+        icon.setPixmap(
+            qta.icon("fa5s.exclamation-triangle", color=Theme.DANGER).pixmap(16, 16)
+        )
+        row.addWidget(icon)
+
+        self._db_banner_text = QLabel()
+        self._db_banner_text.setWordWrap(True)
+        self._db_banner_text.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.DANGER};"
+            "background: transparent;"
+        )
+        row.addWidget(self._db_banner_text, 1)
+
+        self._db_banner_btn = QPushButton("Диагностика")
+        self._db_banner_btn.setCursor(Qt.PointingHandCursor)
+        self._db_banner_btn.setStyleSheet(
+            f"QPushButton {{ background: {Theme.DANGER}; color: white;"
+            "border: none; border-radius: 6px; padding: 5px 12px;"
+            f"font-size: {Theme.FONT_SIZE_BODY}px; font-weight: 600; }}"
+            "QPushButton:hover { background: #BE123C; }"
+        )
+        self._db_banner_btn.clicked.connect(self._open_admin_window)
+        row.addWidget(self._db_banner_btn)
+
+        frame.setVisible(False)
+        return frame
+
+    def _set_db_busy(self, busy: bool) -> None:
+        """Показывает/скрывает полосу «база занята»."""
+        banner = getattr(self, "_db_banner", None)
+        if banner is None:
+            return
+        if not busy:
+            banner.setVisible(False)
+            return
+        text = (
+            "База данных занята другой копией программы: изменения сейчас "
+            "не сохраняются, графики могут быть неполными. Откройте "
+            "«Диагностика» → «Здоровье базы», чтобы увидеть, кто держит базу."
+        )
+        self._db_banner_text.setText(text)
+        banner.setVisible(True)
+
+    def refresh_after_db_release(self) -> None:
+        """Вызывается, когда база освободилась: снимает полосу и обновляет экран."""
+        self._set_db_busy(False)
+        try:
+            self.chart_panel.refresh()
+        except Exception:  # noqa: BLE001 — база могла снова стать занятой
+            pass
 
     # ------------------------------------------------------------- тестирование
     def embed_test_window(self, window):

@@ -153,6 +153,28 @@ class PasswordDialog(QDialog):
         layout.addSpacing(10)
         layout.addWidget(hint)
 
+        # Пароль читается один раз при открытии окна: на занятой базе это
+        # короткая попытка (доли секунды), а не заморозка на каждое нажатие
+        # «Войти». Если база недоступна, используется локальная копия.
+        self._expected = ""
+        try:
+            self._expected = settings_repo.get_admin_password(_state.filepath or "")
+        except Exception:  # noqa: BLE001 — без базы вход в админку нужнее
+            self._expected = settings_repo.DEFAULT_ADMIN_PASSWORD
+        if getattr(_state, "db_busy", False):
+            note = QLabel(
+                "База занята: пароль проверяется по локальной копии. "
+                "Диагностика доступна в разделе «Здоровье базы»."
+            )
+            note.setWordWrap(True)
+            note.setStyleSheet(
+                f"font-size: 11px; color: {Theme.WARNING};"
+                "background: transparent;"
+            )
+            layout.addSpacing(4)
+            layout.addWidget(note)
+            self.setFixedSize(400, 278)
+
         self.password_entry = QLineEdit()
         self.password_entry.setEchoMode(QLineEdit.Password)
         self.password_entry.setFixedHeight(Theme.CONTROL_HEIGHT_LG)
@@ -176,7 +198,7 @@ class PasswordDialog(QDialog):
         self.password_entry.setFocus()
 
     def _check(self) -> None:
-        expected = settings_repo.get_admin_password(_state.filepath or "")
+        expected = self._expected or settings_repo.DEFAULT_ADMIN_PASSWORD
         if self.password_entry.text().strip() == expected:
             self.accept()
         else:
@@ -239,7 +261,12 @@ class AdminWindow(ShellWindow):
         super().__init__("Панель администратора", min_size=(1180, 680), parent=parent)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self._closed_emitted = False
-        self._last_section = DEFAULT_SECTION
+        # На занятой базе сразу открываем диагностику: «Записи» всё равно
+        # не прочитаются, а учителю нужно увидеть, кто держит базу.
+        initial_section = (
+            "health" if getattr(_state, "db_busy", False) else DEFAULT_SECTION
+        )
+        self._last_section = initial_section
         self._editor_windows: dict[str, QWidget] = {}
 
         logo_path = (
@@ -261,7 +288,7 @@ class AdminWindow(ShellWindow):
                     item[0], lambda section=item[0]: self._create_page(section)
                 )
 
-        self.navigate(DEFAULT_SECTION)
+        self.navigate(initial_section)
 
     # ------------------------------------------------------------- sections
     def on_sidebar_selected(self, section: str) -> None:

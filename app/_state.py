@@ -97,3 +97,9 @@ selected_student = None
 
 
 pending_test_data: dict | None = None
+
+#: База занята другой копией: старт идёт в «безопасном режиме» — без записи
+#: в базу, с быстрыми таймаутами и подсказкой в главном окне.
+db_busy: bool = False
+#: Когда (``time.monotonic``) последний раз проверяли занятость базы.
+db_busy_checked: float = 0.0

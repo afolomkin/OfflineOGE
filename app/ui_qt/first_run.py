@@ -49,6 +49,7 @@ from app.core.program_deploy import (
     program_source,
     validate_program_folder,
 )
+from app.core.schema import DbBusy
 from app.core.subject_profile import (
     SubjectProfile,
     default_grade_thresholds,
@@ -1272,6 +1273,12 @@ def ensure_first_run() -> bool:
                 open_existing_workspace(folder)
                 last_error = None
                 break
+            except DbBusy as exc:
+                # База занята не «на секунду»: её держит зависшая копия.
+                # Повторять бессмысленно, а модальное окно не даст войти
+                # в программу и открыть диагностику.
+                last_error = exc
+                break
             except Exception as exc:
                 last_error = exc
                 if not _is_lock_error(exc) or attempt == 2:
@@ -1280,6 +1287,10 @@ def ensure_first_run() -> bool:
                 time.sleep(1.5)
         if last_error is not None:
             print(f"[first_run] {last_error}")
+            if isinstance(last_error, DbBusy) or _is_lock_error(last_error):
+                # Главное окно покажет полосу «база занята» и кнопку
+                # «Диагностика» — это полезнее модального предупреждения.
+                return True
             # Молча продолжать нельзя: учитель должен понимать, почему
             # пропали данные или часть разделов.
             QMessageBox.warning(
@@ -1287,9 +1298,7 @@ def ensure_first_run() -> bool:
                 "Проблема с папкой данных",
                 f"Не удалось подготовить базу:\n{folder}\n\n{last_error}\n\n"
                 "Программа продолжит работу, но часть данных может быть "
-                "недоступна. Если в сообщении «database is locked», базу "
-                "удерживает другая копия программы: откройте «Админка → "
-                "Здоровье базы» и нажмите «Проверить блокировку».",
+                "недоступна.",
             )
         return True
 

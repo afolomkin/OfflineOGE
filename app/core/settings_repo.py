@@ -28,8 +28,21 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import tempfile
 
-from app.core.db_pool import SCREEN_TIMEOUT, close_connection, get_connection
+from app.core.db_pool import (
+    DEGRADED_TIMEOUT,
+    SCREEN_TIMEOUT,
+    close_connection,
+    get_connection,
+    is_degraded,
+)
+
+#: Локальный кэш пароля администратора: когда база занята или недоступна,
+#: пароль всё равно можно проверить. Файл лежит рядом с журналом ошибок и
+#: принадлежит только этому пользователю Windows.
+ADMIN_CACHE_DIRNAME = "OfflineOGE"
+ADMIN_CACHE_NAME = "admin_password.txt"
 
 
 SETTINGS_TABLE_SQL = """
@@ -55,7 +68,9 @@ def ensure_settings_table(db_path: str) -> None:
         conn.close()
 
 
-def get_settings(base_path: str, keys) -> dict[str, str]:
+def get_settings(
+    base_path: str, keys, *, timeout: float = 15.0
+) -> dict[str, str]:
     """Читает несколько ключей ``settings`` одним запросом.
 
     На сетевой папке каждый отдельный ``sqlite3.connect`` заметно дороже
@@ -68,8 +83,10 @@ def get_settings(base_path: str, keys) -> dict[str, str]:
     key_list = [str(key) for key in keys]
     if not key_list:
         return {}
+    if is_degraded():
+        timeout = min(timeout, DEGRADED_TIMEOUT)
     try:
-        conn = sqlite3.connect(db_path, timeout=15)
+        conn = sqlite3.connect(db_path, timeout=timeout)
         try:
             placeholders = ",".join("?" for _ in key_list)
             rows = conn.execute(
@@ -96,7 +113,7 @@ def _cache_key(base_path: str) -> str:
     return os.path.normcase(os.path.abspath(base_path)) if base_path else ""
 
 
-def preload_settings(base_path: str = "") -> int:
+def preload_settings(base_path: str = "", *, timeout: float = 15.0) -> int:
     """Читает всю таблицу ``settings`` одним запросом и включает кэш.
 
     Возвращает число загруженных ключей. При ошибке база просто читается
@@ -110,8 +127,10 @@ def preload_settings(base_path: str = "") -> int:
     db_path = get_database_path(path)
     if not os.path.exists(db_path):
         return 0
+    if is_degraded():
+        timeout = min(timeout, DEGRADED_TIMEOUT)
     try:
-        conn = sqlite3.connect(db_path, timeout=15)
+        conn = sqlite3.connect(db_path, timeout=timeout)
         try:
             rows = conn.execute("SELECT key, value FROM settings").fetchall()
         finally:
@@ -141,7 +160,13 @@ def _cached_value(base_path: str, key: str) -> tuple[bool, str | None]:
     return True, _preloaded_values.get(key)
 
 
-def get_setting(base_path: str, key: str, default: str | None = None) -> str | None:
+def get_setting(
+    base_path: str,
+    key: str,
+    default: str | None = None,
+    *,
+    timeout: float = SCREEN_TIMEOUT,
+) -> str | None:
     """Читает значение ключа ``key`` из таблицы ``settings``.
 
     Возвращает строку, либо ``default`` если ключа в таблице нет
@@ -157,7 +182,7 @@ def get_setting(base_path: str, key: str, default: str | None = None) -> str | N
     try:
         # Соединение из пула: одно открытие файла на десяток настроек
         # вместо отдельного подключения к сетевой базе на каждый ключ.
-        conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
+        conn = get_connection(db_path, timeout=timeout)
         row = conn.execute(
             "SELECT value FROM settings WHERE key = ?", (key,)
         ).fetchone()
@@ -298,24 +323,86 @@ def set_task_count(base_path: str, count) -> None:
     set_setting(base_path, "task_count", value)
 
 
+def _admin_cache_dir() -> str:
+    """Папка локального кэша пароля: та же, где лежит журнал ошибок."""
+    local = os.environ.get("LOCALAPPDATA", "").strip()
+    if local:
+        return os.path.join(local, ADMIN_CACHE_DIRNAME)
+    return os.path.join(tempfile.gettempdir(), ADMIN_CACHE_DIRNAME)
+
+
+def admin_cache_path() -> str:
+    """Путь к локальной копии пароля администратора."""
+    return os.path.join(_admin_cache_dir(), ADMIN_CACHE_NAME)
+
+
+def _read_admin_cache() -> str:
+    try:
+        with open(admin_cache_path(), "r", encoding="utf-8") as stream:
+            return stream.read().strip()
+    except OSError:
+        return ""
+
+
+def _write_admin_cache(value: str) -> None:
+    """Запоминает пароль локально: база может быть занята в следующий раз."""
+    try:
+        from app.core.app_paths import atomic_write_text
+
+        atomic_write_text(admin_cache_path(), value)
+    except Exception:  # noqa: BLE001 — кэш не важнее входа в админку
+        pass
+
+
 def get_admin_password(base_path: str = "") -> str:
     """Возвращает пароль администратора из ``settings.admin_password``.
 
-    Если ключа ещё нет (или он пустой), в базу записывается пароль по
-    умолчанию ``oCG9NA``. Это делает миграцию автоматической: старые базы
-    продолжают открываться тем же паролем, а новый ключ появляется сразу.
+    Чтение только читает: раньше отсутствующий ключ дописывался в базу, и
+    на занятой базе вход в админку зависал на 15 секунд (а при ошибке
+    записи — падал). Теперь найденный пароль запоминается в локальном
+    файле, и если база занята или недоступна, проверка идёт по нему, а
+    затем по паролю по умолчанию.
     """
     base_path = _resolve_base_path(base_path)
-    raw = get_setting(base_path, "admin_password", None)
+    raw = _read_admin_password_value(base_path)
     value = str(raw).strip() if raw is not None else ""
-    if not value:
-        value = DEFAULT_ADMIN_PASSWORD
-        if base_path:
+    if value:
+        _write_admin_cache(value)
+        return value
+    cached = _read_admin_cache()
+    if cached:
+        return cached
+    return DEFAULT_ADMIN_PASSWORD
+
+
+def _read_admin_password_value(base_path: str) -> str | None:
+    """Читает ``admin_password``, не открывая пишущее соединение пула.
+
+    На занятой базе открытие обычного соединения пула выполняет
+    ``PRAGMA optimize`` и другие настройки, которые ждут блокировку. Для
+    одного значения достаточно ``mode=ro``: он читает или сразу говорит
+    «занято», не пытаясь ничего записать.
+    """
+    db_path = get_database_path(base_path)
+    if not base_path or not os.path.exists(db_path):
+        return None
+    from app.core.db_pool import open_read_connection
+
+    connection = None
+    try:
+        connection = open_read_connection(db_path, timeout=0.3)
+        row = connection.execute(
+            "SELECT value FROM settings WHERE key = 'admin_password'"
+        ).fetchone()
+        return None if row is None else row[0]
+    except sqlite3.Error:
+        return None
+    finally:
+        if connection is not None:
             try:
-                set_setting(base_path, "admin_password", value)
-            except Exception:
+                connection.close()
+            except sqlite3.Error:
                 pass
-    return value
 
 
 def set_admin_password(base_path: str, password) -> None:
@@ -328,6 +415,7 @@ def set_admin_password(base_path: str, password) -> None:
             f"Пароль должен содержать не менее {MIN_ADMIN_PASSWORD_LENGTH} символов"
         )
     set_setting(base_path, "admin_password", value)
+    _write_admin_cache(value)
 
 
 def get_date_range(base_path: str, default_start: str, default_end: str) -> tuple[str, str]:

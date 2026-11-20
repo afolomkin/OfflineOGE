@@ -98,6 +98,9 @@ def read_set_txt() -> str:
                 raw = f.read().strip()
         except OSError:
             continue
+        # Блокнот сохраняет UTF-8 с BOM: без этой очистки путь становится
+        # относительным, и программа показывает мастер первого запуска.
+        raw = raw.lstrip("\ufeff").strip()
         if not raw:
             continue
         if os.path.isabs(raw):

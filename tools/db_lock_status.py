@@ -40,6 +40,8 @@ from app.core.app_paths import read_set_txt  # noqa: E402
 from app.core.computer_names import CACHE_FILENAME  # noqa: E402
 from app.core.db_guard import probe_lock  # noqa: E402
 from app.core.presence import STALE_AFTER_SECONDS, read_entries  # noqa: E402
+from app.core.write_lease import read_entries as read_writers  # noqa: E402
+from app.core.write_lease import STALE_AFTER_SECONDS as WRITER_STALE_SECONDS  # noqa: E402
 
 #: Заголовок горячего журнала SQLite (все нули — журнал уже не нужен).
 JOURNAL_MAGIC = b"\xd9\xd5\x05\xf9\x20\xa1\x63\xd7"
@@ -245,6 +247,32 @@ def _collect_clients(base_path: str, stale_hours: float) -> dict:
     return {"active": active, "stale": stale, "total": len(entries)}
 
 
+def _collect_writers(base_path: str) -> list[dict]:
+    """Заявки «кто пишет»: самый точный признак держателя блокировки."""
+    now = time.time()
+    try:
+        entries = read_writers(base_path, now=now)
+    except OSError:
+        return []
+    rows = []
+    for entry in entries:
+        rows.append(
+            {
+                "computer": entry.computer_name,
+                "user": entry.username,
+                "label": entry.label,
+                "started_at": entry.started_at,
+                "updated_at": entry.updated_at,
+                "heartbeat": entry.last_seen,
+                "age": entry.age(now),
+                "duration": entry.duration,
+                "stale": entry.stale(now),
+                "version": entry.version,
+            }
+        )
+    return rows
+
+
 def _integrity_check(database: str) -> str:
     import sqlite3
 
@@ -296,6 +324,7 @@ def _build_report(args: argparse.Namespace) -> dict:
         "modified": modified,
         "journal": journal,
         "probe": probe,
+        "writers": _collect_writers(base_path),
         "clients": _collect_clients(base_path, max(0.1, args.stale_hours)),
         "checked_at": time.time(),
     }
@@ -377,6 +406,34 @@ def _print_report(report: dict) -> None:
 
     print(f"Проверено: {_stamp(moment)}")
 
+    writers = report.get("writers") or []
+    if writers:
+        print(f"\nЗаявки на запись: {len(writers)}")
+        for row in writers:
+            if row["stale"]:
+                tail = f"НЕ ОТВЕЧАЕТ, {_age_text(row['age'])} назад"
+            else:
+                tail = f"пишет {_age_text(row['duration'])}"
+            if row["label"]:
+                tail += f": {row['label'][:90]}"
+            print(
+                f"  {_client_label(row, names):<34} {row['user'] or '—':<12} "
+                f"{row['version'] or '—':<8} {tail}"
+            )
+        stale_writers = [row for row in writers if row["stale"]]
+        if stale_writers:
+            print(
+                "  Зависшая заявка — самый вероятный держатель блокировки: "
+                + ", ".join(
+                    _client_label(row, names) for row in stale_writers[:4]
+                )
+            )
+    else:
+        print(
+            "\nЗаявок на запись нет: копии этой версии сейчас не пишут. "
+            "Блокировку может держать старая версия программы или служба сервера."
+        )
+
     clients = report["clients"]
     print(f"\nРаботают сейчас: {len(clients['active'])}")
     for row in clients["active"]:
@@ -406,19 +463,26 @@ def _print_report(report: dict) -> None:
     if probe and probe["locked"]:
         print(
             "\nЧто делать (с другого ПК блокировку снять нельзя):\n"
-            "  1. Включить/перезапустить программу на ПК из списка «Замолчали» —\n"
-            "     особенно на том, где стоит пометка о вероятном держателе.\n"
-            "  2. На сервере (там, где лежит общая папка): «Управление компьютером»\n"
-            "     → «Общие папки» → «Открытые файлы» → database.db → «Закрыть\n"
-            "     открытый файл». Это снимает блокировку сразу.\n"
-            "  3. Если доступа к серверу нет — перезапустить на нём службу Server\n"
-            "     (LanmanServer): рвутся все SMB-сессии вместе с блокировками.\n"
-            "  4. Подождать: сторож (app/core/db_guard.py) процесс не завершает.\n"
-            "     Пока запись не завершается, он пишет предупреждение в журнал\n"
-            "     ошибок и в свой журнал и повторяет мягкое прерывание запроса;\n"
-            "     длительные операции (импорт, массовое сохранение) вмешательство\n"
-            "     подавляют. Мёртвую SMB-сессию сервер отпускает по таймауту —\n"
-            "     обычно через 10–20 минут."
+            "  1. Если выше есть зависшая заявка на запись — это и есть держатель:\n"
+            "     закройте программу на этом ПК (диспетчер задач → OfflineOGE)\n"
+            "     или перезагрузите его.\n"
+            "  2. Если заявок нет — смотрите список «Замолчали»: копия, которая\n"
+            "     замолчала примерно тогда же, когда встала база, вероятнее всего\n"
+            "     держит блокировку. Закройте её или перезагрузите ПК.\n"
+            "  3. Сервер с общей папкой:\n"
+            "     • Windows: «Управление компьютером» → «Общие папки» → «Открытые\n"
+            "       файлы» → database.db → «Закрыть открытый файл»; либо\n"
+            "       перезапустить службу «Сервер» (LanmanServer).\n"
+            "     • Linux/Samba: «sudo smbstatus --locks», затем\n"
+            "       «sudo systemctl restart smbd» (или «sudo kill -9 <pid>»\n"
+            "       только для зависшей сессии).\n"
+            "  4. Чтобы зависшие сессии отпускали блокировку сами, на Samba:\n"
+            "     «deadtime = 10» в [global] файла /etc/samba/smb.conf,\n"
+            "     затем «sudo systemctl reload smbd».\n"
+            "  5. Сторож (app/core/db_guard.py) процесс не завершает: он пишет\n"
+            "     предупреждение в журнал и повторяет мягкое прерывание запроса.\n"
+            "     Длительные операции (импорт, массовое сохранение) вмешательство\n"
+            "     подавляют."
         )
 
 

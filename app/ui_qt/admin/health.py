@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import backup, db_guard, error_log, presence
+from app.core import backup, db_guard, error_log, presence, write_lease
 from app.core.db_health import build_report, delete_orphan_tests
 from app.ui_qt.common import ask_yes_no
 from app.ui_qt.design.widgets import Card, fit_table_columns, make_button
@@ -203,6 +203,8 @@ class HealthPage(QWidget):
         card.body.addLayout(top)
         self.lock_detail = _hint("")
         card.body.addWidget(self.lock_detail)
+        self.lock_writers = _hint("")
+        card.body.addWidget(self.lock_writers)
         self.lock_clients = _hint("")
         card.body.addWidget(self.lock_clients)
         return card
@@ -551,6 +553,7 @@ class HealthPage(QWidget):
             "background: transparent;"
         )
         self.lock_detail.setText(detail)
+        self._render_writers(status)
 
         stale = self._stale_clients(_state.filepath or "")
         if status is None or not status.locked:
@@ -573,6 +576,76 @@ class HealthPage(QWidget):
                 "Нажмите «Что делать»."
             )
         self.lock_clients.setVisible(True)
+
+    def _render_writers(self, status) -> None:
+        """Показывает заявки «кто пишет»: они и выдают держателя блокировки.
+
+        Заявку оставляет сама копия программы перед записью и обновляет,
+        пока запись идёт. Если компьютер завис, время в заявке замирает —
+        это и есть вероятный владелец блокировки на файловом сервере.
+        """
+        try:
+            entries = write_lease.read_entries(_state.filepath or "")
+        except Exception:  # noqa: BLE001 — диагностика не должна падать
+            entries = []
+        if not entries:
+            self.lock_writers.setText(
+                "Заявок на запись нет: копии этой версии сейчас в базу не "
+                "пишут. Блокировку может держать старая версия программы, "
+                "копирование файла, антивирус или служба сервера."
+            )
+            self.lock_writers.setStyleSheet(
+                f"font-size: 11px; color: {Theme.TEXT_TERTIARY};"
+                "background: transparent;"
+            )
+            self.lock_writers.setVisible(True)
+            return
+
+        moment = time.time()
+        stale = [entry for entry in entries if entry.stale(moment)]
+        long_running = [
+            entry
+            for entry in entries
+            if not entry.stale(moment) and entry.duration >= 60.0
+        ]
+        parts = []
+        for entry in entries[:6]:
+            if entry.stale(moment):
+                state = f"не отвечает {_format_age(entry.age(moment))}"
+            else:
+                state = f"пишет {_format_age(entry.duration)}"
+            parts.append(
+                entry.display_name()
+                + " — "
+                + state
+                + (f", операция: {entry.label}" if entry.label else "")
+            )
+        text = "Кто пишет в базу: " + "; ".join(parts) + "."
+        if stale:
+            names = ", ".join(entry.display_name() for entry in stale[:4])
+            text += (
+                f" Зависшие заявки: {names}. Вероятнее всего, базу держит "
+                "именно этот компьютер: закройте на нём программу или "
+                "перезагрузите его."
+            )
+        elif long_running:
+            names = ", ".join(entry.display_name() for entry in long_running[:4])
+            text += (
+                f" Долгая запись: {names}. Если это длится минутами, копия "
+                "могла зависнуть в commit: закройте её или перезагрузите ПК."
+            )
+        locked = bool(status is not None and getattr(status, "locked", False))
+        if stale and locked:
+            color = Theme.DANGER
+        elif long_running:
+            color = Theme.WARNING
+        else:
+            color = Theme.TEXT_TERTIARY
+        self.lock_writers.setStyleSheet(
+            f"font-size: 11px; color: {color}; background: transparent;"
+        )
+        self.lock_writers.setText(text)
+        self.lock_writers.setVisible(True)
 
     def _probe_lock(self) -> None:
         status = db_guard.probe_lock(_state.filepath, timeout=1.0)
@@ -604,12 +677,24 @@ class HealthPage(QWidget):
         QMessageBox.information(
             self,
             "Если база заблокирована",
-            "1. Нажмите «Проверить блокировку»: внизу появится список копий, "
-            "которые давно не отвечали.\n"
-            "2. Закройте программу на этих компьютерах или перезагрузите их — "
-            "именно запущенная копия держит database.db.\n"
-            "3. Если не помогло, перезапустите службу «Сервер» (LanmanServer) "
-            "на компьютере, где лежит папка данных.\n\n"
+            "1. Нажмите «Проверить блокировку» и посмотрите строку «Кто "
+            "пишет в базу». Если время заявки давно не обновлялось, этот "
+            "компьютер и держит блокировку: закройте на нём программу "
+            "(диспетчер задач → OfflineOGE) или перезагрузите его.\n"
+            "2. Если заявок нет, блокировку держит старая версия программы, "
+            "копирование файла, антивирус или служба файлового сервера.\n"
+            "3. Где лежит папка данных:\n"
+            "   • Windows-сервер или обычный ПК — перезапустите службу "
+            "«Сервер» (LanmanServer) либо компьютер;\n"
+            "   • Linux/Samba (например, SCHOOL-SERVER) — на сервере: "
+            "«sudo smbstatus --locks», затем «sudo systemctl restart smbd» "
+            "(или «sudo kill -9 <pid>» только для зависшей сессии);\n"
+            "   • NAS — перезапустите службу SMB в веб-панели.\n"
+            "4. Чтобы зависшие сессии отпускали блокировку сами, на Samba "
+            "добавьте «deadtime = 10» в раздел [global] файла "
+            "/etc/samba/smb.conf и выполните «sudo systemctl reload smbd».\n"
+            "5. Питание сервера не выключайте: оборванная запись оставляет "
+            "журнал, и база восстанавливается при следующем открытии.\n\n"
             f"Сторож базы: {state}, порог {db_guard.stuck_seconds():.0f} с. "
             "Когда незавершённая запись задерживается дольше порога, сторож "
             "пишет предупреждение в журнал ошибок и в журнал сторожа, "

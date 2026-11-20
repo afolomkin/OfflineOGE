@@ -53,6 +53,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable
 
+from app.core import write_lease
 from app.core.db_pool import sqlite_uri
 
 #: Через сколько секунд запись считается зависшей.
@@ -239,6 +240,7 @@ def _mark(connection: sqlite3.Connection, label: str) -> _WriteMark | None:
     if not _enabled:
         return None
     key = id(connection)
+    created = False
     with _marks_lock:
         current = _marks.get(key)
         # Если по этому id уже есть отметка другого соединения — заменяем.
@@ -256,7 +258,15 @@ def _mark(connection: sqlite3.Connection, label: str) -> _WriteMark | None:
             )
             current.last_active = current.started
             _marks[key] = current
-        return current
+            created = True
+    if created:
+        # Заявка «кто пишет» — вне замка: это запись файла на сетевой диск,
+        # и держать на ней замок отметок нельзя.
+        _lease_start(label)
+    else:
+        # Первая настоящая операция уточняет «BEGIN IMMEDIATE» в заявке.
+        _lease_touch(label)
+    return current
 
 
 def _start_activity(mark: _WriteMark | None) -> None:
@@ -278,10 +288,58 @@ def _end_activity(mark: _WriteMark | None) -> None:
 
 def _unmark(connection: sqlite3.Connection) -> None:
     key = id(connection)
+    removed = False
     with _marks_lock:
         current = _marks.get(key)
         if current is not None and current.connection is connection:
             del _marks[key]
+            removed = True
+    if removed:
+        _lease_sync()
+
+
+def _lease_start(label: str) -> None:
+    """Оставляет заявку «кто пишет» на время транзакции (см. write_lease)."""
+    try:
+        write_lease.start(label)
+    except Exception:  # noqa: BLE001 — диагностика не должна мешать записи
+        pass
+
+
+def _lease_touch(label: str) -> None:
+    """Уточняет операцию в уже открытой заявке."""
+    try:
+        write_lease.touch(label)
+    except Exception:  # noqa: BLE001 — диагностика не должна мешать записи
+        pass
+
+
+def _lease_sync() -> None:
+    """Приводит заявку к фактическому числу активных записей.
+
+    Счётчик заявки растёт в :func:`_lease_start`, а снижается только здесь:
+    по числу отметок сторожа. Так заявка не «зависает» навсегда, если
+    сторож сам убрал устаревшую отметку (транзакция завершилась без
+    ``commit``/``rollback`` на нашем пути).
+    """
+    with _marks_lock:
+        depth = len(_marks)
+    try:
+        write_lease.sync_depth(depth)
+    except Exception:  # noqa: BLE001 — диагностика не должна мешать записи
+        pass
+
+
+def set_lease_base(base_path: str, *, version: str = "") -> None:
+    """Указывает папку данных для заявок «кто пишет».
+
+    Вызывается после чтения ``set.txt``: сторож ставится ещё до него и
+    папки данных в этот момент не знает.
+    """
+    try:
+        write_lease.configure(base_path, version=version)
+    except Exception:  # noqa: BLE001 — диагностика не должна мешать запуску
+        pass
 
 
 def _in_transaction(connection: sqlite3.Connection) -> bool:
@@ -624,6 +682,9 @@ def _watchdog_loop(
                 ):
                     mark.last_interrupt = now
                     interrupts.append((mark, age))
+        # Отметки могли исчезнуть (завершённые или устаревшие): держим
+        # заявку «кто пишет» в согласии с их фактическим числом.
+        _lease_sync()
         # Журнал, сообщения и interrupt — вне блокировки, чтобы не
         # задерживать завершающие commit/rollback из рабочих потоков.
         for mark, age in warnings:
@@ -684,6 +745,17 @@ def install(
     if _installed:
         return
     _installed = True
+
+    # Папка данных может быть уже известна (set.txt): заявки «кто пишет»
+    # нужны и на старте, до чтения настроек в main_qt.
+    try:
+        from app.core.app_paths import read_set_txt
+
+        folder = read_set_txt()
+        if folder:
+            set_lease_base(folder)
+    except Exception:  # noqa: BLE001 — диагностика не должна мешать запуску
+        pass
 
     if notifier is not None:
         set_notifier(notifier)
@@ -825,6 +897,7 @@ __all__ = [
     "long_operation",
     "probe_lock",
     "recent_events",
+    "set_lease_base",
     "set_notifier",
     "stuck_seconds",
     "track_write",

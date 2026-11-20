@@ -8,12 +8,12 @@ if PACKAGE_DIR not in sys.path:
     sys.path.insert(0, PACKAGE_DIR)
 
 from app import _state
-from app.core import db_guard
+from app.core import db_guard, db_pool
 from app.core import settings_repo, tasks_repository, test_history_repo  # noqa: F401 — triggers _deps before Qt
 from app.core import single_instance
 from app.core.app_paths import read_set_txt, resource_path
 from app.core.data_manager import read_students_from_db  # noqa: F401 — triggers _deps before Qt
-from app.core.schema import ensure_full_schema
+from app.core.schema import DbBusy, ensure_full_schema
 from app.core.subject_profile import load_subject_profile
 from app.core.utils import Utils
 from app.version import APP_VERSION
@@ -141,18 +141,47 @@ def _start_startup_backup() -> None:
     threading.Thread(target=_worker, name="startup-backup", daemon=True).start()
 
 
+def _probe_busy(filepath: str) -> bool:
+    """Быстро проверяет, занята ли база записью. Исключений не бросает."""
+    if not filepath:
+        return False
+    try:
+        return bool(db_guard.probe_lock(filepath, timeout=1.2).locked)
+    except Exception:  # noqa: BLE001 — проба не должна мешать запуску
+        return False
+
+
 def _bootstrap_state():
     fp = read_set_txt()
     _state.filepath = os.path.normpath(fp) if fp else ""
     if not _state.filepath:
         print("[Qt] Папка данных не задана — мастер настройки не завершён.")
-    else:
-        # Один SELECT всей таблицы settings вместо десятка соединений с
-        # базой во время старта. Кэш снимается после создания главного окна.
+        return
+
+    # Заявки «кто пишет» и проба занятости — до чтения настроек. На занятой
+    # базе старт не должен ждать 15 секунд на каждый запрос: окно открывается
+    # в безопасном режиме, а настройки подтянутся, когда база освободится.
+    db_guard.set_lease_base(_state.filepath, version=APP_VERSION)
+    busy = _probe_busy(_state.filepath)
+    _state.db_busy = busy
+    _state.db_busy_checked = time.monotonic()
+    db_pool.set_degraded(busy)
+    if busy:
+        print("[Qt] база занята: безопасный режим, настройки по умолчанию")
+        _state.GRAPH_START_DATE = "2022-09-01"
+        _state.GRAPH_END_DATE = "2026-12-31"
         try:
-            settings_repo.preload_settings(_state.filepath)
-        except Exception as exc:
-            print(f"[Qt] настройки не предзагружены: {exc}")
+            _state.utils = Utils(_state.filepath)
+        except Exception as exc:  # noqa: BLE001 — без Utils окно всё равно нужно
+            print(f"[Qt] Utils не создан: {exc}")
+        return
+
+    # Один SELECT всей таблицы settings вместо десятка соединений с
+    # базой во время старта. Кэш снимается после создания главного окна.
+    try:
+        settings_repo.preload_settings(_state.filepath)
+    except Exception as exc:
+        print(f"[Qt] настройки не предзагружены: {exc}")
 
     try:
         sd = settings_repo.get_date_range(
@@ -170,6 +199,12 @@ def _bootstrap_state():
     try:
         if _state.filepath:
             ensure_full_schema(_state.filepath)
+    except DbBusy as e:
+        # База занята между пробой и миграцией: переходим в безопасный
+        # режим, чтобы не ждать 15 секунд на каждую таблицу.
+        print(f"[schema] база занята: {e}")
+        _state.db_busy = True
+        db_pool.set_degraded(True)
     except Exception as e:
         print(f"[schema] {e}")
 
@@ -207,7 +242,7 @@ def _apply_theme(app) -> str:
     подставляют цвета в свои стили в момент создания.
     """
     mode = "light"
-    if _state.filepath:
+    if _state.filepath and not getattr(_state, "db_busy", False):
         try:
             mode = settings_repo.get_setting(_state.filepath, "ui_theme", "light")
         except Exception as exc:  # noqa: BLE001 — тема не важнее запуска
@@ -265,6 +300,41 @@ def _create_app():
     return app
 
 
+def _watch_database_release(window) -> None:
+    """Пока база занята, раз в 15 с проверяет, не освободилась ли она.
+
+    Так учитель не перезапускает программу: как только блокировка снята,
+    настройки перечитываются, полоса «база занята» исчезает, графики
+    обновляются. Проверка идёт в главном потоке и занимает ~1 с.
+    """
+    if not getattr(_state, "db_busy", False):
+        return
+    delay_ms = 15000
+
+    def _poll() -> None:
+        if not getattr(_state, "db_busy", False):
+            return
+        if _probe_busy(_state.filepath):
+            QTimer.singleShot(delay_ms, _poll)
+            return
+        print("[Qt] база освободилась: перечитываю настройки")
+        try:
+            _bootstrap_state()
+        except Exception as exc:  # noqa: BLE001 — окно уже открыто
+            print(f"[Qt] повторное чтение настроек: {exc}")
+        db_pool.set_degraded(bool(getattr(_state, "db_busy", False)))
+        try:
+            window.show_toast("База освободилась — данные снова доступны", 6000)
+        except Exception:  # noqa: BLE001 — тост не важнее работы
+            pass
+        try:
+            window.refresh_after_db_release()
+        except Exception:  # noqa: BLE001 — окно могло закрыться
+            pass
+
+    QTimer.singleShot(delay_ms, _poll)
+
+
 def _run_qt(app):
     """Создаёт главное окно в главном потоке (QApplication уже существует)."""
     # Импорт моста в Qt-потоке — QObject создаётся здесь
@@ -286,6 +356,8 @@ def _run_qt(app):
     # применяют showMaximized() до окончательного расчёта рамки.
     maximize_window(win)
     QTimer.singleShot(0, win, win.showMaximized)
+    # База могла быть занята на старте: ждём её освобождения в фоне.
+    _watch_database_release(win)
     # После обновления программа запускается из отсоединённого cmd-скрипта:
     # Windows не отдаёт такому процессу передний план, и окно остаётся за тем,
     # из которого программу открывали. Просим фокус повторно, когда окно уже

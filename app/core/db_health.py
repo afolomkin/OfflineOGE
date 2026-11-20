@@ -78,7 +78,7 @@ def _connect(base_path: str) -> sqlite3.Connection | None:
     if not base_path or not os.path.isfile(path):
         return None
     try:
-        return sqlite3.connect(sqlite_uri(path), uri=True, timeout=1.0)
+        return sqlite3.connect(sqlite_uri(path), uri=True, timeout=0.5)
     except sqlite3.Error:
         return None
 
@@ -228,6 +228,20 @@ def build_report(base_path: str, *, orphan_limit: int = 200) -> HealthReport:
             integrity_ok=False,
             integrity_message="не удалось открыть базу",
             error="не удалось открыть базу",
+        )
+    # Быстрая проверка «база вообще читается»: на занятой базе каждый
+    # следующий SELECT ждал бы свой таймаут, и страница открывалась бы
+    # десятки секунд — ровно тогда, когда она нужнее всего.
+    try:
+        conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+    except sqlite3.Error as exc:
+        conn.close()
+        return HealthReport(
+            database_size=_file_size(database),
+            drafts_size=_file_size(drafts),
+            integrity_ok=False,
+            integrity_message=f"база не читается: {exc}",
+            error=f"база не читается: {exc}",
         )
     try:
         counts = count_items(conn)
