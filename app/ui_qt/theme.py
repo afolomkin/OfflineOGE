@@ -17,6 +17,7 @@ from PySide6.QtGui import QPalette, QColor
 
 class Theme:
     FONT_FAMILY = "Segoe UI"
+    FONT_FAMILY_MONO = "Consolas"
     FONT_SIZE_SMALL = 10
     FONT_SIZE_NORMAL = 12
     FONT_SIZE_LARGE = 14
@@ -125,6 +126,9 @@ class Theme:
     # всего, поэтому цвета вынесены отдельно от TEXT_PRIMARY.
     TOOLTIP_BG = "#0F172A"
     TOOLTIP_TEXT = "#FFFFFF"
+    TOAST_BG = "#0F172A"
+    TOAST_TEXT = "#FFFFFF"
+    TOAST_ERROR_BG = "#BE123C"
 
     #: Действующая тема: ``"light"`` или ``"dark"``.
     mode = "light"
@@ -200,6 +204,9 @@ class Theme:
         "SIDEBAR_LIGHT_BORDER": "#243044",
         "TOOLTIP_BG": "#020617",
         "TOOLTIP_TEXT": "#E2E8F0",
+        "TOAST_BG": "#020617",
+        "TOAST_TEXT": "#E2E8F0",
+        "TOAST_ERROR_BG": "#9F1239",
     }
 
     @classmethod

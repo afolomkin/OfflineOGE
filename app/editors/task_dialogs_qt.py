@@ -17,17 +17,16 @@ from PySide6.QtWidgets import (
     QDialog,
     QGridLayout,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPushButton,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QSplitter,
 )
 
 from app import _state
@@ -37,7 +36,20 @@ from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import list_tasks, upsert_task
 from app.core import log_repo, ref_cache, test_history_repo
-from app.ui_qt.design.widgets import remove_window_close_button
+from app.ui_qt.common import ask_yes_no
+from app.ui_qt.design.widgets import (
+    Card,
+    FilterBar,
+    ImagePreviewLabel,
+    PageHeader,
+    filter_label,
+    fit_window_to_screen,
+    make_button,
+    make_table,
+    page_background,
+    remove_window_close_button,
+    show_message,
+)
 from app.ui_qt.theme import Theme
 
 
@@ -46,50 +58,30 @@ def _parent_window():
 
 
 def _styled_table(headers, widths=None):
-    table = QTableWidget(0, len(headers))
-    table.setHorizontalHeaderLabels(headers)
-    table.verticalHeader().setVisible(False)
-    table.setAlternatingRowColors(True)
-    table.setSelectionBehavior(QTableWidget.SelectRows)
+    table = make_table(headers)
     table.setSelectionMode(QTableWidget.SingleSelection)
-    table.setEditTriggers(QTableWidget.NoEditTriggers)
-    header = table.horizontalHeader()
-    header.setStretchLastSection(True)
     if widths:
         for col, width in enumerate(widths):
             table.setColumnWidth(col, width)
-    table.setStyleSheet(
-        f"QTableWidget {{ background: {Theme.BG_PANEL}; border: 1px solid {Theme.BORDER};"
-        f" border-radius: 6px; gridline-color: {Theme.DIVIDER}; }}"
-        f"QHeaderView::section {{ background: {Theme.BG_CARD}; border: none;"
-        f" border-bottom: 1px solid {Theme.BORDER}; padding: 6px; font-weight: bold; }}"
-    )
+    table.horizontalHeader().setStretchLastSection(True)
     return table
 
 
-def _btn(text, primary=False, danger=False):
-    btn = QPushButton(text)
-    btn.setCursor(Qt.PointingHandCursor)
-    if primary:
-        color, hover = Theme.PRIMARY, Theme.PRIMARY_HOVER
-    elif danger:
-        color, hover = Theme.DANGER, "#BE123C"
-    else:
-        color, hover = Theme.BG_PANEL, Theme.BG_CARD
-    text_color = "white" if (primary or danger) else Theme.TEXT_PRIMARY
-    border = "" if (primary or danger) else f" border: 1px solid {Theme.BORDER};"
-    btn.setStyleSheet(
-        f"QPushButton {{ background: {color}; color: {text_color};{border}"
-        f" border-radius: 6px; padding: 8px 14px; font-weight: bold; }}"
-        f"QPushButton:hover {{ background: {hover}; }}"
-    )
-    return btn
+def _btn(text, primary=False, danger=False, icon=None):
+    kind = "primary" if primary else "danger" if danger else "secondary"
+    return make_button(text, kind, icon)
 
 
 def _field(text):
-    label = QLabel(text)
-    label.setStyleSheet(f"color: {Theme.TEXT_SECONDARY};")
-    return label
+    return filter_label(text)
+
+
+def _warn(parent, title, text):
+    return show_message(parent, QMessageBox.Warning, title, text)
+
+
+def _info(parent, title, text):
+    return show_message(parent, QMessageBox.Information, title, text)
 
 
 # --------------------------------------------------------------------------- #
@@ -97,31 +89,39 @@ def _field(text):
 # --------------------------------------------------------------------------- #
 
 class _AddTaskDialog(QDialog):
-    PREVIEW_W, PREVIEW_H = 600, 500
-
     def __init__(self, task_type=None, skill_id=None, on_save_callback=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Добавить задачу")
         remove_window_close_button(self)
         self.resize(1400, 900)
+        fit_window_to_screen(self, min_size=(900, 600))
         self._on_save_callback = on_save_callback
         self._image = None  # QPixmap текущего изображения
         self._db_path = os.path.join(_state.filepath, "database.db") if _state.filepath else ""
 
-        root = QHBoxLayout(self)
+        page_background(self)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
+        header = PageHeader(
+            "Новое задание",
+            f"Банк заданий {_state.oge_title}: изображение, ответ, уровень и микронавыки",
+            "fa5s.plus-square",
+        )
+        root.addWidget(header)
+
+        body = QHBoxLayout()
+        body.setSpacing(12)
+        root.addLayout(body, 1)
 
         # -------- левая половина: изображение и поля ---------------------
-        left = QVBoxLayout()
-        root.addLayout(left, 0)
+        left_card = Card(margins=(14, 12, 14, 12), spacing=10)
+        left = left_card.body
+        body.addWidget(left_card, 3)
 
-        self.preview = QLabel("Вставьте изображение из буфера обмена")
-        self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setFixedSize(self.PREVIEW_W, self.PREVIEW_H)
-        self.preview.setStyleSheet(
-            f"background: white; border: 2px solid {Theme.BORDER}; border-radius: 4px;"
-            f" color: {Theme.TEXT_MUTED};"
-        )
-        left.addWidget(self.preview)
+        self.preview = ImagePreviewLabel(min_size=(380, 280))
+        self.preview.show_message("Вставьте изображение из буфера обмена")
+        left.addWidget(self.preview, 1)
 
         form = QGridLayout()
         left.addLayout(form)
@@ -146,49 +146,54 @@ class _AddTaskDialog(QDialog):
         form.setColumnStretch(1, 1)
 
         left.addStretch()
-        paste_btn = _btn("📋 Вставить изображение")
+        paste_btn = _btn("Вставить изображение", icon="fa5s.paste")
         paste_btn.clicked.connect(self._insert_image)
         left.addWidget(paste_btn)
-        save_btn = _btn("💾 Сохранить", primary=True)
+        save_btn = _btn("Сохранить", primary=True, icon="fa5s.save")
         save_btn.clicked.connect(self._save_data)
         left.addWidget(save_btn)
-        close_btn = _btn("✕ Закрыть", danger=True)
+        close_btn = _btn("Закрыть", icon="fa5s.times")
         close_btn.clicked.connect(self.close)
         left.addWidget(close_btn)
 
         # -------- правая половина: навыки --------------------------------
-        right = QVBoxLayout()
-        root.addLayout(right, 1)
+        right_card = Card(margins=(14, 12, 14, 12), spacing=8)
+        right = right_card.body
+        body.addWidget(right_card, 2)
 
-        caption = QLabel("Доступные микронавыки:")
-        caption.setStyleSheet("font-weight: bold;")
+        caption = QLabel("Доступные микронавыки")
+        caption.setProperty("role", "cardTitle")
         right.addWidget(caption)
 
         self.skills_list = QListWidget()
+        self.skills_list.setTextElideMode(Qt.ElideRight)
+        self.skills_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.skills_list.itemDoubleClicked.connect(lambda _item: self._add_selected_skill())
         right.addWidget(self.skills_list, 1)
 
         prio_row = QHBoxLayout()
-        prio_row.addWidget(_field("Приоритет:"))
+        prio_row.addWidget(_field("Приоритет"))
         self.priority_combo = QComboBox()
         self.priority_combo.addItems(["низкий", "средний", "высокий"])
         self.priority_combo.setCurrentText("средний")
-        prio_row.addWidget(self.priority_combo)
-        prio_row.addStretch()
+        prio_row.addWidget(self.priority_combo, 1)
         right.addLayout(prio_row)
 
+        right.addWidget(_field("Навыки в задании"))
         self.selected_table = _styled_table(["Навык", "Приоритет"], widths=[430])
         right.addWidget(self.selected_table, 1)
 
-        add_btn = _btn("➕ Добавить к задаче")
+        actions = QHBoxLayout()
+        add_btn = _btn("Добавить", primary=True, icon="fa5s.plus")
         add_btn.clicked.connect(self._add_selected_skill)
-        right.addWidget(add_btn)
-        remove_btn = _btn("❌ Убрать выделенный")
+        actions.addWidget(add_btn)
+        remove_btn = _btn("Убрать", icon="fa5s.minus")
         remove_btn.clicked.connect(self._remove_selected_skill)
-        right.addWidget(remove_btn)
-        clear_btn = _btn("🗑 Очистить поля", danger=True)
+        actions.addWidget(remove_btn)
+        clear_btn = _btn("Очистить", danger=True, icon="fa5s.broom")
         clear_btn.clicked.connect(self._clear_fields)
-        right.addWidget(clear_btn)
+        actions.addWidget(clear_btn)
+        right.addLayout(actions)
 
         # все навыки: (skill_id, skill_name, task_type, priority)
         self._all_skills = []
@@ -231,30 +236,24 @@ class _AddTaskDialog(QDialog):
     def _insert_image(self):
         clipboard_image = QGuiApplication.clipboard().image()
         if clipboard_image.isNull():
-            QMessageBox.warning(self, "Ошибка", "Буфер обмена пуст или не содержит изображение")
+            _warn(self, "Буфер обмена", "Буфер обмена пуст или не содержит изображение")
             return
         pixmap = QPixmap.fromImage(clipboard_image)
         self._set_preview(pixmap)
 
     def _set_preview(self, pixmap):
         self._image = pixmap
-        ratio = pixmap.width() / max(pixmap.height(), 1)
-        box_ratio = self.PREVIEW_W / self.PREVIEW_H
-        if ratio > box_ratio:
-            scaled = pixmap.scaledToWidth(self.PREVIEW_W, Qt.SmoothTransformation)
-        else:
-            scaled = pixmap.scaledToHeight(self.PREVIEW_H, Qt.SmoothTransformation)
-        self.preview.setPixmap(scaled)
+        self.preview.set_source(pixmap)
 
     def _add_selected_skill(self):
         item = self.skills_list.currentItem()
         if item is None:
-            QMessageBox.warning(self, "Внимание", "Сначала выберите микронавык из списка!")
+            _warn(self, "Выбор навыка", "Сначала выберите микронавык из списка")
             return
         skill_id = item.data(Qt.UserRole)
         prio = self.priority_combo.currentText().strip() or "средний"
         if any(sid == skill_id for sid, _n, _p in self._selected_skills):
-            QMessageBox.information(self, "Инфо", "Этот навык уже добавлен к задаче.")
+            _info(self, "Навык уже добавлен", "Этот навык уже есть в задании")
             return
         self._selected_skills.append((skill_id, item.text(), prio))
         table = self.selected_table
@@ -273,8 +272,7 @@ class _AddTaskDialog(QDialog):
 
     def _clear_fields(self):
         self._image = None
-        self.preview.setPixmap(QPixmap())
-        self.preview.setText("Вставьте изображение из буфера обмена")
+        self.preview.show_message("Вставьте изображение из буфера обмена")
         self.prefix_edit.clear()
         self.answer_edit.clear()
         self.task_num_combo.setCurrentText("1")
@@ -286,27 +284,27 @@ class _AddTaskDialog(QDialog):
 
     def _save_data(self):
         if self._image is None:
-            QMessageBox.warning(self, "Предупреждение", "Сначала вставьте изображение!")
+            _warn(self, "Нет изображения", "Сначала вставьте изображение")
             return
         prefix = self.prefix_edit.text().strip()
         answer = self.answer_edit.text().strip()
         difficulty = self.difficulty_combo.currentText().strip()
         task_num = self.task_num_combo.currentText().strip()
         if not prefix:
-            QMessageBox.warning(self, "Ошибка", "Введите префикс!")
+            _warn(self, "Проверьте поле", "Введите префикс файла")
             return
         if not answer:
-            QMessageBox.warning(self, "Ошибка", "Введите ответ!")
+            _warn(self, "Проверьте поле", "Введите ответ")
             return
         if difficulty not in ("0", "1", "2"):
-            QMessageBox.warning(self, "Ошибка", "Сложность должна быть от 0 до 2!")
+            _warn(self, "Проверьте поле", "Сложность должна быть от 0 до 2")
             return
         valid_numbers = [str(i) for i in current_profile().task_numbers()]
         if task_num not in valid_numbers:
-            QMessageBox.warning(
+            _warn(
                 self,
-                "Ошибка",
-                f"Выберите задание от 1 до {current_profile().task_count}!",
+                "Неверный номер задания",
+                f"Выберите задание от 1 до {current_profile().task_count}",
             )
             return
 
@@ -339,8 +337,7 @@ class _AddTaskDialog(QDialog):
                 except Exception as db_error:
                     print(f"Ошибка сохранения связей: {db_error}")
             self._image = None
-            self.preview.setPixmap(QPixmap())
-            self.preview.setText("Вставьте изображение из буфера обмена")
+            self.preview.show_message("Вставьте изображение из буфера обмена")
             self.answer_edit.clear()
             if self._on_save_callback:
                 self._on_save_callback()
@@ -354,7 +351,7 @@ class _AddTaskDialog(QDialog):
                 f"ответ «{answer}», сложность {difficulty}"
             )
         except Exception as e:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить:\n{e}")
+            _warn(self, "Не удалось сохранить", str(e))
 
 
 def show_add_task_dialog(task_type=None, skill_id=None, on_save_callback=None):
@@ -386,13 +383,26 @@ class _CascadePreviewDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Каскадный пересчёт")
         remove_window_close_button(self)
-        self.resize(1400, 700)
+        self.resize(1200, 720)
+        fit_window_to_screen(self, min_size=(820, 520))
+        page_background(self)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+        layout.addWidget(
+            PageHeader(
+                "Каскадный пересчёт",
+                "Проверьте, какие записи учеников изменятся после нового ответа",
+                "fa5s.sync-alt",
+            )
+        )
 
         if affected_update:
+            card = Card(margins=(12, 10, 12, 10), spacing=6)
             caption = QLabel(f"Будут обновлены: {len(affected_update)} учеников")
-            caption.setStyleSheet("font-weight: bold; color: green;")
-            layout.addWidget(caption)
+            caption.setProperty("role", "cardTitle")
+            caption.setProperty("tone", "success")
+            card.body.addWidget(caption)
             table = _styled_table(
                 ["Дата", "Класс", "ФИО", "Вариант", "Задание", "Ответ", "Старая оценка", "Новая оценка"]
             )
@@ -408,13 +418,19 @@ class _CascadePreviewDialog(QDialog):
                 for col, value in enumerate(values):
                     table.setItem(row, col, QTableWidgetItem(str(value)))
                 for col in range(table.columnCount()):
-                    table.item(row, col).setBackground(QColor(Theme.SUCCESS).lighter(170))
-            layout.addWidget(table, 1)
+                    table.item(row, col).setBackground(QColor(Theme.SUCCESS_LIGHT))
+                    table.item(row, col).setForeground(QColor(Theme.TEXT_PRIMARY))
+            card.body.addWidget(table, 1)
+            layout.addWidget(card, 1)
 
         if affected_no_update:
-            caption = QLabel(f"⚠️ Не будут обновлены: {len(affected_no_update)} учеников")
-            caption.setStyleSheet("font-weight: bold; color: orange;")
-            layout.addWidget(caption)
+            card = Card(margins=(12, 10, 12, 10), spacing=6)
+            caption = QLabel(
+                f"Не будут обновлены: {len(affected_no_update)} учеников"
+            )
+            caption.setProperty("role", "cardTitle")
+            caption.setProperty("tone", "warning")
+            card.body.addWidget(caption)
             table = _styled_table(
                 ["Дата", "Класс", "ФИО", "Вариант", "Задание", "Ответ", "Оценка"]
             )
@@ -430,16 +446,21 @@ class _CascadePreviewDialog(QDialog):
                     table.setItem(row, col, QTableWidgetItem(str(value)))
                 for col in range(table.columnCount()):
                     table.item(row, col).setBackground(QColor(Theme.BG_CARD))
-            layout.addWidget(table, 1)
+                    table.item(row, col).setForeground(QColor(Theme.TEXT_PRIMARY))
+            card.body.addWidget(table, 1)
+            layout.addWidget(card, 1)
 
         btn_row = QHBoxLayout()
         btn_row.addStretch()
-        apply_btn = _btn("Внести изменения", primary=True)
-        apply_btn.clicked.connect(self.accept)
-        btn_row.addWidget(apply_btn)
         cancel_btn = _btn("Отмена")
         cancel_btn.clicked.connect(self.reject)
         btn_row.addWidget(cancel_btn)
+        apply_btn = _btn(
+            "Внести изменения", primary=True, icon="fa5s.check"
+        )
+        apply_btn.setDefault(True)
+        apply_btn.clicked.connect(self.accept)
+        btn_row.addWidget(apply_btn)
         layout.addLayout(btn_row)
 
 
@@ -449,75 +470,98 @@ class _ErrorManagementDialog(QDialog):
         self.setWindowTitle("Ошибки")
         remove_window_close_button(self)
         self.resize(1400, 800)
+        fit_window_to_screen(self, min_size=(900, 600))
         self._all_error_filenames = []
         self._error_rows = []
         self._current_pixmap = None
 
+        page_background(self)
         root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
+        root.addWidget(
+            PageHeader(
+                "Управление ошибками",
+                "Ответы, сложность и каскадный пересчёт оценок учеников",
+                "fa5s.exclamation-triangle",
+            )
+        )
 
-        search_row = QHBoxLayout()
-        search_row.setContentsMargins(0, 0, 0, 0)
-        search_row.setSpacing(8)
+        filter_bar = FilterBar()
+        filter_bar.addWidget(filter_label("Поиск"))
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("Поиск по имени файла…")
+        self.search_edit.setPlaceholderText("Имя файла задания…")
         self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setMinimumWidth(320)
         self.search_edit.textChanged.connect(lambda _text: self._render_rows())
-        search_row.addWidget(self.search_edit, 1)
-        root.addLayout(search_row)
+        filter_bar.addWidget(self.search_edit)
+        root.addWidget(filter_bar)
 
+        splitter = QSplitter(Qt.Vertical)
+        splitter.setHandleWidth(8)
+        splitter.setChildrenCollapsible(False)
+
+        table_card = Card(margins=(12, 10, 12, 10), spacing=6)
+        table_title = QLabel("Задания с ошибками")
+        table_title.setProperty("role", "cardTitle")
+        table_card.body.addWidget(table_title)
         self.tree = _styled_table(
             ["№", "Имя файла", "Верный ответ", "Кол-во ошибок"],
             widths=[50, 420, 420],
         )
         self.tree.setColumnWidth(3, 160)
         self.tree.selectionModel().currentRowChanged.connect(self._on_select_row)
-        root.addWidget(self.tree, 1)
+        table_card.body.addWidget(self.tree, 1)
+        splitter.addWidget(table_card)
 
+        bottom_card = Card(margins=(12, 10, 12, 10), spacing=8)
         bottom = QHBoxLayout()
-        root.addLayout(bottom, 1)
+        bottom.setSpacing(12)
+        bottom_card.body.addLayout(bottom, 1)
 
-        self.image_label = QLabel("Выберите элемент для отображения изображения")
-        self.image_label.setAlignment(Qt.AlignCenter)
-        self.image_label.setMinimumWidth(520)
-        self.image_label.setStyleSheet(
-            f"background: white; border: 1px solid {Theme.BORDER}; border-radius: 6px;"
-            f" color: {Theme.TEXT_MUTED};"
-        )
+        self.image_label = ImagePreviewLabel(min_size=(480, 250))
+        self.image_label.show_message("Выберите элемент для отображения изображения")
         bottom.addWidget(self.image_label, 1)
 
         edit_form = QGridLayout()
+        edit_form.setHorizontalSpacing(10)
+        edit_form.setVerticalSpacing(8)
         bottom.addLayout(edit_form, 1)
 
-        edit_form.addWidget(_field("Имя файла:"), 0, 0)
+        edit_form.addWidget(_field("Имя файла"), 0, 0)
         self.filename_combo = QComboBox()
         self.filename_combo.setEditable(True)
         self.filename_combo.setInsertPolicy(QComboBox.NoInsert)
         self.filename_combo.activated.connect(self._on_combo_activated)
         edit_form.addWidget(self.filename_combo, 0, 1)
 
-        edit_form.addWidget(_field("Верный ответ:"), 1, 0)
+        edit_form.addWidget(_field("Верный ответ"), 1, 0)
         self.answer_edit = QLineEdit()
         edit_form.addWidget(self.answer_edit, 1, 1)
 
-        edit_form.addWidget(_field("Сложность (0,1,2):"), 2, 0)
+        edit_form.addWidget(_field("Сложность (0–2)"), 2, 0)
         self.difficulty_spin = QSpinBox()
         self.difficulty_spin.setRange(0, 3)
         edit_form.addWidget(self.difficulty_spin, 2, 1)
         edit_form.setColumnStretch(1, 1)
 
-        for row, (text, handler, primary) in enumerate([
-            ("🔄 Каскадный пересчёт", self._save_changes, True),
-            ("💾 Сохранить ответ (без пересчёта)", self._save_answer_only, False),
-            ("🗑 Убрать из отчёта", self._remove_selected, False),
-            ("❌ Убрать все ошибки", self._remove_all, False),
+        for row, (text, handler, kind, icon) in enumerate([
+            ("Каскадный пересчёт", self._save_changes, "primary", "fa5s.sync-alt"),
+            ("Сохранить ответ", self._save_answer_only, "secondary", "fa5s.save"),
+            ("Убрать из отчёта", self._remove_selected, "secondary", "fa5s.minus"),
+            ("Убрать все ошибки", self._remove_all, "danger", "fa5s.trash-alt"),
         ], start=3):
-            btn = _btn(text, primary=primary, danger=(text.startswith("❌")))
+            btn = make_button(text, kind, icon, parent=self)
             btn.clicked.connect(handler)
             edit_form.addWidget(btn, row, 0, 1, 2)
 
-        close_btn = _btn("✕ Закрыть")
+        close_btn = make_button("Закрыть", "ghost", "fa5s.times", parent=self)
         close_btn.clicked.connect(self.close)
         edit_form.addWidget(close_btn, 7, 0, 1, 2)
+
+        splitter.addWidget(bottom_card)
+        splitter.setSizes([360, 330])
+        root.addWidget(splitter, 1)
 
         self._update_tree()
 
@@ -594,8 +638,7 @@ class _ErrorManagementDialog(QDialog):
         else:
             self.tree.clearSelection()
             self.filename_combo.setCurrentText("")
-            self.image_label.setText("Ничего не найдено")
-            self.image_label.setPixmap(QPixmap())
+            self.image_label.show_message("Ничего не найдено")
             self._current_pixmap = None
         self.tree.viewport().update()
 
@@ -618,18 +661,11 @@ class _ErrorManagementDialog(QDialog):
             pixmap = QPixmap(image_path)
             if not pixmap.isNull():
                 self._current_pixmap = pixmap
-                self.image_label.setPixmap(
-                    pixmap.scaled(
-                        self.image_label.width(), 300,
-                        Qt.KeepAspectRatio, Qt.SmoothTransformation,
-                    )
-                )
-                self.image_label.setText("")
+                self.image_label.set_source(pixmap)
                 return
-            self.image_label.setText(f"Ошибка загрузки:\n{filename_val}")
+            self.image_label.show_message(f"Ошибка загрузки:\n{filename_val}")
         else:
-            self.image_label.setText(f"Файл не найден:\n{filename_val}")
-        self.image_label.setPixmap(QPixmap())
+            self.image_label.show_message(f"Файл не найден:\n{filename_val}")
         self._current_pixmap = None
 
     def _on_select_row(self, current, _previous):
@@ -700,17 +736,19 @@ class _ErrorManagementDialog(QDialog):
                     student_data.update({"will_update": False})
                     affected_no_update.append(student_data)
         except Exception as e:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось прочитать статистику: {e}")
+            _warn(self, "Статистика недоступна", str(e))
         return affected_update, affected_no_update
 
     def _show_cascade_preview(self, filename_val, new_answer):
         affected_update, affected_no_update = self._find_all_students(filename_val, new_answer)
         if not affected_update and not affected_no_update:
-            box = QMessageBox(self)
-            box.setWindowTitle("Подтверждение")
-            box.setText("Нет записей. Сохранить только ответ?")
-            box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-            return box.exec() == QMessageBox.Yes
+            return ask_yes_no(
+                self,
+                "Подтверждение",
+                "Нет записей для пересчёта. Сохранить только ответ?",
+                yes_text="Сохранить",
+                no_text="Отмена",
+            )
 
         preview = _CascadePreviewDialog(affected_update, affected_no_update, parent=self)
         return preview.exec() == QDialog.Accepted
@@ -756,7 +794,7 @@ class _ErrorManagementDialog(QDialog):
             test_history_repo.replace_all_from_legacy_lines(db_path, new_lines)
             return True
         except Exception as e:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось обновить статистику: {e}")
+            _warn(self, "Не удалось обновить статистику", str(e))
             return False
 
     # ------------------------------ действия -------------------------
@@ -765,10 +803,10 @@ class _ErrorManagementDialog(QDialog):
         answer = self.answer_edit.text().strip()
         difficulty = self.difficulty_spin.value()
         if not filename_val:
-            QMessageBox.warning(self, "Ошибка", "Файл не выбран")
+            _warn(self, "Файл не выбран", "Выберите задание в таблице или списке")
             return None
         if not answer:
-            QMessageBox.warning(self, "Ошибка", "Введите ответ")
+            _warn(self, "Проверьте поле", "Введите верный ответ")
             return None
         return filename_val, answer, difficulty
 
@@ -822,7 +860,7 @@ class _ErrorManagementDialog(QDialog):
     def _remove_selected(self):
         row = self.tree.currentRow()
         if row < 0:
-            QMessageBox.warning(self, "Ошибка", "Выберите строку")
+            _warn(self, "Строка не выбрана", "Выберите задание с ошибками")
             return
         item = self.tree.item(row, 1)
         if item is None:
@@ -832,21 +870,23 @@ class _ErrorManagementDialog(QDialog):
             log_action(f"Удалена ошибка ученика по заданию: {item.text()}")
             self._update_tree()
         except Exception as e:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить:\n{e}")
+            _warn(self, "Не удалось сохранить", str(e))
 
     def _remove_all(self):
-        box = QMessageBox(self)
-        box.setWindowTitle("Подтверждение")
-        box.setText("Удалить ВСЕ ошибки?")
-        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-        if box.exec() != QMessageBox.Yes:
+        if not ask_yes_no(
+            self,
+            "Удалить все ошибки",
+            "Удалить ВСЕ ошибки учеников?",
+            yes_text="Удалить",
+            no_text="Отмена",
+        ):
             return
         try:
             log_repo.delete_all_mistakes(_state.filepath)
             log_action("Очищены все ошибки учеников")
             self._update_tree()
         except Exception as e:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить:\n{e}")
+            _warn(self, "Не удалось сохранить", str(e))
 
 
 def show_error_management_dialog(parent_callback=None):

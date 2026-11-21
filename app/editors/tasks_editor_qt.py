@@ -4,10 +4,10 @@ import shutil
 
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QPushButton, QLabel, QFrame, QApplication, QMessageBox,
+    QLabel, QFrame, QMessageBox,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
     QSplitter, QSpinBox, QComboBox, QFormLayout, QTextEdit, QTabWidget,
-    QLineEdit, QCheckBox,
+    QLineEdit, QCheckBox, QMenu, QSizePolicy,
 )
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QPixmap, QColor
@@ -29,26 +29,25 @@ from app.core.tasks_repository import (
     set_task_active,
     upsert_task,
 )
-from app.ui_qt.design.widgets import remove_window_close_button
+from app.ui_qt.common import ask_yes_no
+from app.ui_qt.design.image_viewer import ImageViewerDialog
+from app.ui_qt.design.widgets import (
+    Card,
+    FilterBar,
+    ImagePreviewLabel,
+    PageHeader,
+    filter_label,
+    make_button,
+    make_icon_button,
+    make_table,
+    page_background,
+    remove_window_close_button,
+    restyle_button,
+    show_message,
+)
 from app.ui_qt.theme import Theme
 from app.ui_qt.bridge import app_bridge
 from app.editors.task_dialogs_qt import show_add_task_dialog, show_error_management_dialog
-
-
-class _TitleBar(QFrame):
-    def __init__(self, text, parent=None):
-        super().__init__(parent)
-        self.setFixedHeight(56)
-        self.setStyleSheet(f"background-color: {Theme.PRIMARY};")
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(24, 0, 24, 0)
-        title = QLabel(text)
-        title.setStyleSheet(
-            f"color: white; font-size: 18px; font-weight: bold; "
-            f"font-family: {Theme.FONT_FAMILY}; background: transparent;"
-        )
-        layout.addWidget(title)
-        layout.addStretch()
 
 
 class TasksEditorQt(QMainWindow):
@@ -70,96 +69,123 @@ class TasksEditorQt(QMainWindow):
         super().__init__()
         self.setWindowTitle("Редактор заданий")
         remove_window_close_button(self)
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
-
-        screen = QApplication.primaryScreen().geometry()
-        self.setMinimumSize(int(screen.width() * 0.92), int(screen.height() * 0.88))
-        self.showMaximized()
 
         self.all_tasks = []
         self.tasks = []
         self.task_filter = None
+        self._active_filter = "Все"
         self.sort_mode = "date_desc"
         self.current_idx = -1
+        self._preview_path = ""
         self.db_path = os.path.join(_state.filepath, "database.db") if _state.filepath else ""
         # Текст редактора пригоден к сохранению только после успешного чтения
         # списка заданий: иначе «Сохранить» записала бы пустую таблицу.
         self._text_ready = True
 
+        self.setMinimumSize(980, 640)
+        self.resize(1320, 860)
+        self._toast_timer = QTimer(self)
+        self._toast_timer.setSingleShot(True)
+        self._toast_timer.timeout.connect(self._hide_toast)
         self._build_ui()
         self._load_tasks()
         self._refresh_text()
 
     def _build_ui(self):
         central = QWidget()
+        page_background(central)
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(10)
 
-        header = _TitleBar("Редактор заданий")
+        header = PageHeader(
+            "Редактор заданий",
+            f"Банк заданий {_state.oge_title}: файлы, ответы, уровни и активность",
+            "fa5s.book-open",
+        )
+        header_row = header.layout()
+
+        self.save_text_btn = make_button(
+            "Сохранить", "primary", "fa5s.save", parent=self
+        )
+        self.save_text_btn.setShortcut("Ctrl+S")
+        self.save_text_btn.setToolTip("Применить текст к банку заданий (Ctrl+S)")
+        self.save_text_btn.clicked.connect(self._save_text_changes)
+        header_row.addWidget(self.save_text_btn)
+
+        add_task_btn = make_button(
+            "Добавить", "soft", "fa5s.plus", parent=self
+        )
+        add_task_btn.setToolTip("Добавить новое задание")
+        add_task_btn.clicked.connect(self._add_task_dialog)
+        header_row.addWidget(add_task_btn)
+
+        errors_btn = make_button(
+            "Ошибки", "secondary", "fa5s.exclamation-triangle", parent=self
+        )
+        errors_btn.setToolTip("Управление ошибками и каскадный пересчёт")
+        errors_btn.clicked.connect(self._open_errors_window)
+        header_row.addWidget(errors_btn)
+
+        refresh_btn = make_icon_button(
+            "fa5s.sync-alt", "Обновить список (F5)", parent=self
+        )
+        refresh_btn.setShortcut("F5")
+        refresh_btn.clicked.connect(self._refresh_text)
+        header_row.addWidget(refresh_btn)
+
+        self.cleanup_btn = make_button(
+            "Без файлов", "secondary", "fa5s.broom", parent=self
+        )
+        self.cleanup_btn.setToolTip("Удалить из базы задания, у которых нет файлов")
+        self.cleanup_btn.clicked.connect(self._delete_tasks_without_files)
+        header_row.addWidget(self.cleanup_btn)
+
+        close_btn = make_icon_button(
+            "fa5s.times", "Закрыть редактор", "ghost", parent=self
+        )
+        close_btn.clicked.connect(self.close)
+        header_row.addWidget(close_btn)
+
         layout.addWidget(header)
 
-        splitter = QSplitter(Qt.Horizontal)
-        splitter.setStyleSheet(f"QSplitter::handle {{ background-color: {Theme.DIVIDER}; width: 2px; }}")
-
-        left = QWidget()
-        left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(12, 12, 6, 12)
-        left_layout.setSpacing(6)
-
-        left_header_layout = QHBoxLayout()
-        title_label = QLabel("Список заданий")
-        title_label.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {Theme.TEXT_PRIMARY};")
-        left_header_layout.addWidget(title_label)
-        left_header_layout.addStretch()
-
-        self.count_badge = QLabel("0")
-        self.count_badge.setStyleSheet(f"""
-            QLabel {{
-                background-color: {Theme.BG_CARD}; color: {Theme.TEXT_TERTIARY};
-                border: 1px solid {Theme.BORDER}; border-radius: 9px;
-                padding: 1px 7px; font-size: 11px; font-weight: bold;
-            }}
-        """)
-        left_header_layout.addWidget(self.count_badge)
-        left_layout.addLayout(left_header_layout)
-
-        filter_layout = QHBoxLayout()
-        filter_layout.setSpacing(2)
+        filter_bar = FilterBar()
+        filter_bar.addWidget(filter_label("№ задания"))
         self.filter_btns = {}
         for num in ["Все"] + [str(i) for i in current_profile().task_numbers()]:
-            btn = QPushButton(num)
-            btn.setFixedHeight(24)
-            btn.setCursor(Qt.PointingHandCursor)
-            active = (num == "Все")
-            btn.setStyleSheet(self._filter_btn_style(active))
-            btn.clicked.connect(lambda checked, v=num: self._set_filter(v))
-            filter_layout.addWidget(btn)
+            btn = make_button(
+                num,
+                "soft" if num == self._active_filter else "secondary",
+                height=Theme.CONTROL_HEIGHT_SM,
+                parent=self,
+                padding="0 8px",
+            )
+            btn.setFixedWidth(48 if num == "Все" else 42)
+            btn.setToolTip(f"Показать задания № {num}")
+            btn.clicked.connect(lambda checked=False, v=num: self._set_filter(v))
+            filter_bar.addWidget(btn)
             self.filter_btns[num] = btn
-        left_layout.addLayout(filter_layout)
 
-        tools_layout = QVBoxLayout()
-        tools_layout.setSpacing(4)
-
+        filter_bar.addSpacing(8)
+        filter_bar.addWidget(filter_label("Поиск"))
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("🔍 Поиск по имени файла, ответу...")
+        self.search_input.setPlaceholderText("Файл, путь или ответ…")
         self.search_input.setClearButtonEnabled(True)
-        self.search_input.setStyleSheet(f"""
-            QLineEdit {{
-                background-color: {Theme.BG_PANEL}; border: 1px solid {Theme.BORDER};
-                border-radius: 6px; padding: 4px 8px; font-size: 12px;
-                color: {Theme.TEXT_PRIMARY};
-            }}
-            QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}
-        """)
+        self.search_input.setMinimumWidth(200)
         self.search_input.textChanged.connect(self._on_search_changed)
-        tools_layout.addWidget(self.search_input)
+        filter_bar.addWidget(self.search_input)
 
-        self.only_active_check = QCheckBox("Показывать только активные")
-        self.only_active_check.setStyleSheet(
-            f"font-size: 11px; color: {Theme.TEXT_SECONDARY};"
-        )
+        self.sort_combo = QComboBox()
+        self.sort_combo.addItem("Сначала новые", "date_desc")
+        self.sort_combo.addItem("Сначала старые", "date_asc")
+        self.sort_combo.addItem("По номеру задания", "task_num")
+        self.sort_combo.addItem("По имени файла", "name")
+        self.sort_combo.setMinimumWidth(150)
+        self.sort_combo.currentIndexChanged.connect(self._on_sort_changed)
+        filter_bar.addWidget(self.sort_combo)
+
+        self.only_active_check = QCheckBox("Только активные")
         self.only_active_check.setToolTip(
             "Выключенные задания остаются в базе и в истории, "
             "но не попадают ни в один новый вариант."
@@ -167,126 +193,172 @@ class TasksEditorQt(QMainWindow):
         self.only_active_check.toggled.connect(
             lambda _checked: self._apply_filter_and_sort(preserve_selection=True)
         )
-        tools_layout.addWidget(self.only_active_check)
+        filter_bar.addWidget(self.only_active_check)
+        layout.addWidget(filter_bar)
 
-        sort_row = QHBoxLayout()
-        sort_row.setSpacing(6)
-        sort_lbl = QLabel("Сортировка:")
-        sort_lbl.setStyleSheet(f"font-size: 11px; color: {Theme.TEXT_TERTIARY};")
-        sort_row.addWidget(sort_lbl)
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.setHandleWidth(8)
+        splitter.setChildrenCollapsible(False)
 
-        self.sort_combo = QComboBox()
-        self.sort_combo.addItem("📅 По дате (сначала новые)", "date_desc")
-        self.sort_combo.addItem("📅 По дате (сначала старые)", "date_asc")
-        self.sort_combo.addItem("🔢 По номеру задания", "task_num")
-        self.sort_combo.addItem("🔤 По имени файла", "name")
-        self.sort_combo.setStyleSheet(f"""
-            QComboBox {{
-                background-color: {Theme.BG_PANEL}; border: 1px solid {Theme.BORDER};
-                border-radius: 6px; padding: 3px 8px; font-size: 11px;
-                color: {Theme.TEXT_PRIMARY};
-            }}
-            QComboBox:hover {{ border-color: {Theme.PRIMARY}; }}
-        """)
-        self.sort_combo.currentIndexChanged.connect(self._on_sort_changed)
-        sort_row.addWidget(self.sort_combo, 1)
-        tools_layout.addLayout(sort_row)
+        left_card = Card(margins=(14, 12, 14, 12), spacing=8)
+        left_header = QHBoxLayout()
+        left_header.setContentsMargins(0, 0, 0, 0)
+        list_title = QLabel("Список заданий")
+        list_title.setProperty("role", "cardTitle")
+        left_header.addWidget(list_title)
+        left_header.addStretch()
+        self.count_badge = QLabel("0")
+        self.count_badge.setProperty("role", "pill")
+        self.count_badge.setToolTip("Сколько заданий показано")
+        left_header.addWidget(self.count_badge)
+        left_card.body.addLayout(left_header)
 
-        left_layout.addLayout(tools_layout)
-
-        self.task_table = QTableWidget(0, len(self.TASK_COLUMNS))
-        self.task_table.setHorizontalHeaderLabels(
-            [title for title, _width in self.TASK_COLUMNS]
+        self.task_table = make_table(
+            [title for title, _width in self.TASK_COLUMNS], parent=self
         )
-        self.task_table.verticalHeader().setVisible(False)
-        self.task_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.task_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.task_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.task_table.setAlternatingRowColors(False)
         self.task_table.setShowGrid(False)
         self.task_table.setWordWrap(False)
-        self.task_table.setStyleSheet(f"""
-            QTableWidget {{
-                background-color: {Theme.BG_BASE}; border: 1px solid {Theme.BORDER};
-                border-radius: 6px; outline: none;
-                color: {Theme.TEXT_PRIMARY}; gridline-color: {Theme.DIVIDER};
-            }}
-            QTableWidget::item {{ padding: 2px 6px; }}
-            QTableWidget::item:selected {{
-                background-color: {Theme.PRIMARY}; color: white;
-            }}
-            QTableWidget::indicator {{
-                width: 15px; height: 15px; border-radius: 4px;
-                border: 1px solid #94A3B8; background: #FFFFFF;
-            }}
-            QTableWidget::indicator:checked {{
-                background: {Theme.PRIMARY}; border-color: {Theme.PRIMARY};
-            }}
-            QHeaderView::section {{
-                background-color: {Theme.BG_PANEL}; color: {Theme.TEXT_SECONDARY};
-                border: none; border-bottom: 1px solid {Theme.BORDER};
-                padding: 4px 6px; font-size: 11px; font-weight: bold;
-            }}
-        """)
-        header = self.task_table.horizontalHeader()
-        header.setHighlightSections(False)
-        header.setSectionResizeMode(1, QHeaderView.Stretch)
+        table_header = self.task_table.horizontalHeader()
+        table_header.setSectionResizeMode(1, QHeaderView.Stretch)
         for column, (_title, width) in enumerate(self.TASK_COLUMNS):
-            if width is None:
+            if width is None or column == 1:
                 continue
-            header.setSectionResizeMode(column, QHeaderView.Interactive)
+            table_header.setSectionResizeMode(column, QHeaderView.Interactive)
             self.task_table.setColumnWidth(column, width)
         self.task_table.itemSelectionChanged.connect(self._on_task_selected)
         self.task_table.itemChanged.connect(self._on_task_item_changed)
-        # Правой кнопкой — массовое включение/выключение выбранных строк.
         self.task_table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.task_table.customContextMenuRequested.connect(self._show_task_menu)
-        left_layout.addWidget(self.task_table, 1)
-
-        splitter.addWidget(left)
+        left_card.body.addWidget(self.task_table, 1)
+        splitter.addWidget(left_card)
 
         self.tabs = QTabWidget()
-        self.tabs.setStyleSheet(f"""
-            QTabWidget::pane {{ border: none; background: transparent; }}
-            QTabBar::tab {{
-                background: {Theme.BG_PANEL}; border: 1px solid {Theme.BORDER};
-                padding: 8px 20px; font-size: 13px; font-weight: bold;
-                border-top-left-radius: 6px; border-top-right-radius: 6px;
-                margin-right: 2px;
-            }}
-            QTabBar::tab:selected {{ background: {Theme.PRIMARY}; color: white; border-color: {Theme.PRIMARY}; }}
-        """)
-
+        self.tabs.setUsesScrollButtons(True)
         self._build_text_tab()
         self._build_image_tab()
-        self._build_top_bar()
-        # По умолчанию открываем просмотр задания, а не текстовый редактор.
         self.tabs.setCurrentIndex(self._image_tab_index)
+        splitter.addWidget(self.tabs)
 
-        # Правая колонка: планка кнопок над табами «Текст / Просмотр».
-        right = QWidget()
-        right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(0, 6, 0, 0)
-        right_layout.setSpacing(4)
-        right_layout.addWidget(self.top_bar)
-        right_layout.addWidget(self.tabs, 1)
-        splitter.addWidget(right)
-        # Список заданий — таблица на шесть колонок: левой панели нужно
-        # больше места, чем старому списку. Размер применяем после первого
-        # прохода раскладки, иначе Qt пересчитывает его по sizeHint табов.
-        left.setMinimumWidth(430)
+        left_card.setMinimumWidth(440)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         self.splitter = splitter
-        QTimer.singleShot(0, lambda: splitter.setSizes([620, 780]))
-
+        QTimer.singleShot(0, self._set_initial_splitter_sizes)
         layout.addWidget(splitter, 1)
 
+        toast_row = QHBoxLayout()
+        toast_row.setContentsMargins(0, 0, 0, 0)
+        toast_row.addStretch()
         self.toast = QLabel("")
+        self.toast.setObjectName("editorToast")
         self.toast.setAlignment(Qt.AlignCenter)
-        self.toast.setFixedHeight(36)
         self.toast.setVisible(False)
-        layout.addWidget(self.toast)
+        toast_row.addWidget(self.toast)
+        toast_row.addStretch()
+        layout.addLayout(toast_row)
+
+    def _set_initial_splitter_sizes(self) -> None:
+        if not hasattr(self, "splitter"):
+            return
+        sizes = getattr(self, "_restore_splitter_sizes", None)
+        if sizes and len(sizes) == 2:
+            self._restore_splitter_sizes = None
+            try:
+                self.splitter.setSizes(sizes)
+            except RuntimeError:
+                pass
+            return
+        try:
+            self.splitter.setSizes([610, 710])
+        except RuntimeError:
+            pass
+
+    def rebuild_ui(self) -> None:
+        """Пересобирает окно после смены глобальной темы, сохраняя выбор."""
+        selected_path = ""
+        if 0 <= self.current_idx < len(self.tasks):
+            selected_path = self.tasks[self.current_idx].get("image_path", "")
+        tab_index = self.tabs.currentIndex() if hasattr(self, "tabs") else 0
+        search_text = self.search_input.text() if hasattr(self, "search_input") else ""
+        sort_data = (
+            self.sort_combo.currentData()
+            if hasattr(self, "sort_combo")
+            else self.sort_mode
+        )
+        only_active = (
+            self.only_active_check.isChecked()
+            if hasattr(self, "only_active_check")
+            else False
+        )
+        active_filter = getattr(self, "_active_filter", "Все")
+        splitter_sizes = (
+            list(self.splitter.sizes()) if hasattr(self, "splitter") else None
+        )
+        column_widths = (
+            [self.task_table.columnWidth(i) for i in range(self.task_table.columnCount())]
+            if hasattr(self, "task_table")
+            else []
+        )
+        scroll_value = (
+            self.task_table.verticalScrollBar().value()
+            if hasattr(self, "task_table")
+            else 0
+        )
+        text_value = self.text_edit.toPlainText() if hasattr(self, "text_edit") else ""
+        text_modified = (
+            self.text_edit.document().isModified()
+            if hasattr(self, "text_edit")
+            else False
+        )
+        text_cursor = (
+            self.text_edit.textCursor().position()
+            if hasattr(self, "text_edit")
+            else 0
+        )
+        level_value = self.level_spin.value() if hasattr(self, "level_spin") else 0
+        ref_level_value = (
+            self.ref_level_spin.value() if hasattr(self, "ref_level_spin") else 0
+        )
+        self._toast_timer.stop()
+        if hasattr(self, "toast"):
+            self.toast.hide()
+
+        if splitter_sizes:
+            self._restore_splitter_sizes = splitter_sizes
+        old = self.takeCentralWidget()
+        self._build_ui()
+        self._active_filter = active_filter
+        self.search_input.blockSignals(True)
+        self.search_input.setText(search_text)
+        self.search_input.blockSignals(False)
+        index = self.sort_combo.findData(sort_data)
+        if index >= 0:
+            self.sort_combo.blockSignals(True)
+            self.sort_combo.setCurrentIndex(index)
+            self.sort_combo.blockSignals(False)
+        self.only_active_check.blockSignals(True)
+        self.only_active_check.setChecked(only_active)
+        self.only_active_check.blockSignals(False)
+        self._load_tasks(selected_path=selected_path)
+        for column, width in enumerate(column_widths):
+            if column != 1 and width > 0:
+                self.task_table.setColumnWidth(column, width)
+        self.task_table.verticalScrollBar().setValue(scroll_value)
+        self._refresh_text()
+        if text_modified:
+            self.text_edit.setPlainText(text_value)
+            self.text_edit.document().setModified(True)
+            cursor = self.text_edit.textCursor()
+            cursor.setPosition(min(text_cursor, len(text_value)))
+            self.text_edit.setTextCursor(cursor)
+        if selected_path and hasattr(self, "level_spin"):
+            self.level_spin.setValue(level_value)
+            self.ref_level_spin.setValue(ref_level_value)
+        if 0 <= tab_index < self.tabs.count():
+            self.tabs.setCurrentIndex(tab_index)
+        if old is not None:
+            old.deleteLater()
 
     def _build_text_tab(self):
         text_tab = QWidget()
@@ -295,212 +367,124 @@ class TasksEditorQt(QMainWindow):
         text_layout.setSpacing(8)
 
         self.text_edit = QTextEdit()
-        self.text_edit.setStyleSheet(f"""
-            QTextEdit {{
-                background-color: {Theme.BG_PANEL}; border: 1px solid {Theme.BORDER};
-                border-radius: 6px; padding: 12px; font-family: Consolas; font-size: 13px;
-                color: {Theme.TEXT_PRIMARY};
-            }}
-        """)
+        self.text_edit.setObjectName("codeEditor")
+        self.text_edit.setAcceptRichText(False)
         text_layout.addWidget(self.text_edit, 1)
-        self.tabs.addTab(text_tab, "📄 Текст")
-
-    def _build_top_bar(self):
-        """Планка кнопок редактора над табами «Текст / Просмотр»."""
-        bar = QWidget()
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(8, 4, 8, 4)
-        row.setSpacing(6)
-
-        save_text_btn = self._make_btn("💾 Сохранить изменения", accent=True, compact=True)
-        save_text_btn.clicked.connect(self._save_text_changes)
-        row.addWidget(save_text_btn)
-        self.save_text_btn = save_text_btn
-
-        add_task_btn = self._make_btn("➕ Добавить задачу", compact=True)
-        add_task_btn.clicked.connect(self._add_task_dialog)
-        row.addWidget(add_task_btn)
-
-        errors_btn = self._make_btn("⚠ Управление ошибками", compact=True)
-        errors_btn.clicked.connect(self._open_errors_window)
-        row.addWidget(errors_btn)
-
-        refresh_btn = self._make_btn("🔄 Обновить", compact=True)
-        refresh_btn.clicked.connect(self._refresh_text)
-        row.addWidget(refresh_btn)
-
-        self.cleanup_btn = self._make_btn("🧹 Удалить без файлов", compact=True)
-        self.cleanup_btn.clicked.connect(self._delete_tasks_without_files)
-        row.addWidget(self.cleanup_btn)
-
-        row.addStretch()
-
-        close_btn = self._make_btn("✕ Закрыть", danger=True, compact=True)
-        close_btn.clicked.connect(self.close)
-        row.addWidget(close_btn)
-
-        self.top_bar = bar
+        self.tabs.addTab(text_tab, "Текст")
 
     def _build_image_tab(self):
         image_tab = QWidget()
-        image_layout = QVBoxLayout(image_tab)
+        image_layout = QHBoxLayout(image_tab)
         image_layout.setContentsMargins(12, 12, 12, 12)
-        image_layout.setSpacing(12)
+        image_layout.setSpacing(10)
 
-        image_card = QFrame()
-        image_card.setStyleSheet(f"background-color: {Theme.BG_PANEL}; border: 1px solid {Theme.BORDER}; border-radius: 8px;")
-        card_layout = QVBoxLayout(image_card)
-        self.image_label = QLabel("Выберите задание из списка")
-        self.image_label.setAlignment(Qt.AlignCenter)
-        self.image_label.setMinimumHeight(250)
-        self.image_label.setStyleSheet(f"color: {Theme.TEXT_MUTED}; font-size: 14px;")
-        card_layout.addWidget(self.image_label)
-        image_layout.addWidget(image_card, 2)
+        image_card = Card(margins=(14, 12, 14, 12), spacing=8)
+        image_head = QHBoxLayout()
+        image_head.setContentsMargins(0, 0, 0, 0)
+        image_title = QLabel("Предпросмотр")
+        image_title.setProperty("role", "cardTitle")
+        image_head.addWidget(image_title)
+        image_head.addStretch()
+        self.image_name_label = QLabel("Задание не выбрано")
+        self.image_name_label.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Preferred
+        )
+        self.image_name_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.image_name_label.setMinimumWidth(0)
+        self.image_name_label.setMaximumWidth(360)
+        image_head.addWidget(self.image_name_label)
+        image_card.body.addLayout(image_head)
 
-        info_card = QFrame()
-        info_card.setStyleSheet(f"background-color: {Theme.BG_PANEL}; border: 1px solid {Theme.BORDER}; border-radius: 8px;")
-        info_layout = QVBoxLayout(info_card)
-        info_layout.setSpacing(10)
+        self.image_label = ImagePreviewLabel(min_size=(280, 220))
+        self.image_label.clicked.connect(self._open_preview)
+        self.image_label.show_message("Выберите задание из списка")
+        image_card.body.addWidget(self.image_label, 1)
+        image_layout.addWidget(image_card, 3)
+
+        info_card = Card(margins=(14, 12, 14, 12), spacing=8)
+        info_card.setMinimumWidth(330)
+        info_card.setMaximumWidth(430)
+        info_title = QLabel("Свойства задания")
+        info_title.setProperty("role", "cardTitle")
+        info_card.body.addWidget(info_title)
 
         form = QFormLayout()
         form.setSpacing(8)
+        form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
 
         self.date_label = QLabel("—")
-        self.date_label.setStyleSheet(f"font-size: 13px; color: {Theme.TEXT_PRIMARY}; padding: 6px; background-color: {Theme.BG_CARD}; border-radius: 4px;")
-        form.addRow("Дата изменения:", self.date_label)
+        self.date_label.setProperty("role", "readonlyValue")
+        form.addRow("Дата изменения", self.date_label)
 
         self.answer_label = QLabel("—")
-        self.answer_label.setStyleSheet(f"font-size: 13px; color: {Theme.TEXT_PRIMARY}; padding: 6px; background-color: {Theme.BG_CARD}; border-radius: 4px;")
-        form.addRow("Ответ:", self.answer_label)
+        self.answer_label.setProperty("role", "readonlyValue")
+        form.addRow("Ответ", self.answer_label)
 
         self.level_spin = QSpinBox()
         self.level_spin.setRange(0, 3)
-        self.level_spin.setStyleSheet(self._input_style())
-        form.addRow("Уровень (текущий):", self.level_spin)
+        form.addRow("Уровень", self.level_spin)
 
         self.ref_level_spin = QSpinBox()
         self.ref_level_spin.setRange(0, 3)
-        self.ref_level_spin.setStyleSheet(self._input_style())
-        form.addRow("Уровень (эталонный):", self.ref_level_spin)
+        form.addRow("Эталонный уровень", self.ref_level_spin)
 
-        save_level_btn = QPushButton("💾 Сохранить уровень")
-        save_level_btn.setCursor(Qt.PointingHandCursor)
-        save_level_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {Theme.PRIMARY}; color: white; border: none;
-                border-radius: 6px; padding: 8px 20px; font-size: 13px; font-weight: bold;
-            }}
-            QPushButton:hover {{ background-color: {Theme.PRIMARY_HOVER}; }}
-        """)
+        save_level_btn = make_button(
+            "Сохранить уровень", "primary", "fa5s.save", parent=self
+        )
         save_level_btn.clicked.connect(self._save_level)
         form.addRow("", save_level_btn)
+        info_card.body.addLayout(form)
 
-        info_layout.addLayout(form)
+        separator = QFrame()
+        separator.setProperty("role", "divider")
+        info_card.body.addWidget(separator)
 
-        sep = QFrame()
-        sep.setFixedHeight(1)
-        sep.setStyleSheet(f"background-color: {Theme.DIVIDER};")
-        info_layout.addWidget(sep)
-
-        info_layout.addWidget(QLabel("Переместить задание в другой номер:"))
-
+        info_card.body.addWidget(filter_label("Переместить в другой номер"))
         move_row = QHBoxLayout()
-        move_row.setSpacing(6)
+        move_row.setSpacing(8)
         self.new_task_num = QComboBox()
         self.new_task_num.addItems(
             [str(i) for i in current_profile().task_numbers()]
         )
-        self.new_task_num.setStyleSheet(self._input_style())
-        move_row.addWidget(self.new_task_num)
-
-        move_btn = QPushButton("📦 Переместить")
-        move_btn.setCursor(Qt.PointingHandCursor)
-        move_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {Theme.WARNING}; color: white; border: none;
-                border-radius: 6px; padding: 8px 20px; font-size: 13px; font-weight: bold;
-            }}
-            QPushButton:hover {{ background-color: #D97706; }}
-        """)
+        move_row.addWidget(self.new_task_num, 1)
+        move_btn = make_button(
+            "Переместить", "warning", "fa5s.arrows-alt", parent=self
+        )
         move_btn.clicked.connect(self._move_task)
         move_row.addWidget(move_btn)
-        info_layout.addLayout(move_row)
+        info_card.body.addLayout(move_row)
+        info_card.body.addStretch()
+        image_layout.addWidget(info_card, 2)
 
-        image_layout.addWidget(info_card, 1)
-        self._image_tab_index = self.tabs.addTab(image_tab, "🖼 Просмотр")
+        self._image_tab_index = self.tabs.addTab(image_tab, "Просмотр")
+        try:
+            import qtawesome as qta
 
-    def _make_btn(self, text, accent=False, danger=False, compact=False):
-        btn = QPushButton(text)
-        btn.setCursor(Qt.PointingHandCursor)
-        padding = "6px 10px" if compact else "10px 20px"
-        font_size = "12px" if compact else "13px"
-        if accent:
-            btn.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {Theme.PRIMARY}; color: white; border: none;
-                    border-radius: 6px; padding: {padding}; font-size: {font_size}; font-weight: bold;
-                }}
-                QPushButton:hover {{ background-color: {Theme.PRIMARY_HOVER}; }}
-            """)
-        elif danger:
-            btn.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {Theme.DANGER}; color: white; border: none;
-                    border-radius: 6px; padding: {padding}; font-size: {font_size}; font-weight: bold;
-                }}
-                QPushButton:hover {{ background-color: #BE123C; }}
-            """)
-        else:
-            btn.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {Theme.BG_PANEL}; color: {Theme.TEXT_PRIMARY};
-                    border: 1px solid {Theme.BORDER}; border-radius: 6px;
-                    padding: {padding}; font-size: {font_size};
-                }}
-                QPushButton:hover {{ border-color: {Theme.PRIMARY}; color: {Theme.PRIMARY}; }}
-                QPushButton:disabled {{
-                    background-color: {Theme.BG_CARD}; color: {Theme.TEXT_TERTIARY};
-                    border-color: {Theme.BORDER};
-                }}
-            """)
-        return btn
+            self.tabs.setTabIcon(0, qta.icon("fa5s.align-left", color=Theme.TEXT_TERTIARY))
+            self.tabs.setTabIcon(1, qta.icon("fa5s.image", color=Theme.TEXT_TERTIARY))
+        except Exception:
+            pass
 
-    def _input_style(self):
-        return f"""
-            QSpinBox, QComboBox {{
-                background-color: {Theme.BG_CARD}; border: 1px solid {Theme.BORDER};
-                border-radius: 6px; padding: 6px 10px; font-size: 13px;
-                color: {Theme.TEXT_PRIMARY};
-            }}
-            QSpinBox:hover, QComboBox:hover {{ border-color: {Theme.PRIMARY}; }}
-        """
+    def _open_preview(self) -> None:
+        if not self._preview_path or not os.path.exists(self._preview_path):
+            return
+        ImageViewerDialog(
+            self._preview_path,
+            f"Задание — {os.path.basename(self._preview_path)}",
+            self,
+        ).exec()
 
-    def _filter_btn_style(self, active):
-        if active:
-            return f"""
-                QPushButton {{
-                    background-color: {Theme.PRIMARY}; color: white; border: none;
-                    border-radius: 4px; padding: 2px 6px; font-size: 10px; font-weight: bold;
-                }}
-            """
-        return f"""
-            QPushButton {{
-                background-color: {Theme.BG_PANEL}; color: {Theme.TEXT_PRIMARY};
-                border: 1px solid {Theme.BORDER}; border-radius: 4px;
-                padding: 2px 6px; font-size: 10px;
-            }}
-            QPushButton:hover {{ border-color: {Theme.PRIMARY}; color: {Theme.PRIMARY}; }}
-        """
+    def _hide_toast(self) -> None:
+        if hasattr(self, "toast"):
+            self.toast.hide()
 
     def _show_toast(self, text, error=False):
-        bg = Theme.DANGER if error else Theme.SUCCESS
         self.toast.setText(text)
-        self.toast.setStyleSheet(f"""
-            background-color: {bg}; color: white; border-radius: 6px;
-            padding: 6px 20px; font-size: 13px; font-weight: bold;
-        """)
+        self.toast.setProperty("error", bool(error))
+        self.toast.style().unpolish(self.toast)
+        self.toast.style().polish(self.toast)
         self.toast.setVisible(True)
-        QTimer.singleShot(2500, lambda: self.toast.setVisible(False))
+        self._toast_timer.start(2800)
 
     def _on_search_changed(self, text):
         self._apply_filter_and_sort(preserve_selection=True)
@@ -510,8 +494,9 @@ class TasksEditorQt(QMainWindow):
         self._apply_filter_and_sort(preserve_selection=True)
 
     def _set_filter(self, value):
+        self._active_filter = value
         for k, btn in self.filter_btns.items():
-            btn.setStyleSheet(self._filter_btn_style(k == value))
+            restyle_button(btn, "soft" if k == value else "secondary")
         self.task_filter = None if value == "Все" else value
         self._apply_filter_and_sort(preserve_selection=False)
 
@@ -550,13 +535,13 @@ class TasksEditorQt(QMainWindow):
             1 for task in self.all_tasks if not task.get("file_exists", True)
         )
         if missing_count:
-            self.cleanup_btn.setText(f"🧹 Удалить без файлов ({missing_count})")
+            self.cleanup_btn.setText(f"Без файлов ({missing_count})")
             self.cleanup_btn.setToolTip(
                 f"В базе есть задания без файлов: {missing_count}. Нажмите, чтобы удалить."
             )
             self.cleanup_btn.setEnabled(True)
         else:
-            self.cleanup_btn.setText("🧹 Удалить без файлов")
+            self.cleanup_btn.setText("Без файлов")
             self.cleanup_btn.setToolTip("Заданий без файлов нет")
             self.cleanup_btn.setEnabled(False)
 
@@ -635,7 +620,7 @@ class TasksEditorQt(QMainWindow):
                 if not is_active:
                     cell.setForeground(inactive_color)
                 if not t.get("file_exists", True) and column == 4:
-                    cell.setForeground(QColor("#DC2626"))
+                    cell.setForeground(QColor(Theme.DANGER))
                 table.setItem(row, column, cell)
 
             check = QTableWidgetItem()
@@ -661,7 +646,10 @@ class TasksEditorQt(QMainWindow):
             table.setCurrentCell(0, 0)
         else:
             self.current_idx = -1
-            self.image_label.setText("Заданий не найдено")
+            self._preview_path = ""
+            self.image_name_label.setText("Задание не выбрано")
+            self.image_name_label.setToolTip("")
+            self.image_label.show_message("Заданий не найдено")
             self.date_label.setText("—")
             self.answer_label.setText("—")
 
@@ -683,8 +671,11 @@ class TasksEditorQt(QMainWindow):
             set_task_active(_state.filepath, task_id, active)
         except Exception as exc:  # noqa: BLE001 — база занята или недоступна
             item.setCheckState(Qt.Unchecked if active else Qt.Checked)
-            QMessageBox.warning(
-                self, "Не удалось сохранить", f"Флаг активности не записан: {exc}"
+            show_message(
+                self,
+                QMessageBox.Warning,
+                "Не удалось сохранить",
+                f"Флаг активности не записан: {exc}",
             )
             return
         task["active"] = 1 if active else 0
@@ -744,8 +735,9 @@ class TasksEditorQt(QMainWindow):
             try:
                 set_task_active(_state.filepath, task_id, active)
             except Exception as exc:  # noqa: BLE001 — база занята
-                QMessageBox.warning(
+                show_message(
                     self,
+                    QMessageBox.Warning,
                     "Не удалось сохранить",
                     f"Флаг активности не записан: {exc}",
                 )
@@ -792,7 +784,7 @@ class TasksEditorQt(QMainWindow):
                 if cell is None:
                     continue
                 if column == 4 and missing:
-                    cell.setForeground(QColor("#DC2626"))
+                    cell.setForeground(QColor(Theme.DANGER))
                 else:
                     cell.setForeground(color)
         finally:
@@ -814,12 +806,22 @@ class TasksEditorQt(QMainWindow):
         if full_path and os.path.exists(full_path):
             pix = QPixmap(full_path)
             if not pix.isNull():
-                scaled = pix.scaled(600, 350, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                self.image_label.setPixmap(scaled)
+                self._preview_path = full_path
+                self.image_name_label.setText(os.path.basename(full_path))
+                self.image_name_label.setToolTip(full_path)
+                self.image_label.set_source(pix)
             else:
-                self.image_label.setText(f"Не удалось загрузить:\n{full_path}")
+                self._preview_path = ""
+                self.image_name_label.setText(os.path.basename(full_path))
+                self.image_name_label.setToolTip(full_path)
+                self.image_label.show_message(
+                    f"Не удалось загрузить:\n{full_path}"
+                )
         else:
-            self.image_label.setText(f"Файл не найден:\n{full_path}")
+            self._preview_path = ""
+            self.image_name_label.setText("Файл не найден")
+            self.image_name_label.setToolTip(full_path)
+            self.image_label.show_message(f"Файл не найден:\n{full_path}")
 
         self.date_label.setText(task.get("date_str", "—"))
         self.answer_label.setText(str(task.get("answer", "—")))
@@ -870,11 +872,13 @@ class TasksEditorQt(QMainWindow):
         if new_num == old_num:
             self._show_toast("Номер задания не изменился")
             return
-        if QMessageBox.question(
-            self, "Подтверждение",
+        if not ask_yes_no(
+            self,
+            "Перемещение задания",
             f"Переместить задание из папки {old_num} в {new_num}?\nФайл: {filename}",
-            QMessageBox.Yes | QMessageBox.No
-        ) != QMessageBox.Yes:
+            yes_text="Переместить",
+            no_text="Отмена",
+        ):
             return
 
         base_dir = os.path.abspath(_state.filepath) if _state.filepath else read_set_txt()
@@ -890,7 +894,8 @@ class TasksEditorQt(QMainWindow):
         new_full = os.path.normpath(os.path.join(new_dir, filename))
 
         # Очищаем предпросмотр перед перемещением, чтобы освободить дескриптор файла в Windows
-        self.image_label.clear()
+        self._preview_path = ""
+        self.image_label.show_message("Перемещение задания…")
 
         # Ищем исходный файл на диске в обеих раскладках
         actual_source = storage.resolve_abs(norm_old_path)
@@ -906,12 +911,13 @@ class TasksEditorQt(QMainWindow):
             elif actual_source:
                 # Если целевой файл уже существует
                 if os.path.exists(new_full) and os.path.normpath(actual_source) != new_full:
-                    reply = QMessageBox.question(
-                        self, "Файл уже существует",
+                    if not ask_yes_no(
+                        self,
+                        "Файл уже существует",
                         f"В папке {new_num} уже существует файл {filename}.\nЗаменить его?",
-                        QMessageBox.Yes | QMessageBox.No
-                    )
-                    if reply != QMessageBox.Yes:
+                        yes_text="Заменить",
+                        no_text="Отмена",
+                    ):
                         self._load_tasks(selected_path=old_path)
                         return
                     try:
@@ -922,12 +928,14 @@ class TasksEditorQt(QMainWindow):
                 shutil.move(actual_source, new_full)
             else:
                 # Файл вообще не найден на диске ни в одной из папок
-                reply = QMessageBox.warning(
-                    self, "Файл не найден",
-                    f"Файл {filename} не найден на диске в рабочей папке.\nОбновить номер задания только в базе данных?",
-                    QMessageBox.Yes | QMessageBox.No
-                )
-                if reply != QMessageBox.Yes:
+                if not ask_yes_no(
+                    self,
+                    "Файл не найден",
+                    f"Файл {filename} не найден на диске в рабочей папке.\n"
+                    "Обновить номер задания только в базе данных?",
+                    yes_text="Обновить",
+                    no_text="Отмена",
+                ):
                     self._load_tasks(selected_path=old_path)
                     return
 
@@ -989,17 +997,16 @@ class TasksEditorQt(QMainWindow):
             return
         text = self.text_edit.toPlainText()
         line_count = sum(1 for line in text.splitlines() if line.strip())
-        reply = QMessageBox.question(
+        if not ask_yes_no(
             self,
             "Сохранить изменения",
             (
                 f"Применить текст к банку заданий ({line_count} строк)?\n\n"
                 "Текущая таблица tasks будет полностью заменена этим списком."
             ),
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if reply != QMessageBox.Yes:
+            yes_text="Применить",
+            no_text="Отмена",
+        ):
             return
         try:
             skipped = replace_tasks_from_text(_state.filepath, text)
@@ -1030,17 +1037,17 @@ class TasksEditorQt(QMainWindow):
         if len(missing) > 10:
             preview += f"\n… и ещё {len(missing) - 10}"
 
-        reply = QMessageBox.question(
+        reply = ask_yes_no(
             self,
             "Удалить задания без файлов",
             (
                 f"Найдено заданий без файлов: {len(missing)}.\n\n"
                 f"{preview}\n\nУдалить их из базы?"
             ),
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
+            yes_text="Удалить",
+            no_text="Отмена",
         )
-        if reply != QMessageBox.Yes:
+        if not reply:
             return
 
         try:

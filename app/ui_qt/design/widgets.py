@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import html
 
-from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -75,6 +76,62 @@ def page_background(widget: QWidget) -> None:
     widget.setStyleSheet(
         f"QWidget#{name} {{ background-color: {Theme.BG_BASE}; }}"
     )
+
+
+class ImagePreviewLabel(QLabel):
+    """Масштабируемый предпросмотр изображения с заглушкой и кликом."""
+
+    clicked = Signal()
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        min_size: tuple[int, int] = (240, 180),
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("taskPreview")
+        self.setAlignment(Qt.AlignCenter)
+        self.setWordWrap(True)
+        self.setMinimumSize(*min_size)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._source = QPixmap()
+
+    def set_source(self, pixmap: QPixmap) -> None:
+        self._source = QPixmap(pixmap)
+        self.setText("")
+        self._update_pixmap()
+        loaded = not self._source.isNull()
+        self.setCursor(Qt.PointingHandCursor if loaded else Qt.ArrowCursor)
+        self.setToolTip(
+            "Нажмите, чтобы открыть изображение целиком" if loaded else ""
+        )
+
+    def show_message(self, text: str) -> None:
+        self._source = QPixmap()
+        super().clear()
+        self.setText(text)
+        self.setCursor(Qt.ArrowCursor)
+        self.setToolTip("")
+
+    def _update_pixmap(self) -> None:
+        if self._source.isNull():
+            return
+        target = self.size()
+        target.setWidth(max(10, int(target.width() * 0.96)))
+        target.setHeight(max(10, int(target.height() * 0.96)))
+        super().setPixmap(
+            self._source.scaled(target, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        )
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._update_pixmap()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.LeftButton and not self._source.isNull():
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
 
 
 def remove_window_close_button(widget: QWidget) -> None:
@@ -231,7 +288,7 @@ def show_message(parent: QWidget | None, icon, title: str, text: str) -> int:
 # Кнопки
 # ---------------------------------------------------------------------- #
 
-def _button_kinds() -> dict[str, tuple[str, str, str, str]]:
+def _button_kinds() -> dict[str, tuple[str, str, str, str, str]]:
     """Цвета кнопок по активной теме.
 
     Именно функция, а не словарь на уровне модуля: словарь запоминал цвета
@@ -243,32 +300,66 @@ def _button_kinds() -> dict[str, tuple[str, str, str, str]]:
             Theme.PRIMARY_HOVER,
             Theme.TEXT_ON_PRIMARY,
             Theme.PRIMARY,
+            Theme.TEXT_ON_PRIMARY,
         ),
-        "success": (Theme.SUCCESS, Theme.SUCCESS_DARK, "#FFFFFF", Theme.SUCCESS),
-        "warning": (Theme.WARNING, "#EA580C", Theme.TEXT_PRIMARY, Theme.WARNING),
-        "danger": (Theme.DANGER, Theme.DANGER_DARK, "#FFFFFF", Theme.DANGER),
+        "success": (
+            Theme.SUCCESS,
+            Theme.SUCCESS_DARK,
+            "#FFFFFF",
+            Theme.SUCCESS,
+            "#FFFFFF",
+        ),
+        "warning": (
+            Theme.WARNING,
+            "#EA580C",
+            Theme.TEXT_PRIMARY,
+            Theme.WARNING,
+            Theme.TEXT_PRIMARY,
+        ),
+        "danger": (
+            Theme.DANGER,
+            Theme.DANGER_DARK,
+            "#FFFFFF",
+            Theme.DANGER,
+            "#FFFFFF",
+        ),
+        "soft": (
+            Theme.PRIMARY_LIGHT,
+            Theme.PRIMARY,
+            Theme.PRIMARY,
+            Theme.PRIMARY,
+            Theme.TEXT_ON_PRIMARY,
+        ),
         "secondary": (
             Theme.BG_PANEL,
             Theme.BG_CARD,
             Theme.TEXT_SECONDARY,
             Theme.BORDER,
+            Theme.TEXT_PRIMARY,
         ),
-        "ghost": ("transparent", Theme.BG_CARD, Theme.TEXT_SECONDARY, "transparent"),
+        "ghost": (
+            "transparent",
+            Theme.BG_CARD,
+            Theme.TEXT_SECONDARY,
+            "transparent",
+            Theme.TEXT_PRIMARY,
+        ),
     }
 
 
-def _button_qss(kind: str) -> str:
+def _button_qss(kind: str, padding: str = "0 14px") -> str:
     kinds = _button_kinds()
-    bg, hover, fg, border = kinds.get(kind, kinds["secondary"])
+    bg, hover, fg, border, hover_fg = kinds.get(kind, kinds["secondary"])
+    hover_color = f"color: {hover_fg};" if hover_fg != fg else ""
     return f"""
         QPushButton {{
             background-color: {bg}; color: {fg};
             border: 1px solid {border}; border-radius: {Theme.RADIUS_SM}px;
-            padding: 0 14px; font-size: {Theme.FONT_SIZE_BODY}px;
-            font-weight: {'bold' if kind in ('primary', 'success', 'warning', 'danger') else '500'};
+            padding: {padding}; font-size: {Theme.FONT_SIZE_BODY}px;
+            font-weight: {'bold' if kind in ('primary', 'success', 'warning', 'danger') else '600'};
         }}
-        QPushButton:hover {{ background-color: {hover}; }}
-        QPushButton:pressed {{ background-color: {hover}; }}
+        QPushButton:hover {{ background-color: {hover}; {hover_color} }}
+        QPushButton:pressed {{ background-color: {hover}; {hover_color} }}
         QPushButton:focus {{ border: 2px solid {Theme.PRIMARY_HOVER}; }}
         QPushButton:disabled {{
             background-color: {Theme.BG_CARD}; color: {Theme.TEXT_MUTED};
@@ -279,7 +370,7 @@ def _button_qss(kind: str) -> str:
 
 def _apply_button_icon(button: QPushButton, icon: str, kind: str) -> None:
     kinds = _button_kinds()
-    _bg, _hover, fg, _border = kinds.get(kind, kinds["secondary"])
+    _bg, _hover, fg, _border, _hover_fg = kinds.get(kind, kinds["secondary"])
     icon_color = fg if fg != "transparent" else Theme.TEXT_SECONDARY
     button.setProperty("designIcon", icon)
     try:
@@ -299,14 +390,34 @@ def make_button(
     icon: str | None = None,
     height: int = Theme.CONTROL_HEIGHT,
     parent: QWidget | None = None,
+    *,
+    padding: str = "0 14px",
 ) -> QPushButton:
     button = QPushButton(text, parent)
     button.setCursor(Qt.PointingHandCursor)
     button.setFixedHeight(height)
     button.setProperty("designKind", kind)
-    button.setStyleSheet(_button_qss(kind))
+    button.setProperty("designPadding", padding)
+    button.setStyleSheet(_button_qss(kind, padding))
     if icon:
         _apply_button_icon(button, icon, kind)
+    return button
+
+
+def make_icon_button(
+    icon: str,
+    tooltip: str = "",
+    kind: str = "secondary",
+    size: int = Theme.CONTROL_HEIGHT,
+    parent: QWidget | None = None,
+) -> QPushButton:
+    """Компактная кнопка только с иконкой; подпись живёт в подсказке."""
+    button = make_button(
+        "", kind, icon, height=size, parent=parent, padding="0"
+    )
+    button.setFixedSize(size, size)
+    button.setToolTip(tooltip)
+    button.setAccessibleName(tooltip)
     return button
 
 
@@ -314,8 +425,9 @@ def restyle_button(
     button: QPushButton, kind: str, icon: str | None = None
 ) -> None:
     """Перекрашивает кнопку из make_button (для кнопок-переключателей)."""
+    padding = button.property("designPadding") or "0 14px"
     button.setProperty("designKind", kind)
-    button.setStyleSheet(_button_qss(kind))
+    button.setStyleSheet(_button_qss(kind, padding))
     current_icon = icon or button.property("designIcon")
     if current_icon:
         _apply_button_icon(button, current_icon, kind)
@@ -877,6 +989,7 @@ def make_table(headers: list[str], parent: QWidget | None = None) -> QTableWidge
 __all__ = [
     "Card",
     "FilterBar",
+    "ImagePreviewLabel",
     "KpiCard",
     "PageHeader",
     "apply_card",
@@ -892,6 +1005,7 @@ __all__ = [
     "fit_window_to_screen",
     "install_window_fit_filter",
     "make_button",
+    "make_icon_button",
     "make_table",
     "maximize_window",
     "page_background",

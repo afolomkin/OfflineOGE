@@ -42,7 +42,7 @@ NAV_ITEMS = (
     ("group", "Навыки"),
     ("priority_skills", "Приоритеты навыков", "fa5s.sort-amount-down"),
     ("skill_labeler", "Редактор навыков", "fa5s.edit"),
-    ("answers_editor", "Задания для тестов", "fa5s.book"),
+    ("answers_editor", "Редактор заданий", "fa5s.book"),
     ("group", "Обслуживание"),
     ("presence", "Кто онлайн", "fa5s.desktop"),
     ("queue", "Очередь сдачи", "fa5s.paper-plane"),

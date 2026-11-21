@@ -318,6 +318,178 @@ def build_app_qss() -> str:
         color: {Theme.TEXT_PRIMARY};
     }}
     QSplitter::handle {{ background: transparent; }}
+    QSplitter::handle:hover {{ background: {Theme.PRIMARY_LIGHT}; }}
+
+    /* --- Общие контейнеры и списки ---------------------------------- */
+    QScrollArea {{
+        background: transparent;
+        border: none;
+    }}
+    QListWidget, QListView {{
+        background-color: {Theme.BG_PANEL};
+        alternate-background-color: {Theme.BG_CARD};
+        border: 1px solid {Theme.BORDER};
+        border-radius: {Theme.RADIUS_SM}px;
+        color: {Theme.TEXT_PRIMARY};
+        outline: none;
+        font-size: {Theme.FONT_SIZE_BODY}px;
+    }}
+    QListWidget::item, QListView::item {{
+        padding: 5px 8px;
+        border-radius: 6px;
+        color: {Theme.TEXT_PRIMARY};
+    }}
+    QListWidget::item:hover, QListView::item:hover {{
+        background-color: {Theme.HOVER};
+    }}
+    QListWidget::item:selected, QListView::item:selected {{
+        background-color: {Theme.PRIMARY_LIGHT};
+        color: {Theme.TEXT_PRIMARY};
+    }}
+
+    QTextEdit, QPlainTextEdit {{
+        background-color: {Theme.BG_PANEL};
+        border: 1px solid {Theme.BORDER};
+        border-radius: {Theme.RADIUS_SM}px;
+        padding: 8px;
+        color: {Theme.TEXT_PRIMARY};
+        selection-background-color: {Theme.PRIMARY_LIGHT};
+        selection-color: {Theme.TEXT_PRIMARY};
+        font-size: {Theme.FONT_SIZE_BODY}px;
+    }}
+    QTextEdit:focus, QPlainTextEdit:focus {{
+        border-color: {Theme.PRIMARY};
+    }}
+    QTextEdit#codeEditor, QPlainTextEdit#codeEditor {{
+        font-family: "{Theme.FONT_FAMILY_MONO}";
+        font-size: {Theme.FONT_SIZE_BODY}px;
+        padding: 12px;
+    }}
+
+    QGroupBox {{
+        background-color: transparent;
+        border: 1px solid {Theme.BORDER};
+        border-radius: {Theme.RADIUS_SM}px;
+        margin-top: 12px;
+        padding-top: 10px;
+        font-weight: 600;
+        color: {Theme.TEXT_SECONDARY};
+    }}
+    QGroupBox::title {{
+        subcontrol-origin: margin;
+        left: 10px;
+        padding: 0 4px;
+        background-color: {Theme.BG_PANEL};
+    }}
+
+    QToolButton {{
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: {Theme.RADIUS_SM}px;
+        padding: 4px;
+    }}
+    QToolButton:hover {{
+        background-color: {Theme.HOVER};
+        border-color: {Theme.BORDER};
+    }}
+    QToolButton:pressed {{ background-color: {Theme.PRESSED}; }}
+
+    QProgressBar {{
+        background-color: {Theme.BG_CARD};
+        border: 1px solid {Theme.BORDER};
+        border-radius: {Theme.RADIUS_SM}px;
+        color: {Theme.TEXT_SECONDARY};
+        text-align: center;
+        min-height: 12px;
+    }}
+    QProgressBar::chunk {{
+        background-color: {Theme.PRIMARY};
+        border-radius: 6px;
+    }}
+
+    QSlider::groove:horizontal {{
+        background: {Theme.BORDER};
+        height: 4px;
+        border-radius: 2px;
+    }}
+    QSlider::handle:horizontal {{
+        background: {Theme.PRIMARY};
+        width: 16px;
+        margin: -6px 0;
+        border-radius: 8px;
+    }}
+    QSlider::sub-page:horizontal {{
+        background: {Theme.PRIMARY};
+        border-radius: 2px;
+    }}
+
+    QTableWidget::indicator, QTableView::indicator {{
+        width: 16px;
+        height: 16px;
+        border: 1px solid {Theme.TEXT_MUTED};
+        border-radius: 4px;
+        background: {Theme.BG_PANEL};
+    }}
+    QTableWidget::indicator:hover, QTableView::indicator:hover {{
+        border-color: {Theme.PRIMARY};
+    }}
+    QTableWidget::indicator:checked, QTableView::indicator:checked {{
+        background-color: {Theme.PRIMARY};
+        border-color: {Theme.PRIMARY};
+        {check_qss}
+    }}
+
+    /* --- Небольшие типовые элементы интерфейса ------------------------ */
+    QLabel[role="pill"] {{
+        background-color: {Theme.BG_CARD};
+        color: {Theme.TEXT_TERTIARY};
+        border: 1px solid {Theme.BORDER};
+        border-radius: {Theme.RADIUS_SM}px;
+        padding: 2px 8px;
+        font-size: {Theme.FONT_SIZE_CAPTION}px;
+        font-weight: 600;
+    }}
+    QLabel[role="readonlyValue"] {{
+        background-color: {Theme.BG_CARD};
+        color: {Theme.TEXT_PRIMARY};
+        border: 1px solid {Theme.BORDER};
+        border-radius: {Theme.RADIUS_SM}px;
+        padding: 6px 10px;
+        font-size: {Theme.FONT_SIZE_BODY}px;
+    }}
+    QLabel[role="cardTitle"] {{
+        color: {Theme.TEXT_PRIMARY};
+        font-size: {Theme.FONT_SIZE_LARGE}px;
+        font-weight: 700;
+        background: transparent;
+    }}
+    QLabel[role="cardTitle"][tone="success"] {{ color: {Theme.SUCCESS}; }}
+    QLabel[role="cardTitle"][tone="warning"] {{ color: {Theme.WARNING}; }}
+    QFrame[role="divider"] {{
+        background-color: {Theme.DIVIDER};
+        border: none;
+        min-height: 1px;
+        max-height: 1px;
+    }}
+    QLabel#taskPreview {{
+        background-color: {Theme.BG_CARD};
+        border: 1px solid {Theme.BORDER};
+        border-radius: {Theme.RADIUS_SM}px;
+        color: {Theme.TEXT_MUTED};
+    }}
+    QLabel#editorToast {{
+        background-color: {Theme.TOAST_BG};
+        color: {Theme.TOAST_TEXT};
+        border: 1px solid {Theme.BORDER};
+        border-radius: {Theme.RADIUS_SM}px;
+        padding: 7px 18px;
+        font-size: {Theme.FONT_SIZE_BODY}px;
+        font-weight: 600;
+    }}
+    QLabel#editorToast[error="true"] {{
+        background-color: {Theme.TOAST_ERROR_BG};
+        border-color: {Theme.TOAST_ERROR_BG};
+    }}
     """
 
 

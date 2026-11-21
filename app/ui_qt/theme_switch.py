@@ -65,7 +65,22 @@ def switch_theme(window, mode: str):
     apply_theme(app, target)
     if hasattr(window, "rebuild_ui"):
         window.rebuild_ui()
+    _rebuild_aux_windows(app, window)
     return window
+
+
+def _rebuild_aux_windows(app: QApplication, main_window) -> None:
+    """Пересобирает самостоятельные окна, умеющие обновлять себя под тему."""
+    for widget in app.topLevelWidgets():
+        if widget is main_window:
+            continue
+        rebuild = getattr(widget, "rebuild_ui", None)
+        if not callable(rebuild):
+            continue
+        try:
+            rebuild()
+        except Exception as exc:  # noqa: BLE001 — окно не важнее смены темы
+            print(f"[theme] окно {type(widget).__name__} не пересобрано: {exc}")
 
 
 def _close_aux_windows(window) -> None:
