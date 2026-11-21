@@ -7,10 +7,10 @@ from PySide6.QtWidgets import (
     QLabel, QFrame, QMessageBox,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
     QSplitter, QSpinBox, QComboBox, QFormLayout, QTextEdit, QTabWidget,
-    QLineEdit, QCheckBox, QMenu, QSizePolicy,
+    QLineEdit, QMenu, QSizePolicy, QDialog,
 )
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QPixmap, QColor
+from PySide6.QtCore import Qt, QTimer, QItemSelection, QItemSelectionModel
+from PySide6.QtGui import QPixmap, QColor, QKeySequence, QShortcut
 
 from app import _state
 from app.core import ref_cache
@@ -20,16 +20,21 @@ from app.core.db_pool import DEFAULT_TIMEOUT, get_connection
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import (
+    delete_tasks_by_ids,
     delete_tasks_without_files,
     format_tasks_text,
     get_task_file_mtime,
     list_tasks,
     replace_tasks_from_text,
+    reset_tasks_levels_to_reference,
     scan_task_files,
     set_task_active,
+    set_tasks_active,
+    set_tasks_level,
     upsert_task,
 )
 from app.ui_qt.common import ask_yes_no
+from app.ui_qt.design.flow import FlowLayout
 from app.ui_qt.design.image_viewer import ImageViewerDialog
 from app.ui_qt.design.widgets import (
     Card,
@@ -37,6 +42,7 @@ from app.ui_qt.design.widgets import (
     ImagePreviewLabel,
     PageHeader,
     filter_label,
+    fit_window_to_screen,
     make_button,
     make_icon_button,
     make_table,
@@ -74,6 +80,8 @@ class TasksEditorQt(QMainWindow):
         self.tasks = []
         self.task_filter = None
         self._active_filter = "Все"
+        #: Фильтр по статусу: all / active / inactive.
+        self._status_filter = "all"
         self.sort_mode = "date_desc"
         self.current_idx = -1
         self._preview_path = ""
@@ -142,6 +150,13 @@ class TasksEditorQt(QMainWindow):
         self.cleanup_btn.clicked.connect(self._delete_tasks_without_files)
         header_row.addWidget(self.cleanup_btn)
 
+        self.bulk_btn = make_button(
+            "Массово", "secondary", "fa5s.layer-group", parent=self
+        )
+        self.bulk_btn.setToolTip("Действия сразу над всеми показанными заданиями или всем банком")
+        self.bulk_btn.setMenu(self._build_bulk_menu())
+        header_row.addWidget(self.bulk_btn)
+
         close_btn = make_icon_button(
             "fa5s.times", "Закрыть редактор", "ghost", parent=self
         )
@@ -185,15 +200,25 @@ class TasksEditorQt(QMainWindow):
         self.sort_combo.currentIndexChanged.connect(self._on_sort_changed)
         filter_bar.addWidget(self.sort_combo)
 
-        self.only_active_check = QCheckBox("Только активные")
-        self.only_active_check.setToolTip(
-            "Выключенные задания остаются в базе и в истории, "
-            "но не попадают ни в один новый вариант."
-        )
-        self.only_active_check.toggled.connect(
-            lambda _checked: self._apply_filter_and_sort(preserve_selection=True)
-        )
-        filter_bar.addWidget(self.only_active_check)
+        filter_bar.addSpacing(8)
+        filter_bar.addWidget(filter_label("Статус"))
+        self.status_btns = {}
+        for value, caption, hint in (
+            ("all", "Все", "Показать и активные, и выключенные задания"),
+            ("active", "Активные", "Только задания, которые попадают в новые варианты"),
+            ("inactive", "Выключенные", "Только задания, исключённые из новых вариантов"),
+        ):
+            btn = make_button(
+                caption,
+                "soft" if value == self._status_filter else "secondary",
+                height=Theme.CONTROL_HEIGHT_SM,
+                parent=self,
+                padding="0 10px",
+            )
+            btn.setToolTip(hint)
+            btn.clicked.connect(lambda checked=False, v=value: self._set_status_filter(v))
+            filter_bar.addWidget(btn)
+            self.status_btns[value] = btn
         layout.addWidget(filter_bar)
 
         splitter = QSplitter(Qt.Horizontal)
@@ -207,11 +232,97 @@ class TasksEditorQt(QMainWindow):
         list_title.setProperty("role", "cardTitle")
         left_header.addWidget(list_title)
         left_header.addStretch()
+        self.selection_badge = QLabel("")
+        self.selection_badge.setProperty("role", "pill")
+        self.selection_badge.setToolTip("Сколько строк выделено (Ctrl+клик — добавить, Shift+клик — диапазон)")
+        self.selection_badge.setVisible(False)
+        left_header.addWidget(self.selection_badge)
         self.count_badge = QLabel("0")
         self.count_badge.setProperty("role", "pill")
         self.count_badge.setToolTip("Сколько заданий показано")
         left_header.addWidget(self.count_badge)
         left_card.body.addLayout(left_header)
+
+        # Панель массовых действий: переносится на узких экранах, кнопки
+        # активны только при выделении.
+        actions_holder = QWidget()
+        actions_flow = FlowLayout(h_spacing=6, v_spacing=6)
+        actions_flow.setContentsMargins(0, 0, 0, 0)
+        actions_holder.setLayout(actions_flow)
+
+        select_all_btn = make_button(
+            "Выбрать все", "secondary", "fa5s.check-square",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+        )
+        select_all_btn.setToolTip("Выделить все показанные задания (Ctrl+A)")
+        select_all_btn.clicked.connect(self._select_all_shown)
+        actions_flow.addWidget(select_all_btn)
+
+        clear_sel_btn = make_button(
+            "Снять", "ghost", "fa5s.times-circle",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+        )
+        clear_sel_btn.setToolTip("Снять выделение (Esc)")
+        clear_sel_btn.clicked.connect(lambda: self.task_table.clearSelection())
+        actions_flow.addWidget(clear_sel_btn)
+
+        self.turn_on_btn = make_button(
+            "Включить", "success", "fa5s.toggle-on",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+        )
+        self.turn_on_btn.setToolTip("Включить выбранные задания в тестах (Пробел)")
+        self.turn_on_btn.clicked.connect(lambda: self._bulk_set_active(self._selected_tasks(), True))
+        actions_flow.addWidget(self.turn_on_btn)
+
+        self.turn_off_btn = make_button(
+            "Выключить", "secondary", "fa5s.toggle-off",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+        )
+        self.turn_off_btn.setToolTip("Выключить выбранные задания в тестах (Пробел)")
+        self.turn_off_btn.clicked.connect(lambda: self._bulk_set_active(self._selected_tasks(), False))
+        actions_flow.addWidget(self.turn_off_btn)
+
+        level_holder = QWidget()
+        level_row = QHBoxLayout(level_holder)
+        level_row.setContentsMargins(0, 0, 0, 0)
+        level_row.setSpacing(4)
+        level_row.addWidget(filter_label("Ур."))
+        self.bulk_level_spin = QSpinBox()
+        self.bulk_level_spin.setRange(0, 3)
+        self.bulk_level_spin.setFixedHeight(Theme.CONTROL_HEIGHT_SM)
+        self.bulk_level_spin.setToolTip("Уровень для выбранных заданий")
+        level_row.addWidget(self.bulk_level_spin)
+        actions_flow.addWidget(level_holder)
+
+        self.apply_level_btn = make_button(
+            "Применить", "soft", "fa5s.arrow-up",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+        )
+        self.apply_level_btn.setToolTip("Задать выбранным уровень из поля слева (эталонный не меняется)")
+        self.apply_level_btn.clicked.connect(self._apply_level_to_selection)
+        actions_flow.addWidget(self.apply_level_btn)
+
+        self.move_sel_btn = make_button(
+            "Переместить…", "warning", "fa5s.arrows-alt",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+        )
+        self.move_sel_btn.setToolTip("Переместить выбранные задания в другой номер")
+        self.move_sel_btn.clicked.connect(self._move_selected_dialog)
+        actions_flow.addWidget(self.move_sel_btn)
+
+        self.delete_sel_btn = make_button(
+            "Удалить…", "danger", "fa5s.trash-alt",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+        )
+        self.delete_sel_btn.setToolTip("Удалить выбранные записи из базы (файлы останутся на диске)")
+        self.delete_sel_btn.clicked.connect(self._delete_selected)
+        actions_flow.addWidget(self.delete_sel_btn)
+
+        self._selection_buttons = (
+            self.turn_on_btn, self.turn_off_btn, self.apply_level_btn,
+            self.move_sel_btn, self.delete_sel_btn,
+        )
+        left_card.body.addWidget(actions_holder)
 
         self.task_table = make_table(
             [title for title, _width in self.TASK_COLUMNS], parent=self
@@ -227,9 +338,23 @@ class TasksEditorQt(QMainWindow):
             table_header.setSectionResizeMode(column, QHeaderView.Interactive)
             self.task_table.setColumnWidth(column, width)
         self.task_table.itemSelectionChanged.connect(self._on_task_selected)
+        self.task_table.itemSelectionChanged.connect(self._update_selection_state)
         self.task_table.itemChanged.connect(self._on_task_item_changed)
         self.task_table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.task_table.customContextMenuRequested.connect(self._show_task_menu)
+
+        # Горячие клавиши только над таблицей, чтобы не перехватывать
+        # Esc/Ctrl+A в диалогах и текстовом редакторе.
+        select_all_sc = QShortcut(QKeySequence.SelectAll, self.task_table)
+        select_all_sc.setContext(Qt.WidgetShortcut)
+        select_all_sc.activated.connect(self._select_all_shown)
+        clear_sc = QShortcut(QKeySequence(Qt.Key_Escape), self.task_table)
+        clear_sc.setContext(Qt.WidgetShortcut)
+        clear_sc.activated.connect(self.task_table.clearSelection)
+        toggle_sc = QShortcut(QKeySequence(Qt.Key_Space), self.task_table)
+        toggle_sc.setContext(Qt.WidgetShortcut)
+        toggle_sc.activated.connect(self._toggle_selected_active)
+
         left_card.body.addWidget(self.task_table, 1)
         splitter.addWidget(left_card)
 
@@ -279,6 +404,12 @@ class TasksEditorQt(QMainWindow):
         selected_path = ""
         if 0 <= self.current_idx < len(self.tasks):
             selected_path = self.tasks[self.current_idx].get("image_path", "")
+        selected_paths = {
+            self.tasks[row].get("image_path", "")
+            for row in (self._selected_rows() if hasattr(self, "task_table") else [])
+            if 0 <= row < len(self.tasks)
+        }
+        selected_paths.discard("")
         tab_index = self.tabs.currentIndex() if hasattr(self, "tabs") else 0
         search_text = self.search_input.text() if hasattr(self, "search_input") else ""
         sort_data = (
@@ -286,10 +417,9 @@ class TasksEditorQt(QMainWindow):
             if hasattr(self, "sort_combo")
             else self.sort_mode
         )
-        only_active = (
-            self.only_active_check.isChecked()
-            if hasattr(self, "only_active_check")
-            else False
+        status_filter = getattr(self, "_status_filter", "all")
+        bulk_level = (
+            self.bulk_level_spin.value() if hasattr(self, "bulk_level_spin") else 0
         )
         active_filter = getattr(self, "_active_filter", "Все")
         splitter_sizes = (
@@ -337,14 +467,15 @@ class TasksEditorQt(QMainWindow):
             self.sort_combo.blockSignals(True)
             self.sort_combo.setCurrentIndex(index)
             self.sort_combo.blockSignals(False)
-        self.only_active_check.blockSignals(True)
-        self.only_active_check.setChecked(only_active)
-        self.only_active_check.blockSignals(False)
-        self._load_tasks(selected_path=selected_path)
+        self._status_filter = status_filter
+        for value, btn in self.status_btns.items():
+            restyle_button(btn, "soft" if value == status_filter else "secondary")
+        self._load_tasks(selected_path=selected_path, selected_paths=selected_paths)
         for column, width in enumerate(column_widths):
             if column != 1 and width > 0:
                 self.task_table.setColumnWidth(column, width)
         self.task_table.verticalScrollBar().setValue(scroll_value)
+        self.bulk_level_spin.setValue(bulk_level)
         self._refresh_text()
         if text_modified:
             self.text_edit.setPlainText(text_value)
@@ -500,7 +631,7 @@ class TasksEditorQt(QMainWindow):
         self.task_filter = None if value == "Все" else value
         self._apply_filter_and_sort(preserve_selection=False)
 
-    def _load_tasks(self, selected_path=None):
+    def _load_tasks(self, selected_path=None, selected_paths=None):
         all_tasks = list_tasks(_state.filepath)
         task_files = scan_task_files(_state.filepath)
         task_numbers = TaskStorage(_state.filepath).discover_task_numbers()
@@ -525,7 +656,7 @@ class TasksEditorQt(QMainWindow):
 
         self.all_tasks = all_tasks
         self._update_cleanup_button()
-        self._apply_filter_and_sort(selected_path=selected_path)
+        self._apply_filter_and_sort(selected_path=selected_path, selected_paths=selected_paths)
 
     def _update_cleanup_button(self):
         """Обновляет счётчик заданий, для которых нет файла."""
@@ -545,7 +676,7 @@ class TasksEditorQt(QMainWindow):
             self.cleanup_btn.setToolTip("Заданий без файлов нет")
             self.cleanup_btn.setEnabled(False)
 
-    def _apply_filter_and_sort(self, selected_path=None, preserve_selection=True):
+    def _apply_filter_and_sort(self, selected_path=None, preserve_selection=True, selected_paths=None):
         current_path = selected_path
         if not current_path and preserve_selection and 0 <= self.current_idx < len(self.tasks):
             current_path = self.tasks[self.current_idx].get("image_path")
@@ -554,8 +685,10 @@ class TasksEditorQt(QMainWindow):
         if self.task_filter:
             filtered = [t for t in filtered if t.get("image_path", "").startswith(self.task_filter + "/")]
 
-        if self.only_active_check.isChecked():
+        if self._status_filter == "active":
             filtered = [t for t in filtered if t.get("active", 1)]
+        elif self._status_filter == "inactive":
+            filtered = [t for t in filtered if not t.get("active", 1)]
 
         search_query = self.search_input.text().strip().lower()
         if search_query:
@@ -579,14 +712,7 @@ class TasksEditorQt(QMainWindow):
         self.tasks = filtered
 
         # Обновление счетчика
-        if len(self.tasks) == len(self.all_tasks):
-            self.count_badge.setText(str(len(self.tasks)))
-        else:
-            self.count_badge.setText(f"{len(self.tasks)} из {len(self.all_tasks)}")
-        active_total = sum(1 for t in self.all_tasks if t.get("active", 1))
-        self.count_badge.setToolTip(
-            f"Активных заданий: {active_total} из {len(self.all_tasks)}"
-        )
+        self._update_count_badge()
 
         # Заполнение таблицы
         table = self.task_table
@@ -640,6 +766,15 @@ class TasksEditorQt(QMainWindow):
                 select_row = row
         table.blockSignals(False)
 
+        if selected_paths:
+            matched = [
+                row for row, t in enumerate(self.tasks)
+                if t.get("image_path", "") in selected_paths
+            ]
+            if matched:
+                self._restore_selection(matched)
+                return
+
         if select_row >= 0:
             table.setCurrentCell(select_row, 0)
         elif self.tasks:
@@ -652,6 +787,72 @@ class TasksEditorQt(QMainWindow):
             self.image_label.show_message("Заданий не найдено")
             self.date_label.setText("—")
             self.answer_label.setText("—")
+        self._update_selection_state()
+
+    def _restore_selection(self, rows: list[int]) -> None:
+        """Выделяет строки списком, не теряя мультивыбор при setCurrentIndex."""
+        table = self.task_table
+        model = table.model()
+        selection = QItemSelection()
+        for row in rows:
+            selection.select(
+                model.index(row, 0), model.index(row, table.columnCount() - 1)
+            )
+        selection_model = table.selectionModel()
+        selection_model.blockSignals(True)
+        selection_model.select(
+            selection, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows
+        )
+        selection_model.setCurrentIndex(
+            model.index(rows[0], 0), QItemSelectionModel.NoUpdate
+        )
+        selection_model.blockSignals(False)
+        self._on_task_selected()
+        self._update_selection_state()
+
+    def _update_count_badge(self) -> None:
+        if len(self.tasks) == len(self.all_tasks):
+            self.count_badge.setText(str(len(self.tasks)))
+        else:
+            self.count_badge.setText(f"{len(self.tasks)} из {len(self.all_tasks)}")
+        active_total = sum(1 for t in self.all_tasks if t.get("active", 1))
+        inactive_total = len(self.all_tasks) - active_total
+        self.count_badge.setToolTip(
+            f"Активных: {active_total} · выключенных: {inactive_total} · всего: {len(self.all_tasks)}"
+        )
+
+    def _update_selection_state(self) -> None:
+        """Счётчик выделения и доступность кнопок массовых действий."""
+        count = len(self._selected_rows())
+        if hasattr(self, "selection_badge"):
+            self.selection_badge.setText(f"Выбрано: {count}")
+            self.selection_badge.setVisible(count > 0)
+        for button in getattr(self, "_selection_buttons", ()):
+            button.setEnabled(count > 0)
+
+    def _selected_tasks(self) -> list[dict]:
+        return [
+            self.tasks[row]
+            for row in self._selected_rows()
+            if 0 <= row < len(self.tasks)
+        ]
+
+    def _select_all_shown(self) -> None:
+        self.task_table.selectAll()
+
+    def _set_status_filter(self, value: str) -> None:
+        self._status_filter = value
+        for k, btn in self.status_btns.items():
+            restyle_button(btn, "soft" if k == value else "secondary")
+        self._apply_filter_and_sort(preserve_selection=True)
+
+    def _toggle_selected_active(self) -> None:
+        """Пробел: если все выделенные активны — выключить, иначе включить."""
+        tasks = self._selected_tasks()
+        if not tasks:
+            return
+        all_active = all(bool(t.get("active", 1)) for t in tasks)
+        self._bulk_set_active(tasks, not all_active)
 
     def _on_task_item_changed(self, item):
         """Галочка «Активно»: включает/выключает задание в выдаче вариантов."""
@@ -693,25 +894,45 @@ class TasksEditorQt(QMainWindow):
         QTimer.singleShot(0, self._after_active_toggle)
 
     def _show_task_menu(self, pos) -> None:
-        """Контекстное меню: включить или выключить выбранные задания."""
+        """Контекстное меню массовых действий над выделенными заданиями."""
+        if not self._selected_rows():
+            index = self.task_table.indexAt(pos)
+            if index.isValid():
+                self.task_table.selectRow(index.row())
         rows = self._selected_rows()
         if not rows:
             return
+        tasks = self._selected_tasks()
         menu = QMenu(self.task_table)
         plural = f" ({len(rows)})" if len(rows) > 1 else ""
-        turn_on = menu.addAction(f"Включить в тестах{plural}")
-        turn_off = menu.addAction(f"Выключить в тестах{plural}")
+        menu.addAction(
+            f"Включить в тестах{plural}",
+            lambda: self._bulk_set_active(tasks, True),
+        )
+        menu.addAction(
+            f"Выключить в тестах{plural}",
+            lambda: self._bulk_set_active(tasks, False),
+        )
         menu.addSeparator()
-        menu.addAction("Только активные").setCheckable(True)
-        only_active = menu.actions()[-1]
-        only_active.setChecked(self.only_active_check.isChecked())
-        chosen = menu.exec(self.task_table.viewport().mapToGlobal(pos))
-        if chosen is None:
-            return
-        if chosen is only_active:
-            self.only_active_check.setChecked(only_active.isChecked())
-            return
-        self._set_rows_active(rows, chosen is turn_on)
+        menu.addAction("Выбрать все показанные", self._select_all_shown)
+        menu.addAction("Снять выделение", self.task_table.clearSelection)
+        menu.addSeparator()
+        move_menu = menu.addMenu("Переместить в номер")
+        for num in current_profile().task_numbers():
+            move_menu.addAction(
+                str(num),
+                lambda checked=False, n=str(num): self._bulk_move_tasks(tasks, n),
+            )
+        menu.addAction(
+            f"Сбросить уровень к эталонному{plural}",
+            lambda: self._reset_levels_for_tasks(tasks),
+        )
+        menu.addSeparator()
+        menu.addAction(
+            f"Удалить из базы…{plural}",
+            self._delete_selected,
+        )
+        menu.exec(self.task_table.viewport().mapToGlobal(pos))
 
     def _selected_rows(self) -> list[int]:
         """Уникальные строки выделения (без повторов по колонкам)."""
@@ -720,32 +941,89 @@ class TasksEditorQt(QMainWindow):
             return []
         return sorted({index.row() for index in selection.selectedRows()})
 
-    def _set_rows_active(self, rows: list[int], active: bool) -> None:
-        """Массово включает или выключает задания; пишет только изменённые."""
-        changed = 0
-        for row in rows:
-            if not (0 <= row < len(self.tasks)):
-                continue
-            task = self.tasks[row]
-            if bool(task.get("active", 1)) == active:
-                continue
-            task_id = task.get("id")
-            if task_id is None:
-                continue
-            try:
-                set_task_active(_state.filepath, task_id, active)
-            except Exception as exc:  # noqa: BLE001 — база занята
-                show_message(
-                    self,
-                    QMessageBox.Warning,
-                    "Не удалось сохранить",
-                    f"Флаг активности не записан: {exc}",
-                )
-                break
-            task["active"] = 1 if active else 0
-            changed += 1
-        if not changed:
+    def _build_bulk_menu(self) -> QMenu:
+        """Меню «Массово»: действия над всем показанным списком и всем банком."""
+        menu = QMenu(self)
+        menu.addAction(
+            "Включить все показанные",
+            lambda: self._bulk_set_active(list(self.tasks), True),
+        )
+        menu.addAction(
+            "Выключить все показанные",
+            lambda: self._bulk_set_active(list(self.tasks), False, confirm=True),
+        )
+        menu.addSeparator()
+        menu.addAction(
+            "Выключить все активные в банке",
+            lambda: self._bulk_set_active(
+                [t for t in self.all_tasks if t.get("active", 1)], False, confirm=True
+            ),
+        )
+        menu.addAction(
+            "Включить все выключенные в банке",
+            lambda: self._bulk_set_active(
+                [t for t in self.all_tasks if not t.get("active", 1)], True, confirm=True
+            ),
+        )
+        menu.addSeparator()
+        menu.addAction(
+            "Сбросить уровни показанных к эталонным",
+            lambda: self._reset_levels_for_tasks(list(self.tasks), confirm=True),
+        )
+        return menu
+
+    def _bulk_set_active(self, tasks, active: bool, *, confirm: bool = False) -> None:
+        """Массово включает/выключает задания: один запрос к базе, без перезагрузки списка."""
+        targets = [
+            t for t in tasks
+            if t.get("id") is not None and bool(t.get("active", 1)) != active
+        ]
+        if not targets:
+            self._show_toast("Нечего менять: статус уже такой")
             return
+        verb = "Включить" if active else "Выключить"
+        if confirm and not ask_yes_no(
+            self,
+            f"{verb} задания",
+            f"{verb} заданий в тестах: {len(targets)}?\n"
+            "Выключенные остаются в базе и истории, но не попадают в новые варианты.",
+            yes_text=verb,
+            no_text="Отмена",
+        ):
+            return
+        try:
+            changed = set_tasks_active(
+                _state.filepath, [t["id"] for t in targets], active
+            )
+        except Exception as exc:  # noqa: BLE001 — база занята или недоступна
+            show_message(
+                self,
+                QMessageBox.Warning,
+                "Не удалось сохранить",
+                f"Флаг активности не записан: {exc}",
+            )
+            return
+        row_by_id = {t.get("id"): row for row, t in enumerate(self.tasks)}
+        table = self.task_table
+        table.blockSignals(True)
+        for t in targets:
+            t["active"] = 1 if active else 0
+            row = row_by_id.get(t["id"])
+            if row is None:
+                continue
+            check = table.item(row, self.ACTIVE_COLUMN)
+            if check is not None:
+                check.setCheckState(Qt.Checked if active else Qt.Unchecked)
+                check.setToolTip(
+                    "Задание участвует в новых вариантах"
+                    if active
+                    else "Выключено: в новых вариантах не появляется"
+                )
+        table.blockSignals(False)
+        for t in targets:
+            row = row_by_id.get(t["id"])
+            if row is not None:
+                self._style_row(row, active)
         log_action(
             f"Задания: {changed} "
             f"{'включено' if active else 'выключено'} в тестах"
@@ -753,22 +1031,293 @@ class TasksEditorQt(QMainWindow):
         self._show_toast(
             f"{'Включено' if active else 'Выключено'} заданий: {changed}"
         )
+        self._after_active_toggle()
+
+    def _apply_level_to_selection(self) -> None:
+        """Задаёт выделенным заданиям уровень из спиннера панели действий."""
+        tasks = self._selected_tasks()
+        if not tasks:
+            self._show_toast("Выберите задания", error=True)
+            return
+        level = self.bulk_level_spin.value()
+        targets = [t for t in tasks if int(t.get("level", 0)) != level]
+        if not targets:
+            self._show_toast("Уровень уже такой же")
+            return
+        try:
+            changed = set_tasks_level(
+                _state.filepath, [t["id"] for t in targets], level
+            )
+        except Exception as exc:  # noqa: BLE001 — база занята или недоступна
+            self._show_toast(f"Ошибка сохранения: {exc}", error=True)
+            return
+        row_by_id = {t.get("id"): row for row, t in enumerate(self.tasks)}
+        for t in targets:
+            t["level"] = level
+            row = row_by_id.get(t["id"])
+            if row is not None:
+                cell = self.task_table.item(row, 3)
+                if cell is not None:
+                    cell.setText(str(level))
+        if 0 <= self.current_idx < len(self.tasks):
+            current = self.tasks[self.current_idx]
+            if current.get("id") in {t.get("id") for t in targets}:
+                self.level_spin.setValue(level)
+        log_action(f"Задания: уровень {level} задан для {changed}")
+        self._show_toast(f"Уровень {level} задан для заданий: {changed}")
+
+    def _reset_levels_for_tasks(self, tasks, *, confirm: bool = False) -> None:
+        """Сбрасывает уровень заданий к эталонному (выделенные или показанные)."""
+        targets = [
+            t for t in tasks
+            if t.get("id") is not None
+            and int(t.get("level", 0)) != int(t.get("reference_level", 0))
+        ]
+        if not targets:
+            self._show_toast("Уровни уже совпадают с эталонными")
+            return
+        if confirm and not ask_yes_no(
+            self,
+            "Сброс уровней",
+            f"Сбросить уровень к эталонному для заданий: {len(targets)}?",
+            yes_text="Сбросить",
+            no_text="Отмена",
+        ):
+            return
+        try:
+            changed = reset_tasks_levels_to_reference(
+                _state.filepath, [t["id"] for t in targets]
+            )
+        except Exception as exc:  # noqa: BLE001 — база занята или недоступна
+            self._show_toast(f"Ошибка сохранения: {exc}", error=True)
+            return
+        row_by_id = {t.get("id"): row for row, t in enumerate(self.tasks)}
+        for t in targets:
+            t["level"] = t.get("reference_level", 0)
+            row = row_by_id.get(t["id"])
+            if row is not None:
+                cell = self.task_table.item(row, 3)
+                if cell is not None:
+                    cell.setText(str(t["level"]))
+        if 0 <= self.current_idx < len(self.tasks):
+            current = self.tasks[self.current_idx]
+            if current.get("id") in {t.get("id") for t in targets}:
+                self.level_spin.setValue(int(current.get("level", 0)))
+        log_action(f"Задания: уровень сброшен к эталонному для {changed}")
+        self._show_toast(f"Уровень сброшен к эталонному: {changed}")
+
+    def _move_selected_dialog(self) -> None:
+        """Выбор целевого номера для массового перемещения."""
+        tasks = self._selected_tasks()
+        if not tasks:
+            self._show_toast("Выберите задания", error=True)
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Переместить выбранные")
+        remove_window_close_button(dialog)
+        page_background(dialog)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+        layout.addWidget(
+            PageHeader(
+                "Перемещение заданий",
+                f"Выбрано заданий: {len(tasks)}. Файлы переедут в папку выбранного номера.",
+                "fa5s.arrows-alt",
+            )
+        )
+        num_row = QHBoxLayout()
+        num_row.addWidget(filter_label("Целевой номер"))
+        num_combo = QComboBox()
+        num_combo.addItems([str(i) for i in current_profile().task_numbers()])
+        num_row.addWidget(num_combo, 1)
+        layout.addLayout(num_row)
+        hint = QLabel(
+            "Файлы, чьи имена уже заняты в целевой папке, будут пропущены. "
+            "Задания без файлов обновят номер только в базе."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(
+            f"color: {Theme.TEXT_TERTIARY}; font-size: {Theme.FONT_SIZE_BODY}px;"
+            "background: transparent;"
+        )
+        layout.addWidget(hint)
+        layout.addStretch()
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        cancel_btn = make_button("Отмена", "secondary", parent=dialog)
+        cancel_btn.clicked.connect(dialog.reject)
+        btn_row.addWidget(cancel_btn)
+        move_btn = make_button("Переместить", "primary", "fa5s.arrows-alt", parent=dialog)
+        move_btn.clicked.connect(dialog.accept)
+        btn_row.addWidget(move_btn)
+        layout.addLayout(btn_row)
+        dialog.resize(520, 260)
+        fit_window_to_screen(dialog, min_size=(420, 220))
+        if dialog.exec() == QDialog.Accepted:
+            self._bulk_move_tasks(tasks, num_combo.currentText(), confirmed=True)
+
+    def _bulk_move_tasks(self, tasks, new_num: str, *, confirmed: bool = False) -> None:
+        """Перемещает выбранные задания в другой номер: файлы + один коммит в базе."""
+        movable = []
+        for t in tasks:
+            path = t.get("image_path", "").strip().replace("\\", "/").lstrip("/")
+            if "/" not in path:
+                continue
+            old_num, filename = path.split("/", 1)
+            if old_num == new_num or not filename:
+                continue
+            movable.append((t, path, filename))
+        if not movable:
+            self._show_toast("Нечего перемещать: номер уже такой же")
+            return
+        if not confirmed and not ask_yes_no(
+            self,
+            "Перемещение заданий",
+            f"Переместить заданий в номер {new_num}: {len(movable)}?\n"
+            "Файлы с совпадающими именами в целевой папке будут пропущены.",
+            yes_text="Переместить",
+            no_text="Отмена",
+        ):
+            return
+        base_dir = os.path.abspath(_state.filepath) if _state.filepath else read_set_txt()
+        if not base_dir:
+            self._show_toast(
+                "Папка данных не задана. Откройте мастер настройки.", error=True
+            )
+            return
+        base_dir = os.path.abspath(base_dir)
+        storage = TaskStorage(base_dir)
+        new_dir = storage.task_dir(new_num)
+
+        # Освобождаем дескриптор предпросмотра до перемещения файлов (Windows).
+        self._preview_path = ""
+        self.image_label.show_message("Перемещение заданий…")
+
+        updates = []
+        reserved = set()
+        skipped = 0
+        errors = []
+        try:
+            os.makedirs(new_dir, exist_ok=True)
+            for _t, old_path, filename in movable:
+                new_path = f"{new_num}/{filename}"
+                new_full = os.path.normpath(os.path.join(new_dir, filename))
+                if new_path in reserved or os.path.exists(new_full):
+                    skipped += 1
+                    continue
+                actual_source = storage.resolve_abs(old_path) or storage.resolve_abs(filename)
+                try:
+                    if actual_source and os.path.normpath(actual_source) != new_full:
+                        shutil.move(actual_source, new_full)
+                    updates.append((old_path, new_path))
+                    reserved.add(new_path)
+                except OSError as exc:
+                    errors.append(f"{filename}: {exc}")
+            if updates:
+                db_file = self.db_path or os.path.join(base_dir, "database.db")
+                # Перемещение (UPDATE/DELETE): ждём освобождения базы.
+                conn = get_connection(db_file, timeout=DEFAULT_TIMEOUT)
+                c = conn.cursor()
+                for old_path, new_path in updates:
+                    dup = c.execute(
+                        "SELECT id FROM tasks WHERE image_path = ? AND image_path != ?",
+                        (new_path, old_path),
+                    ).fetchone()
+                    if dup:
+                        c.execute("DELETE FROM tasks WHERE id = ?", (dup[0],))
+                c.executemany(
+                    "UPDATE tasks SET image_path = ? WHERE image_path = ?",
+                    [(new, old) for old, new in updates],
+                )
+                c.executemany(
+                    "UPDATE task_skills SET task_id = ? WHERE task_id = ?",
+                    [(new, old) for old, new in updates],
+                )
+                conn.commit()
+                # Связи заданий переехали на новые пути — снимок набора устарел.
+                ref_cache.invalidate(db_file)
+        except Exception as exc:  # noqa: BLE001 — база занята или недоступна
+            self._load_tasks()
+            self._show_toast(f"Ошибка перемещения: {exc}", error=True)
+            return
+        self._refresh_text()
         self._load_tasks()
+        try:
+            app_bridge.tasks_editor_saved.emit()
+        except Exception:
+            pass
+        summary = f"Перемещено: {len(updates)}"
+        if skipped:
+            summary += f", пропущено (совпадения имён): {skipped}"
+        if errors:
+            summary += f", ошибок: {len(errors)}"
+        self._show_toast(summary, error=bool(errors))
+        log_action(
+            f"Задания перемещены в номер {new_num}: {len(updates)}"
+            + (f", пропущено: {skipped}" if skipped else "")
+        )
+
+    def _delete_selected(self) -> None:
+        """Удаляет выделенные записи из базы; файлы на диске сохраняются."""
+        tasks = self._selected_tasks()
+        if not tasks:
+            self._show_toast("Выберите задания", error=True)
+            return
+        preview = "\n".join(t.get("image_path", "") for t in tasks[:10])
+        if len(tasks) > 10:
+            preview += f"\n… и ещё {len(tasks) - 10}"
+        if not ask_yes_no(
+            self,
+            "Удалить задания",
+            f"Удалить записей заданий из базы: {len(tasks)}?\n\n"
+            f"{preview}\n\n"
+            "Файлы останутся на диске. Навыки и ошибки этих заданий тоже будут удалены.",
+            yes_text="Удалить",
+            no_text="Отмена",
+        ):
+            return
+        try:
+            deleted = delete_tasks_by_ids(
+                _state.filepath,
+                [t["id"] for t in tasks if t.get("id") is not None],
+            )
+        except Exception as exc:  # noqa: BLE001 — база занята или недоступна
+            show_message(
+                self,
+                QMessageBox.Warning,
+                "Не удалось удалить",
+                f"Записи не удалены: {exc}",
+            )
+            return
+        self._refresh_text()
+        self._load_tasks()
+        try:
+            app_bridge.tasks_editor_saved.emit()
+        except Exception:
+            pass
+        log_action(f"Удалены задания из базы (файлы сохранены): {len(deleted)}")
+        self._show_toast(f"Удалено заданий: {len(deleted)}")
 
     def _after_active_toggle(self) -> None:
-        """Обновляет счётчик, а при фильтре «только активные» — и список.
+        """Обновляет счётчик, а при фильтре по статусу — и список.
 
         ``tasks_editor_saved`` здесь не шлём: он перечитывает таблицу во
         всех открытых редакторах, и список прыгал бы под курсором на
         каждый клик. Счётчики графиков пересчитываются по mtime базы.
         """
-        if self.only_active_check.isChecked():
-            self._apply_filter_and_sort(preserve_selection=True)
+        if self._status_filter != "all":
+            paths = {
+                self.tasks[row].get("image_path", "")
+                for row in self._selected_rows()
+                if 0 <= row < len(self.tasks)
+            }
+            paths.discard("")
+            self._apply_filter_and_sort(
+                preserve_selection=True, selected_paths=paths or None
+            )
             return
-        active_total = sum(1 for t in self.all_tasks if t.get("active", 1))
-        self.count_badge.setToolTip(
-            f"Активных заданий: {active_total} из {len(self.all_tasks)}"
-        )
+        self._update_count_badge()
 
     def _style_row(self, row, active):
         """Выключенная строка гаснет, чтобы список читался одним взглядом."""

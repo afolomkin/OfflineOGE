@@ -361,6 +361,167 @@ def set_task_active(base_path, task_id, active):
         raise
 
 
+#: Максимум id в одном ``IN (...)``: старые сборки SQLite держат лимит
+#: 999 переменных, чанк с запасом не упирается в него даже на школьных ПК.
+_ID_CHUNK = 400
+
+
+def _id_chunks(task_ids):
+    ids = sorted({int(task_id) for task_id in task_ids})
+    for start in range(0, len(ids), _ID_CHUNK):
+        yield ids[start:start + _ID_CHUNK]
+
+
+def set_tasks_active(base_path, task_ids, active):
+    """Массово включает/выключает задания одним коммитом.
+
+    В отличие от :func:`set_task_active` в цикле, на сетевой базе это один
+    обмен вместо N. Возвращает число фактически изменённых строк.
+    """
+    ids = sorted({int(task_id) for task_id in task_ids})
+    if not ids:
+        return 0
+    db_path = get_database_path(base_path)
+    ensure_tasks_table(db_path)
+    flag = 1 if active else 0
+    changed = 0
+    try:
+        conn = get_connection(db_path)
+        for chunk in _id_chunks(ids):
+            placeholders = ",".join("?" for _ in chunk)
+            cursor = conn.execute(
+                f"UPDATE tasks SET active = ? WHERE active != ? AND id IN ({placeholders})",
+                (flag, flag, *chunk),
+            )
+            changed += cursor.rowcount if cursor.rowcount is not None else 0
+        conn.commit()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+    return int(changed)
+
+
+def set_tasks_level(base_path, task_ids, level, reference_level=None):
+    """Массово меняет уровень заданий одним коммитом.
+
+    ``reference_level=None`` — эталон не трогается. Возвращает число
+    изменённых строк.
+    """
+    ids = sorted({int(task_id) for task_id in task_ids})
+    if not ids:
+        return 0
+    db_path = get_database_path(base_path)
+    ensure_tasks_table(db_path)
+    task_level = int(level)
+    changed = 0
+    try:
+        conn = get_connection(db_path)
+        for chunk in _id_chunks(ids):
+            placeholders = ",".join("?" for _ in chunk)
+            if reference_level is None:
+                cursor = conn.execute(
+                    f"UPDATE tasks SET level = ? WHERE level != ? AND id IN ({placeholders})",
+                    (task_level, task_level, *chunk),
+                )
+            else:
+                ref = int(reference_level)
+                cursor = conn.execute(
+                    f"UPDATE tasks SET level = ?, reference_level = ? "
+                    f"WHERE (level != ? OR reference_level != ?) AND id IN ({placeholders})",
+                    (task_level, ref, task_level, ref, *chunk),
+                )
+            changed += cursor.rowcount if cursor.rowcount is not None else 0
+        conn.commit()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+    return int(changed)
+
+
+def reset_tasks_levels_to_reference(base_path, task_ids):
+    """Сбрасывает уровень выбранных заданий к эталонному одним коммитом."""
+    ids = sorted({int(task_id) for task_id in task_ids})
+    if not ids:
+        return 0
+    db_path = get_database_path(base_path)
+    ensure_tasks_table(db_path)
+    changed = 0
+    try:
+        conn = get_connection(db_path)
+        for chunk in _id_chunks(ids):
+            placeholders = ",".join("?" for _ in chunk)
+            cursor = conn.execute(
+                f"UPDATE tasks SET level = reference_level "
+                f"WHERE level != reference_level AND id IN ({placeholders})",
+                tuple(chunk),
+            )
+            changed += cursor.rowcount if cursor.rowcount is not None else 0
+        conn.commit()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+    return int(changed)
+
+
+def delete_tasks_by_ids(base_path, task_ids):
+    """Удаляет задания по id вместе со связями навыков и ошибками.
+
+    Файлы на диске не трогаются. Возвращает список путей удалённых заданий.
+    """
+    ids = sorted({int(task_id) for task_id in task_ids})
+    if not ids:
+        return []
+    db_path = get_database_path(base_path)
+    ensure_tasks_table(db_path)
+    try:
+        conn = get_connection(db_path)
+        paths = []
+        for chunk in _id_chunks(ids):
+            placeholders = ",".join("?" for _ in chunk)
+            paths.extend(
+                row[0]
+                for row in conn.execute(
+                    f"SELECT image_path FROM tasks WHERE id IN ({placeholders})",
+                    tuple(chunk),
+                ).fetchall()
+            )
+        if not paths:
+            return []
+        path_variants = set()
+        for path in paths:
+            clean_path = normalize_image_path(path)
+            if clean_path:
+                path_variants.add(clean_path)
+                path_variants.add("/" + clean_path)
+        tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        if "task_skills" in tables:
+            conn.executemany(
+                "DELETE FROM task_skills WHERE task_id = ?",
+                [(path,) for path in sorted(path_variants)],
+            )
+        if "task_mistakes" in tables:
+            conn.executemany(
+                "DELETE FROM task_mistakes WHERE task_path = ?",
+                [(path,) for path in sorted(path_variants)],
+            )
+        conn.executemany(
+            "DELETE FROM tasks WHERE id = ?",
+            [(task_id,) for task_id in ids],
+        )
+        conn.commit()
+        # Навыки и ошибки удалённых заданий убраны — кэш справочника устарел.
+        ref_cache.invalidate(db_path)
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+    return paths
+
+
 def active_task_filenames(base_path, *, connection=None):
     """Имена файлов активных заданий.
 
