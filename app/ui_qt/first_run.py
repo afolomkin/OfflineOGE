@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 import qtawesome as qta
@@ -69,8 +70,8 @@ from app.ui_qt.theme import Theme
 DEFAULT_ADMIN_PASSWORD = "12345678"
 
 _DEFAULT_STUDENTS_HINT = (
-    "Обязательно: файл .xlsx, .csv, .txt или .tsv — ученики сразу "
-    "попадут в новую базу."
+    "Можно выбрать файл .xlsx, .csv, .txt или .tsv — ученики сразу попадут "
+    "в новую базу. Если ученик один, нажмите «+ Ученик» и введите класс и ФИО."
 )
 
 FIELD_QSS = f"""
@@ -218,6 +219,8 @@ class SetupConfig:
     school_folder: str = ""
     institution_name: str = ""
     students_file: str = ""
+    #: Ученики, введённые вручную: {"klass", "lname", "fname", "och"}.
+    manual_students: tuple[dict, ...] = ()
 
 
 def _icon_label(name: str, color: str = Theme.PRIMARY, size: int = 16) -> QLabel:
@@ -294,6 +297,7 @@ class FirstRunWizard(QDialog):
         self._data_folder = ""
         self._school_folder = ""
         self._students_file_path = ""
+        self._manual_students: list[dict] = []
         current_data = source_folder.strip() or read_set_txt()
         default_source = current_data if has_database(current_data) else ""
         self._default_source = default_source
@@ -370,8 +374,16 @@ class FirstRunWizard(QDialog):
             "Выбрать…", "secondary", "fa5s.file-import"
         )
         self.students_browse.clicked.connect(self._browse_students)
+        self.students_manual = make_button(
+            "+ Ученик", "secondary", "fa5s.user-plus"
+        )
+        self.students_manual.setToolTip(
+            "Ввести ученика вручную: класс и ФИО, без файла со списком"
+        )
+        self.students_manual.clicked.connect(self._add_manual_student)
         students_row.addWidget(self.students_edit, 1)
         students_row.addWidget(self.students_browse)
+        students_row.addWidget(self.students_manual)
         card.addLayout(students_row)
 
         self.students_hint = QLabel("")
@@ -642,7 +654,66 @@ class FirstRunWizard(QDialog):
             return ""
         return os.path.abspath(os.path.expanduser(path))
 
+    def _known_classes(self) -> list[str]:
+        """Классы из исходной базы — подсказка для поля «Класс»."""
+        source = self._default_source
+        if not source or not has_database(source):
+            return []
+        try:
+            from app.core.data_manager import read_students_from_db
+
+            database = os.path.join(source, "database.db")
+            return sorted(
+                {
+                    str(student.get("klass", "")).strip()
+                    for student in read_students_from_db(database)
+                    if str(student.get("klass", "")).strip()
+                }
+            )
+        except Exception:
+            return []
+
+    def _add_manual_student(self) -> None:
+        """Вводит ученика вручную, без файла со списком."""
+        from PySide6.QtWidgets import QApplication
+
+        from app.ui_qt.admin.students import QuickStudentsDialog
+
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            classes = self._known_classes()
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        dialog = QuickStudentsDialog(
+            self,
+            classes=classes,
+            records=self._manual_students,
+            title="Ученики для новой базы",
+        )
+        if dialog.exec() != QDialog.Accepted:
+            return
+        self._manual_students = list(dialog.records)
+        self._refresh_students_hint()
+
+    def _manual_students_note(self) -> str:
+        records = getattr(self, "_manual_students", [])
+        if not records or getattr(self, "_existing", False):
+            # Для существующей базы ученики уже внутри: введённые вручную
+            # в новую базу не попадут и в подсказке только мешают.
+            return ""
+        names = ", ".join(
+            f"{record['lname']} {record['fname']} ({record['klass']})"
+            for record in records[:6]
+        )
+        if len(records) > 6:
+            names += f" и ещё {len(records) - 6}"
+        return f"Введено вручную: {len(records)} — {names}."
+
     def _set_students_hint(self, text: str, color: str) -> None:
+        note = self._manual_students_note()
+        if note:
+            text = f"{text}\n{note}" if text else note
         self.students_hint.setText(text)
         self.students_hint.setStyleSheet(
             f"font-size: 11px; color: {color}; background: transparent;"
@@ -796,6 +867,7 @@ class FirstRunWizard(QDialog):
             self.institution_edit,
             self.students_edit,
             self.students_browse,
+            self.students_manual,
             self.subject_edit,
             self.task_count_edit,
             self.duration_edit,
@@ -962,30 +1034,32 @@ class FirstRunWizard(QDialog):
             return
 
         students_file = self._students_file()
-        if not students_file:
+        if not students_file and not self._manual_students:
             QMessageBox.warning(
                 self,
                 "Список учеников",
-                "Выберите файл со списком учеников — без него база не создаётся.",
+                "Выберите файл со списком учеников или введите учеников "
+                "вручную кнопкой «+ Ученик».",
             )
             self.students_edit.setFocus()
             return
-        if not os.path.isfile(students_file):
-            QMessageBox.warning(
-                self,
-                "Список учеников",
-                f"Файл не найден:\n{students_file}",
-            )
-            self.students_edit.setFocus()
-            return
-        _valid, _skipped, students_error = self._inspect_students(students_file)
-        if students_error:
-            QMessageBox.warning(
-                self,
-                "Список учеников",
-                f"Не удалось прочитать список учеников:\n{students_error}",
-            )
-            return
+        if students_file:
+            if not os.path.isfile(students_file):
+                QMessageBox.warning(
+                    self,
+                    "Список учеников",
+                    f"Файл не найден:\n{students_file}",
+                )
+                self.students_edit.setFocus()
+                return
+            _valid, _skipped, students_error = self._inspect_students(students_file)
+            if students_error:
+                QMessageBox.warning(
+                    self,
+                    "Список учеников",
+                    f"Не удалось прочитать список учеников:\n{students_error}",
+                )
+                return
         self._students_file_path = students_file
 
         if not os.path.isdir(school):
@@ -1090,6 +1164,10 @@ class FirstRunWizard(QDialog):
                 "" if self._existing
                 else (self._students_file_path or self._students_file())
             ),
+            manual_students=(
+                () if self._existing
+                else tuple(dict(record) for record in self._manual_students)
+            ),
         )
 
 
@@ -1133,6 +1211,42 @@ def _import_students_into(folder: str, file_path: str, school_name: str) -> int:
     )
 
 
+def _insert_manual_students(
+    folder: str, records: Iterable[dict], school_name: str
+) -> int:
+    """Записывает учеников, введённых вручную, в только что созданную базу."""
+    from app.editors.student_import import (
+        ImportStudent,
+        bulk_insert,
+        validate_students,
+    )
+
+    database = os.path.join(folder, "database.db")
+    year = settings_repo.get_current_academic_year(folder)
+    school = school_name.strip() or settings_repo.get_current_school(folder)
+    students = [
+        ImportStudent(
+            klass=str(record.get("klass", "")).strip(),
+            lname=str(record.get("lname", "")).strip(),
+            fname=str(record.get("fname", "")).strip(),
+            och=str(record.get("och", "")).strip(),
+            academic_year=year,
+            school=school,
+        )
+        for record in records
+    ]
+    validate_students(students, database)
+    valid = [student for student in students if student.status == "ok"]
+    if not valid:
+        return 0
+    return bulk_insert(
+        database,
+        valid,
+        academic_year=year,
+        school=school,
+    )
+
+
 def apply_setup_config(
     config: SetupConfig,
     *,
@@ -1149,10 +1263,11 @@ def apply_setup_config(
     текущая установка продолжает смотреть в свою папку данных, а ``set.txt``
     создаётся только в новой папке школы.
 
-    Возвращает число импортированных учеников (0 при подключении готовой
-    базы или если список не выбран). Название учреждения записывается в
-    ``current_school`` и ``organization_name``, а ученики из списка получают
-    его в поле ``school``.
+    Возвращает число добавленных учеников (0 при подключении готовой базы
+    или если учеников не вводили). Название учреждения записывается в
+    ``current_school`` и ``organization_name``, а ученики получают его в
+    поле ``school``. Учеников можно взять из файла (``students_file``) и
+    ввести вручную (``manual_students``) — оба списка попадают в базу.
     """
     folder = validate_data_folder(config.folder)
     imported = 0
@@ -1185,15 +1300,20 @@ def apply_setup_config(
                     "organization_name": institution,
                 },
             )
-        if config.students_file:
+        if config.students_file or config.manual_students:
             school_name = institution or (
                 os.path.basename(os.path.normpath(config.school_folder))
                 if config.school_folder
                 else os.path.basename(os.path.dirname(folder))
             )
-            imported = _import_students_into(
-                folder, config.students_file, school_name
-            )
+            if config.students_file:
+                imported += _import_students_into(
+                    folder, config.students_file, school_name
+                )
+            if config.manual_students:
+                imported += _insert_manual_students(
+                    folder, config.manual_students, school_name
+                )
         if config.deploy_program:
             program_folder = validate_program_folder(
                 config.program_folder, folder

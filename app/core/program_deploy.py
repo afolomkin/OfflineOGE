@@ -25,6 +25,7 @@ from app.core.app_paths import (
     normalize_folder,
     path_is_within,
     same_path,
+    set_txt_value,
     validate_data_folder,
 )
 
@@ -111,7 +112,11 @@ def _check_target(target_dir: str, source_exe: str, data_dir: str) -> None:
 
 
 def write_workspace_pointer(target_dir: str, data_dir: str) -> str:
-    """Пишет ``set.txt`` в папке программы с путём к папке данных."""
+    """Пишет ``set.txt`` в папке программы с путём к папке данных.
+
+    Раскладка школы (``<папка>/base``) записывается относительным ``base``:
+    папку с программой можно скопировать на другой ПК или перенести.
+    """
     folder = normalize_folder(target_dir)
     data_folder = normalize_folder(data_dir)
     if not folder:
@@ -119,7 +124,7 @@ def write_workspace_pointer(target_dir: str, data_dir: str) -> str:
     if not data_folder:
         raise ValueError("Папка данных не задана.")
     path = os.path.join(folder, SET_TXT_FILENAME)
-    atomic_write_text(path, data_folder)
+    atomic_write_text(path, set_txt_value(folder, data_folder))
     return path
 
 

@@ -133,6 +133,10 @@ class SettingsPage(QWidget):
         page_background(self)
         self.filepath = _state.filepath
         self._pending_data_path: str | None = None
+        #: База, созданная или подключённая в этом окне: в неё пишут
+        #: «Импорт пользователей» и «+ Ученик», даже если текущая установка
+        #: продолжает смотреть в старую папку.
+        self._import_target: str | None = None
         self._build_ui()
         self._select("org")
 
@@ -314,9 +318,10 @@ class SettingsPage(QWidget):
         )
         layout.addWidget(prep_caption)
         prep_note = QLabel(
-            "Подключите готовую базу или загрузите пользователей из файла. "
-            "База, задания и backup хранятся в папке base рядом с start.exe — "
-            "её путь записан в set.txt."
+            "Подключите готовую базу, загрузите список из файла или введите "
+            "ученика вручную кнопкой «+ Ученик». База, задания и backup "
+            "хранятся в папке base рядом с start.exe — в set.txt записан "
+            "путь к ней."
         )
         prep_note.setWordWrap(True)
         prep_note.setStyleSheet(note_qss())
@@ -335,6 +340,14 @@ class SettingsPage(QWidget):
         )
         users_import_btn.clicked.connect(self._import_users)
         prep_row.addWidget(users_import_btn)
+        quick_user_btn = make_button(
+            "+ Ученик", "secondary", icon="fa5s.user-plus"
+        )
+        quick_user_btn.setToolTip(
+            "Ввести класс и ФИО вручную: ученик сразу попадёт в выбранную базу"
+        )
+        quick_user_btn.clicked.connect(self._add_quick_user)
+        prep_row.addWidget(quick_user_btn)
         prep_row.addStretch()
         layout.addLayout(prep_row)
         layout.addStretch()
@@ -376,6 +389,9 @@ class SettingsPage(QWidget):
                 f"Не удалось создать папку данных:\n{exc}",
             )
             return
+        # Дальше «+ Ученик» и «Импорт пользователей» пишут именно в новую базу,
+        # даже когда текущая установка осталась на старой папке.
+        self._import_target = normalize_folder(config.folder)
         if write_current:
             self.path_entry.setText(os.path.normpath(config.folder))
             message = "Папка новой школы создана, путь сохранён в set.txt.\n"
@@ -391,16 +407,16 @@ class SettingsPage(QWidget):
                 "и подпапка base с данными.\n"
                 "Запустите start.exe из этой папки.\n"
             )
-        if config.students_file:
-            message += f"Ученики импортированы из файла: {imported}.\n"
+        if config.students_file or config.manual_students:
+            message += f"Ученики добавлены в новую базу: {imported}.\n"
         if write_current:
             message += (
                 "Перезапустите программу, чтобы начать работу с новой базой."
             )
-        if not config.students_file:
+        if not (config.students_file or config.manual_students):
             message += (
-                "\n\nПользователей можно загрузить из раздела «Подготовка "
-                "базы» или через импорт списка."
+                "\n\nУченика можно добавить кнопкой «+ Ученик» в разделе "
+                "«Подготовка базы» или загрузить список из файла."
             )
         QMessageBox.information(self, "Новая база", message)
 
@@ -467,6 +483,7 @@ class SettingsPage(QWidget):
             )
             return
         self._pending_data_path = folder
+        self._import_target = folder
         self.path_entry.setText(folder)
         log_action(f"Подключена база данных: {folder}")
         details = ""
@@ -485,17 +502,33 @@ class SettingsPage(QWidget):
             "Перезапустите программу, чтобы начать работу с ней." + details,
         )
 
+    def _users_target_folder(self) -> str:
+        """Папка базы для «Импорт пользователей» и «+ Ученик».
+
+        Порядок: база, созданная или подключённая в этом окне, затем путь
+        из поля «Рабочая директория», затем текущая база программы. Путь
+        без ``database.db`` пропускается — иначе ученик уйдёт не туда.
+        """
+        candidates: list[str] = []
+        if self._import_target:
+            candidates.append(self._import_target)
+        if self._pending_data_path:
+            candidates.append(self._pending_data_path)
+        if hasattr(self, "path_entry"):
+            candidates.append(self.path_entry.text().strip())
+        candidates.append(self.filepath or "")
+        for candidate in candidates:
+            folder = normalize_folder(candidate) if candidate else ""
+            if folder and has_database(folder):
+                return folder
+        return ""
+
     def _import_users(self) -> None:
         """Импортирует пользователей в текущую или только что созданную базу."""
         from app.ui_qt.admin.students import AddStudentsDialog
 
-        target = self.path_entry.text().strip() if hasattr(
-            self, "path_entry"
-        ) else ""
-        target = normalize_folder(target) if target else ""
-        if not target or not has_database(target):
-            target = normalize_folder(self.filepath)
-        if not target or not has_database(target):
+        target = self._users_target_folder()
+        if not target:
             QMessageBox.warning(
                 self,
                 "Импорт пользователей",
@@ -524,6 +557,82 @@ class SettingsPage(QWidget):
             f"Импортировано и сохранено: {dialog.inserted} пользователей.\n"
             f"База: {target}",
         )
+
+    def _add_quick_user(self) -> None:
+        """Добавляет ученика, введённого вручную, сразу в выбранную базу."""
+        from app.core.data_manager import read_students_from_db
+        from app.editors.student_import import (
+            ImportStudent,
+            bulk_insert,
+            validate_students,
+        )
+        from app.ui_qt.admin.students import QuickStudentsDialog
+
+        target = self._users_target_folder()
+        if not target:
+            QMessageBox.warning(
+                self,
+                "Новый ученик",
+                "Сначала создайте или подключите базу данных.",
+            )
+            return
+        database = os.path.join(target, "database.db")
+        try:
+            classes = sorted(
+                {
+                    str(student.get("klass", "")).strip()
+                    for student in read_students_from_db(database)
+                    if str(student.get("klass", "")).strip()
+                }
+            )
+        except Exception:
+            classes = []
+        dialog = QuickStudentsDialog(
+            self, classes=classes, title="Новый ученик"
+        )
+        if dialog.exec() != QDialog.Accepted or not dialog.records:
+            return
+
+        try:
+            year = settings_repo.get_current_academic_year(target)
+            school = settings_repo.get_current_school(target)
+        except Exception:
+            year = str(getattr(_state, "current_academic_year", "") or "")
+            school = str(getattr(_state, "current_school", "") or "")
+        students = [
+            ImportStudent(
+                klass=record["klass"],
+                lname=record["lname"],
+                fname=record["fname"],
+                och=record["och"],
+                academic_year=year,
+                school=school,
+            )
+            for record in dialog.records
+        ]
+        try:
+            # Уже существующих в базе не дублируем: validate_students
+            # помечает их статусом «duplicate».
+            validate_students(students, database)
+            valid = [student for student in students if student.status == "ok"]
+            inserted = bulk_insert(
+                database, valid, academic_year=year, school=school
+            )
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                "Новый ученик",
+                f"Не удалось сохранить ученика в базу:\n{exc}",
+            )
+            return
+        skipped = len(students) - inserted
+        log_action(f"Добавлены ученики вручную: {inserted} ({target})")
+        message = f"Добавлено учеников: {inserted}.\nБаза: {target}"
+        if skipped:
+            message += (
+                f"\nПропущено: {skipped} — уже есть в базе или повтор в списке."
+            )
+        QMessageBox.information(self, "Новый ученик", message)
 
     def _build_theory_page(self) -> QWidget:
         page, layout = _section("Теория")
@@ -1274,6 +1383,9 @@ class SettingsPage(QWidget):
             write_set_txt(value)
         except Exception as exc:
             raise Exception(f"Не удалось сохранить путь в set.txt: {exc}")
+        # Пользователь явно выбрал рабочую папку — импорт идёт по ней,
+        # а не в базу, созданную ранее в этом же окне.
+        self._import_target = None
         return value
 
     # ------------------------------------------------------- импорт из TSV

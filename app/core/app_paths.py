@@ -109,11 +109,38 @@ def read_set_txt() -> str:
     return ""
 
 
+def set_txt_value(program_folder: str, data_folder: str) -> str:
+    """Что записать в ``set.txt``: ``base`` или полный путь к данным.
+
+    Для раскладки школы (``<папка программы>/base``) достаточно имени
+    подпапки: папку с программой можно перенести или скопировать на другой
+    ПК, и ``start.exe`` всё равно найдёт базу рядом с собой. Такая запись
+    ещё и короче полного пути. В остальных раскладках (данные на сервере
+    или в отдельной папке) пишется полный путь.
+    """
+    program = normalize_folder(program_folder)
+    data = normalize_folder(data_folder)
+    if not data:
+        return ""
+    school_layout = (
+        bool(program)
+        and os.path.basename(data).lower() == DATA_DIRNAME
+        and same_path(os.path.dirname(data), program)
+    )
+    return DATA_DIRNAME if school_layout else data
+
+
 def write_set_txt(folder: str) -> str:
-    """Записывает абсолютный путь к папке данных и возвращает путь файла."""
-    folder = os.path.abspath(folder)
+    """Записывает путь к папке данных и возвращает путь файла.
+
+    Для раскладки ``<папка программы>/base`` пишется относительный путь
+    ``base`` — папка школы остаётся переносимой.
+    """
+    value = set_txt_value(app_base_dir(), folder)
+    if not value:
+        raise ValueError("Папка данных не задана.")
     path = set_txt_path()
-    atomic_write_text(path, folder)
+    atomic_write_text(path, value)
     return path
 
 

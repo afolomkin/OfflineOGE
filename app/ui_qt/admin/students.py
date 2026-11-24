@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -1127,5 +1128,218 @@ class AddStudentsDialog(QDialog):
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка записи",
                                  f"Не удалось сохранить учеников в базу данных:\n{exc}")
+            return
+        self.accept()
+
+
+class QuickStudentsDialog(QDialog):
+    """Быстрый ввод учеников: класс и ФИО, без файла и без записи в базу.
+
+    Мастер первой настройки кладёт записи в новую базу, раздел «Данные
+    и импорт» — сразу в выбранную. Записи отдаются в ``records`` как
+    словари ``{"klass", "lname", "fname", "och"}``.
+    """
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        classes: list[str] | None = None,
+        records: list[dict] | None = None,
+        title: str = "Добавить ученика",
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(640, 520)
+        self.records: list[dict] = [dict(record) for record in (records or [])]
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 14)
+        layout.setSpacing(8)
+
+        heading = QLabel(title)
+        heading.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_TITLE}px; font-weight: bold;"
+            f"color: {Theme.TEXT_PRIMARY};"
+        )
+        layout.addWidget(heading)
+
+        note = QLabel(
+            "Достаточно класса и ФИО: файл со списком не нужен. "
+            "Ученик попадает в список по кнопке ниже или клавише Enter."
+        )
+        note.setWordWrap(True)
+        note.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px;"
+            f"color: {Theme.TEXT_TERTIARY};"
+        )
+        layout.addWidget(note)
+
+        self.class_combo = QComboBox()
+        self.class_combo.setEditable(True)
+        self.class_combo.addItems(list(classes or []))
+        # Пустое поле: первый класс из подсказки не должен подставляться
+        # молча — иначе ученик уйдёт в чужой класс.
+        self.class_combo.setCurrentIndex(-1)
+        self.class_combo.lineEdit().setPlaceholderText("Например, 9")
+        self.lname_edit = QLineEdit()
+        self.fname_edit = QLineEdit()
+        self.och_edit = QLineEdit()
+        form = QGridLayout()
+        form.setHorizontalSpacing(10)
+        form.setVerticalSpacing(4)
+        # Два поля в ряд: анкета занимает половину высоты окна, остальное
+        # достаётся списку уже введённых учеников.
+        for index, (label_text, widget, placeholder) in enumerate(
+            (
+                ("Класс *", self.class_combo, "Например, 9"),
+                ("Фамилия *", self.lname_edit, "Иванов"),
+                ("Имя *", self.fname_edit, "Иван"),
+                ("Отчество *", self.och_edit, "Иванович"),
+            )
+        ):
+            caption = QLabel(label_text)
+            caption.setStyleSheet(
+                f"font-weight: bold; font-size: {Theme.FONT_SIZE_CAPTION}px;"
+                f"color: {Theme.TEXT_SECONDARY};"
+            )
+            widget.setPlaceholderText(placeholder)
+            form.addWidget(caption, (index // 2) * 2, index % 2)
+            form.addWidget(widget, (index // 2) * 2 + 1, index % 2)
+        form.setColumnStretch(0, 1)
+        form.setColumnStretch(1, 1)
+        layout.addLayout(form)
+
+        self.status = QLabel("")
+        self.status.setWordWrap(True)
+        self.status.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.DANGER};"
+        )
+        layout.addWidget(self.status)
+
+        add_btn = make_button(
+            "Добавить в список", "primary", icon="fa5s.arrow-right"
+        )
+        add_btn.clicked.connect(self._add)
+        layout.addWidget(add_btn, 0, Qt.AlignLeft)
+
+        self.table = make_table(["№", "Класс", "ФИО"])
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setMinimumHeight(170)
+        layout.addWidget(self.table, 1)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        delete_btn = make_button("Удалить выбранного", "secondary")
+        delete_btn.clicked.connect(self._delete)
+        buttons.addWidget(delete_btn)
+        clear_btn = make_button("Очистить", "secondary")
+        clear_btn.clicked.connect(self._clear)
+        buttons.addWidget(clear_btn)
+        buttons.addStretch()
+        cancel_btn = make_button("Отмена", "secondary")
+        cancel_btn.clicked.connect(self.reject)
+        buttons.addWidget(cancel_btn)
+        self.done_btn = make_button("Готово", "success", icon="fa5s.check")
+        self.done_btn.clicked.connect(self._commit)
+        buttons.addWidget(self.done_btn)
+        layout.addLayout(buttons)
+
+        self.och_edit.returnPressed.connect(self._add)
+        self.fname_edit.returnPressed.connect(self._add)
+        self.lname_edit.returnPressed.connect(self._add)
+
+        self._refresh()
+        self.lname_edit.setFocus()
+
+    # ---------------------------------------------------------- helpers
+    def _set_status(self, text: str, color: str) -> None:
+        self.status.setText(text)
+        self.status.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {color};"
+        )
+
+    def _form_record(self, show_error: bool = True) -> dict | None:
+        klass = self.class_combo.currentText().strip()
+        lname = self.lname_edit.text().strip()
+        fname = self.fname_edit.text().strip()
+        och = self.och_edit.text().strip()
+        if not (klass and lname and fname and och):
+            if show_error:
+                self._set_status(
+                    "Заполните класс, фамилию, имя и отчество.", Theme.DANGER
+                )
+            return None
+        self._set_status("", Theme.DANGER)
+        return {"klass": klass, "lname": lname, "fname": fname, "och": och}
+
+    @staticmethod
+    def _key(record: dict) -> tuple[str, str, str, str]:
+        return tuple(
+            str(record.get(field, "")).strip().lower()
+            for field in ("klass", "lname", "fname", "och")
+        )
+
+    def _add(self) -> None:
+        record = self._form_record()
+        if record is None:
+            return
+        if any(self._key(record) == self._key(item) for item in self.records):
+            self._set_status(
+                "Такой ученик уже есть в списке.", Theme.WARNING
+            )
+            return
+        self.records.append(record)
+        self.lname_edit.clear()
+        self.fname_edit.clear()
+        self.och_edit.clear()
+        self._refresh()
+        self._set_status(
+            f"{record['lname']} {record['fname']} добавлен в список.",
+            Theme.SUCCESS_DARK,
+        )
+        self.lname_edit.setFocus()
+
+    def _refresh(self) -> None:
+        self.table.setRowCount(len(self.records))
+        for row, record in enumerate(self.records):
+            values = (
+                str(row + 1),
+                record["klass"],
+                f"{record['lname']} {record['fname']} {record['och']}",
+            )
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                if column in (0, 1):
+                    item.setTextAlignment(Qt.AlignCenter)
+                self.table.setItem(row, column, item)
+        fit_table_columns(self.table, min_width=60, max_width=400, fill_column=2)
+        self.done_btn.setText(f"Готово ({len(self.records)})")
+
+    def _delete(self) -> None:
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            self._set_status("Выберите ученика в списке.", Theme.DANGER)
+            return
+        for index in sorted((i.row() for i in rows), reverse=True):
+            if 0 <= index < len(self.records):
+                self.records.pop(index)
+        self._refresh()
+
+    def _clear(self) -> None:
+        if not self.records:
+            return
+        if ask_yes_no(self, "Подтверждение", "Очистить весь список учеников?"):
+            self.records.clear()
+            self._refresh()
+
+    def _commit(self) -> None:
+        pending = self._form_record(show_error=False)
+        if pending and not any(
+            self._key(pending) == self._key(item) for item in self.records
+        ):
+            self.records.append(pending)
+        if not self.records:
+            self._set_status("Добавьте хотя бы одного ученика.", Theme.DANGER)
             return
         self.accept()
