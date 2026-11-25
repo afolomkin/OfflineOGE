@@ -35,6 +35,7 @@ DB_PATH = HERE / "database.db"
 IMAGES = HERE / "images"
 OUT_DIR = HERE / "source_json" / "out"
 FLE_DB = ROOT / "fle" / "database.db"
+OVERRIDES = HERE / "overrides.json"
 
 TITLES_EXTRA = {
     (7, "fragments_path"): "Адрес файла из фрагментов",
@@ -117,12 +118,13 @@ def title_for(task_num: int, family: str) -> str:
 
 
 def count_paths(data: dict) -> int:
-    """№9: число путей start -> finish (с учётом through/avoid)."""
+    """№9: число путей start -> finish (through/avoid/either)."""
     edges = [tuple(edge[:2]) for edge in data.get("edges") or []]
     start = data.get("start")
     finish = data.get("finish")
     through = data.get("through")
     avoid = data.get("avoid")
+    either = set(data.get("either") or [])
     adjacency: dict[str, list[str]] = defaultdict(list)
     for a, b in edges:
         adjacency[a].append(b)
@@ -131,7 +133,11 @@ def count_paths(data: dict) -> int:
         if node == avoid:
             return 0
         if node == finish:
-            return 1 if (through is None or through in seen) else 0
+            if through is not None and through not in seen:
+                return 0
+            if either and not (either & seen):
+                return 0
+            return 1
         total = 0
         for nxt in adjacency[node]:
             if nxt in seen:
@@ -142,44 +148,121 @@ def count_paths(data: dict) -> int:
     return walk(start, frozenset({start}))
 
 
-def shortest(data: dict) -> int | None:
-    """№4: Дейкстра по матрице; None, если путь недостижим."""
+def _best_paths(data: dict) -> tuple[int | None, list[list[int]]]:
+    """Кратчайшие простые пути start -> finish (вершины не повторяются)."""
     nodes = list(data.get("nodes") or [])
     matrix = data.get("matrix") or []
     start = data.get("start")
     finish = data.get("finish")
     through = data.get("through")
     avoid = data.get("avoid")
+    index = {name: i for i, name in enumerate(nodes)}
+    if start not in index or finish not in index:
+        return None, []
+    best: list = [None, []]
 
-    def distance(src: str, dst: str) -> int | None:
-        index = {name: i for i, name in enumerate(nodes)}
-        dist = {name: float("inf") for name in nodes}
-        dist[src] = 0
-        heap = [(0, src)]
-        while heap:
-            cost, node = heapq.heappop(heap)
-            if cost > dist[node]:
+    def walk(node: str, seen: set[str], cost: int, edges: list[int]) -> None:
+        if node == finish:
+            if through and through not in seen:
+                return
+            if best[0] is None or cost < best[0]:
+                best[0] = cost
+                best[1] = [list(edges)]
+            elif cost == best[0]:
+                best[1].append(list(edges))
+            return
+        for column, weight in enumerate(matrix[index[node]]):
+            other = nodes[column]
+            if other == avoid or other in seen or weight in (None, 0, ""):
                 continue
-            if node == avoid and node not in (src, dst):
-                continue
-            row = matrix[index[node]]
-            for column, weight in enumerate(row):
-                other = nodes[column]
-                if other == avoid or weight in (None, 0, ""):
-                    continue
-                new = cost + int(weight)
-                if new < dist[other]:
-                    dist[other] = new
-                    heapq.heappush(heap, (new, other))
-        return None if dist[dst] == float("inf") else int(dist[dst])
+            edges.append(int(weight))
+            walk(other, seen | {other}, cost + int(weight), edges)
+            edges.pop()
 
-    if through and through != avoid:
-        first = distance(start, through)
-        second = distance(through, finish)
+    walk(start, {start}, 0, [])
+    return best[0], best[1]
+
+
+def _graph(data: dict):
+    nodes = list(data.get("nodes") or [])
+    matrix = data.get("matrix") or []
+    return nodes, matrix, {name: i for i, name in enumerate(nodes)}
+
+
+def _dijkstra(data: dict, src: str, dst: str):
+    """Кратчайший путь без ограничения на повторный проезд: (цена, рёбра)."""
+    nodes, matrix, index = _graph(data)
+    avoid = data.get("avoid")
+    if src not in index or dst not in index:
+        return None, []
+    dist = {name: float("inf") for name in nodes}
+    prev: dict[str, tuple[str, int]] = {}
+    dist[src] = 0
+    heap = [(0, src)]
+    while heap:
+        cost, node = heapq.heappop(heap)
+        if cost > dist[node]:
+            continue
+        if node == dst:
+            break
+        for column, weight in enumerate(matrix[index[node]]):
+            other = nodes[column]
+            if other == avoid or weight in (None, 0, ""):
+                continue
+            new = cost + int(weight)
+            if new < dist[other]:
+                dist[other] = new
+                prev[other] = (node, int(weight))
+                heapq.heappush(heap, (new, other))
+    if dist[dst] == float("inf"):
+        return None, []
+    edges: list[int] = []
+    node = dst
+    while node != src:
+        node, weight = prev[node]
+        edges.append(weight)
+    return int(dist[dst]), edges[::-1]
+
+
+def shortest_walk(data: dict) -> int | None:
+    """№4: кратчайший путь, повторный проезд разрешён (если не сказано иначе)."""
+    start = data.get("start")
+    finish = data.get("finish")
+    through = data.get("through")
+    if through and through != data.get("avoid"):
+        first, _ = _dijkstra(data, start, through)
+        second, _ = _dijkstra(data, through, finish)
         if first is None or second is None:
             return None
         return first + second
-    return distance(start, finish)
+    cost, _ = _dijkstra(data, start, finish)
+    return cost
+
+
+def _walk_edges(data: dict) -> list[int]:
+    start = data.get("start")
+    finish = data.get("finish")
+    through = data.get("through")
+    if through and through != data.get("avoid"):
+        _, first = _dijkstra(data, start, through)
+        _, second = _dijkstra(data, through, finish)
+        return first + second
+    _, edges = _dijkstra(data, start, finish)
+    return edges
+
+
+def shortest_simple(data: dict) -> int | None:
+    """№4: кратчайший простой путь (когда каждый пункт можно посетить раз)."""
+    cost, _ = _best_paths(data)
+    return cost
+
+
+def segment(data: dict, longest: bool) -> int | None:
+    """№4: самый длинный/короткий участок кратчайшего пути."""
+    edges = _walk_edges(data)
+    if not edges:
+        return None
+    return max(edges) if longest else min(edges)
 
 
 def expected_answer(record: dict) -> str | None:
@@ -189,7 +272,14 @@ def expected_answer(record: dict) -> str | None:
         if record["task_num"] == 9:
             return str(count_paths(data))
         if record["task_num"] == 4:
-            value = shortest(data)
+            text = statement_of(record)
+            if "участка кратчайшего пути" in text:
+                longest = "самого длинного" in text or "наибольшую" in text
+                value = segment(data, longest)
+            elif "только один раз" in text or "не более одного раза" in text:
+                value = shortest_simple(data)
+            else:
+                value = shortest_walk(data)
             return None if value is None else str(value)
     except Exception:  # noqa: BLE001 — сломанные data ловит сборка
         return None
@@ -234,9 +324,10 @@ def load_records() -> list[dict]:
 
 
 def fle_answers() -> dict[str, str]:
+    """Ответы fle с учётом исправлений из overrides.json."""
     connection = sqlite3.connect(f"file:{FLE_DB}?mode=ro", uri=True)
     try:
-        return {
+        answers = {
             image: str(answer).strip()
             for image, answer in connection.execute(
                 "SELECT image_path, answer FROM tasks WHERE active = 1"
@@ -244,6 +335,12 @@ def fle_answers() -> dict[str, str]:
         }
     finally:
         connection.close()
+    if OVERRIDES.exists():
+        data = json.loads(OVERRIDES.read_text(encoding="utf-8"))
+        for source, item in data.items():
+            if "answer" in item:
+                answers[source] = str(item["answer"]).strip()
+    return answers
 
 
 def build(check_only: bool = False) -> int:

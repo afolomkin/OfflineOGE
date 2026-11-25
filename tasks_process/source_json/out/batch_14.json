@@ -1,0 +1,1920 @@
+[
+  {
+    "source": "6/3001_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "5",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s > 10 or t > 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s > 10) or (t > 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s > 10 || t > 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «ДА»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3002_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "1",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s > 10 and t > 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s > 10) and (t > 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s > 10 && t > 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «ДА»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3003_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "3",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s < 10 and t > 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s < 10) and (t > 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s < 10 && t > 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «ДА»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3004_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "6",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s < 10 or t > 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s < 10) or (t > 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s < 10 || t > 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «ДА»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3005_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "7",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s < 10 or t < 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s < 10) or (t < 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s < 10 || t < 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «ДА»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3006_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "2",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s < 10 and t < 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s < 10) and (t < 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s < 10 && t < 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «ДА»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3007_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "1",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s > 10 and t < 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s > 10) and (t < 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s > 10 && t < 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «ДА»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3008_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "5",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s > 10 or t < 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s > 10) or (t < 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s > 10 || t < 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «ДА»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3009_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "4",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s > 10 or t > 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s > 10) or (t > 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s > 10 || t > 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «НЕТ»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3010_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "8",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s > 10 and t > 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s > 10) and (t > 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s > 10 && t > 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «НЕТ»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3011_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "6",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s < 10 and t > 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s < 10) and (t > 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s < 10 && t > 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «НЕТ»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3012_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "3",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s < 10 or t > 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s < 10) or (t > 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s < 10 || t > 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «НЕТ»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3013_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "2",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s < 10 or t < 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s < 10) or (t < 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s < 10 || t < 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «НЕТ»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3014_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "7",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s < 10 and t < 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s < 10) and (t < 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s < 10 && t < 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «НЕТ»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3015_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "8",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s > 10 and t < 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s > 10) and (t < 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s > 10 && t < 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «НЕТ»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3016_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "4",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s > 10 or t < 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var s,t: integer;",
+                "begin",
+                "  readln(s);",
+                "  readln(t);",
+                "  if (s > 10) or (t < 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int s,t;",
+                "  cin >> s;",
+                "  cin >> t;",
+                "  if (s > 10 || t < 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков этой программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 2); (11, 2); (1, 12); (11, 12); (-11, -12);",
+          "(-11, 12); (-12, 11); (10, 10); (10, 5)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «НЕТ»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3017_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "8",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "x = int(input())",
+                "y = int(input())",
+                "if x >= 10 or y < 20:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var x, y: integer;",
+                "begin",
+                "  readln(x);",
+                "  readln(y);",
+                "  if (x >= 10) or (y < 20)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int x, y;",
+                "  cin >> x;",
+                "  cin >> y;",
+                "  if (x >= 10 || y < 20)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 10 запусков этой программы, при которых в качестве значений переменных x и y вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(15, 25); (10, 5); (5, 20); (20, 10); (30, 30);",
+          "(5, 25); (20, 20); (5, 5); (10, 15); (10, 20)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «ДА»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3018_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "3",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "x = int(input())",
+                "y = int(input())",
+                "if x < 20 and y <= 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var x, y: integer;",
+                "begin",
+                "  readln(x);",
+                "  readln(y);",
+                "  if (x < 20) and (y <= 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int x, y;",
+                "  cin >> x;",
+                "  cin >> y;",
+                "  if (x < 20 && y <= 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 10 запусков этой программы, при которых в качестве значений переменных x и y вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(15, 25); (15, 10); (20, 5); (25, 10); (30, 10);",
+          "(10, 10); (20, 20); (15, 5); (20, 10); (10, 20)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «ДА»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3019_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "5",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "x = int(input())",
+                "y = int(input())",
+                "if x > 20 or y <= 10:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var x, y: integer;",
+                "begin",
+                "  readln(x);",
+                "  readln(y);",
+                "  if (x > 20) or (y <= 10)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int x, y;",
+                "  cin >> x;",
+                "  cin >> y;",
+                "  if (x > 20 || y <= 10)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 10 запусков этой программы, при которых в качестве значений переменных x и y вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(15, 25); (15, 10); (20, 15); (25, 10); (10, 20);",
+          "(10, 10); (20, 20); (15, 5); (20, 10); (10, 20)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «ДА»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/3020_6.jpg",
+    "task_num": 6,
+    "level": 1,
+    "family": "runs",
+    "answer": "6",
+    "blocks": [
+      [
+        "text",
+        "Дана программа:"
+      ],
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Python",
+              "lines": [
+                "x = int(input())",
+                "y = int(input())",
+                "if x > 100 and y < 200:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            },
+            {
+              "caption": "Паскаль",
+              "lines": [
+                "var x, y: integer;",
+                "begin",
+                "  readln(x);",
+                "  readln(y);",
+                "  if (x > 100) and (y < 200)",
+                "    then writeln('ДА')",
+                "    else writeln('НЕТ')",
+                "end."
+              ]
+            },
+            {
+              "caption": "C++",
+              "lines": [
+                "#include <iostream>",
+                "using namespace std;",
+                "int main() {",
+                "  int x, y;",
+                "  cin >> x;",
+                "  cin >> y;",
+                "  if (x > 100 && y < 200)",
+                "    cout << \"ДА\";",
+                "  else",
+                "    cout << \"НЕТ\";",
+                "}"
+              ]
+            }
+          ],
+          "widths": [
+            270,
+            280,
+            300
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 10 запусков этой программы, при которых в качестве значений переменных x и y вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(230, 140); (90, 100); (210, 140); (200, 100);",
+          "(140, 210); (70, 80); (110, 120); (130, 140);",
+          "(180, 190); (80, 220)"
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «ДА»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/6_1.jpg",
+    "task_num": 6,
+    "level": 0,
+    "family": "parameter",
+    "answer": "13",
+    "blocks": [
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Бейсик",
+              "lines": [
+                "DIM s, t, A AS INTEGER",
+                "INPUT s",
+                "INPUT t",
+                "INPUT A",
+                "IF s > A OR t > 12 THEN",
+                "    PRINT \"YES\"",
+                "ELSE",
+                "    PRINT \"NO\"",
+                "ENDIF"
+              ]
+            },
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "A = int(input())",
+                "if (s > A) or (t > 12):",
+                "    print(\"YES\")",
+                "else:",
+                "    print(\"NO\")"
+              ]
+            }
+          ],
+          "widths": [
+            420,
+            430
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(13, 2); (11, 12); (-12, 12); (2, -2); (-10, -10); (6, -5); (2, 8); (9, 10); (1, 13)."
+        ]
+      ],
+      [
+        "text",
+        "Укажите наименьшее целое значение параметра A, при котором для указанных входных данных программа напечатает «NO» восемь раз."
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/6_10.jpg",
+    "task_num": 6,
+    "level": 0,
+    "family": "runs",
+    "answer": "6",
+    "blocks": [
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Бейсик",
+              "lines": [
+                "DIM s, t AS INTEGER",
+                "INPUT s",
+                "INPUT t",
+                "IF s < 5 OR t > 5 THEN",
+                "    PRINT 'YES'",
+                "ELSE",
+                "    PRINT 'NO'",
+                "ENDIF"
+              ]
+            },
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s < 5 or t > 5:",
+                "    print(\"YES\")",
+                "else:",
+                "    print(\"NO\")"
+              ]
+            }
+          ],
+          "widths": [
+            420,
+            430
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(2, 5); (5, 2); (4, 4); (2, -2); (3, 1); (8, 3); (9, -7); (7, 7); (4, 6)."
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «YES»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/6_11.jpg",
+    "task_num": 6,
+    "level": 0,
+    "family": "runs",
+    "answer": "4",
+    "blocks": [
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Бейсик",
+              "lines": [
+                "DIM s, t AS INTEGER",
+                "INPUT s",
+                "INPUT t",
+                "IF s > 5 AND t > 5 THEN",
+                "    PRINT 'YES'",
+                "ELSE",
+                "    PRINT 'NO'",
+                "ENDIF"
+              ]
+            },
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s > 5 and t > 5:",
+                "    print(\"YES\")",
+                "else:",
+                "    print(\"NO\")"
+              ]
+            }
+          ],
+          "widths": [
+            420,
+            430
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(6, 8); (3, 5); (-7, 2); (7, 7); (9, 8); (-1, 3); (-4, 5); (6, 9); (2, -1)."
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «YES»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/6_12.jpg",
+    "task_num": 6,
+    "level": 0,
+    "family": "runs",
+    "answer": "4",
+    "blocks": [
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Бейсик",
+              "lines": [
+                "DIM k, s AS INTEGER",
+                "INPUT s",
+                "INPUT k",
+                "IF s < 8 AND k < 8 THEN",
+                "    PRINT \"ДА\"",
+                "ELSE",
+                "    PRINT \"НЕТ\"",
+                "END IF"
+              ]
+            },
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "k = int(input())",
+                "if s < 8 and k < 8:",
+                "    print(\"ДА\")",
+                "else:",
+                "    print(\"НЕТ\")"
+              ]
+            }
+          ],
+          "widths": [
+            420,
+            430
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков программы, при которых в качестве значений переменных s и k вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(1, 1); (10, 8); (9, -12); (6, 6); (5, 15); (-10, -8); (-10, 11); (3, 1); (1, 8)."
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «ДА»?"
+      ]
+    ],
+    "data": {}
+  },
+  {
+    "source": "6/6_13.jpg",
+    "task_num": 6,
+    "level": 0,
+    "family": "runs",
+    "answer": "3",
+    "blocks": [
+      [
+        "code_columns",
+        {
+          "columns": [
+            {
+              "caption": "Бейсик",
+              "lines": [
+                "DIM s, t AS INTEGER",
+                "INPUT s",
+                "INPUT t",
+                "IF s < 4 OR t < 4 THEN",
+                "    PRINT 'YES'",
+                "ELSE",
+                "    PRINT 'NO'",
+                "ENDIF"
+              ]
+            },
+            {
+              "caption": "Python",
+              "lines": [
+                "s = int(input())",
+                "t = int(input())",
+                "if s < 4 or t < 4:",
+                "    print(\"YES\")",
+                "else:",
+                "    print(\"NO\")"
+              ]
+            }
+          ],
+          "widths": [
+            420,
+            430
+          ]
+        }
+      ],
+      [
+        "text",
+        "Было проведено 9 запусков программы, при которых в качестве значений переменных s и t вводились следующие пары чисел:"
+      ],
+      [
+        "list",
+        [
+          "(3, 4); (5, 4); (-2, 1); (5, 6); (7, 8); (-5, 5); (-2, 2); (4, 3); (3, -8)."
+        ]
+      ],
+      [
+        "text",
+        "Сколько было запусков, при которых программа напечатала «NO»?"
+      ]
+    ],
+    "data": {}
+  }
+]

@@ -39,6 +39,24 @@ FAMILIES: dict[int, set[str]] = {
 
 BLOCKS = {"text", "raw", "formula", "table", "list", "code", "code_columns", "graph"}
 
+OVERRIDES_PATH = HERE / "overrides.json"
+
+
+def load_overrides() -> dict[str, dict]:
+    """Правки к fle: верный ответ и/или настоящий номер задания."""
+    if not OVERRIDES_PATH.exists():
+        return {}
+    data = json.loads(OVERRIDES_PATH.read_text(encoding="utf-8"))
+    return {source: dict(item) for source, item in data.items()}
+
+
+def override_value(overrides: dict[str, dict], source: str, key: str, default=None):
+    item = overrides.get(source) or {}
+    value = item.get(key, default)
+    if key == "answer" and value is not None:
+        return str(value).strip()
+    return value
+
 
 def norm(value: str) -> str:
     text = " ".join(str(value or "").split()).strip().lower().replace("ё", "е")
@@ -106,6 +124,7 @@ def check_blocks(record: dict, problems: list[str], tag: str) -> None:
 
 def check_file(path: Path) -> list[str]:
     problems: list[str] = []
+    overrides = load_overrides()
     try:
         records = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as error:
@@ -132,8 +151,9 @@ def check_file(path: Path) -> list[str]:
         seen.add(source)
         if not isinstance(task_num, int) or not 2 <= task_num <= 10:
             problems.append(f"{tag}: task_num должен быть 2..10")
-        elif not source.startswith(f"{task_num}/"):
-            problems.append(f"{tag}: task_num не совпадает с папкой")
+        else:
+            if not source.startswith(f"{task_num}/") and override_value(overrides, source, "task_num") != task_num:
+                problems.append(f"{tag}: task_num не совпадает с папкой")
         want = FAMILIES.get(task_num)
         if want is not None and record.get("family") not in want:
             problems.append(f"{tag}: семейство {record.get('family')!r} не для №{task_num}")
@@ -142,10 +162,12 @@ def check_file(path: Path) -> list[str]:
         answer = str(record.get("answer") or "").strip()
         if not answer:
             problems.append(f"{tag}: пустой answer")
-        if source in expected and norm(answer) != norm(expected[source]["answer"]):
-            problems.append(
-                f"{tag}: ответ {answer!r} != fle {expected[source]['answer']!r}"
-            )
+        if source in expected:
+            want_answer = override_value(overrides, source, "answer", expected[source]["answer"])
+            if norm(answer) != norm(want_answer):
+                problems.append(
+                    f"{tag}: ответ {answer!r} != {want_answer!r}"
+                )
         check_blocks(record, problems, tag)
         try:
             render.render(record, out_dir / f"{index}.png", number=int(task_num or 1))

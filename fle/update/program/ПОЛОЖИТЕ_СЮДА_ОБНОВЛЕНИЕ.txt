@@ -20,4 +20,4 @@
   settings.txt и резервные копии не трогаются.
 - Этот текстовый файл программе не мешает и не копируется.
 
-Папка данных: /home/korsany/Programming/OfflineOGE/fle
+Папка данных: Y:\vs\output\start\_internal\fle

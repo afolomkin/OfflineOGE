@@ -364,6 +364,7 @@ class ViewerWindow(QMainWindow):
         self._all_tasks: list[Task] = []
         self._tasks: list[Task] = []
         self._error: str | None = None
+        self._db_mtime = self._mtime()
 
         self.setWindowTitle(APP_TITLE)
         self.resize(1280, 820)
@@ -400,10 +401,16 @@ class ViewerWindow(QMainWindow):
 
         self.setCentralWidget(central)
         self.setPalette(build_light_palette())
-        self.statusBar().showMessage(f"База: {self.db_path}")
+        self._update_status()
 
         shortcut_find = QShortcut(QKeySequence.Find, self)
         shortcut_find.activated.connect(self._focus_search)
+
+        # База пересобирается на ходу: раз в 2 секунды проверяем mtime файла.
+        self._reload_timer = QTimer(self)
+        self._reload_timer.setInterval(2000)
+        self._reload_timer.timeout.connect(self._reload_if_changed)
+        self._reload_timer.start()
 
         if self._error:
             self.banner.setText(self._error)
@@ -575,6 +582,59 @@ class ViewerWindow(QMainWindow):
         return panel
 
     # -- список ------------------------------------------------------------ #
+
+    def _mtime(self) -> float | None:
+        try:
+            return self.db_path.stat().st_mtime
+        except OSError:
+            return None
+
+    def _reload_if_changed(self) -> None:
+        """Подхватывает пересобранную базу, сохраняя выбранное задание."""
+        mtime = self._mtime()
+        if mtime is None or mtime == self._db_mtime:
+            return
+        self._db_mtime = mtime
+        previous = self.current_task()
+        try:
+            tasks = load_tasks(self.db_path)
+        except DataError:
+            return
+        self._all_tasks = tasks
+        self._error = None
+        self.banner.setVisible(False)
+        self._sync_task_combo()
+        self._refresh_list()
+        self._update_status()
+        if previous is not None:
+            for index, task in enumerate(self._tasks):
+                if task.id == previous.id:
+                    self.list_widget.setCurrentRow(index)
+                    break
+
+    def _sync_task_combo(self) -> None:
+        """Список номеров заданий — ровно те, что есть в базе."""
+        current = self.task_combo.currentData()
+        self.task_combo.blockSignals(True)
+        self.task_combo.clear()
+        self.task_combo.addItem("Задание: все", None)
+        for number in sorted({task.task_num for task in self._all_tasks}):
+            self.task_combo.addItem(f"Задание: №{number}", number)
+        if current is not None:
+            index = self.task_combo.findData(current)
+            if index >= 0:
+                self.task_combo.setCurrentIndex(index)
+        self.task_combo.blockSignals(False)
+
+    def _update_status(self) -> None:
+        counts: dict[int, int] = {}
+        for task in self._all_tasks:
+            counts[task.task_num] = counts.get(task.task_num, 0) + 1
+        summary = ", ".join(f"№{num}: {total}" for num, total in sorted(counts.items()))
+        self.statusBar().showMessage(
+            f"База: {self.db_path} · всего {len(self._all_tasks)}"
+            + (f" · {summary}" if summary else "")
+        )
 
     def _refresh_list(self) -> None:
         query = self.search_edit.text().strip().lower()

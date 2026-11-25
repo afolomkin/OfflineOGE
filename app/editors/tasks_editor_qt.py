@@ -25,13 +25,13 @@ from app.core.tasks_repository import (
     format_tasks_text,
     get_task_file_mtime,
     list_tasks,
+    parse_task_line,
     replace_tasks_from_text,
     reset_tasks_levels_to_reference,
     scan_task_files,
     set_task_active,
     set_tasks_active,
     set_tasks_level,
-    upsert_task,
 )
 from app.ui_qt.common import ask_yes_no
 from app.ui_qt.design.flow import FlowLayout
@@ -85,6 +85,8 @@ class TasksEditorQt(QMainWindow):
         self.sort_mode = "date_desc"
         self.current_idx = -1
         self._preview_path = ""
+        #: Снимок текста вкладки на момент чтения из базы: путь -> строка.
+        self._text_baseline = {}
         self.db_path = os.path.join(_state.filepath, "database.db") if _state.filepath else ""
         # Текст редактора пригоден к сохранению только после успешного чтения
         # списка заданий: иначе «Сохранить» записала бы пустую таблицу.
@@ -115,7 +117,7 @@ class TasksEditorQt(QMainWindow):
         header_row = header.layout()
 
         self.save_text_btn = make_button(
-            "Сохранить", "primary", "fa5s.save", parent=self
+            "Применить текст", "primary", "fa5s.save", parent=self
         )
         self.save_text_btn.setShortcut("Ctrl+S")
         self.save_text_btn.setToolTip("Применить текст к банку заданий (Ctrl+S)")
@@ -1052,8 +1054,13 @@ class TasksEditorQt(QMainWindow):
             self._show_toast(f"Ошибка сохранения: {exc}", error=True)
             return
         row_by_id = {t.get("id"): row for row, t in enumerate(self.tasks)}
+        level_updates = {}
         for t in targets:
             t["level"] = level
+            level_updates[t.get("image_path", "")] = (
+                level,
+                int(t.get("reference_level", 0)),
+            )
             row = row_by_id.get(t["id"])
             if row is not None:
                 cell = self.task_table.item(row, 3)
@@ -1063,6 +1070,7 @@ class TasksEditorQt(QMainWindow):
             current = self.tasks[self.current_idx]
             if current.get("id") in {t.get("id") for t in targets}:
                 self.level_spin.setValue(level)
+        self._sync_text_levels(level_updates)
         log_action(f"Задания: уровень {level} задан для {changed}")
         self._show_toast(f"Уровень {level} задан для заданий: {changed}")
 
@@ -1092,8 +1100,11 @@ class TasksEditorQt(QMainWindow):
             self._show_toast(f"Ошибка сохранения: {exc}", error=True)
             return
         row_by_id = {t.get("id"): row for row, t in enumerate(self.tasks)}
+        level_updates = {}
         for t in targets:
             t["level"] = t.get("reference_level", 0)
+            ref = int(t.get("reference_level", 0))
+            level_updates[t.get("image_path", "")] = (ref, ref)
             row = row_by_id.get(t["id"])
             if row is not None:
                 cell = self.task_table.item(row, 3)
@@ -1103,6 +1114,7 @@ class TasksEditorQt(QMainWindow):
             current = self.tasks[self.current_idx]
             if current.get("id") in {t.get("id") for t in targets}:
                 self.level_spin.setValue(int(current.get("level", 0)))
+        self._sync_text_levels(level_updates)
         log_action(f"Задания: уровень сброшен к эталонному для {changed}")
         self._show_toast(f"Уровень сброшен к эталонному: {changed}")
 
@@ -1387,18 +1399,25 @@ class TasksEditorQt(QMainWindow):
             return
         task = self.tasks[self.current_idx]
         path = task.get("image_path", "")
-        answer = task.get("answer", "")
         new_level = self.level_spin.value()
         new_ref = self.ref_level_spin.value()
         old_level = task.get("level", "—")
+        task_id = task.get("id")
+        if task_id is None:
+            self._show_toast("Задание не найдено в базе", error=True)
+            return
         try:
-            upsert_task(_state.filepath, path, answer, str(new_level), str(new_ref))
+            # Только уровни: ответ, изменённый в другой вкладке, не трогаем.
+            set_tasks_level(
+                _state.filepath, [task_id], new_level, new_ref
+            )
             task["level"] = str(new_level)
             task["reference_level"] = str(new_ref)
             # Обновляем строку таблицы, не перестраивая список
             cell = self.task_table.item(self.current_idx, 3)
             if cell is not None:
                 cell.setText(str(new_level))
+            self._sync_text_levels({path: (new_level, new_ref)})
             log_action(
                 f"Изменён уровень задания {path}: {old_level} → {new_level}"
             )
@@ -1519,13 +1538,26 @@ class TasksEditorQt(QMainWindow):
             self._load_tasks(selected_path=old_path)
             self._show_toast(f"Ошибка перемещения: {e}", error=True)
 
+    @staticmethod
+    def _index_text(text):
+        """Снимок строк текста: путь задания -> строка как в редакторе."""
+        index = {}
+        for line in text.splitlines():
+            parsed = parse_task_line(line)
+            if parsed:
+                index[parsed[0]] = line.strip()
+        return index
+
     def _refresh_text(self):
         try:
-            self.text_edit.setPlainText(format_tasks_text(_state.filepath))
+            text = format_tasks_text(_state.filepath)
+            self.text_edit.setPlainText(text)
+            self._text_baseline = self._index_text(text)
         except Exception:
             # Читать не удалось — писать поверх нельзя: сохранение текста
             # сделало бы DELETE FROM tasks.
             self._text_ready = False
+            self._text_baseline = {}
             self.text_edit.setPlainText("")
             self.text_edit.setReadOnly(True)
             if hasattr(self, "save_text_btn"):
@@ -1537,6 +1569,47 @@ class TasksEditorQt(QMainWindow):
         if hasattr(self, "save_text_btn"):
             self.save_text_btn.setEnabled(True)
 
+    def _sync_text_levels(self, updates):
+        """Переносит новые уровни в текстовую вкладку, не трогая ответы.
+
+        Снимок ``_text_baseline`` обновляется отдельно: в нём остаётся
+        ответ из базы, поэтому чужие правки текста при сохранении не
+        затираются.
+        """
+        if not updates or not self._text_ready or not hasattr(self, "text_edit"):
+            return
+        lines = self.text_edit.toPlainText().splitlines()
+        baseline = dict(getattr(self, "_text_baseline", {}))
+        changed = False
+        for index, line in enumerate(lines):
+            parsed = parse_task_line(line)
+            if not parsed:
+                continue
+            path, answer, level, reference_level = parsed
+            target = updates.get(path)
+            if target is None:
+                continue
+            base_line = baseline.get(path)
+            if base_line:
+                parsed_base = parse_task_line(base_line)
+                if parsed_base:
+                    baseline[path] = (
+                        f"{path} {parsed_base[1]} {target[0]} {target[1]}"
+                    )
+            if (level, reference_level) != target:
+                lines[index] = f"{path} {answer} {target[0]} {target[1]}"
+                changed = True
+        if changed:
+            cursor = self.text_edit.textCursor().position()
+            scroll = self.text_edit.verticalScrollBar().value()
+            text = "\n".join(lines)
+            self.text_edit.setPlainText(text)
+            new_cursor = self.text_edit.textCursor()
+            new_cursor.setPosition(min(cursor, len(text)))
+            self.text_edit.setTextCursor(new_cursor)
+            self.text_edit.verticalScrollBar().setValue(scroll)
+        self._text_baseline = baseline
+
     def _save_text_changes(self):
         if not self._text_ready:
             self._show_toast(
@@ -1545,26 +1618,37 @@ class TasksEditorQt(QMainWindow):
             )
             return
         text = self.text_edit.toPlainText()
+        # Ничего не правили — перезаписывать таблицу незачем. Раньше такое
+        # нажатие «Сохранить» откатывало уровни, изменённые в соседней вкладке.
+        if self._text_baseline and self._index_text(text) == self._text_baseline:
+            self._show_toast("Текст не менялся — применять нечего")
+            return
         line_count = sum(1 for line in text.splitlines() if line.strip())
         if not ask_yes_no(
             self,
             "Сохранить изменения",
             (
                 f"Применить текст к банку заданий ({line_count} строк)?\n\n"
-                "Текущая таблица tasks будет полностью заменена этим списком."
+                "Текущая таблица tasks будет полностью заменена этим списком.\n"
+                "Уровни и ответы, изменённые в других вкладках после загрузки "
+                "текста, сохранятся."
             ),
             yes_text="Применить",
             no_text="Отмена",
         ):
             return
         try:
-            skipped = replace_tasks_from_text(_state.filepath, text)
+            skipped, merged = replace_tasks_from_text(
+                _state.filepath, text, baseline=self._text_baseline
+            )
             self._refresh_text()
             self._load_tasks()
-            log_action(
-                "Сохранено массовое редактирование заданий"
-                + (f"; пропущено строк без файлов: {skipped}" if skipped else "")
-            )
+            details = ""
+            if skipped:
+                details += f"; пропущено строк без файлов: {skipped}"
+            if merged:
+                details += f"; сохранено изменений из других вкладок: {merged}"
+            log_action("Сохранено массовое редактирование заданий" + details)
             if skipped:
                 self._show_toast(
                     f"Сохранено. Пропущено строк без файлов: {skipped}"

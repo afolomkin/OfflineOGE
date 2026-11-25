@@ -31,6 +31,10 @@ TARGET_POOL_SHARE = 0.55
 #: Минимальный размер пула случайного выбора: если порог оставил меньше,
 #: берём лучшие по весу, иначе выбор вырождается в единственный вариант.
 MIN_TARGET_POOL = 4
+#: Навыки, срочность которых отличается не более чем на эту величину, считаются
+#: равнозначными: их порядок перемешивается. Иначе разница 0.92 и 0.91
+#: детерминированно отдаёт позицию №1 одному семейству заданий.
+TARGET_SKILL_TOLERANCE = 0.05
 SQL_CHUNK_SIZE = 500
 
 
@@ -298,18 +302,32 @@ def _uncovered_score(candidate: _Candidate, covered: set[int]) -> float:
 def _rank_target_skills(
     positions: dict[int, tuple[str, list[_Candidate], list[str]]],
 ) -> list[int]:
-    """Ранжирует слабые навыки по максимальной срочности среди кандидатов."""
+    """Ранжирует слабые навыки по максимальной срочности среди кандидатов.
+
+    Навыки с почти одинаковой срочностью перемешиваются. Без этого разница
+    в сотые доли (например, 0.92 у объёма и 0.91 у вычеркивания) навсегда
+    закрепляла позицию №1 за одним семейством: более срочный навык забирал
+    позицию, а второй навык той же позиции уже не мог быть выбран.
+    """
     urgency: dict[int, float] = {}
     for _, candidates, _ in positions.values():
         for candidate in candidates:
             for skill_id, score in candidate.weak_skills:
                 urgency[skill_id] = max(urgency.get(skill_id, 0.0), score)
-    return [
-        skill_id
-        for skill_id, _ in sorted(
-            urgency.items(), key=lambda item: (-item[1], item[0])
-        )
-    ]
+
+    ordered = sorted(urgency.items(), key=lambda item: (-item[1], item[0]))
+    groups: list[list[tuple[int, float]]] = []
+    for skill_id, score in ordered:
+        if groups and groups[-1][0][1] - score <= TARGET_SKILL_TOLERANCE:
+            groups[-1].append((skill_id, score))
+        else:
+            groups.append([(skill_id, score)])
+
+    ranked: list[int] = []
+    for group in groups:
+        random.shuffle(group)
+        ranked.extend(skill_id for skill_id, _ in group)
+    return ranked
 
 
 def _pick_for_target(

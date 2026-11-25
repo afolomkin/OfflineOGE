@@ -787,13 +787,19 @@ def parse_task_line(line):
     return image_path, answer, level, level
 
 
-def replace_tasks_from_text(base_path, tasks_text):
+def replace_tasks_from_text(base_path, tasks_text, baseline=None):
     """Перезаписывает таблицу tasks из строк редактора.
 
+    ``baseline`` — снимок текста на момент открытия вкладки: словарь
+    ``путь -> строка``. Если строка в присланном тексте не изменилась с
+    момента снимка, берутся текущие значения из базы. Так массовое
+    сохранение не откатывает уровни и ответы, изменённые в других вкладках
+    уже после загрузки текста.
+
     Строки, для которых нет файла задания, пропускаются. Возвращает
-    количество пропущенных строк.
+    ``(пропущено, подставлено из базы)``.
     """
-    rows = []
+    parsed_rows = []
     skipped = 0
     files = scan_task_files(base_path)
     task_numbers = TaskStorage(base_path).discover_task_numbers()
@@ -806,16 +812,18 @@ def replace_tasks_from_text(base_path, tasks_text):
         if not task_path:
             skipped += 1
             continue
-        rows.append((task_path, answer, level, reference_level))
+        parsed_rows.append(
+            (line.strip(), image_path, task_path, answer, level, reference_level)
+        )
 
-    if tasks_text.strip() and not rows:
+    if tasks_text.strip() and not parsed_rows:
         raise ValueError(
             "Не найдено ни одного задания с существующим файлом. "
             "Таблица tasks не изменена."
         )
     # Пустой (или пробельный) текст не должен вырезать всю таблицу: это
     # выглядит как «нет заданий», а не как осознанная очистка банка.
-    if not rows:
+    if not parsed_rows:
         raise ValueError("Список заданий пуст — таблица tasks не изменена.")
 
     db_path = get_database_path(base_path)
@@ -828,6 +836,28 @@ def replace_tasks_from_text(base_path, tasks_text):
             row[0]: int(row[1] or 0)
             for row in conn.execute("SELECT image_path, active FROM tasks")
         }
+        # Актуальные значения базы: по ним восстанавливаются строки текста,
+        # которые пользователь не редактировал.
+        current_by_path = {
+            row[0]: (row[1], row[2], row[3])
+            for row in conn.execute(
+                "SELECT image_path, answer, level, reference_level FROM tasks"
+            )
+        }
+        baseline = baseline or {}
+        rows = []
+        merged = 0
+        for raw_line, image_path, task_path, answer, level, reference_level in parsed_rows:
+            if (
+                baseline.get(image_path) == raw_line
+                and task_path in current_by_path
+            ):
+                current = current_by_path[task_path]
+                if current != (answer, level, reference_level):
+                    merged += 1
+                answer, level, reference_level = current
+            rows.append((task_path, answer, level, reference_level))
+
         conn.execute("DELETE FROM tasks")
         conn.execute("DELETE FROM sqlite_sequence WHERE name = 'tasks'")
         conn.executemany(
@@ -845,7 +875,7 @@ def replace_tasks_from_text(base_path, tasks_text):
     except sqlite3.Error:
         _reset_connection(db_path)
         raise
-    return skipped
+    return skipped, merged
 
 
 def migrate_lines_to_tasks(base_path, lines):
