@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import importlib
-import os
 import traceback
 
 import qtawesome as qta
@@ -25,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import settings_repo
+from app.core import settings_repo, workspace
 from app.ui_qt.design.shell import ShellWindow, Sidebar
 from app.ui_qt.design.widgets import make_button, remove_window_close_button
 from app.ui_qt.theme import Theme
@@ -269,9 +268,7 @@ class AdminWindow(ShellWindow):
         self._last_section = initial_section
         self._editor_windows: dict[str, QWidget] = {}
 
-        logo_path = (
-            os.path.join(_state.filepath, "logo.png") if _state.filepath else ""
-        )
+        logo_path = workspace.logo_path_for(_state.filepath)
         sidebar = Sidebar(
             NAV_ITEMS,
             title="Администратор",

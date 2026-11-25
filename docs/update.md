@@ -68,7 +68,17 @@ update/program/
    APP_BUILD = 2026111302     # растёт, формат ГГГГММДДNN
    ```
 
-2. Пересобрать программу (PyInstaller onedir) в `output/start/`.
+2. Пересобрать программу (PyInstaller onedir) в `output/start/`:
+
+   ```powershell
+   python tools/build_program.py
+   ```
+
+   Скрипт сам добавляет в поставку `chart.ico` и логотип
+   `.any_files/pictures/logo-app.png` (из него создаётся `logo.png`
+   в новых папках предмета). При ручной сборке без `--add-data`
+   логотипа в поставке не будет — в окнах появится надпись «ОГЭ».
+
 3. Быстрая проверка:
 
    ```powershell

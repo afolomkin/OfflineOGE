@@ -18,7 +18,14 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QLinearGradient
 
 from app import _state
-from app.core import presence, settings_repo, test_history_repo, write_lease, write_lock
+from app.core import (
+    presence,
+    settings_repo,
+    test_history_repo,
+    workspace,
+    write_lease,
+    write_lock,
+)
 from app.core.student_profile_repo import load_profile
 from app.core.subject_profile import load_subject_profile
 from app.version import APP_VERSION
@@ -279,7 +286,7 @@ class _AboutDialog(QDialog):
         hl.setContentsMargins(36, 0, 36, 0)
         hl.setSpacing(24)
 
-        logo_path = os.path.join(_state.filepath, "logo.png") if _state.filepath else ""
+        logo_path = workspace.logo_path_for(_state.filepath)
         logo_label = QLabel()
         logo_label.setFixedSize(100, 100)
         logo_label.setAlignment(Qt.AlignCenter)
@@ -708,7 +715,7 @@ class MainWindow(QMainWindow):
                 pass
 
     def _build_sidebar(self):
-        logo_path = os.path.join(_state.filepath, "logo.png") if _state.filepath else ""
+        logo_path = workspace.logo_path_for(_state.filepath)
         org_name = (
             settings_repo.get_setting(_state.filepath, "organization_name", "")
             if _state.filepath

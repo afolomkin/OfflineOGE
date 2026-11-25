@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import os
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QWidget
 
 from app import _state
+from app.core import workspace
 from app.ui_qt.bridge import app_bridge
 from app.ui_qt.design.shell import ShellWindow, Sidebar
 from app.ui_qt.design.widgets import available_geometry
@@ -66,9 +65,7 @@ class StatisticsWindow(ShellWindow):
         area = available_geometry(self)
         self.resize(min(1400, area.width()), min(900, area.height()))
 
-        logo_path = (
-            os.path.join(_state.filepath, "logo.png") if _state.filepath else ""
-        )
+        logo_path = workspace.logo_path_for(_state.filepath)
         sidebar = Sidebar(
             NAV_ITEMS,
             title="Статистика",

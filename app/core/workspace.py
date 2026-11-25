@@ -38,6 +38,40 @@ def _pictures_dir() -> str:
     return os.path.join(root, ".any_files", "pictures")
 
 
+def bundled_logo_source() -> str:
+    """Логотип в поставке программы (dev-каталог или frozen-сборка)."""
+    source_dir = _pictures_dir()
+    for source_name, target_name in BUNDLED_ASSET_FILES:
+        if target_name != "logo.png":
+            continue
+        source = os.path.join(source_dir, source_name)
+        if os.path.isfile(source):
+            return source
+    return ""
+
+
+def logo_path_for(base_path: str | None) -> str:
+    """Логотип для окон: файл папки предмета, иначе логотип поставки.
+
+    Если в папке предмета картинки нет, она копируется туда при первом
+    показе. Так базы, созданные сборкой без логотипа, лечатся сами.
+    """
+    source = bundled_logo_source()
+    if not base_path:
+        return source
+    target = os.path.join(base_path, "logo.png")
+    if os.path.isfile(target):
+        return target
+    if not source:
+        return ""
+    try:
+        shutil.copyfile(source, target)
+    except OSError as exc:
+        print(f"[workspace] не удалось скопировать логотип: {exc}")
+        return source
+    return target
+
+
 def _copy_bundled_assets(base_path: str) -> None:
     source_dir = _pictures_dir()
     for source_name, target_name in BUNDLED_ASSET_FILES:
