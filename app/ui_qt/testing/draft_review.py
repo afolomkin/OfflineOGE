@@ -234,11 +234,11 @@ class DraftReviewWindow(QMainWindow):
         canvas_card = QFrame()
         apply_card(canvas_card, Theme.RADIUS_LG)
         cl = QVBoxLayout(canvas_card)
-        cl.setContentsMargins(5, 5, 5, 5)
+        cl.setContentsMargins(0, 0, 0, 0)
         self.canvas = TaskCanvas(canvas_card)
         self.canvas.set_pen_color(TEACHER_COLOR)
         self.canvas.strokes_changed.connect(self._on_strokes_changed)
-        cl.addWidget(self.canvas)
+        cl.addWidget(self.canvas, 1)
         ll.addWidget(canvas_card, 1)
 
         bl.addWidget(left, 1)
