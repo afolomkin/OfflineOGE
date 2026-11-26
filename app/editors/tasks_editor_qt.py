@@ -41,7 +41,6 @@ from app.core.tasks_repository import (
     set_tasks_level,
 )
 from app.ui_qt.common import ask_yes_no
-from app.ui_qt.design.flow import FlowLayout
 from app.ui_qt.design.image_viewer import ImageViewerDialog
 from app.ui_qt.design.widgets import (
     Card,
@@ -332,6 +331,10 @@ class TasksEditorQt(QMainWindow):
         self._toast_timer = QTimer(self)
         self._toast_timer.setSingleShot(True)
         self._toast_timer.timeout.connect(self._hide_toast)
+        self._skills_autosave_timer = QTimer(self)
+        self._skills_autosave_timer.setSingleShot(True)
+        self._skills_autosave_timer.setInterval(500)
+        self._skills_autosave_timer.timeout.connect(self._autosave_task_skills)
         self._build_ui()
         # Окно показывается сразу, а чтение банка идёт следующим шагом
         # цикла событий: так открытие не ждёт обхода папок с заданиями.
@@ -502,28 +505,32 @@ class TasksEditorQt(QMainWindow):
         left_header.addWidget(self.count_badge)
         left_card.body.addLayout(left_header)
 
-        # Панель массовых действий: переносится на узких экранах, кнопки
-        # активны только при выделении.
+        # Панель массовых действий: четыре ровные строки, чтобы кнопки
+        # не «прыгали» при изменении ширины левой колонки.
         actions_holder = QWidget()
-        actions_flow = FlowLayout(h_spacing=6, v_spacing=6)
-        actions_flow.setContentsMargins(0, 0, 0, 0)
-        actions_holder.setLayout(actions_flow)
+        actions_layout = QVBoxLayout(actions_holder)
+        actions_layout.setContentsMargins(0, 0, 0, 0)
+        actions_layout.setSpacing(6)
+
+        select_row = QHBoxLayout()
+        select_row.setContentsMargins(0, 0, 0, 0)
+        select_row.setSpacing(6)
 
         select_all_btn = make_button(
-            "Выбрать все", "secondary", "fa5s.check-square",
-            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+            "Выделить", "secondary", "fa5s.check-square",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 6px",
         )
         select_all_btn.setToolTip("Выделить все показанные задания (Ctrl+A)")
         select_all_btn.clicked.connect(self._select_all_shown)
-        actions_flow.addWidget(select_all_btn)
+        select_row.addWidget(select_all_btn)
 
         clear_sel_btn = make_button(
             "Снять", "ghost", "fa5s.times-circle",
-            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 6px",
         )
         clear_sel_btn.setToolTip("Снять выделение (Esc)")
         clear_sel_btn.clicked.connect(lambda: self.task_table.clearSelection())
-        actions_flow.addWidget(clear_sel_btn)
+        select_row.addWidget(clear_sel_btn)
 
         self.level_sort_btn = make_button(
             "По уровню",
@@ -531,22 +538,28 @@ class TasksEditorQt(QMainWindow):
             "fa5s.sort-amount-down",
             height=Theme.CONTROL_HEIGHT_SM,
             parent=self,
-            padding="0 10px",
+            padding="0 6px",
         )
         self.level_sort_btn.setToolTip(
             "Сортировать по уровню сложности: сначала сложные, "
             "повторное нажатие — сначала простые"
         )
         self.level_sort_btn.clicked.connect(self._toggle_level_sort)
-        actions_flow.addWidget(self.level_sort_btn)
+        select_row.addWidget(self.level_sort_btn)
+        select_row.addStretch(1)
+        actions_layout.addLayout(select_row)
+
+        filter_row = QHBoxLayout()
+        filter_row.setContentsMargins(0, 0, 0, 0)
+        filter_row.setSpacing(6)
 
         self.show_inactive_btn = make_button(
-            "Показать неактивные",
+            "Неактивные",
             "secondary",
             "fa5s.eye-slash",
             height=Theme.CONTROL_HEIGHT_SM,
             parent=self,
-            padding="0 10px",
+            padding="0 6px",
         )
         self.show_inactive_btn.setCheckable(True)
         self.show_inactive_btn.setChecked(self._show_inactive)
@@ -554,7 +567,7 @@ class TasksEditorQt(QMainWindow):
             "Показать задания, выключенные из новых вариантов"
         )
         self.show_inactive_btn.toggled.connect(self._toggle_show_inactive)
-        actions_flow.addWidget(self.show_inactive_btn)
+        filter_row.addWidget(self.show_inactive_btn)
 
         level_holder = QWidget()
         level_row = QHBoxLayout(level_holder)
@@ -566,51 +579,65 @@ class TasksEditorQt(QMainWindow):
         self.bulk_level_spin.setFixedHeight(Theme.CONTROL_HEIGHT_SM)
         self.bulk_level_spin.setToolTip("Уровень для выбранных заданий")
         level_row.addWidget(self.bulk_level_spin)
-        actions_flow.addWidget(level_holder)
+        filter_row.addWidget(level_holder)
 
         self.apply_level_btn = make_button(
             "Применить", "soft", "fa5s.arrow-up",
-            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 6px",
         )
         self.apply_level_btn.setToolTip("Задать выбранным уровень из поля слева (эталонный не меняется)")
         self.apply_level_btn.clicked.connect(self._apply_level_to_selection)
-        actions_flow.addWidget(self.apply_level_btn)
+        filter_row.addWidget(self.apply_level_btn)
+        filter_row.addStretch(1)
+        actions_layout.addLayout(filter_row)
+
+        skill_row = QHBoxLayout()
+        skill_row.setContentsMargins(0, 0, 0, 0)
+        skill_row.setSpacing(6)
 
         self.group_skill_btn = make_button(
             "Групповой микронавык", "soft", "fa5s.tags",
-            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 8px",
         )
         self.group_skill_btn.setToolTip(
             "Присвоить один микронавык всем выбранным заданиям"
         )
         self.group_skill_btn.clicked.connect(self._open_group_skill_dialog)
-        actions_flow.addWidget(self.group_skill_btn)
+        skill_row.addWidget(self.group_skill_btn)
+        skill_row.addStretch(1)
+        actions_layout.addLayout(skill_row)
+
+        task_row = QHBoxLayout()
+        task_row.setContentsMargins(0, 0, 0, 0)
+        task_row.setSpacing(6)
 
         self.move_sel_btn = make_button(
-            "Переместить…", "warning", "fa5s.arrows-alt",
+            "Переместить", "secondary", "fa5s.arrows-alt",
             height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 6px",
         )
         self.move_sel_btn.setToolTip("Переместить выбранные задания в другой номер")
         self.move_sel_btn.clicked.connect(self._move_selected_dialog)
-        actions_flow.addWidget(self.move_sel_btn)
+        task_row.addWidget(self.move_sel_btn)
 
         self.delete_sel_btn = make_button(
-            "Удалить…", "danger", "fa5s.trash-alt",
+            "Удалить", "danger", "fa5s.trash-alt",
             height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 6px",
         )
         self.delete_sel_btn.setToolTip("Удалить выбранные записи из базы (файлы останутся на диске)")
         self.delete_sel_btn.clicked.connect(self._delete_selected)
-        actions_flow.addWidget(self.delete_sel_btn)
+        task_row.addWidget(self.delete_sel_btn)
 
         self.refresh_table_btn = make_button(
-            "Обновить", "secondary", "fa5s.filter",
+            "Обновить", "secondary", "fa5s.sync-alt",
             height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 6px",
         )
         self.refresh_table_btn.setToolTip(
             "Применить выбранные фильтры и перестроить таблицу"
         )
         self.refresh_table_btn.clicked.connect(self._apply_filters_now)
-        actions_flow.addWidget(self.refresh_table_btn)
+        task_row.addWidget(self.refresh_table_btn)
+        task_row.addStretch(1)
+        actions_layout.addLayout(task_row)
 
         self._selection_buttons = (
             self.apply_level_btn, self.group_skill_btn,
@@ -870,7 +897,7 @@ class TasksEditorQt(QMainWindow):
 
         skills_card = self._build_skills_card()
         skills_card.setMinimumWidth(360)
-        skills_card.setMaximumWidth(460)
+        skills_card.setMaximumWidth(520)
 
         preview_row = QHBoxLayout()
         preview_row.setSpacing(10)
@@ -967,6 +994,16 @@ class TasksEditorQt(QMainWindow):
         title.setProperty("role", "cardTitle")
         head.addWidget(title)
         head.addStretch(1)
+        autosave_label = QLabel("автосохранение")
+        autosave_label.setStyleSheet(
+            f"color: {Theme.TEXT_TERTIARY}; "
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; background: transparent;"
+        )
+        autosave_label.setToolTip(
+            "Изменения микронавыков и приоритетов сохраняются автоматически"
+        )
+        head.addWidget(autosave_label)
+        head.addSpacing(6)
         self.task_skills_count_badge = QLabel("0/0")
         self.task_skills_count_badge.setProperty("role", "pill")
         self.task_skills_count_badge.setToolTip(
@@ -986,7 +1023,7 @@ class TasksEditorQt(QMainWindow):
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         header.setSectionResizeMode(1, QHeaderView.Fixed)
-        self.task_skills_table.setColumnWidth(1, 104)
+        self.task_skills_table.setColumnWidth(1, 140)
         self.task_skills_table.itemChanged.connect(
             self._on_task_skill_item_changed
         )
@@ -995,6 +1032,7 @@ class TasksEditorQt(QMainWindow):
 
     def closeEvent(self, event):
         """Не закрываем окно, пока несохранённые микронавыки не записаны."""
+        self._stop_task_skills_autosave()
         if self._skills_dirty and not self._save_task_skills(quiet=True):
             event.ignore()
             return
@@ -1366,14 +1404,16 @@ class TasksEditorQt(QMainWindow):
         inactive_total = sum(
             1 for t in self.all_tasks if not t.get("active", 1)
         )
-        caption = "Скрыть неактивные" if self._show_inactive else "Показать неактивные"
-        if inactive_total:
-            caption += f" ({inactive_total})"
-        self.show_inactive_btn.setText(caption)
+        self.show_inactive_btn.setText(
+            "Скрыть" if self._show_inactive else "Неактивные"
+        )
         self.show_inactive_btn.setToolTip(
             "Скрыть выключенные задания из списка"
             if self._show_inactive
-            else "Показать задания, выключенные из новых вариантов"
+            else (
+                "Показать задания, выключенные из новых вариантов"
+                + (f": {inactive_total}" if inactive_total else "")
+            )
         )
 
     def _update_selection_state(self) -> None:
@@ -1977,9 +2017,12 @@ class TasksEditorQt(QMainWindow):
             return
         task = self.tasks[idx]
         path = task.get("image_path", "")
-        # Не теряем несохранённые отметки при переходе к другому заданию.
-        if path != self._skills_loaded_path and self._skills_dirty:
-            self._save_task_skills(quiet=True)
+        # Не теряем несохранённые отметки при переходе к другому заданию:
+        # автосохранение срабатывает сразу, не дожидаясь таймера.
+        if path != self._skills_loaded_path:
+            self._stop_task_skills_autosave()
+            if self._skills_dirty:
+                self._save_task_skills(quiet=True)
         self.current_idx = idx
         full_path = (
             TaskStorage(_state.filepath).resolve_abs(path)
@@ -2025,6 +2068,7 @@ class TasksEditorQt(QMainWindow):
         table = getattr(self, "task_skills_table", None)
         if table is None:
             return
+        self._stop_task_skills_autosave()
         table.blockSignals(True)
         try:
             table.setRowCount(0)
@@ -2112,12 +2156,14 @@ class TasksEditorQt(QMainWindow):
         if combo is not None:
             combo.setEnabled(checked)
         self._skills_dirty = True
+        self._schedule_task_skills_autosave()
         self._update_task_skills_count()
 
     def _on_task_skill_priority_changed(self, combo) -> None:
         if not combo.isEnabled():
             return
         self._skills_dirty = True
+        self._schedule_task_skills_autosave()
 
     def _update_task_skills_count(self) -> None:
         table = getattr(self, "task_skills_table", None)
@@ -2135,8 +2181,24 @@ class TasksEditorQt(QMainWindow):
             f"Отмечено микронавыков: {selected}. Доступно для задания: {total}."
         )
 
+    def _stop_task_skills_autosave(self) -> None:
+        timer = getattr(self, "_skills_autosave_timer", None)
+        if timer is not None:
+            timer.stop()
+
+    def _schedule_task_skills_autosave(self) -> None:
+        timer = getattr(self, "_skills_autosave_timer", None)
+        if timer is not None:
+            timer.start()
+
+    def _autosave_task_skills(self) -> None:
+        """Тихо сохраняет микронавыки, не дожидаясь кнопки «Сохранить»."""
+        if getattr(self, "_skills_dirty", False):
+            self._save_task_skills(quiet=True)
+
     def _save_task_skills(self, quiet: bool = False) -> bool:
         """Записывает отмеченные микронавыки текущего задания в базу."""
+        self._stop_task_skills_autosave()
         path = self._skills_loaded_path
         if not path:
             if not quiet:
