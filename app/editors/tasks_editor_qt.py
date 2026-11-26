@@ -20,6 +20,7 @@ from app.core.db_pool import DEFAULT_TIMEOUT, get_connection
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import (
+    add_skill_to_tasks,
     delete_tasks_by_ids,
     delete_tasks_without_files,
     format_tasks_text,
@@ -71,6 +72,208 @@ def _skill_priority_from_weight(weight) -> str:
     if float(weight) < 0.7:
         return "средний"
     return "высокий"
+
+
+class _GroupSkillDialog(QDialog):
+    """Выбор одного микронавыка для выделенной группы заданий."""
+
+    def __init__(self, tasks, catalog, skill_map, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Групповой микронавык")
+        remove_window_close_button(self)
+        page_background(self)
+        self._tasks = list(tasks)
+        self._catalog = list(catalog)
+        self._skill_map = skill_map
+        self.selected_skill_id = None
+
+        self.resize(760, 580)
+        fit_window_to_screen(self, min_size=(540, 420))
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
+
+        task_numbers = sorted({
+            int(path.split("/", 1)[0])
+            for task in self._tasks
+            if (path := task.get("image_path", ""))
+            and path.split("/", 1)[0].isdigit()
+        })
+        subtitle = f"Выбрано заданий: {len(self._tasks)}"
+        if task_numbers:
+            subtitle += " · № " + ", ".join(str(n) for n in task_numbers)
+        subtitle += ". Навык добавится всем выбранным, остальные навыки сохранятся."
+        root.addWidget(
+            PageHeader(
+                "Групповой микронавык",
+                subtitle,
+                "fa5s.tags",
+            )
+        )
+
+        bar = FilterBar()
+        bar.addWidget(filter_label("Поиск"))
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText("Название или ID микронавыка…")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setMinimumWidth(230)
+        self.search_edit.textChanged.connect(self._render_rows)
+        bar.addWidget(self.search_edit, 1)
+
+        bar.addWidget(filter_label("Номер"))
+        self.number_combo = QComboBox()
+        self.number_combo.addItem("Все номера", None)
+        catalog_numbers = sorted({int(row[2]) for row in self._catalog})
+        for number in sorted(set(task_numbers) | set(catalog_numbers)):
+            self.number_combo.addItem(f"№ {number}", number)
+        default_number = (
+            task_numbers[0]
+            if len(task_numbers) == 1
+            and task_numbers[0] in catalog_numbers
+            else None
+        )
+        index = self.number_combo.findData(default_number)
+        if index >= 0:
+            self.number_combo.setCurrentIndex(index)
+        self.number_combo.currentIndexChanged.connect(self._render_rows)
+        bar.addWidget(self.number_combo)
+        root.addWidget(bar)
+
+        self.table = make_table(["№", "Микронавык", "Уже есть"], parent=self)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(34)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.Fixed)
+        header.setSectionResizeMode(1, QHeaderView.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.Fixed)
+        self.table.setColumnWidth(0, 46)
+        self.table.setColumnWidth(2, 110)
+        self.table.itemSelectionChanged.connect(self._on_selection_changed)
+        self.table.itemDoubleClicked.connect(
+            lambda _item: self._accept_if_selected()
+        )
+        root.addWidget(self.table, 1)
+
+        self._assigned_counts = {}
+        for task in self._tasks:
+            for skill_id in self._skill_map.get(task.get("image_path", ""), ()):
+                skill_id = int(skill_id)
+                self._assigned_counts[skill_id] = (
+                    self._assigned_counts.get(skill_id, 0) + 1
+                )
+
+        prio_row = QHBoxLayout()
+        prio_row.setSpacing(8)
+        prio_row.addWidget(filter_label("Приоритет для всех"))
+        self.priority_combo = QComboBox()
+        for priority in _SKILL_PRIORITIES:
+            self.priority_combo.addItem(priority.capitalize(), priority)
+        preferred = self.priority_combo.findData("средний")
+        if preferred >= 0:
+            self.priority_combo.setCurrentIndex(preferred)
+        self.priority_combo.setFixedHeight(Theme.CONTROL_HEIGHT_SM)
+        prio_row.addWidget(self.priority_combo)
+        prio_row.addStretch()
+        self.selection_label = QLabel("Выберите микронавык")
+        self.selection_label.setStyleSheet(
+            f"color: {Theme.TEXT_TERTIARY}; "
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; background: transparent;"
+        )
+        prio_row.addWidget(self.selection_label)
+        root.addLayout(prio_row)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        cancel_btn = make_button("Отмена", "secondary", parent=self)
+        cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(cancel_btn)
+        self.assign_btn = make_button(
+            "Присвоить", "primary", "fa5s.tags", parent=self
+        )
+        self.assign_btn.setEnabled(False)
+        self.assign_btn.clicked.connect(self._accept_if_selected)
+        btn_row.addWidget(self.assign_btn)
+        root.addLayout(btn_row)
+
+        self._render_rows()
+
+    def _render_rows(self, *args) -> None:
+        query = self.search_edit.text().strip().lower()
+        number = self.number_combo.currentData()
+        selected_id = self.selected_skill_id
+        table = self.table
+        table.blockSignals(True)
+        try:
+            table.setRowCount(0)
+            total = len(self._tasks)
+            for skill_id, skill_name, task_type in self._catalog:
+                if number is not None and int(task_type) != int(number):
+                    continue
+                if (
+                    query
+                    and query not in skill_name.lower()
+                    and query not in str(skill_id)
+                ):
+                    continue
+                row = table.rowCount()
+                table.insertRow(row)
+
+                num_item = QTableWidgetItem(str(task_type))
+                num_item.setTextAlignment(Qt.AlignCenter)
+                num_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                table.setItem(row, 0, num_item)
+
+                name_item = QTableWidgetItem(skill_name)
+                name_item.setData(Qt.UserRole, skill_id)
+                name_item.setToolTip(skill_name)
+                name_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                table.setItem(row, 1, name_item)
+
+                assigned = self._assigned_counts.get(int(skill_id), 0)
+                have_item = QTableWidgetItem(f"{assigned} из {total}")
+                have_item.setTextAlignment(Qt.AlignCenter)
+                have_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+                have_item.setForeground(
+                    QColor(Theme.SUCCESS)
+                    if total and assigned == total
+                    else QColor(Theme.TEXT_TERTIARY)
+                )
+                have_item.setToolTip(
+                    "Навык уже есть у всех выбранных заданий"
+                    if total and assigned == total
+                    else "Сколько выбранных заданий уже имеют этот навык"
+                )
+                table.setItem(row, 2, have_item)
+
+                if int(skill_id) == selected_id:
+                    table.selectRow(row)
+        finally:
+            table.blockSignals(False)
+        self._on_selection_changed()
+
+    def _on_selection_changed(self) -> None:
+        row = self.table.currentRow()
+        item = self.table.item(row, 1) if row >= 0 else None
+        if item is None:
+            self.selected_skill_id = None
+            self.selection_label.setText(
+                "Ничего не найдено"
+                if self.table.rowCount() == 0
+                else "Выберите микронавык"
+            )
+            self.assign_btn.setEnabled(False)
+            return
+        self.selected_skill_id = int(item.data(Qt.UserRole))
+        self.selection_label.setText(f"Выбран: {item.text()}")
+        self.assign_btn.setEnabled(True)
+
+    def _accept_if_selected(self) -> None:
+        if self.selected_skill_id is not None:
+            self.accept()
 
 
 class TasksEditorQt(QMainWindow):
@@ -388,6 +591,16 @@ class TasksEditorQt(QMainWindow):
         self.apply_level_btn.clicked.connect(self._apply_level_to_selection)
         actions_flow.addWidget(self.apply_level_btn)
 
+        self.group_skill_btn = make_button(
+            "Групповой микронавык", "soft", "fa5s.tags",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+        )
+        self.group_skill_btn.setToolTip(
+            "Присвоить один микронавык всем выбранным заданиям"
+        )
+        self.group_skill_btn.clicked.connect(self._open_group_skill_dialog)
+        actions_flow.addWidget(self.group_skill_btn)
+
         self.move_sel_btn = make_button(
             "Переместить…", "warning", "fa5s.arrows-alt",
             height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
@@ -406,7 +619,7 @@ class TasksEditorQt(QMainWindow):
 
         self._selection_buttons = (
             self.turn_on_btn, self.turn_off_btn, self.apply_level_btn,
-            self.move_sel_btn, self.delete_sel_btn,
+            self.group_skill_btn, self.move_sel_btn, self.delete_sel_btn,
         )
         left_card.body.addWidget(actions_holder)
 
@@ -1271,6 +1484,10 @@ class TasksEditorQt(QMainWindow):
             f"Сбросить уровень к эталонному{plural}",
             lambda: self._reset_levels_for_tasks(tasks),
         )
+        menu.addAction(
+            f"Групповой микронавык…{plural}",
+            self._open_group_skill_dialog,
+        )
         menu.addSeparator()
         menu.addAction(
             f"Удалить из базы…{plural}",
@@ -1416,6 +1633,68 @@ class TasksEditorQt(QMainWindow):
         self._mark_levels_changed()
         log_action(f"Задания: уровень {level} задан для {changed}")
         self._show_toast(f"Уровень {level} задан для заданий: {changed}")
+
+    def _open_group_skill_dialog(self) -> None:
+        """Присваивает один микронавык всем выделенным заданиям."""
+        tasks = self._selected_tasks()
+        if not tasks:
+            self._show_toast("Выберите задания", error=True)
+            return
+        if not self._skill_catalog:
+            self._show_toast("Справочник микронавыков пуст", error=True)
+            return
+
+        dialog = _GroupSkillDialog(
+            tasks, self._skill_catalog, self._task_skill_map, self
+        )
+        if dialog.exec() != QDialog.Accepted or dialog.selected_skill_id is None:
+            return
+        if self._skills_dirty and not self._save_task_skills(quiet=True):
+            return
+
+        skill_id = int(dialog.selected_skill_id)
+        priority = dialog.priority_combo.currentData() or "средний"
+        weight = _SKILL_WEIGHTS.get(priority, 0.6)
+        paths = [
+            task.get("image_path", "")
+            for task in tasks
+            if task.get("image_path")
+        ]
+        try:
+            assigned = add_skill_to_tasks(
+                _state.filepath, paths, skill_id, weight
+            )
+        except Exception as exc:  # noqa: BLE001 — база занята или недоступна
+            self._show_toast(
+                f"Ошибка группового назначения: {exc}", error=True
+            )
+            return
+        if not assigned:
+            self._show_toast("Не удалось назначить микронавык", error=True)
+            return
+
+        skill_name = next(
+            (
+                name
+                for catalog_id, name, _task_type in self._skill_catalog
+                if int(catalog_id) == skill_id
+            ),
+            f"ID {skill_id}",
+        )
+        log_action(
+            f"Микронавык «{skill_name}» присвоен заданиям: {assigned} "
+            f"(приоритет: {priority})"
+        )
+        try:
+            app_bridge.skills_editor_saved.emit()
+        except Exception:
+            pass
+        # Групповое изменение сразу показываем в таблице: перечитываем
+        # банк, сохраняя выделение, и применяем текущие фильтры.
+        self._load_tasks(selected_paths=set(paths))
+        self._show_toast(
+            f"«{skill_name}» присвоен заданиям: {assigned} · {priority}"
+        )
 
     def _reset_levels_for_tasks(self, tasks, *, confirm: bool = False) -> None:
         """Сбрасывает уровень заданий к эталонному (выделенные или показанные)."""

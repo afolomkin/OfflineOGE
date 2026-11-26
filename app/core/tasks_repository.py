@@ -751,6 +751,40 @@ def save_task_skills(base_path, task_id, skills):
     return len(rows)
 
 
+def add_skill_to_tasks(base_path, task_ids, skill_id, weight=0.6):
+    """Добавляет один микронавык нескольким заданиям, не трогая остальные.
+
+    Если навык уже был, обновляется только его вес. Возвращает число
+    заданий, которым назначен навык.
+    """
+    db_path = get_database_path(base_path)
+    paths = []
+    seen = set()
+    for task_id in task_ids:
+        path = normalize_image_path(task_id)
+        if path and path not in seen:
+            seen.add(path)
+            paths.append(path)
+    if not paths:
+        return 0
+
+    rows = [(path, int(skill_id), float(weight)) for path in paths]
+    try:
+        conn = get_connection(db_path, timeout=DEFAULT_TIMEOUT)
+        conn.executemany(
+            "INSERT INTO task_skills (task_id, skill_id, weight) VALUES (?, ?, ?) "
+            "ON CONFLICT(task_id, skill_id) DO UPDATE SET weight = excluded.weight",
+            rows,
+        )
+        conn.commit()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+    # Набор связей изменился — снимок для расчёта навыков устарел.
+    ref_cache.invalidate(db_path)
+    return len(rows)
+
+
 def _level_group_key(image_path: str) -> tuple[int, str] | None:
     """Номер позиции и имя файла из пути вида ``4/4_12.jpg``."""
     number_text, _sep, name = image_path.partition("/")
