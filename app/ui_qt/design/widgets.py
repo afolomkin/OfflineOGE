@@ -505,6 +505,10 @@ class FilterBar(QFrame):
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
 
+    def set_spacing(self, spacing: int) -> None:
+        """Меняет расстояние между элементами фильтр-бара."""
+        self._flow.setSpacing(spacing)
+
     def addWidget(self, widget: QWidget, stretch: int = 0, alignment=None) -> None:  # noqa: N802
         if stretch:
             widget.setSizePolicy(QSizePolicy.Expanding, widget.sizePolicy().verticalPolicy())

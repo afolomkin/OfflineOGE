@@ -6,10 +6,12 @@ from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QMessageBox,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
-    QSplitter, QSpinBox, QComboBox, QFormLayout, QTextEdit, QTabWidget,
+    QSplitter, QSpinBox, QComboBox, QTextEdit, QTabWidget,
     QLineEdit, QMenu, QSizePolicy, QDialog,
 )
-from PySide6.QtCore import Qt, QTimer, QItemSelection, QItemSelectionModel
+from PySide6.QtCore import (
+    Qt, QTimer, QItemSelection, QItemSelectionModel, QEvent,
+)
 from PySide6.QtGui import QPixmap, QColor, QKeySequence, QShortcut
 
 from app import _state
@@ -285,11 +287,15 @@ class TasksEditorQt(QMainWindow):
         ("Файл", None),
         ("Ответ", 84),
         ("Ур.", 38),
+        ("", 30),
         ("Дата", 112),
-        ("Активно", 72),
     )
-    #: Столбец с галочкой участия задания в тестах (последний по списку).
-    ACTIVE_COLUMN = len(TASK_COLUMNS) - 1
+    #: Столбец с галочкой участия задания в тестах.
+    ACTIVE_COLUMN = 4
+    #: Столбец с датой — последний, скрывается, если не помещается.
+    DATE_COLUMN = 5
+    #: Минимальная ширина таблицы, при которой показываем дату.
+    DATE_COLUMN_MIN_TABLE_WIDTH = 500
 
     def __init__(self):
         super().__init__()
@@ -407,7 +413,8 @@ class TasksEditorQt(QMainWindow):
         layout.addWidget(header)
 
         filter_bar = FilterBar()
-        filter_bar.addWidget(filter_label("№ задания"))
+        filter_bar.set_spacing(6)
+        filter_bar.addWidget(filter_label("№"))
         self.filter_btns = {}
         for num in ["Все"] + [str(i) for i in current_profile().task_numbers()]:
             btn = make_button(
@@ -431,26 +438,28 @@ class TasksEditorQt(QMainWindow):
         skill_row.addWidget(filter_label("Микронавык"))
         self.skill_combo = QComboBox()
         self.skill_combo.addItem("Все микронавыки", None)
-        self.skill_combo.setMinimumWidth(190)
+        self.skill_combo.setMinimumWidth(170)
+        self.skill_combo.setMaximumWidth(180)
         self.skill_combo.setSizeAdjustPolicy(
             QComboBox.AdjustToMinimumContentsLengthWithIcon
         )
-        self.skill_combo.setMinimumContentsLength(24)
+        self.skill_combo.setMinimumContentsLength(16)
         self.skill_combo.view().setTextElideMode(Qt.ElideRight)
+        self.skill_combo.view().setMinimumWidth(320)
         self.skill_combo.currentIndexChanged.connect(self._on_skill_filter_changed)
         skill_row.addWidget(self.skill_combo)
         filter_bar.addWidget(skill_holder)
 
-        filter_bar.addSpacing(8)
+        filter_bar.addSpacing(4)
         search_holder = QWidget()
         search_row = QHBoxLayout(search_holder)
         search_row.setContentsMargins(0, 0, 0, 0)
-        search_row.setSpacing(6)
-        search_row.addWidget(filter_label("Поиск"))
+        search_row.setSpacing(0)
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Файл, путь или ответ…")
+        self.search_input.setPlaceholderText("Файл / путь / ответ")
         self.search_input.setClearButtonEnabled(True)
-        self.search_input.setMinimumWidth(200)
+        self.search_input.setMinimumWidth(120)
+        self.search_input.setMaximumWidth(130)
         self.search_input.textChanged.connect(self._mark_filters_dirty)
         self.search_input.returnPressed.connect(self._apply_filters_now)
         search_row.addWidget(self.search_input)
@@ -463,36 +472,12 @@ class TasksEditorQt(QMainWindow):
         self.sort_combo.addItem("По имени файла", "name")
         self.sort_combo.addItem("По уровню: сложные", "level_desc")
         self.sort_combo.addItem("По уровню: простые", "level_asc")
-        self.sort_combo.setMinimumWidth(150)
+        self.sort_combo.setMinimumWidth(120)
+        self.sort_combo.setMaximumWidth(130)
+        self.sort_combo.view().setMinimumWidth(190)
         self.sort_combo.currentIndexChanged.connect(self._on_sort_changed)
         filter_bar.addWidget(self.sort_combo)
 
-        self.turn_on_btn = make_button(
-            "Включить", "success", "fa5s.toggle-on",
-            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
-        )
-        self.turn_on_btn.setToolTip("Включить выбранные задания в тестах (Пробел)")
-        self.turn_on_btn.clicked.connect(lambda: self._bulk_set_active(self._selected_tasks(), True))
-        filter_bar.addWidget(self.turn_on_btn)
-
-        self.turn_off_btn = make_button(
-            "Выключить", "secondary", "fa5s.toggle-off",
-            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
-        )
-        self.turn_off_btn.setToolTip("Выключить выбранные задания в тестах (Пробел)")
-        self.turn_off_btn.clicked.connect(lambda: self._bulk_set_active(self._selected_tasks(), False))
-        filter_bar.addWidget(self.turn_off_btn)
-
-        filter_bar.addSpacing(6)
-        self.refresh_table_btn = make_button(
-            "Обновить таблицу", "secondary", "fa5s.filter",
-            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 12px",
-        )
-        self.refresh_table_btn.setToolTip(
-            "Применить выбранные фильтры и перестроить таблицу"
-        )
-        self.refresh_table_btn.clicked.connect(self._apply_filters_now)
-        filter_bar.addWidget(self.refresh_table_btn)
         layout.addWidget(filter_bar)
 
         splitter = QSplitter(Qt.Horizontal)
@@ -603,7 +588,7 @@ class TasksEditorQt(QMainWindow):
 
         self.move_sel_btn = make_button(
             "Переместить…", "warning", "fa5s.arrows-alt",
-            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 6px",
         )
         self.move_sel_btn.setToolTip("Переместить выбранные задания в другой номер")
         self.move_sel_btn.clicked.connect(self._move_selected_dialog)
@@ -611,15 +596,25 @@ class TasksEditorQt(QMainWindow):
 
         self.delete_sel_btn = make_button(
             "Удалить…", "danger", "fa5s.trash-alt",
-            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 6px",
         )
         self.delete_sel_btn.setToolTip("Удалить выбранные записи из базы (файлы останутся на диске)")
         self.delete_sel_btn.clicked.connect(self._delete_selected)
         actions_flow.addWidget(self.delete_sel_btn)
 
+        self.refresh_table_btn = make_button(
+            "Обновить", "secondary", "fa5s.filter",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 6px",
+        )
+        self.refresh_table_btn.setToolTip(
+            "Применить выбранные фильтры и перестроить таблицу"
+        )
+        self.refresh_table_btn.clicked.connect(self._apply_filters_now)
+        actions_flow.addWidget(self.refresh_table_btn)
+
         self._selection_buttons = (
-            self.turn_on_btn, self.turn_off_btn, self.apply_level_btn,
-            self.group_skill_btn, self.move_sel_btn, self.delete_sel_btn,
+            self.apply_level_btn, self.group_skill_btn,
+            self.move_sel_btn, self.delete_sel_btn,
         )
         left_card.body.addWidget(actions_holder)
 
@@ -631,11 +626,19 @@ class TasksEditorQt(QMainWindow):
         self.task_table.setWordWrap(False)
         table_header = self.task_table.horizontalHeader()
         table_header.setSectionResizeMode(1, QHeaderView.Stretch)
+        self.task_table.horizontalHeader().setMinimumSectionSize(30)
         for column, (_title, width) in enumerate(self.TASK_COLUMNS):
             if width is None or column == 1:
                 continue
-            table_header.setSectionResizeMode(column, QHeaderView.Interactive)
+            mode = (
+                QHeaderView.Fixed
+                if column == self.ACTIVE_COLUMN
+                else QHeaderView.Interactive
+            )
+            table_header.setSectionResizeMode(column, mode)
             self.task_table.setColumnWidth(column, width)
+        self.task_table.viewport().installEventFilter(self)
+        QTimer.singleShot(0, self._update_date_column_visibility)
         self.task_table.itemSelectionChanged.connect(self._on_task_selected)
         self.task_table.itemSelectionChanged.connect(self._update_selection_state)
         self.task_table.itemChanged.connect(self._on_task_item_changed)
@@ -664,7 +667,7 @@ class TasksEditorQt(QMainWindow):
         self.tabs.setCurrentIndex(self._image_tab_index)
         splitter.addWidget(self.tabs)
 
-        left_card.setMinimumWidth(440)
+        left_card.setMinimumWidth(360)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         self.splitter = splitter
@@ -694,9 +697,31 @@ class TasksEditorQt(QMainWindow):
                 pass
             return
         try:
-            self.splitter.setSizes([610, 710])
+            self.splitter.setSizes([400, 920])
         except RuntimeError:
             pass
+
+    def eventFilter(self, obj, event):
+        """Следит за шириной таблицы: дата скрывается, когда не помещается."""
+        table = getattr(self, "task_table", None)
+        if (
+            table is not None
+            and obj is table.viewport()
+            and event.type() == QEvent.Resize
+        ):
+            self._update_date_column_visibility()
+        return super().eventFilter(obj, event)
+
+    def _update_date_column_visibility(self) -> None:
+        table = getattr(self, "task_table", None)
+        if table is None:
+            return
+        show_date = (
+            table.viewport().width() >= self.DATE_COLUMN_MIN_TABLE_WIDTH
+        )
+        if table.isColumnHidden(self.DATE_COLUMN) == (not show_date):
+            return
+        table.setColumnHidden(self.DATE_COLUMN, not show_date)
 
     def rebuild_ui(self) -> None:
         """Пересобирает окно после смены глобальной темы, сохраняя выбор."""
@@ -782,8 +807,11 @@ class TasksEditorQt(QMainWindow):
         self._skill_filter_id = skill_filter
         self._load_tasks(selected_path=selected_path, selected_paths=selected_paths)
         for column, width in enumerate(column_widths):
-            if column != 1 and width > 0:
+            if column in (1, self.ACTIVE_COLUMN, self.DATE_COLUMN):
+                continue
+            if width > 0:
                 self.task_table.setColumnWidth(column, width)
+        self._update_date_column_visibility()
         self.task_table.verticalScrollBar().setValue(scroll_value)
         self.bulk_level_spin.setValue(bulk_level)
         self._refresh_text()
@@ -835,56 +863,61 @@ class TasksEditorQt(QMainWindow):
         image_head.addWidget(self.image_name_label)
         image_card.body.addLayout(image_head)
 
-        self.image_label = ImagePreviewLabel(min_size=(280, 220))
+        self.image_label = ImagePreviewLabel(min_size=(200, 180))
         self.image_label.clicked.connect(self._open_preview)
         self.image_label.show_message("Загрузка списка заданий…")
         image_card.body.addWidget(self.image_label, 1)
 
         skills_card = self._build_skills_card()
-        skills_card.setMinimumWidth(240)
-        skills_card.setMaximumWidth(360)
+        skills_card.setMinimumWidth(360)
+        skills_card.setMaximumWidth(460)
 
         preview_row = QHBoxLayout()
         preview_row.setSpacing(10)
         preview_row.addWidget(image_card, 1)
-        preview_row.addWidget(skills_card, 0)
+        preview_row.addWidget(skills_card, 2)
         image_layout.addLayout(preview_row, 1)
 
-        info_card = Card(margins=(14, 10, 14, 10), spacing=6)
+        info_card = Card(margins=(12, 8, 12, 8), spacing=5)
         info_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         info_title = QLabel("Свойства задания")
         info_title.setProperty("role", "cardTitle")
         info_card.body.addWidget(info_title)
 
-        fields = QHBoxLayout()
-        fields.setSpacing(16)
+        properties_row = QHBoxLayout()
+        properties_row.setSpacing(6)
 
-        left_form = QFormLayout()
-        left_form.setSpacing(6)
-        left_form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
-
+        properties_row.addWidget(filter_label("Дата"))
         self.date_label = QLabel("—")
         self.date_label.setProperty("role", "readonlyValue")
-        left_form.addRow("Дата изменения", self.date_label)
+        self.date_label.setToolTip("Дата изменения")
+        self.date_label.setMinimumWidth(0)
+        self.date_label.setMaximumWidth(130)
+        properties_row.addWidget(self.date_label)
 
+        properties_row.addWidget(filter_label("Ответ"))
         self.answer_label = QLabel("—")
         self.answer_label.setProperty("role", "readonlyValue")
-        left_form.addRow("Ответ", self.answer_label)
-        fields.addLayout(left_form, 1)
+        self.answer_label.setToolTip("Ответ задания")
+        self.answer_label.setMinimumWidth(0)
+        self.answer_label.setMaximumWidth(90)
+        properties_row.addWidget(self.answer_label)
 
-        right_form = QFormLayout()
-        right_form.setSpacing(6)
-        right_form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
-
+        properties_row.addWidget(filter_label("Уровень"))
         self.level_spin = QSpinBox()
         self.level_spin.setRange(0, 3)
-        right_form.addRow("Уровень", self.level_spin)
+        self.level_spin.setFixedWidth(58)
+        properties_row.addWidget(self.level_spin)
 
+        ref_label = filter_label("Эталон")
+        ref_label.setToolTip("Эталонный уровень")
+        properties_row.addWidget(ref_label)
         self.ref_level_spin = QSpinBox()
         self.ref_level_spin.setRange(0, 3)
-        right_form.addRow("Эталонный уровень", self.ref_level_spin)
-        fields.addLayout(right_form, 1)
+        self.ref_level_spin.setFixedWidth(58)
+        properties_row.addWidget(self.ref_level_spin)
 
+        properties_row.addStretch(1)
         self.save_preview_btn = make_button(
             "Сохранить", "primary", "fa5s.save", parent=self,
             height=Theme.CONTROL_HEIGHT_SM, padding="0 10px",
@@ -894,8 +927,8 @@ class TasksEditorQt(QMainWindow):
         )
         self.save_preview_btn.setEnabled(False)
         self.save_preview_btn.clicked.connect(self._save_preview_changes)
-        fields.addWidget(self.save_preview_btn, 0, Qt.AlignBottom)
-        info_card.body.addLayout(fields)
+        properties_row.addWidget(self.save_preview_btn)
+        info_card.body.addLayout(properties_row)
 
         move_row = QHBoxLayout()
         move_row.setSpacing(8)
@@ -1004,7 +1037,7 @@ class TasksEditorQt(QMainWindow):
             return
         dirty = bool(getattr(self, "_filters_dirty", False))
         restyle_button(button, "soft" if dirty else "secondary")
-        button.setText("Обновить таблицу •" if dirty else "Обновить таблицу")
+        button.setText("Обновить •" if dirty else "Обновить")
         button.setToolTip(
             "Таблица не обновлена после последних изменений. "
             "Нажмите, чтобы перестроить её"
@@ -1219,19 +1252,14 @@ class TasksEditorQt(QMainWindow):
                 fname,
                 str(t.get("answer", "—")) or "—",
                 str(level_value),
-                date_text,
             )
             for column, value in enumerate(values):
                 cell = QTableWidgetItem(str(value))
                 cell.setData(Qt.UserRole, t.get("id"))
-                if column == 0:
-                    cell.setTextAlignment(Qt.AlignCenter)
-                if column in (3, 4):
+                if column in (0, 3):
                     cell.setTextAlignment(Qt.AlignCenter)
                 if not is_active:
                     cell.setForeground(inactive_color)
-                if not t.get("file_exists", True) and column == 4:
-                    cell.setForeground(QColor(Theme.DANGER))
                 table.setItem(row, column, cell)
 
             check = QTableWidgetItem()
@@ -1240,12 +1268,23 @@ class TasksEditorQt(QMainWindow):
             )
             check.setData(Qt.UserRole, t.get("id"))
             check.setCheckState(Qt.Checked if is_active else Qt.Unchecked)
+            check.setTextAlignment(Qt.AlignCenter)
             check.setToolTip(
                 "Задание участвует в новых вариантах"
                 if is_active
                 else "Выключено: в новых вариантах не появляется"
             )
             table.setItem(row, self.ACTIVE_COLUMN, check)
+
+            date_cell = QTableWidgetItem(str(date_text))
+            date_cell.setData(Qt.UserRole, t.get("id"))
+            date_cell.setTextAlignment(Qt.AlignCenter)
+            date_cell.setToolTip(str(date_text))
+            if not t.get("file_exists", True):
+                date_cell.setForeground(QColor(Theme.DANGER))
+            elif not is_active:
+                date_cell.setForeground(inactive_color)
+            table.setItem(row, self.DATE_COLUMN, date_cell)
 
             if current_path and path == current_path:
                 select_row = row
@@ -1921,11 +1960,11 @@ class TasksEditorQt(QMainWindow):
                 QColor(Theme.TEXT_PRIMARY) if active else QColor(Theme.TEXT_TERTIARY)
             )
             missing = not self.tasks[row].get("file_exists", True)
-            for column in range(self.ACTIVE_COLUMN):
+            for column in (0, 1, 2, 3, self.DATE_COLUMN):
                 cell = table.item(row, column)
                 if cell is None:
                     continue
-                if column == 4 and missing:
+                if column == self.DATE_COLUMN and missing:
                     cell.setForeground(QColor(Theme.DANGER))
                 else:
                     cell.setForeground(color)
