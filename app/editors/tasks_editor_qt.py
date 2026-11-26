@@ -4,7 +4,7 @@ import shutil
 
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QFrame, QMessageBox,
+    QLabel, QMessageBox,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
     QSplitter, QSpinBox, QComboBox, QFormLayout, QTextEdit, QTabWidget,
     QLineEdit, QMenu, QSizePolicy, QDialog,
@@ -213,37 +213,21 @@ class TasksEditorQt(QMainWindow):
         self.sort_combo.currentIndexChanged.connect(self._on_sort_changed)
         filter_bar.addWidget(self.sort_combo)
 
-        self.level_sort_btn = make_button(
-            "По уровню",
-            "secondary",
-            "fa5s.sort-amount-down",
-            height=Theme.CONTROL_HEIGHT_SM,
-            parent=self,
-            padding="0 10px",
+        self.turn_on_btn = make_button(
+            "Включить", "success", "fa5s.toggle-on",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
         )
-        self.level_sort_btn.setToolTip(
-            "Сортировать по уровню сложности: сначала сложные, "
-            "повторное нажатие — сначала простые"
-        )
-        self.level_sort_btn.clicked.connect(self._toggle_level_sort)
-        filter_bar.addWidget(self.level_sort_btn)
+        self.turn_on_btn.setToolTip("Включить выбранные задания в тестах (Пробел)")
+        self.turn_on_btn.clicked.connect(lambda: self._bulk_set_active(self._selected_tasks(), True))
+        filter_bar.addWidget(self.turn_on_btn)
 
-        filter_bar.addSpacing(8)
-        self.show_inactive_btn = make_button(
-            "Показать неактивные",
-            "secondary",
-            "fa5s.eye-slash",
-            height=Theme.CONTROL_HEIGHT_SM,
-            parent=self,
-            padding="0 10px",
+        self.turn_off_btn = make_button(
+            "Выключить", "secondary", "fa5s.toggle-off",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
         )
-        self.show_inactive_btn.setCheckable(True)
-        self.show_inactive_btn.setChecked(self._show_inactive)
-        self.show_inactive_btn.setToolTip(
-            "Показать задания, выключенные из новых вариантов"
-        )
-        self.show_inactive_btn.toggled.connect(self._toggle_show_inactive)
-        filter_bar.addWidget(self.show_inactive_btn)
+        self.turn_off_btn.setToolTip("Выключить выбранные задания в тестах (Пробел)")
+        self.turn_off_btn.clicked.connect(lambda: self._bulk_set_active(self._selected_tasks(), False))
+        filter_bar.addWidget(self.turn_off_btn)
         layout.addWidget(filter_bar)
 
         splitter = QSplitter(Qt.Horizontal)
@@ -291,21 +275,36 @@ class TasksEditorQt(QMainWindow):
         clear_sel_btn.clicked.connect(lambda: self.task_table.clearSelection())
         actions_flow.addWidget(clear_sel_btn)
 
-        self.turn_on_btn = make_button(
-            "Включить", "success", "fa5s.toggle-on",
-            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+        self.level_sort_btn = make_button(
+            "По уровню",
+            "secondary",
+            "fa5s.sort-amount-down",
+            height=Theme.CONTROL_HEIGHT_SM,
+            parent=self,
+            padding="0 10px",
         )
-        self.turn_on_btn.setToolTip("Включить выбранные задания в тестах (Пробел)")
-        self.turn_on_btn.clicked.connect(lambda: self._bulk_set_active(self._selected_tasks(), True))
-        actions_flow.addWidget(self.turn_on_btn)
+        self.level_sort_btn.setToolTip(
+            "Сортировать по уровню сложности: сначала сложные, "
+            "повторное нажатие — сначала простые"
+        )
+        self.level_sort_btn.clicked.connect(self._toggle_level_sort)
+        actions_flow.addWidget(self.level_sort_btn)
 
-        self.turn_off_btn = make_button(
-            "Выключить", "secondary", "fa5s.toggle-off",
-            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+        self.show_inactive_btn = make_button(
+            "Показать неактивные",
+            "secondary",
+            "fa5s.eye-slash",
+            height=Theme.CONTROL_HEIGHT_SM,
+            parent=self,
+            padding="0 10px",
         )
-        self.turn_off_btn.setToolTip("Выключить выбранные задания в тестах (Пробел)")
-        self.turn_off_btn.clicked.connect(lambda: self._bulk_set_active(self._selected_tasks(), False))
-        actions_flow.addWidget(self.turn_off_btn)
+        self.show_inactive_btn.setCheckable(True)
+        self.show_inactive_btn.setChecked(self._show_inactive)
+        self.show_inactive_btn.setToolTip(
+            "Показать задания, выключенные из новых вариантов"
+        )
+        self.show_inactive_btn.toggled.connect(self._toggle_show_inactive)
+        actions_flow.addWidget(self.show_inactive_btn)
 
         level_holder = QWidget()
         level_row = QHBoxLayout(level_holder)
@@ -559,53 +558,61 @@ class TasksEditorQt(QMainWindow):
         image_card.body.addWidget(self.image_label, 1)
         image_layout.addWidget(image_card, 1)
 
-        info_card = Card(margins=(14, 12, 14, 12), spacing=8)
-        info_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        info_card = Card(margins=(14, 10, 14, 10), spacing=6)
+        info_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         info_title = QLabel("Свойства задания")
         info_title.setProperty("role", "cardTitle")
         info_card.body.addWidget(info_title)
 
-        form = QFormLayout()
-        form.setSpacing(8)
-        form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+        fields = QHBoxLayout()
+        fields.setSpacing(16)
+
+        left_form = QFormLayout()
+        left_form.setSpacing(6)
+        left_form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
 
         self.date_label = QLabel("—")
         self.date_label.setProperty("role", "readonlyValue")
-        form.addRow("Дата изменения", self.date_label)
+        left_form.addRow("Дата изменения", self.date_label)
 
         self.answer_label = QLabel("—")
         self.answer_label.setProperty("role", "readonlyValue")
-        form.addRow("Ответ", self.answer_label)
+        left_form.addRow("Ответ", self.answer_label)
+        fields.addLayout(left_form, 1)
+
+        right_form = QFormLayout()
+        right_form.setSpacing(6)
+        right_form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
 
         self.level_spin = QSpinBox()
         self.level_spin.setRange(0, 3)
-        form.addRow("Уровень", self.level_spin)
+        right_form.addRow("Уровень", self.level_spin)
 
         self.ref_level_spin = QSpinBox()
         self.ref_level_spin.setRange(0, 3)
-        form.addRow("Эталонный уровень", self.ref_level_spin)
+        right_form.addRow("Эталонный уровень", self.ref_level_spin)
+        fields.addLayout(right_form, 1)
 
         save_level_btn = make_button(
-            "Сохранить уровень", "primary", "fa5s.save", parent=self
+            "Сохранить уровень", "primary", "fa5s.save", parent=self,
+            height=Theme.CONTROL_HEIGHT_SM, padding="0 10px",
         )
         save_level_btn.clicked.connect(self._save_level)
-        form.addRow("", save_level_btn)
-        info_card.body.addLayout(form)
+        fields.addWidget(save_level_btn, 0, Qt.AlignBottom)
+        info_card.body.addLayout(fields)
 
-        separator = QFrame()
-        separator.setProperty("role", "divider")
-        info_card.body.addWidget(separator)
-
-        info_card.body.addWidget(filter_label("Переместить в другой номер"))
         move_row = QHBoxLayout()
         move_row.setSpacing(8)
+        move_row.addWidget(filter_label("Переместить в номер"))
         self.new_task_num = QComboBox()
         self.new_task_num.addItems(
             [str(i) for i in current_profile().task_numbers()]
         )
+        self.new_task_num.setFixedHeight(Theme.CONTROL_HEIGHT_SM)
         move_row.addWidget(self.new_task_num, 1)
         move_btn = make_button(
-            "Переместить", "warning", "fa5s.arrows-alt", parent=self
+            "Переместить", "warning", "fa5s.arrows-alt", parent=self,
+            height=Theme.CONTROL_HEIGHT_SM, padding="0 10px",
         )
         move_btn.clicked.connect(self._move_task)
         move_row.addWidget(move_btn)
