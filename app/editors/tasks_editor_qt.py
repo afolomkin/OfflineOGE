@@ -2190,7 +2190,7 @@ class TasksEditorQt(QMainWindow):
                 # вручную, когда пользователь закончит редактирование.
                 self._filters_dirty = True
                 self._style_refresh_table_button()
-                message += " · нажмите «Обновить таблицу»"
+                message += " · нажмите «Обновить»"
             self._show_toast(message)
         return True
 
@@ -2289,7 +2289,7 @@ class TasksEditorQt(QMainWindow):
             parts.append(f"микронавыки ({saved_count})")
         message = "Сохранено: " + " · ".join(parts)
         if needs_refresh:
-            message += " · нажмите «Обновить таблицу»"
+            message += " · нажмите «Обновить»"
         self._show_toast(message)
 
     def _move_task(self):
