@@ -1891,14 +1891,27 @@ class TasksEditorQt(QMainWindow):
             log_action(
                 f"Микронавыки задания {path}: сохранено {len(selected)}"
             )
-            self._show_toast(f"Сохранено микронавыков: {len(selected)}")
             try:
                 app_bridge.skills_editor_saved.emit()
             except Exception:
                 pass
+
+            message = f"Сохранено микронавыков: {len(selected)}"
             if self._skill_filter_id is not None:
-                # Набор навыков изменился — задание может выпасть из фильтра.
-                self._apply_filter_and_sort(preserve_selection=True)
+                still_matches = (
+                    self._skill_filter_id
+                    in self._task_skill_map.get(path, ())
+                )
+                if not still_matches:
+                    # Не прячем сохраняемое задание: если оно перестало
+                    # подходить под фильтр, показываем список без фильтра.
+                    self.skill_combo.blockSignals(True)
+                    self.skill_combo.setCurrentIndex(0)
+                    self.skill_combo.blockSignals(False)
+                    self._skill_filter_id = None
+                    message += " · фильтр по микронавыку сброшен"
+                    self._apply_filter_and_sort(preserve_selection=True)
+            self._show_toast(message)
         return True
 
     def _save_level(self):
