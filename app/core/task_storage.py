@@ -208,24 +208,42 @@ class TaskStorage:
         Возвращает ``(логический путь, физический путь)``. Дубликаты из
         альтернативной раскладки отбрасываются в пользу основной.
         """
+        return [
+            (logical, physical)
+            for logical, physical, _mtime in self.scan_entries_with_stat()
+        ]
+
+    def scan_entries_with_stat(self) -> list[tuple[str, str, float | None]]:
+        """Как ``scan_entries``, но сразу с временем изменения файла.
+
+        ``DirEntry.stat()`` берёт данные из перечисления каталога, поэтому
+        для сетевых папок это заметно дешевле отдельного ``os.stat`` на
+        каждый файл. ``None`` — размер/время получить не удалось.
+        """
         seen_paths: set[str] = set()
         seen_logical: set[str] = set()
-        result: list[tuple[str, str]] = []
+        result: list[tuple[str, str, float | None]] = []
 
-        def add(logical: str, physical: str) -> None:
+        def add(logical: str, physical: str, mtime: float | None) -> None:
             key = os.path.normcase(os.path.abspath(physical))
             if key in seen_paths or logical in seen_logical:
                 return
             seen_paths.add(key)
             seen_logical.add(logical)
-            result.append((logical, physical))
+            result.append((logical, physical, mtime))
+
+        def entry_mtime(entry: os.DirEntry) -> float | None:
+            try:
+                return entry.stat().st_mtime
+            except OSError:
+                return None
 
         try:
             with os.scandir(self.base_path) as entries:
                 for entry in entries:
                     try:
                         if entry.is_file():
-                            add(entry.name, entry.path)
+                            add(entry.name, entry.path, entry_mtime(entry))
                     except OSError:
                         continue
         except OSError:
@@ -239,7 +257,11 @@ class TaskStorage:
                         for entry in entries:
                             try:
                                 if entry.is_file():
-                                    add(f"{number}/{entry.name}", entry.path)
+                                    add(
+                                        f"{number}/{entry.name}",
+                                        entry.path,
+                                        entry_mtime(entry),
+                                    )
                             except OSError:
                                 continue
                 except OSError:

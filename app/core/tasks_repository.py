@@ -155,11 +155,12 @@ def scan_task_files(base_path):
         return files
 
     storage = TaskStorage(base_path)
-    for logical, physical in storage.scan_entries():
-        try:
-            mtime = os.stat(physical).st_mtime
-        except OSError:
-            continue
+    for logical, physical, mtime in storage.scan_entries_with_stat():
+        if mtime is None:
+            try:
+                mtime = os.stat(physical).st_mtime
+            except OSError:
+                continue
         files[_task_file_key(logical)] = mtime
     return files
 

@@ -80,8 +80,8 @@ class TasksEditorQt(QMainWindow):
         self.tasks = []
         self.task_filter = None
         self._active_filter = "Все"
-        #: Фильтр по статусу: all / active / inactive.
-        self._status_filter = "all"
+        #: Показывать ли выключенные задания. По умолчанию они скрыты.
+        self._show_inactive = False
         self.sort_mode = "date_desc"
         self.current_idx = -1
         self._preview_path = ""
@@ -98,6 +98,15 @@ class TasksEditorQt(QMainWindow):
         self._toast_timer.setSingleShot(True)
         self._toast_timer.timeout.connect(self._hide_toast)
         self._build_ui()
+        # Окно показывается сразу, а чтение банка идёт следующим шагом
+        # цикла событий: так открытие не ждёт обхода папок с заданиями.
+        self._initial_load_pending = True
+        QTimer.singleShot(0, self._initial_load)
+
+    def _initial_load(self) -> None:
+        if not self._initial_load_pending:
+            return
+        self._initial_load_pending = False
         self._load_tasks()
         self._refresh_text()
 
@@ -198,29 +207,43 @@ class TasksEditorQt(QMainWindow):
         self.sort_combo.addItem("Сначала старые", "date_asc")
         self.sort_combo.addItem("По номеру задания", "task_num")
         self.sort_combo.addItem("По имени файла", "name")
+        self.sort_combo.addItem("По уровню: сложные", "level_desc")
+        self.sort_combo.addItem("По уровню: простые", "level_asc")
         self.sort_combo.setMinimumWidth(150)
         self.sort_combo.currentIndexChanged.connect(self._on_sort_changed)
         filter_bar.addWidget(self.sort_combo)
 
+        self.level_sort_btn = make_button(
+            "По уровню",
+            "secondary",
+            "fa5s.sort-amount-down",
+            height=Theme.CONTROL_HEIGHT_SM,
+            parent=self,
+            padding="0 10px",
+        )
+        self.level_sort_btn.setToolTip(
+            "Сортировать по уровню сложности: сначала сложные, "
+            "повторное нажатие — сначала простые"
+        )
+        self.level_sort_btn.clicked.connect(self._toggle_level_sort)
+        filter_bar.addWidget(self.level_sort_btn)
+
         filter_bar.addSpacing(8)
-        filter_bar.addWidget(filter_label("Статус"))
-        self.status_btns = {}
-        for value, caption, hint in (
-            ("all", "Все", "Показать и активные, и выключенные задания"),
-            ("active", "Активные", "Только задания, которые попадают в новые варианты"),
-            ("inactive", "Выключенные", "Только задания, исключённые из новых вариантов"),
-        ):
-            btn = make_button(
-                caption,
-                "soft" if value == self._status_filter else "secondary",
-                height=Theme.CONTROL_HEIGHT_SM,
-                parent=self,
-                padding="0 10px",
-            )
-            btn.setToolTip(hint)
-            btn.clicked.connect(lambda checked=False, v=value: self._set_status_filter(v))
-            filter_bar.addWidget(btn)
-            self.status_btns[value] = btn
+        self.show_inactive_btn = make_button(
+            "Показать неактивные",
+            "secondary",
+            "fa5s.eye-slash",
+            height=Theme.CONTROL_HEIGHT_SM,
+            parent=self,
+            padding="0 10px",
+        )
+        self.show_inactive_btn.setCheckable(True)
+        self.show_inactive_btn.setChecked(self._show_inactive)
+        self.show_inactive_btn.setToolTip(
+            "Показать задания, выключенные из новых вариантов"
+        )
+        self.show_inactive_btn.toggled.connect(self._toggle_show_inactive)
+        filter_bar.addWidget(self.show_inactive_btn)
         layout.addWidget(filter_bar)
 
         splitter = QSplitter(Qt.Horizontal)
@@ -419,7 +442,7 @@ class TasksEditorQt(QMainWindow):
             if hasattr(self, "sort_combo")
             else self.sort_mode
         )
-        status_filter = getattr(self, "_status_filter", "all")
+        status_filter = getattr(self, "_show_inactive", False)
         bulk_level = (
             self.bulk_level_spin.value() if hasattr(self, "bulk_level_spin") else 0
         )
@@ -469,9 +492,12 @@ class TasksEditorQt(QMainWindow):
             self.sort_combo.blockSignals(True)
             self.sort_combo.setCurrentIndex(index)
             self.sort_combo.blockSignals(False)
-        self._status_filter = status_filter
-        for value, btn in self.status_btns.items():
-            restyle_button(btn, "soft" if value == status_filter else "secondary")
+        self._show_inactive = bool(status_filter)
+        self.show_inactive_btn.blockSignals(True)
+        self.show_inactive_btn.setChecked(self._show_inactive)
+        self.show_inactive_btn.blockSignals(False)
+        self._style_show_inactive_button()
+        self._sync_level_sort_button()
         self._load_tasks(selected_path=selected_path, selected_paths=selected_paths)
         for column, width in enumerate(column_widths):
             if column != 1 and width > 0:
@@ -507,7 +533,7 @@ class TasksEditorQt(QMainWindow):
 
     def _build_image_tab(self):
         image_tab = QWidget()
-        image_layout = QHBoxLayout(image_tab)
+        image_layout = QVBoxLayout(image_tab)
         image_layout.setContentsMargins(12, 12, 12, 12)
         image_layout.setSpacing(10)
 
@@ -524,19 +550,17 @@ class TasksEditorQt(QMainWindow):
         )
         self.image_name_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.image_name_label.setMinimumWidth(0)
-        self.image_name_label.setMaximumWidth(360)
         image_head.addWidget(self.image_name_label)
         image_card.body.addLayout(image_head)
 
         self.image_label = ImagePreviewLabel(min_size=(280, 220))
         self.image_label.clicked.connect(self._open_preview)
-        self.image_label.show_message("Выберите задание из списка")
+        self.image_label.show_message("Загрузка списка заданий…")
         image_card.body.addWidget(self.image_label, 1)
-        image_layout.addWidget(image_card, 3)
+        image_layout.addWidget(image_card, 1)
 
         info_card = Card(margins=(14, 12, 14, 12), spacing=8)
-        info_card.setMinimumWidth(330)
-        info_card.setMaximumWidth(430)
+        info_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         info_title = QLabel("Свойства задания")
         info_title.setProperty("role", "cardTitle")
         info_card.body.addWidget(info_title)
@@ -586,8 +610,7 @@ class TasksEditorQt(QMainWindow):
         move_btn.clicked.connect(self._move_task)
         move_row.addWidget(move_btn)
         info_card.body.addLayout(move_row)
-        info_card.body.addStretch()
-        image_layout.addWidget(info_card, 2)
+        image_layout.addWidget(info_card, 0)
 
         self._image_tab_index = self.tabs.addTab(image_tab, "Просмотр")
         try:
@@ -624,7 +647,37 @@ class TasksEditorQt(QMainWindow):
 
     def _on_sort_changed(self, idx):
         self.sort_mode = self.sort_combo.currentData() or "date_desc"
+        self._sync_level_sort_button()
         self._apply_filter_and_sort(preserve_selection=True)
+
+    def _toggle_level_sort(self) -> None:
+        """Кнопка «По уровню»: сложные → простые → сложные."""
+        mode = "level_asc" if self.sort_mode == "level_desc" else "level_desc"
+        index = self.sort_combo.findData(mode)
+        if index >= 0:
+            self.sort_combo.setCurrentIndex(index)
+
+    def _sync_level_sort_button(self) -> None:
+        if not hasattr(self, "level_sort_btn"):
+            return
+        is_level = self.sort_mode in ("level_desc", "level_asc")
+        restyle_button(self.level_sort_btn, "soft" if is_level else "secondary")
+        if self.sort_mode == "level_asc":
+            self.level_sort_btn.setText("По уровню ↑")
+            self.level_sort_btn.setToolTip(
+                "Сортировка по уровню: сначала простые. Нажмите ещё раз — сначала сложные"
+            )
+        elif self.sort_mode == "level_desc":
+            self.level_sort_btn.setText("По уровню ↓")
+            self.level_sort_btn.setToolTip(
+                "Сортировка по уровню: сначала сложные. Нажмите ещё раз — сначала простые"
+            )
+        else:
+            self.level_sort_btn.setText("По уровню")
+            self.level_sort_btn.setToolTip(
+                "Сортировать по уровню сложности: сначала сложные, "
+                "повторное нажатие — сначала простые"
+            )
 
     def _set_filter(self, value):
         self._active_filter = value
@@ -687,10 +740,8 @@ class TasksEditorQt(QMainWindow):
         if self.task_filter:
             filtered = [t for t in filtered if t.get("image_path", "").startswith(self.task_filter + "/")]
 
-        if self._status_filter == "active":
+        if not self._show_inactive:
             filtered = [t for t in filtered if t.get("active", 1)]
-        elif self._status_filter == "inactive":
-            filtered = [t for t in filtered if not t.get("active", 1)]
 
         search_query = self.search_input.text().strip().lower()
         if search_query:
@@ -710,6 +761,22 @@ class TasksEditorQt(QMainWindow):
             filtered.sort(key=lambda t: (t.get("task_num_int", 999), -t.get("mtime", 0.0)))
         elif self.sort_mode == "name":
             filtered.sort(key=lambda t: t.get("filename", "").lower())
+        elif self.sort_mode == "level_desc":
+            filtered.sort(
+                key=lambda t: (
+                    -int(t.get("level", 0) or 0),
+                    t.get("task_num_int", 999),
+                    t.get("filename", "").lower(),
+                )
+            )
+        elif self.sort_mode == "level_asc":
+            filtered.sort(
+                key=lambda t: (
+                    int(t.get("level", 0) or 0),
+                    t.get("task_num_int", 999),
+                    t.get("filename", "").lower(),
+                )
+            )
 
         self.tasks = filtered
 
@@ -813,14 +880,38 @@ class TasksEditorQt(QMainWindow):
         self._update_selection_state()
 
     def _update_count_badge(self) -> None:
-        if len(self.tasks) == len(self.all_tasks):
-            self.count_badge.setText(str(len(self.tasks)))
+        shown = len(self.tasks)
+        total = len(self.all_tasks)
+        if shown == total:
+            self.count_badge.setText(f"Найдено: {shown}")
         else:
-            self.count_badge.setText(f"{len(self.tasks)} из {len(self.all_tasks)}")
+            self.count_badge.setText(f"Найдено: {shown} из {total}")
         active_total = sum(1 for t in self.all_tasks if t.get("active", 1))
-        inactive_total = len(self.all_tasks) - active_total
+        inactive_total = total - active_total
         self.count_badge.setToolTip(
-            f"Активных: {active_total} · выключенных: {inactive_total} · всего: {len(self.all_tasks)}"
+            "Записей после фильтров: "
+            f"{shown}. Активных: {active_total} · выключенных: {inactive_total}"
+        )
+        self._style_show_inactive_button()
+
+    def _style_show_inactive_button(self) -> None:
+        if not hasattr(self, "show_inactive_btn"):
+            return
+        restyle_button(
+            self.show_inactive_btn,
+            "soft" if self._show_inactive else "secondary",
+        )
+        inactive_total = sum(
+            1 for t in self.all_tasks if not t.get("active", 1)
+        )
+        caption = "Скрыть неактивные" if self._show_inactive else "Показать неактивные"
+        if inactive_total:
+            caption += f" ({inactive_total})"
+        self.show_inactive_btn.setText(caption)
+        self.show_inactive_btn.setToolTip(
+            "Скрыть выключенные задания из списка"
+            if self._show_inactive
+            else "Показать задания, выключенные из новых вариантов"
         )
 
     def _update_selection_state(self) -> None:
@@ -842,10 +933,9 @@ class TasksEditorQt(QMainWindow):
     def _select_all_shown(self) -> None:
         self.task_table.selectAll()
 
-    def _set_status_filter(self, value: str) -> None:
-        self._status_filter = value
-        for k, btn in self.status_btns.items():
-            restyle_button(btn, "soft" if k == value else "secondary")
+    def _toggle_show_inactive(self, checked: bool) -> None:
+        self._show_inactive = bool(checked)
+        self._style_show_inactive_button()
         self._apply_filter_and_sort(preserve_selection=True)
 
     def _toggle_selected_active(self) -> None:
@@ -1318,7 +1408,7 @@ class TasksEditorQt(QMainWindow):
         всех открытых редакторах, и список прыгал бы под курсором на
         каждый клик. Счётчики графиков пересчитываются по mtime базы.
         """
-        if self._status_filter != "all":
+        if not self._show_inactive:
             paths = {
                 self.tasks[row].get("image_path", "")
                 for row in self._selected_rows()
