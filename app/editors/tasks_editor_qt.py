@@ -64,6 +64,11 @@ from app.editors.task_dialogs_qt import show_add_task_dialog, show_error_managem
 #: Приоритеты микронавыков в задании и их веса (как в редакторе навыков).
 _SKILL_PRIORITIES = ("низкий", "средний", "высокий")
 _SKILL_WEIGHTS = {"низкий": 0.3, "средний": 0.6, "высокий": 0.9}
+_SKILL_PRIORITY_COLORS = {
+    "высокий": Theme.DANGER,
+    "средний": Theme.WARNING,
+    "низкий": Theme.PRIMARY,
+}
 
 
 def _skill_priority_from_weight(weight) -> str:
@@ -840,7 +845,59 @@ class TasksEditorQt(QMainWindow):
         self.image_label.clicked.connect(self._open_preview)
         self.image_label.show_message("Загрузка списка заданий…")
         image_card.body.addWidget(self.image_label, 1)
-        image_layout.addWidget(image_card, 1)
+
+        quick_card = Card(margins=(14, 12, 14, 12), spacing=8)
+        quick_card.setMinimumWidth(210)
+        quick_card.setMaximumWidth(300)
+        quick_head = QHBoxLayout()
+        quick_head.setContentsMargins(0, 0, 0, 0)
+        quick_title = QLabel("Микронавыки")
+        quick_title.setProperty("role", "cardTitle")
+        quick_head.addWidget(quick_title)
+        quick_head.addStretch()
+        self.quick_skills_badge = QLabel("0")
+        self.quick_skills_badge.setProperty("role", "pill")
+        self.quick_skills_badge.setToolTip("Сколько микронавыков назначено заданию")
+        quick_head.addWidget(self.quick_skills_badge)
+        quick_card.body.addLayout(quick_head)
+
+        self.quick_skills_empty = QLabel("Микронавыки не назначены")
+        self.quick_skills_empty.setWordWrap(True)
+        self.quick_skills_empty.setAlignment(Qt.AlignCenter)
+        self.quick_skills_empty.setStyleSheet(
+            f"color: {Theme.TEXT_TERTIARY}; "
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; background: transparent;"
+        )
+        quick_card.body.addWidget(self.quick_skills_empty, 1)
+
+        self.quick_skills_table = make_table(["Навык", "Приоритет"], parent=self)
+        self.quick_skills_table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.quick_skills_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.quick_skills_table.setWordWrap(False)
+        self.quick_skills_table.setFocusPolicy(Qt.NoFocus)
+        self.quick_skills_table.verticalHeader().setVisible(False)
+        self.quick_skills_table.verticalHeader().setDefaultSectionSize(30)
+        quick_header = self.quick_skills_table.horizontalHeader()
+        quick_header.setSectionResizeMode(0, QHeaderView.Stretch)
+        quick_header.setSectionResizeMode(1, QHeaderView.Fixed)
+        self.quick_skills_table.setColumnWidth(1, 90)
+        self.quick_skills_table.setVisible(False)
+        quick_card.body.addWidget(self.quick_skills_table, 1)
+
+        self.quick_skills_edit_btn = make_button(
+            "Редактировать", "ghost", "fa5s.pen", parent=self,
+            height=Theme.CONTROL_HEIGHT_SM, padding="0 10px",
+        )
+        self.quick_skills_edit_btn.setToolTip("Открыть вкладку «Микронавыки»")
+        self.quick_skills_edit_btn.setEnabled(False)
+        self.quick_skills_edit_btn.clicked.connect(self._open_task_skills_tab)
+        quick_card.body.addWidget(self.quick_skills_edit_btn)
+
+        preview_row = QHBoxLayout()
+        preview_row.setSpacing(10)
+        preview_row.addWidget(image_card, 1)
+        preview_row.addWidget(quick_card, 0)
+        image_layout.addLayout(preview_row, 1)
 
         info_card = Card(margins=(14, 10, 14, 10), spacing=6)
         info_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
@@ -994,11 +1051,14 @@ class TasksEditorQt(QMainWindow):
         card.body.addWidget(self.task_skills_table, 1)
         skills_layout.addWidget(card, 1)
 
-        self.tabs.addTab(skills_tab, "Микронавыки")
+        self._skills_tab_index = self.tabs.addTab(skills_tab, "Микронавыки")
         try:
             import qtawesome as qta
 
-            self.tabs.setTabIcon(2, qta.icon("fa5s.tags", color=Theme.TEXT_TERTIARY))
+            self.tabs.setTabIcon(
+                self._skills_tab_index,
+                qta.icon("fa5s.tags", color=Theme.TEXT_TERTIARY),
+            )
         except Exception:
             pass
 
@@ -2023,6 +2083,61 @@ class TasksEditorQt(QMainWindow):
         if path != self._skills_loaded_path:
             self._load_task_skills_tab()
 
+    def _open_task_skills_tab(self) -> None:
+        if not getattr(self, "_skills_loaded_path", ""):
+            return
+        index = getattr(self, "_skills_tab_index", -1)
+        if 0 <= index < self.tabs.count():
+            self.tabs.setCurrentIndex(index)
+
+    def _set_quick_skills(self, rows) -> None:
+        """Обновляет компактный список микронавыков рядом с предпросмотром."""
+        table = getattr(self, "quick_skills_table", None)
+        if table is None:
+            return
+        rank = {"высокий": 0, "средний": 1, "низкий": 2}
+        ordered = sorted(
+            rows,
+            key=lambda row: (
+                rank.get(_skill_priority_from_weight(row[2]), 3),
+                str(row[1]).lower(),
+            ),
+        )
+        table.setRowCount(0)
+        for skill_id, skill_name, weight in ordered:
+            row = table.rowCount()
+            table.insertRow(row)
+
+            name_item = QTableWidgetItem(str(skill_name))
+            name_item.setData(Qt.UserRole, skill_id)
+            name_item.setToolTip(str(skill_name))
+            name_item.setFlags(Qt.ItemIsEnabled)
+            table.setItem(row, 0, name_item)
+
+            priority = _skill_priority_from_weight(weight)
+            priority_item = QTableWidgetItem(priority.capitalize())
+            priority_item.setTextAlignment(Qt.AlignCenter)
+            priority_item.setForeground(
+                QColor(_SKILL_PRIORITY_COLORS.get(priority, Theme.TEXT_TERTIARY))
+            )
+            priority_item.setToolTip(f"Приоритет: {priority}")
+            priority_item.setFlags(Qt.ItemIsEnabled)
+            table.setItem(row, 1, priority_item)
+
+        count = len(ordered)
+        if hasattr(self, "quick_skills_badge"):
+            self.quick_skills_badge.setText(str(count))
+            self.quick_skills_badge.setToolTip(
+                f"Назначено микронавыков: {count}"
+            )
+        if hasattr(self, "quick_skills_empty"):
+            self.quick_skills_empty.setVisible(count == 0)
+        table.setVisible(count > 0)
+        if hasattr(self, "quick_skills_edit_btn"):
+            self.quick_skills_edit_btn.setEnabled(
+                bool(getattr(self, "_skills_loaded_path", ""))
+            )
+
     def _load_task_skills_tab(self):
         """Показывает справочник микронавыков текущего номера задания."""
         table = getattr(self, "task_skills_table", None)
@@ -2095,11 +2210,13 @@ class TasksEditorQt(QMainWindow):
                 table.setCellWidget(row, 1, combo)
 
             self._update_task_skills_count()
+            self._set_quick_skills(assigned_rows)
             self._apply_task_skills_search()
         except Exception as exc:  # noqa: BLE001 — база занята или недоступна
             self._skills_loaded_path = ""
             if hasattr(self, "save_task_skills_btn"):
                 self.save_task_skills_btn.setEnabled(False)
+            self._set_quick_skills([])
             self._show_toast(f"Не удалось прочитать микронавыки: {exc}", error=True)
         finally:
             table.blockSignals(False)
@@ -2112,6 +2229,7 @@ class TasksEditorQt(QMainWindow):
             self.task_skills_count_badge.setText("0")
         if hasattr(self, "save_task_skills_btn"):
             self.save_task_skills_btn.setEnabled(False)
+        self._set_quick_skills([])
 
     def _on_task_skill_item_changed(self, item) -> None:
         if item is None or item.column() != 0:
@@ -2190,6 +2308,7 @@ class TasksEditorQt(QMainWindow):
 
         table = self.task_skills_table
         selected = []
+        quick_rows = []
         for row in range(table.rowCount()):
             item = table.item(row, 0)
             if item is None or item.checkState() != Qt.Checked:
@@ -2197,7 +2316,9 @@ class TasksEditorQt(QMainWindow):
             skill_id = item.data(Qt.UserRole)
             combo = table.cellWidget(row, 1)
             priority = combo.currentData() if combo is not None else "средний"
-            selected.append((int(skill_id), _SKILL_WEIGHTS.get(priority, 0.6)))
+            weight = _SKILL_WEIGHTS.get(priority, 0.6)
+            selected.append((int(skill_id), weight))
+            quick_rows.append((int(skill_id), item.text(), weight))
 
         try:
             save_task_skills(_state.filepath, path, selected)
@@ -2206,6 +2327,7 @@ class TasksEditorQt(QMainWindow):
             return False
 
         self._skills_dirty = False
+        self._set_quick_skills(quick_rows)
         if selected:
             self._task_skill_map[path] = {skill_id for skill_id, _w in selected}
         else:
