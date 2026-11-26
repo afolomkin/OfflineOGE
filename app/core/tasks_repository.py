@@ -661,6 +661,46 @@ def get_answer_map(base_path):
     return answers
 
 
+def list_skill_catalog(base_path):
+    """Справочник микронавыков: ``[(skill_id, название, номер задания), ...]``.
+
+    В старых базах таблицы ``skills`` может не быть — тогда список пуст.
+    """
+    db_path = get_database_path(base_path)
+    try:
+        conn = get_connection(db_path)
+        rows = conn.execute(
+            "SELECT skill_id, skill_name, task_type FROM skills "
+            "ORDER BY task_type, skill_name COLLATE NOCASE"
+        ).fetchall()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        return []
+    return [
+        (int(skill_id), str(skill_name), int(task_type))
+        for skill_id, skill_name, task_type in rows
+    ]
+
+
+def get_task_skill_map(base_path):
+    """Связи заданий с микронавыками: ``image_path -> {skill_id, ...}``."""
+    db_path = get_database_path(base_path)
+    result: dict[str, set[int]] = {}
+    try:
+        conn = get_connection(db_path)
+        rows = conn.execute(
+            "SELECT task_id, skill_id FROM task_skills"
+        ).fetchall()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        return result
+    for task_id, skill_id in rows:
+        path = normalize_image_path(task_id)
+        if path:
+            result.setdefault(path, set()).add(int(skill_id))
+    return result
+
+
 def _level_group_key(image_path: str) -> tuple[int, str] | None:
     """Номер позиции и имя файла из пути вида ``4/4_12.jpg``."""
     number_text, _sep, name = image_path.partition("/")

@@ -24,6 +24,8 @@ from app.core.tasks_repository import (
     delete_tasks_without_files,
     format_tasks_text,
     get_task_file_mtime,
+    get_task_skill_map,
+    list_skill_catalog,
     list_tasks,
     parse_task_line,
     replace_tasks_from_text,
@@ -82,6 +84,9 @@ class TasksEditorQt(QMainWindow):
         self._active_filter = "Все"
         #: Показывать ли выключенные задания. По умолчанию они скрыты.
         self._show_inactive = False
+        #: Выбранный микронавык (skill_id) или None — без фильтра.
+        self._skill_filter_id = None
+        self._task_skill_map = {}
         self.sort_mode = "date_desc"
         self.current_idx = -1
         self._preview_path = ""
@@ -194,13 +199,36 @@ class TasksEditorQt(QMainWindow):
             self.filter_btns[num] = btn
 
         filter_bar.addSpacing(8)
-        filter_bar.addWidget(filter_label("Поиск"))
+        skill_holder = QWidget()
+        skill_row = QHBoxLayout(skill_holder)
+        skill_row.setContentsMargins(0, 0, 0, 0)
+        skill_row.setSpacing(6)
+        skill_row.addWidget(filter_label("Микронавык"))
+        self.skill_combo = QComboBox()
+        self.skill_combo.addItem("Все микронавыки", None)
+        self.skill_combo.setMinimumWidth(190)
+        self.skill_combo.setSizeAdjustPolicy(
+            QComboBox.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.skill_combo.setMinimumContentsLength(24)
+        self.skill_combo.view().setTextElideMode(Qt.ElideRight)
+        self.skill_combo.currentIndexChanged.connect(self._on_skill_filter_changed)
+        skill_row.addWidget(self.skill_combo)
+        filter_bar.addWidget(skill_holder)
+
+        filter_bar.addSpacing(8)
+        search_holder = QWidget()
+        search_row = QHBoxLayout(search_holder)
+        search_row.setContentsMargins(0, 0, 0, 0)
+        search_row.setSpacing(6)
+        search_row.addWidget(filter_label("Поиск"))
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("Файл, путь или ответ…")
         self.search_input.setClearButtonEnabled(True)
         self.search_input.setMinimumWidth(200)
         self.search_input.textChanged.connect(self._on_search_changed)
-        filter_bar.addWidget(self.search_input)
+        search_row.addWidget(self.search_input)
+        filter_bar.addWidget(search_holder)
 
         self.sort_combo = QComboBox()
         self.sort_combo.addItem("Сначала новые", "date_desc")
@@ -442,6 +470,11 @@ class TasksEditorQt(QMainWindow):
             else self.sort_mode
         )
         status_filter = getattr(self, "_show_inactive", False)
+        skill_filter = (
+            self.skill_combo.currentData()
+            if hasattr(self, "skill_combo")
+            else getattr(self, "_skill_filter_id", None)
+        )
         bulk_level = (
             self.bulk_level_spin.value() if hasattr(self, "bulk_level_spin") else 0
         )
@@ -497,6 +530,7 @@ class TasksEditorQt(QMainWindow):
         self.show_inactive_btn.blockSignals(False)
         self._style_show_inactive_button()
         self._sync_level_sort_button()
+        self._skill_filter_id = skill_filter
         self._load_tasks(selected_path=selected_path, selected_paths=selected_paths)
         for column, width in enumerate(column_widths):
             if column != 1 and width > 0:
@@ -652,6 +686,29 @@ class TasksEditorQt(QMainWindow):
     def _on_search_changed(self, text):
         self._apply_filter_and_sort(preserve_selection=True)
 
+    def _on_skill_filter_changed(self, idx):
+        self._skill_filter_id = self.skill_combo.currentData()
+        self._apply_filter_and_sort(preserve_selection=True)
+
+    def _populate_skill_filter(self, catalog) -> None:
+        """Заполняет список микронавыков, сохраняя выбранный."""
+        current = self._skill_filter_id
+        combo = self.skill_combo
+        combo.blockSignals(True)
+        combo.clear()
+        combo.addItem("Все микронавыки", None)
+        selected = 0
+        for skill_id, name, task_type in catalog:
+            text = f"№{task_type} · {name} (ID {skill_id})"
+            combo.addItem(text, skill_id)
+            index = combo.count() - 1
+            combo.setItemData(index, text, Qt.ToolTipRole)
+            if skill_id == current:
+                selected = index
+        combo.setCurrentIndex(selected)
+        combo.blockSignals(False)
+        self._skill_filter_id = combo.currentData()
+
     def _on_sort_changed(self, idx):
         self.sort_mode = self.sort_combo.currentData() or "date_desc"
         self._sync_level_sort_button()
@@ -697,6 +754,8 @@ class TasksEditorQt(QMainWindow):
         all_tasks = list_tasks(_state.filepath)
         task_files = scan_task_files(_state.filepath)
         task_numbers = TaskStorage(_state.filepath).discover_task_numbers()
+        self._task_skill_map = get_task_skill_map(_state.filepath)
+        self._populate_skill_filter(list_skill_catalog(_state.filepath))
         for t in all_tasks:
             path = t.get("image_path", "")
             file_mtime = get_task_file_mtime(task_files, path, task_numbers)
@@ -749,6 +808,13 @@ class TasksEditorQt(QMainWindow):
 
         if not self._show_inactive:
             filtered = [t for t in filtered if t.get("active", 1)]
+
+        if self._skill_filter_id is not None:
+            filtered = [
+                t for t in filtered
+                if self._skill_filter_id
+                in self._task_skill_map.get(t.get("image_path", ""), ())
+            ]
 
         search_query = self.search_input.text().strip().lower()
         if search_query:
