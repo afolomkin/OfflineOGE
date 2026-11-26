@@ -701,6 +701,56 @@ def get_task_skill_map(base_path):
     return result
 
 
+def list_task_skills(base_path, task_id):
+    """Микронавыки одного задания: ``[(skill_id, название, weight), ...]``."""
+    db_path = get_database_path(base_path)
+    path = normalize_image_path(task_id)
+    try:
+        conn = get_connection(db_path)
+        rows = conn.execute(
+            """
+            SELECT ts.skill_id, s.skill_name, ts.weight
+            FROM task_skills ts
+            JOIN skills s ON s.skill_id = ts.skill_id
+            WHERE ts.task_id = ?
+            ORDER BY s.skill_name COLLATE NOCASE
+            """,
+            (path,),
+        ).fetchall()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+    return [
+        (int(skill_id), str(skill_name), float(weight))
+        for skill_id, skill_name, weight in rows
+    ]
+
+
+def save_task_skills(base_path, task_id, skills):
+    """Заменяет набор микронавыков задания.
+
+    ``skills`` — последовательность пар ``(skill_id, weight)``. Возвращает
+    количество записанных связей.
+    """
+    db_path = get_database_path(base_path)
+    path = normalize_image_path(task_id)
+    rows = [(path, int(skill_id), float(weight)) for skill_id, weight in skills]
+    try:
+        conn = get_connection(db_path, timeout=DEFAULT_TIMEOUT)
+        conn.execute("DELETE FROM task_skills WHERE task_id = ?", (path,))
+        conn.executemany(
+            "INSERT INTO task_skills (task_id, skill_id, weight) VALUES (?, ?, ?)",
+            rows,
+        )
+        conn.commit()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+    # Набор связей изменился — снимок для расчёта навыков устарел.
+    ref_cache.invalidate(db_path)
+    return len(rows)
+
+
 def _level_group_key(image_path: str) -> tuple[int, str] | None:
     """Номер позиции и имя файла из пути вида ``4/4_12.jpg``."""
     number_text, _sep, name = image_path.partition("/")

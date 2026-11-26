@@ -26,11 +26,13 @@ from app.core.tasks_repository import (
     get_task_file_mtime,
     get_task_skill_map,
     list_skill_catalog,
+    list_task_skills,
     list_tasks,
     parse_task_line,
     replace_tasks_from_text,
     reset_tasks_levels_to_reference,
     scan_task_files,
+    save_task_skills,
     set_task_active,
     set_tasks_active,
     set_tasks_level,
@@ -56,6 +58,19 @@ from app.ui_qt.design.widgets import (
 from app.ui_qt.theme import Theme
 from app.ui_qt.bridge import app_bridge
 from app.editors.task_dialogs_qt import show_add_task_dialog, show_error_management_dialog
+
+
+#: Приоритеты микронавыков в задании и их веса (как в редакторе навыков).
+_SKILL_PRIORITIES = ("низкий", "средний", "высокий")
+_SKILL_WEIGHTS = {"низкий": 0.3, "средний": 0.6, "высокий": 0.9}
+
+
+def _skill_priority_from_weight(weight) -> str:
+    if float(weight) < 0.4:
+        return "низкий"
+    if float(weight) < 0.7:
+        return "средний"
+    return "высокий"
 
 
 class TasksEditorQt(QMainWindow):
@@ -87,6 +102,10 @@ class TasksEditorQt(QMainWindow):
         #: Выбранный микронавык (skill_id) или None — без фильтра.
         self._skill_filter_id = None
         self._task_skill_map = {}
+        self._skill_catalog = []
+        #: Задание, для которого сейчас открыта вкладка «Микронавыки».
+        self._skills_loaded_path = ""
+        self._skills_dirty = False
         self.sort_mode = "date_desc"
         self.current_idx = -1
         self._preview_path = ""
@@ -173,9 +192,10 @@ class TasksEditorQt(QMainWindow):
         self.bulk_btn.setMenu(self._build_bulk_menu())
         header_row.addWidget(self.bulk_btn)
 
-        close_btn = make_icon_button(
-            "fa5s.times", "Закрыть редактор", "ghost", parent=self
+        close_btn = make_button(
+            "Закрыть", "secondary", parent=self, padding="0 12px"
         )
+        close_btn.setToolTip("Закрыть редактор")
         close_btn.clicked.connect(self.close)
         header_row.addWidget(close_btn)
 
@@ -414,6 +434,7 @@ class TasksEditorQt(QMainWindow):
         self.tabs.setUsesScrollButtons(True)
         self._build_text_tab()
         self._build_image_tab()
+        self._build_skills_tab()
         self.tabs.setCurrentIndex(self._image_tab_index)
         splitter.addWidget(self.tabs)
 
@@ -453,6 +474,8 @@ class TasksEditorQt(QMainWindow):
 
     def rebuild_ui(self) -> None:
         """Пересобирает окно после смены глобальной темы, сохраняя выбор."""
+        if self._skills_dirty and not self._save_task_skills(quiet=True):
+            return
         selected_path = ""
         if 0 <= self.current_idx < len(self.tasks):
             selected_path = self.tasks[self.current_idx].get("image_path", "")
@@ -662,6 +685,103 @@ class TasksEditorQt(QMainWindow):
         except Exception:
             pass
 
+    def _build_skills_tab(self):
+        skills_tab = QWidget()
+        skills_layout = QVBoxLayout(skills_tab)
+        skills_layout.setContentsMargins(12, 12, 12, 12)
+        skills_layout.setSpacing(10)
+
+        card = Card(margins=(14, 12, 14, 12), spacing=8)
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        title = QLabel("Микронавыки задания")
+        title.setProperty("role", "cardTitle")
+        head.addWidget(title)
+        self.skills_task_label = QLabel("Задание не выбрано")
+        self.skills_task_label.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Preferred
+        )
+        self.skills_task_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.skills_task_label.setMinimumWidth(0)
+        head.addWidget(self.skills_task_label, 1)
+        self.task_skills_count_badge = QLabel("0")
+        self.task_skills_count_badge.setProperty("role", "pill")
+        self.task_skills_count_badge.setToolTip(
+            "Сколько микронавыков отмечено у задания"
+        )
+        head.addWidget(self.task_skills_count_badge)
+        card.body.addLayout(head)
+
+        hint = QLabel(
+            "Отметьте нужные микронавыки и укажите приоритет. "
+            "Изменения применяются кнопкой «Сохранить»."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(
+            f"color: {Theme.TEXT_TERTIARY}; font-size: {Theme.FONT_SIZE_CAPTION}px;"
+            "background: transparent;"
+        )
+        card.body.addWidget(hint)
+
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(6)
+        self.task_skill_search = QLineEdit()
+        self.task_skill_search.setPlaceholderText("Поиск микронавыка по названию…")
+        self.task_skill_search.setClearButtonEnabled(True)
+        self.task_skill_search.setMinimumWidth(140)
+        self.task_skill_search.textChanged.connect(self._apply_task_skills_search)
+        toolbar.addWidget(self.task_skill_search, 1)
+
+        clear_btn = make_button(
+            "Снять все", "ghost", "fa5s.times-circle",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
+        )
+        clear_btn.setToolTip("Снять отметки со всех микронавыков задания")
+        clear_btn.clicked.connect(self._clear_task_skills_selection)
+        toolbar.addWidget(clear_btn)
+
+        self.save_task_skills_btn = make_button(
+            "Сохранить", "primary", "fa5s.save",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 12px",
+        )
+        self.save_task_skills_btn.setToolTip("Записать набор микронавыков задания в базу")
+        self.save_task_skills_btn.clicked.connect(self._save_task_skills)
+        self.save_task_skills_btn.setEnabled(False)
+        toolbar.addWidget(self.save_task_skills_btn)
+        card.body.addLayout(toolbar)
+
+        self.task_skills_table = make_table(["Навык", "Приоритет"], parent=self)
+        self.task_skills_table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.task_skills_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.task_skills_table.setWordWrap(False)
+        self.task_skills_table.verticalHeader().setVisible(False)
+        self.task_skills_table.verticalHeader().setDefaultSectionSize(34)
+        header = self.task_skills_table.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.Fixed)
+        self.task_skills_table.setColumnWidth(1, 128)
+        self.task_skills_table.itemChanged.connect(
+            self._on_task_skill_item_changed
+        )
+        card.body.addWidget(self.task_skills_table, 1)
+        skills_layout.addWidget(card, 1)
+
+        self.tabs.addTab(skills_tab, "Микронавыки")
+        try:
+            import qtawesome as qta
+
+            self.tabs.setTabIcon(2, qta.icon("fa5s.tags", color=Theme.TEXT_TERTIARY))
+        except Exception:
+            pass
+
+    def closeEvent(self, event):
+        """Не закрываем окно, пока несохранённые микронавыки не записаны."""
+        if self._skills_dirty and not self._save_task_skills(quiet=True):
+            event.ignore()
+            return
+        super().closeEvent(event)
+
     def _open_preview(self) -> None:
         if not self._preview_path or not os.path.exists(self._preview_path):
             return
@@ -751,11 +871,17 @@ class TasksEditorQt(QMainWindow):
         self._apply_filter_and_sort(preserve_selection=False)
 
     def _load_tasks(self, selected_path=None, selected_paths=None):
+        # Несохранённые отметки навыков применяем перед перечитыванием банка.
+        if self._skills_dirty and not self._save_task_skills(quiet=True):
+            return
         all_tasks = list_tasks(_state.filepath)
         task_files = scan_task_files(_state.filepath)
         task_numbers = TaskStorage(_state.filepath).discover_task_numbers()
         self._task_skill_map = get_task_skill_map(_state.filepath)
-        self._populate_skill_filter(list_skill_catalog(_state.filepath))
+        self._skill_catalog = list_skill_catalog(_state.filepath)
+        self._populate_skill_filter(self._skill_catalog)
+        # После перечитывания открытая вкладка навыков должна обновиться.
+        self._skills_loaded_path = ""
         for t in all_tasks:
             path = t.get("image_path", "")
             file_mtime = get_task_file_mtime(task_files, path, task_numbers)
@@ -798,6 +924,9 @@ class TasksEditorQt(QMainWindow):
             self.cleanup_btn.setEnabled(False)
 
     def _apply_filter_and_sort(self, selected_path=None, preserve_selection=True, selected_paths=None):
+        # Отметки навыков не должны теряться при смене фильтра.
+        if self._skills_dirty and not self._save_task_skills(quiet=True):
+            return
         current_path = selected_path
         if not current_path and preserve_selection and 0 <= self.current_idx < len(self.tasks):
             current_path = self.tasks[self.current_idx].get("image_path")
@@ -929,6 +1058,13 @@ class TasksEditorQt(QMainWindow):
             self.image_label.show_message("Заданий не найдено")
             self.date_label.setText("—")
             self.answer_label.setText("—")
+        if self.tasks:
+            # Индекс строки мог не измениться, и сигнал выделения не сработает;
+            # карточка задания и вкладка навыков всё равно должны обновиться.
+            self._on_task_selected()
+        else:
+            self._skills_loaded_path = ""
+            self._load_task_skills_tab()
         self._update_selection_state()
 
     def _restore_selection(self, rows: list[int]) -> None:
@@ -1518,9 +1654,12 @@ class TasksEditorQt(QMainWindow):
         idx = self.task_table.currentRow()
         if idx < 0 or idx >= len(self.tasks):
             return
-        self.current_idx = idx
         task = self.tasks[idx]
         path = task.get("image_path", "")
+        # Не теряем несохранённые отметки при переходе к другому заданию.
+        if path != self._skills_loaded_path and self._skills_dirty:
+            self._save_task_skills(quiet=True)
+        self.current_idx = idx
         full_path = (
             TaskStorage(_state.filepath).resolve_abs(path)
             if _state.filepath and path
@@ -1556,6 +1695,211 @@ class TasksEditorQt(QMainWindow):
         idx_num = self.new_task_num.findText(task_num)
         if idx_num >= 0:
             self.new_task_num.setCurrentIndex(idx_num)
+
+        if path != self._skills_loaded_path:
+            self._load_task_skills_tab()
+
+    def _load_task_skills_tab(self):
+        """Показывает справочник микронавыков текущего номера задания."""
+        table = getattr(self, "task_skills_table", None)
+        if table is None:
+            return
+        table.blockSignals(True)
+        try:
+            table.setRowCount(0)
+            self._skills_dirty = False
+            if not (0 <= self.current_idx < len(self.tasks)):
+                self._skills_loaded_path = ""
+                self._clear_task_skills_header()
+                return
+            task = self.tasks[self.current_idx]
+            path = task.get("image_path", "")
+            self._skills_loaded_path = path
+            self.skills_task_label.setText(path or "Задание не выбрано")
+            self.skills_task_label.setToolTip(path)
+            self.save_task_skills_btn.setEnabled(bool(path))
+            if not path:
+                self._clear_task_skills_header()
+                return
+
+            number_text, _sep, _name = path.partition("/")
+            task_type = int(number_text) if number_text.isdigit() else None
+            available = [
+                row for row in self._skill_catalog
+                if task_type is not None and row[2] == task_type
+            ]
+
+            assigned_rows = (
+                list_task_skills(_state.filepath, path) if _state.filepath else []
+            )
+            assigned_weights = {
+                skill_id: weight for skill_id, _name, weight in assigned_rows
+            }
+            known_ids = {skill_id for skill_id, _n, _t in available}
+            for skill_id, skill_name, _weight in assigned_rows:
+                if skill_id not in known_ids:
+                    available.append(
+                        (skill_id, skill_name, task_type or 0)
+                    )
+            available.sort(key=lambda row: row[1].lower())
+
+            for skill_id, skill_name, _task_type in available:
+                row = table.rowCount()
+                table.insertRow(row)
+                item = QTableWidgetItem(skill_name)
+                item.setData(Qt.UserRole, skill_id)
+                item.setToolTip(skill_name)
+                item.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+                assigned = skill_id in assigned_weights
+                item.setCheckState(Qt.Checked if assigned else Qt.Unchecked)
+                table.setItem(row, 0, item)
+
+                combo = QComboBox()
+                for priority in _SKILL_PRIORITIES:
+                    combo.addItem(priority.capitalize(), priority)
+                priority = _skill_priority_from_weight(
+                    assigned_weights.get(skill_id, 0.6)
+                )
+                index = combo.findData(priority)
+                if index >= 0:
+                    combo.setCurrentIndex(index)
+                combo.setEnabled(assigned)
+                combo.setToolTip("Приоритет микронавыка для этого задания")
+                combo.currentIndexChanged.connect(
+                    lambda _index, c=combo: self._on_task_skill_priority_changed(c)
+                )
+                table.setCellWidget(row, 1, combo)
+
+            self._update_task_skills_count()
+            self._apply_task_skills_search()
+        except Exception as exc:  # noqa: BLE001 — база занята или недоступна
+            self._skills_loaded_path = ""
+            if hasattr(self, "save_task_skills_btn"):
+                self.save_task_skills_btn.setEnabled(False)
+            self._show_toast(f"Не удалось прочитать микронавыки: {exc}", error=True)
+        finally:
+            table.blockSignals(False)
+
+    def _clear_task_skills_header(self) -> None:
+        if hasattr(self, "skills_task_label"):
+            self.skills_task_label.setText("Задание не выбрано")
+            self.skills_task_label.setToolTip("")
+        if hasattr(self, "task_skills_count_badge"):
+            self.task_skills_count_badge.setText("0")
+        if hasattr(self, "save_task_skills_btn"):
+            self.save_task_skills_btn.setEnabled(False)
+
+    def _on_task_skill_item_changed(self, item) -> None:
+        if item is None or item.column() != 0:
+            return
+        combo = self.task_skills_table.cellWidget(item.row(), 1)
+        checked = item.checkState() == Qt.Checked
+        if combo is not None:
+            combo.setEnabled(checked)
+        self._skills_dirty = True
+        self._update_task_skills_count()
+
+    def _on_task_skill_priority_changed(self, combo) -> None:
+        if not combo.isEnabled():
+            return
+        self._skills_dirty = True
+
+    def _update_task_skills_count(self) -> None:
+        table = getattr(self, "task_skills_table", None)
+        if table is None or not hasattr(self, "task_skills_count_badge"):
+            return
+        selected = sum(
+            1
+            for row in range(table.rowCount())
+            if (item := table.item(row, 0)) is not None
+            and item.checkState() == Qt.Checked
+        )
+        total = table.rowCount()
+        self.task_skills_count_badge.setText(f"Выбрано: {selected} из {total}")
+        self.task_skills_count_badge.setToolTip(
+            f"Отмечено микронавыков: {selected}. Доступно для задания: {total}."
+        )
+
+    def _apply_task_skills_search(self, *args) -> None:
+        table = getattr(self, "task_skills_table", None)
+        if table is None:
+            return
+        query = (
+            self.task_skill_search.text().strip().lower()
+            if hasattr(self, "task_skill_search")
+            else ""
+        )
+        for row in range(table.rowCount()):
+            item = table.item(row, 0)
+            name = item.text().lower() if item is not None else ""
+            table.setRowHidden(row, bool(query) and query not in name)
+
+    def _clear_task_skills_selection(self) -> None:
+        table = getattr(self, "task_skills_table", None)
+        if table is None or table.rowCount() == 0:
+            return
+        table.blockSignals(True)
+        try:
+            for row in range(table.rowCount()):
+                item = table.item(row, 0)
+                if item is not None:
+                    item.setCheckState(Qt.Unchecked)
+                combo = table.cellWidget(row, 1)
+                if combo is not None:
+                    combo.setEnabled(False)
+        finally:
+            table.blockSignals(False)
+        self._skills_dirty = True
+        self._update_task_skills_count()
+
+    def _save_task_skills(self, quiet: bool = False) -> bool:
+        """Записывает отмеченные микронавыки текущего задания в базу."""
+        path = self._skills_loaded_path
+        if not path:
+            if not quiet:
+                self._show_toast("Сначала выберите задание", error=True)
+            return True
+        if not self._skills_dirty:
+            if not quiet:
+                self._show_toast("Изменений нет")
+            return True
+
+        table = self.task_skills_table
+        selected = []
+        for row in range(table.rowCount()):
+            item = table.item(row, 0)
+            if item is None or item.checkState() != Qt.Checked:
+                continue
+            skill_id = item.data(Qt.UserRole)
+            combo = table.cellWidget(row, 1)
+            priority = combo.currentData() if combo is not None else "средний"
+            selected.append((int(skill_id), _SKILL_WEIGHTS.get(priority, 0.6)))
+
+        try:
+            save_task_skills(_state.filepath, path, selected)
+        except Exception as exc:  # noqa: BLE001 — база занята или недоступна
+            self._show_toast(f"Ошибка сохранения микронавыков: {exc}", error=True)
+            return False
+
+        self._skills_dirty = False
+        if selected:
+            self._task_skill_map[path] = {skill_id for skill_id, _w in selected}
+        else:
+            self._task_skill_map.pop(path, None)
+
+        if not quiet:
+            log_action(
+                f"Микронавыки задания {path}: сохранено {len(selected)}"
+            )
+            self._show_toast(f"Сохранено микронавыков: {len(selected)}")
+            try:
+                app_bridge.skills_editor_saved.emit()
+            except Exception:
+                pass
+            if self._skill_filter_id is not None:
+                # Набор навыков изменился — задание может выпасть из фильтра.
+                self._apply_filter_and_sort(preserve_selection=True)
+        return True
 
     def _save_level(self):
         if self.current_idx < 0:
