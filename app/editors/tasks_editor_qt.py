@@ -926,7 +926,7 @@ class TasksEditorQt(QMainWindow):
 
     def _build_skills_card(self):
         """Карточка со всеми микронавыками задания рядом с предпросмотром."""
-        card = Card(margins=(14, 12, 14, 12), spacing=8)
+        card = Card(margins=(12, 10, 12, 10), spacing=6)
 
         head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
@@ -934,40 +934,13 @@ class TasksEditorQt(QMainWindow):
         title.setProperty("role", "cardTitle")
         head.addWidget(title)
         head.addStretch(1)
-        self.task_skills_count_badge = QLabel("0 / 0")
+        self.task_skills_count_badge = QLabel("0/0")
         self.task_skills_count_badge.setProperty("role", "pill")
         self.task_skills_count_badge.setToolTip(
             "Сколько микронавыков отмечено у задания"
         )
         head.addWidget(self.task_skills_count_badge)
         card.body.addLayout(head)
-
-        self.task_skill_search = QLineEdit()
-        self.task_skill_search.setPlaceholderText("Поиск микронавыка…")
-        self.task_skill_search.setClearButtonEnabled(True)
-        self.task_skill_search.textChanged.connect(self._apply_task_skills_search)
-        card.body.addWidget(self.task_skill_search)
-
-        buttons = QHBoxLayout()
-        buttons.setSpacing(6)
-        clear_btn = make_button(
-            "Снять все", "ghost", "fa5s.times-circle",
-            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
-        )
-        clear_btn.setToolTip("Снять отметки со всех микронавыков задания")
-        clear_btn.clicked.connect(self._clear_task_skills_selection)
-        buttons.addWidget(clear_btn)
-        buttons.addStretch(1)
-        card.body.addLayout(buttons)
-
-        hint = QLabel("Сохранение — внизу.")
-        hint.setToolTip("Отметьте навыки и нажмите «Сохранить» внизу.")
-        hint.setWordWrap(True)
-        hint.setStyleSheet(
-            f"color: {Theme.TEXT_TERTIARY}; "
-            f"font-size: {Theme.FONT_SIZE_CAPTION}px; background: transparent;"
-        )
-        card.body.addWidget(hint)
 
         self.task_skills_table = make_table(["Навык", "Приоритет"], parent=self)
         self.task_skills_table.setSelectionMode(QAbstractItemView.NoSelection)
@@ -976,6 +949,7 @@ class TasksEditorQt(QMainWindow):
         self.task_skills_table.verticalHeader().setVisible(False)
         self.task_skills_table.verticalHeader().setDefaultSectionSize(30)
         header = self.task_skills_table.horizontalHeader()
+        header.setVisible(False)
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         header.setSectionResizeMode(1, QHeaderView.Fixed)
@@ -2077,7 +2051,6 @@ class TasksEditorQt(QMainWindow):
                 table.setCellWidget(row, 1, combo)
 
             self._update_task_skills_count()
-            self._apply_task_skills_search()
         except Exception as exc:  # noqa: BLE001 — база занята или недоступна
             self._skills_loaded_path = ""
             if hasattr(self, "save_preview_btn"):
@@ -2088,7 +2061,7 @@ class TasksEditorQt(QMainWindow):
 
     def _clear_task_skills_header(self) -> None:
         if hasattr(self, "task_skills_count_badge"):
-            self.task_skills_count_badge.setText("0 / 0")
+            self.task_skills_count_badge.setText("0/0")
         if hasattr(self, "save_preview_btn"):
             self.save_preview_btn.setEnabled(False)
 
@@ -2118,42 +2091,10 @@ class TasksEditorQt(QMainWindow):
             and item.checkState() == Qt.Checked
         )
         total = table.rowCount()
-        self.task_skills_count_badge.setText(f"{selected} / {total}")
+        self.task_skills_count_badge.setText(f"{selected}/{total}")
         self.task_skills_count_badge.setToolTip(
             f"Отмечено микронавыков: {selected}. Доступно для задания: {total}."
         )
-
-    def _apply_task_skills_search(self, *args) -> None:
-        table = getattr(self, "task_skills_table", None)
-        if table is None:
-            return
-        query = (
-            self.task_skill_search.text().strip().lower()
-            if hasattr(self, "task_skill_search")
-            else ""
-        )
-        for row in range(table.rowCount()):
-            item = table.item(row, 0)
-            name = item.text().lower() if item is not None else ""
-            table.setRowHidden(row, bool(query) and query not in name)
-
-    def _clear_task_skills_selection(self) -> None:
-        table = getattr(self, "task_skills_table", None)
-        if table is None or table.rowCount() == 0:
-            return
-        table.blockSignals(True)
-        try:
-            for row in range(table.rowCount()):
-                item = table.item(row, 0)
-                if item is not None:
-                    item.setCheckState(Qt.Unchecked)
-                combo = table.cellWidget(row, 1)
-                if combo is not None:
-                    combo.setEnabled(False)
-        finally:
-            table.blockSignals(False)
-        self._skills_dirty = True
-        self._update_task_skills_count()
 
     def _save_task_skills(self, quiet: bool = False) -> bool:
         """Записывает отмеченные микронавыки текущего задания в базу."""
