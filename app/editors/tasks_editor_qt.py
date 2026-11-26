@@ -64,11 +64,6 @@ from app.editors.task_dialogs_qt import show_add_task_dialog, show_error_managem
 #: Приоритеты микронавыков в задании и их веса (как в редакторе навыков).
 _SKILL_PRIORITIES = ("низкий", "средний", "высокий")
 _SKILL_WEIGHTS = {"низкий": 0.3, "средний": 0.6, "высокий": 0.9}
-_SKILL_PRIORITY_COLORS = {
-    "высокий": Theme.DANGER,
-    "средний": Theme.WARNING,
-    "низкий": Theme.PRIMARY,
-}
 
 
 def _skill_priority_from_weight(weight) -> str:
@@ -666,7 +661,6 @@ class TasksEditorQt(QMainWindow):
         self.tabs.setUsesScrollButtons(True)
         self._build_text_tab()
         self._build_image_tab()
-        self._build_skills_tab()
         self.tabs.setCurrentIndex(self._image_tab_index)
         splitter.addWidget(self.tabs)
 
@@ -846,57 +840,14 @@ class TasksEditorQt(QMainWindow):
         self.image_label.show_message("Загрузка списка заданий…")
         image_card.body.addWidget(self.image_label, 1)
 
-        quick_card = Card(margins=(14, 12, 14, 12), spacing=8)
-        quick_card.setMinimumWidth(210)
-        quick_card.setMaximumWidth(300)
-        quick_head = QHBoxLayout()
-        quick_head.setContentsMargins(0, 0, 0, 0)
-        quick_title = QLabel("Микронавыки")
-        quick_title.setProperty("role", "cardTitle")
-        quick_head.addWidget(quick_title)
-        quick_head.addStretch()
-        self.quick_skills_badge = QLabel("0")
-        self.quick_skills_badge.setProperty("role", "pill")
-        self.quick_skills_badge.setToolTip("Сколько микронавыков назначено заданию")
-        quick_head.addWidget(self.quick_skills_badge)
-        quick_card.body.addLayout(quick_head)
-
-        self.quick_skills_empty = QLabel("Микронавыки не назначены")
-        self.quick_skills_empty.setWordWrap(True)
-        self.quick_skills_empty.setAlignment(Qt.AlignCenter)
-        self.quick_skills_empty.setStyleSheet(
-            f"color: {Theme.TEXT_TERTIARY}; "
-            f"font-size: {Theme.FONT_SIZE_CAPTION}px; background: transparent;"
-        )
-        quick_card.body.addWidget(self.quick_skills_empty, 1)
-
-        self.quick_skills_table = make_table(["Навык", "Приоритет"], parent=self)
-        self.quick_skills_table.setSelectionMode(QAbstractItemView.NoSelection)
-        self.quick_skills_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.quick_skills_table.setWordWrap(False)
-        self.quick_skills_table.setFocusPolicy(Qt.NoFocus)
-        self.quick_skills_table.verticalHeader().setVisible(False)
-        self.quick_skills_table.verticalHeader().setDefaultSectionSize(30)
-        quick_header = self.quick_skills_table.horizontalHeader()
-        quick_header.setSectionResizeMode(0, QHeaderView.Stretch)
-        quick_header.setSectionResizeMode(1, QHeaderView.Fixed)
-        self.quick_skills_table.setColumnWidth(1, 90)
-        self.quick_skills_table.setVisible(False)
-        quick_card.body.addWidget(self.quick_skills_table, 1)
-
-        self.quick_skills_edit_btn = make_button(
-            "Редактировать", "ghost", "fa5s.pen", parent=self,
-            height=Theme.CONTROL_HEIGHT_SM, padding="0 10px",
-        )
-        self.quick_skills_edit_btn.setToolTip("Открыть вкладку «Микронавыки»")
-        self.quick_skills_edit_btn.setEnabled(False)
-        self.quick_skills_edit_btn.clicked.connect(self._open_task_skills_tab)
-        quick_card.body.addWidget(self.quick_skills_edit_btn)
+        skills_card = self._build_skills_card()
+        skills_card.setMinimumWidth(240)
+        skills_card.setMaximumWidth(360)
 
         preview_row = QHBoxLayout()
         preview_row.setSpacing(10)
         preview_row.addWidget(image_card, 1)
-        preview_row.addWidget(quick_card, 0)
+        preview_row.addWidget(skills_card, 0)
         image_layout.addLayout(preview_row, 1)
 
         info_card = Card(margins=(14, 10, 14, 10), spacing=6)
@@ -934,12 +885,16 @@ class TasksEditorQt(QMainWindow):
         right_form.addRow("Эталонный уровень", self.ref_level_spin)
         fields.addLayout(right_form, 1)
 
-        save_level_btn = make_button(
-            "Сохранить уровень", "primary", "fa5s.save", parent=self,
+        self.save_preview_btn = make_button(
+            "Сохранить", "primary", "fa5s.save", parent=self,
             height=Theme.CONTROL_HEIGHT_SM, padding="0 10px",
         )
-        save_level_btn.clicked.connect(self._save_level)
-        fields.addWidget(save_level_btn, 0, Qt.AlignBottom)
+        self.save_preview_btn.setToolTip(
+            "Сохранить уровень задания и отмеченные микронавыки"
+        )
+        self.save_preview_btn.setEnabled(False)
+        self.save_preview_btn.clicked.connect(self._save_preview_changes)
+        fields.addWidget(self.save_preview_btn, 0, Qt.AlignBottom)
         info_card.body.addLayout(fields)
 
         move_row = QHBoxLayout()
@@ -969,26 +924,17 @@ class TasksEditorQt(QMainWindow):
         except Exception:
             pass
 
-    def _build_skills_tab(self):
-        skills_tab = QWidget()
-        skills_layout = QVBoxLayout(skills_tab)
-        skills_layout.setContentsMargins(12, 12, 12, 12)
-        skills_layout.setSpacing(10)
-
+    def _build_skills_card(self):
+        """Карточка со всеми микронавыками задания рядом с предпросмотром."""
         card = Card(margins=(14, 12, 14, 12), spacing=8)
+
         head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
-        title = QLabel("Микронавыки задания")
+        title = QLabel("Микронавыки")
         title.setProperty("role", "cardTitle")
         head.addWidget(title)
-        self.skills_task_label = QLabel("Задание не выбрано")
-        self.skills_task_label.setSizePolicy(
-            QSizePolicy.Expanding, QSizePolicy.Preferred
-        )
-        self.skills_task_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.skills_task_label.setMinimumWidth(0)
-        head.addWidget(self.skills_task_label, 1)
-        self.task_skills_count_badge = QLabel("0")
+        head.addStretch(1)
+        self.task_skills_count_badge = QLabel("0 / 0")
         self.task_skills_count_badge.setProperty("role", "pill")
         self.task_skills_count_badge.setToolTip(
             "Сколько микронавыков отмечено у задания"
@@ -996,71 +942,49 @@ class TasksEditorQt(QMainWindow):
         head.addWidget(self.task_skills_count_badge)
         card.body.addLayout(head)
 
-        hint = QLabel(
-            "Отметьте нужные микронавыки и укажите приоритет. "
-            "Изменения применяются кнопкой «Сохранить»."
-        )
-        hint.setWordWrap(True)
-        hint.setStyleSheet(
-            f"color: {Theme.TEXT_TERTIARY}; font-size: {Theme.FONT_SIZE_CAPTION}px;"
-            "background: transparent;"
-        )
-        card.body.addWidget(hint)
-
-        toolbar = QHBoxLayout()
-        toolbar.setSpacing(6)
         self.task_skill_search = QLineEdit()
-        self.task_skill_search.setPlaceholderText("Поиск микронавыка по названию…")
+        self.task_skill_search.setPlaceholderText("Поиск микронавыка…")
         self.task_skill_search.setClearButtonEnabled(True)
-        self.task_skill_search.setMinimumWidth(140)
         self.task_skill_search.textChanged.connect(self._apply_task_skills_search)
-        toolbar.addWidget(self.task_skill_search, 1)
+        card.body.addWidget(self.task_skill_search)
 
+        buttons = QHBoxLayout()
+        buttons.setSpacing(6)
         clear_btn = make_button(
             "Снять все", "ghost", "fa5s.times-circle",
             height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 10px",
         )
         clear_btn.setToolTip("Снять отметки со всех микронавыков задания")
         clear_btn.clicked.connect(self._clear_task_skills_selection)
-        toolbar.addWidget(clear_btn)
+        buttons.addWidget(clear_btn)
+        buttons.addStretch(1)
+        card.body.addLayout(buttons)
 
-        self.save_task_skills_btn = make_button(
-            "Сохранить", "primary", "fa5s.save",
-            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 12px",
+        hint = QLabel("Сохранение — внизу.")
+        hint.setToolTip("Отметьте навыки и нажмите «Сохранить» внизу.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet(
+            f"color: {Theme.TEXT_TERTIARY}; "
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; background: transparent;"
         )
-        self.save_task_skills_btn.setToolTip("Записать набор микронавыков задания в базу")
-        self.save_task_skills_btn.clicked.connect(self._save_task_skills)
-        self.save_task_skills_btn.setEnabled(False)
-        toolbar.addWidget(self.save_task_skills_btn)
-        card.body.addLayout(toolbar)
+        card.body.addWidget(hint)
 
         self.task_skills_table = make_table(["Навык", "Приоритет"], parent=self)
         self.task_skills_table.setSelectionMode(QAbstractItemView.NoSelection)
         self.task_skills_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.task_skills_table.setWordWrap(False)
         self.task_skills_table.verticalHeader().setVisible(False)
-        self.task_skills_table.verticalHeader().setDefaultSectionSize(34)
+        self.task_skills_table.verticalHeader().setDefaultSectionSize(30)
         header = self.task_skills_table.horizontalHeader()
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         header.setSectionResizeMode(1, QHeaderView.Fixed)
-        self.task_skills_table.setColumnWidth(1, 128)
+        self.task_skills_table.setColumnWidth(1, 104)
         self.task_skills_table.itemChanged.connect(
             self._on_task_skill_item_changed
         )
         card.body.addWidget(self.task_skills_table, 1)
-        skills_layout.addWidget(card, 1)
-
-        self._skills_tab_index = self.tabs.addTab(skills_tab, "Микронавыки")
-        try:
-            import qtawesome as qta
-
-            self.tabs.setTabIcon(
-                self._skills_tab_index,
-                qta.icon("fa5s.tags", color=Theme.TEXT_TERTIARY),
-            )
-        except Exception:
-            pass
+        return card
 
     def closeEvent(self, event):
         """Не закрываем окно, пока несохранённые микронавыки не записаны."""
@@ -2083,61 +2007,6 @@ class TasksEditorQt(QMainWindow):
         if path != self._skills_loaded_path:
             self._load_task_skills_tab()
 
-    def _open_task_skills_tab(self) -> None:
-        if not getattr(self, "_skills_loaded_path", ""):
-            return
-        index = getattr(self, "_skills_tab_index", -1)
-        if 0 <= index < self.tabs.count():
-            self.tabs.setCurrentIndex(index)
-
-    def _set_quick_skills(self, rows) -> None:
-        """Обновляет компактный список микронавыков рядом с предпросмотром."""
-        table = getattr(self, "quick_skills_table", None)
-        if table is None:
-            return
-        rank = {"высокий": 0, "средний": 1, "низкий": 2}
-        ordered = sorted(
-            rows,
-            key=lambda row: (
-                rank.get(_skill_priority_from_weight(row[2]), 3),
-                str(row[1]).lower(),
-            ),
-        )
-        table.setRowCount(0)
-        for skill_id, skill_name, weight in ordered:
-            row = table.rowCount()
-            table.insertRow(row)
-
-            name_item = QTableWidgetItem(str(skill_name))
-            name_item.setData(Qt.UserRole, skill_id)
-            name_item.setToolTip(str(skill_name))
-            name_item.setFlags(Qt.ItemIsEnabled)
-            table.setItem(row, 0, name_item)
-
-            priority = _skill_priority_from_weight(weight)
-            priority_item = QTableWidgetItem(priority.capitalize())
-            priority_item.setTextAlignment(Qt.AlignCenter)
-            priority_item.setForeground(
-                QColor(_SKILL_PRIORITY_COLORS.get(priority, Theme.TEXT_TERTIARY))
-            )
-            priority_item.setToolTip(f"Приоритет: {priority}")
-            priority_item.setFlags(Qt.ItemIsEnabled)
-            table.setItem(row, 1, priority_item)
-
-        count = len(ordered)
-        if hasattr(self, "quick_skills_badge"):
-            self.quick_skills_badge.setText(str(count))
-            self.quick_skills_badge.setToolTip(
-                f"Назначено микронавыков: {count}"
-            )
-        if hasattr(self, "quick_skills_empty"):
-            self.quick_skills_empty.setVisible(count == 0)
-        table.setVisible(count > 0)
-        if hasattr(self, "quick_skills_edit_btn"):
-            self.quick_skills_edit_btn.setEnabled(
-                bool(getattr(self, "_skills_loaded_path", ""))
-            )
-
     def _load_task_skills_tab(self):
         """Показывает справочник микронавыков текущего номера задания."""
         table = getattr(self, "task_skills_table", None)
@@ -2154,9 +2023,7 @@ class TasksEditorQt(QMainWindow):
             task = self.tasks[self.current_idx]
             path = task.get("image_path", "")
             self._skills_loaded_path = path
-            self.skills_task_label.setText(path or "Задание не выбрано")
-            self.skills_task_label.setToolTip(path)
-            self.save_task_skills_btn.setEnabled(bool(path))
+            self.save_preview_btn.setEnabled(bool(path))
             if not path:
                 self._clear_task_skills_header()
                 return
@@ -2210,26 +2077,20 @@ class TasksEditorQt(QMainWindow):
                 table.setCellWidget(row, 1, combo)
 
             self._update_task_skills_count()
-            self._set_quick_skills(assigned_rows)
             self._apply_task_skills_search()
         except Exception as exc:  # noqa: BLE001 — база занята или недоступна
             self._skills_loaded_path = ""
-            if hasattr(self, "save_task_skills_btn"):
-                self.save_task_skills_btn.setEnabled(False)
-            self._set_quick_skills([])
+            if hasattr(self, "save_preview_btn"):
+                self.save_preview_btn.setEnabled(False)
             self._show_toast(f"Не удалось прочитать микронавыки: {exc}", error=True)
         finally:
             table.blockSignals(False)
 
     def _clear_task_skills_header(self) -> None:
-        if hasattr(self, "skills_task_label"):
-            self.skills_task_label.setText("Задание не выбрано")
-            self.skills_task_label.setToolTip("")
         if hasattr(self, "task_skills_count_badge"):
-            self.task_skills_count_badge.setText("0")
-        if hasattr(self, "save_task_skills_btn"):
-            self.save_task_skills_btn.setEnabled(False)
-        self._set_quick_skills([])
+            self.task_skills_count_badge.setText("0 / 0")
+        if hasattr(self, "save_preview_btn"):
+            self.save_preview_btn.setEnabled(False)
 
     def _on_task_skill_item_changed(self, item) -> None:
         if item is None or item.column() != 0:
@@ -2257,7 +2118,7 @@ class TasksEditorQt(QMainWindow):
             and item.checkState() == Qt.Checked
         )
         total = table.rowCount()
-        self.task_skills_count_badge.setText(f"Выбрано: {selected} из {total}")
+        self.task_skills_count_badge.setText(f"{selected} / {total}")
         self.task_skills_count_badge.setToolTip(
             f"Отмечено микронавыков: {selected}. Доступно для задания: {total}."
         )
@@ -2308,7 +2169,6 @@ class TasksEditorQt(QMainWindow):
 
         table = self.task_skills_table
         selected = []
-        quick_rows = []
         for row in range(table.rowCount()):
             item = table.item(row, 0)
             if item is None or item.checkState() != Qt.Checked:
@@ -2318,7 +2178,6 @@ class TasksEditorQt(QMainWindow):
             priority = combo.currentData() if combo is not None else "средний"
             weight = _SKILL_WEIGHTS.get(priority, 0.6)
             selected.append((int(skill_id), weight))
-            quick_rows.append((int(skill_id), item.text(), weight))
 
         try:
             save_task_skills(_state.filepath, path, selected)
@@ -2327,7 +2186,6 @@ class TasksEditorQt(QMainWindow):
             return False
 
         self._skills_dirty = False
-        self._set_quick_skills(quick_rows)
         if selected:
             self._task_skill_map[path] = {skill_id for skill_id, _w in selected}
         else:
@@ -2356,9 +2214,11 @@ class TasksEditorQt(QMainWindow):
             self._show_toast(message)
         return True
 
-    def _save_level(self):
+    def _save_level(self, quiet: bool = False) -> bool:
         if self.current_idx < 0:
-            return
+            if not quiet:
+                self._show_toast("Сначала выберите задание", error=True)
+            return False
         task = self.tasks[self.current_idx]
         path = task.get("image_path", "")
         new_level = self.level_spin.value()
@@ -2366,8 +2226,9 @@ class TasksEditorQt(QMainWindow):
         old_level = task.get("level", "—")
         task_id = task.get("id")
         if task_id is None:
-            self._show_toast("Задание не найдено в базе", error=True)
-            return
+            if not quiet:
+                self._show_toast("Задание не найдено в базе", error=True)
+            return False
         try:
             # Только уровни: ответ, изменённый в другой вкладке, не трогаем.
             set_tasks_level(
@@ -2381,12 +2242,75 @@ class TasksEditorQt(QMainWindow):
                 cell.setText(str(new_level))
             self._sync_text_levels({path: (new_level, new_ref)})
             self._mark_levels_changed()
+            if not quiet:
+                log_action(
+                    f"Изменён уровень задания {path}: {old_level} → {new_level}"
+                )
+                self._show_toast("Уровень задания обновлён")
+            return True
+        except Exception as e:
+            self._show_toast(f"Ошибка сохранения: {e}", error=True)
+            return False
+
+    def _save_preview_changes(self) -> None:
+        """Единая кнопка «Сохранить»: уровень и микронавыки задания."""
+        if not (0 <= self.current_idx < len(self.tasks)):
+            self._show_toast("Сначала выберите задание", error=True)
+            return
+        task = self.tasks[self.current_idx]
+        path = task.get("image_path", "")
+        if not path:
+            self._show_toast("Сначала выберите задание", error=True)
+            return
+
+        old_level = int(task.get("level", 0) or 0)
+        old_ref = int(task.get("reference_level", 0) or 0)
+        new_level = self.level_spin.value()
+        new_ref = self.ref_level_spin.value()
+        level_changed = new_level != old_level or new_ref != old_ref
+        skills_changed = bool(self._skills_dirty)
+        if not level_changed and not skills_changed:
+            self._show_toast("Изменений нет")
+            return
+
+        if level_changed:
+            if not self._save_level(quiet=True):
+                return
             log_action(
                 f"Изменён уровень задания {path}: {old_level} → {new_level}"
             )
-            self._show_toast("Уровень задания обновлён")
-        except Exception as e:
-            self._show_toast(f"Ошибка сохранения: {e}", error=True)
+
+        saved_count = 0
+        needs_refresh = False
+        if skills_changed:
+            if not self._save_task_skills(quiet=True):
+                return
+            saved_count = len(self._task_skill_map.get(path, ()))
+            log_action(
+                f"Микронавыки задания {path}: сохранено {saved_count}"
+            )
+            try:
+                app_bridge.skills_editor_saved.emit()
+            except Exception:
+                pass
+            if (
+                self._skill_filter_id is not None
+                and self._skill_filter_id
+                not in self._task_skill_map.get(path, ())
+            ):
+                self._filters_dirty = True
+                self._style_refresh_table_button()
+                needs_refresh = True
+
+        parts = []
+        if level_changed:
+            parts.append("уровень")
+        if skills_changed:
+            parts.append(f"микронавыки ({saved_count})")
+        message = "Сохранено: " + " · ".join(parts)
+        if needs_refresh:
+            message += " · нажмите «Обновить таблицу»"
+        self._show_toast(message)
 
     def _move_task(self):
         if self.current_idx < 0:
