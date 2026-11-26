@@ -106,6 +106,8 @@ class TasksEditorQt(QMainWindow):
         #: Задание, для которого сейчас открыта вкладка «Микронавыки».
         self._skills_loaded_path = ""
         self._skills_dirty = False
+        #: Есть изменения фильтров/сортировки, ещё не применённые к таблице.
+        self._filters_dirty = False
         self.sort_mode = "date_desc"
         self.current_idx = -1
         self._preview_path = ""
@@ -246,7 +248,8 @@ class TasksEditorQt(QMainWindow):
         self.search_input.setPlaceholderText("Файл, путь или ответ…")
         self.search_input.setClearButtonEnabled(True)
         self.search_input.setMinimumWidth(200)
-        self.search_input.textChanged.connect(self._on_search_changed)
+        self.search_input.textChanged.connect(self._mark_filters_dirty)
+        self.search_input.returnPressed.connect(self._apply_filters_now)
         search_row.addWidget(self.search_input)
         filter_bar.addWidget(search_holder)
 
@@ -276,6 +279,17 @@ class TasksEditorQt(QMainWindow):
         self.turn_off_btn.setToolTip("Выключить выбранные задания в тестах (Пробел)")
         self.turn_off_btn.clicked.connect(lambda: self._bulk_set_active(self._selected_tasks(), False))
         filter_bar.addWidget(self.turn_off_btn)
+
+        filter_bar.addSpacing(6)
+        self.refresh_table_btn = make_button(
+            "Обновить таблицу", "secondary", "fa5s.filter",
+            height=Theme.CONTROL_HEIGHT_SM, parent=self, padding="0 12px",
+        )
+        self.refresh_table_btn.setToolTip(
+            "Применить выбранные фильтры и перестроить таблицу"
+        )
+        self.refresh_table_btn.clicked.connect(self._apply_filters_now)
+        filter_bar.addWidget(self.refresh_table_btn)
         layout.addWidget(filter_bar)
 
         splitter = QSplitter(Qt.Horizontal)
@@ -803,12 +817,39 @@ class TasksEditorQt(QMainWindow):
         self.toast.setVisible(True)
         self._toast_timer.start(2800)
 
-    def _on_search_changed(self, text):
+    def _mark_filters_dirty(self, *args) -> None:
+        """Отмечает изменения, которые ждут кнопку «Обновить таблицу»."""
+        self._filters_dirty = True
+        self._style_refresh_table_button()
+
+    def _mark_levels_changed(self) -> None:
+        """Уровни влияют на порядок только при сортировке по уровню."""
+        if self.sort_mode in ("level_desc", "level_asc"):
+            self._mark_filters_dirty()
+
+    def _style_refresh_table_button(self) -> None:
+        button = getattr(self, "refresh_table_btn", None)
+        if button is None:
+            return
+        dirty = bool(getattr(self, "_filters_dirty", False))
+        restyle_button(button, "soft" if dirty else "secondary")
+        button.setText("Обновить таблицу •" if dirty else "Обновить таблицу")
+        button.setToolTip(
+            "Таблица не обновлена после последних изменений. "
+            "Нажмите, чтобы перестроить её"
+            if dirty
+            else "Применить выбранные фильтры и перестроить таблицу"
+        )
+
+    def _apply_filters_now(self) -> None:
+        """Применяет выбранные фильтры к таблице по кнопке."""
         self._apply_filter_and_sort(preserve_selection=True)
+        if not self._filters_dirty:
+            self._show_toast("Таблица обновлена")
 
     def _on_skill_filter_changed(self, idx):
         self._skill_filter_id = self.skill_combo.currentData()
-        self._apply_filter_and_sort(preserve_selection=True)
+        self._mark_filters_dirty()
 
     def _populate_skill_filter(self, catalog) -> None:
         """Заполняет список микронавыков, сохраняя выбранный."""
@@ -832,7 +873,7 @@ class TasksEditorQt(QMainWindow):
     def _on_sort_changed(self, idx):
         self.sort_mode = self.sort_combo.currentData() or "date_desc"
         self._sync_level_sort_button()
-        self._apply_filter_and_sort(preserve_selection=True)
+        self._mark_filters_dirty()
 
     def _toggle_level_sort(self) -> None:
         """Кнопка «По уровню»: сложные → простые → сложные."""
@@ -868,7 +909,7 @@ class TasksEditorQt(QMainWindow):
         for k, btn in self.filter_btns.items():
             restyle_button(btn, "soft" if k == value else "secondary")
         self.task_filter = None if value == "Все" else value
-        self._apply_filter_and_sort(preserve_selection=False)
+        self._mark_filters_dirty()
 
     def _load_tasks(self, selected_path=None, selected_paths=None):
         # Несохранённые отметки навыков применяем перед перечитыванием банка.
@@ -927,6 +968,8 @@ class TasksEditorQt(QMainWindow):
         # Отметки навыков не должны теряться при смене фильтра.
         if self._skills_dirty and not self._save_task_skills(quiet=True):
             return
+        self._filters_dirty = False
+        self._style_refresh_table_button()
         current_path = selected_path
         if not current_path and preserve_selection and 0 <= self.current_idx < len(self.tasks):
             current_path = self.tasks[self.current_idx].get("image_path")
@@ -1145,7 +1188,7 @@ class TasksEditorQt(QMainWindow):
     def _toggle_show_inactive(self, checked: bool) -> None:
         self._show_inactive = bool(checked)
         self._style_show_inactive_button()
-        self._apply_filter_and_sort(preserve_selection=True)
+        self._mark_filters_dirty()
 
     def _toggle_selected_active(self) -> None:
         """Пробел: если все выделенные активны — выключить, иначе включить."""
@@ -1370,6 +1413,7 @@ class TasksEditorQt(QMainWindow):
             if current.get("id") in {t.get("id") for t in targets}:
                 self.level_spin.setValue(level)
         self._sync_text_levels(level_updates)
+        self._mark_levels_changed()
         log_action(f"Задания: уровень {level} задан для {changed}")
         self._show_toast(f"Уровень {level} задан для заданий: {changed}")
 
@@ -1414,6 +1458,7 @@ class TasksEditorQt(QMainWindow):
             if current.get("id") in {t.get("id") for t in targets}:
                 self.level_spin.setValue(int(current.get("level", 0)))
         self._sync_text_levels(level_updates)
+        self._mark_levels_changed()
         log_action(f"Задания: уровень сброшен к эталонному для {changed}")
         self._show_toast(f"Уровень сброшен к эталонному: {changed}")
 
@@ -1617,7 +1662,7 @@ class TasksEditorQt(QMainWindow):
         всех открытых редакторах, и список прыгал бы под курсором на
         каждый клик. Счётчики графиков пересчитываются по mtime базы.
         """
-        if not self._show_inactive:
+        if not self._show_inactive and not self._filters_dirty:
             paths = {
                 self.tasks[row].get("image_path", "")
                 for row in self._selected_rows()
@@ -1897,20 +1942,16 @@ class TasksEditorQt(QMainWindow):
                 pass
 
             message = f"Сохранено микронавыков: {len(selected)}"
-            if self._skill_filter_id is not None:
-                still_matches = (
-                    self._skill_filter_id
-                    in self._task_skill_map.get(path, ())
-                )
-                if not still_matches:
-                    # Не прячем сохраняемое задание: если оно перестало
-                    # подходить под фильтр, показываем список без фильтра.
-                    self.skill_combo.blockSignals(True)
-                    self.skill_combo.setCurrentIndex(0)
-                    self.skill_combo.blockSignals(False)
-                    self._skill_filter_id = None
-                    message += " · фильтр по микронавыку сброшен"
-                    self._apply_filter_and_sort(preserve_selection=True)
+            if (
+                self._skill_filter_id is not None
+                and self._skill_filter_id
+                not in self._task_skill_map.get(path, ())
+            ):
+                # Таблицу не перестраиваем: отмечаем, что её можно обновить
+                # вручную, когда пользователь закончит редактирование.
+                self._filters_dirty = True
+                self._style_refresh_table_button()
+                message += " · нажмите «Обновить таблицу»"
             self._show_toast(message)
         return True
 
@@ -1938,6 +1979,7 @@ class TasksEditorQt(QMainWindow):
             if cell is not None:
                 cell.setText(str(new_level))
             self._sync_text_levels({path: (new_level, new_ref)})
+            self._mark_levels_changed()
             log_action(
                 f"Изменён уровень задания {path}: {old_level} → {new_level}"
             )
