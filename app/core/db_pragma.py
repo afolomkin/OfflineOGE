@@ -248,15 +248,21 @@ def apply_open_pragmas(connection: sqlite3.Connection, filepath: str) -> None:
     на сдачу одной работы (запись в базу раз в тест), а риск несопоставим:
     режим закрепляется в заголовке файла базы, а школьная папка данных лежит
     на сетевой шаре, где WAL не работает и база может не открыться.
+
+    ``PRAGMA optimize`` выполняется только для локального файла. На шаре он
+    может запустить ``ANALYZE``, то есть запись в базу в обход общего замка
+    записи: соединение открывается в любом потоке, в том числе когда пишет
+    другая копия программы. Лишние записи на SMB здесь дороже пользы от
+    обновлённой статистики — база и так небольшая.
     """
+
+    def _open_actions() -> None:
+        _normalize_journal_mode(connection, filepath)
+        if is_local_path(filepath):
+            _run_optimize(connection)
+
     _apply_page_pragmas(connection, filepath)
-    _with_short_busy(
-        connection,
-        lambda: (
-            _normalize_journal_mode(connection, filepath),
-            _run_optimize(connection),
-        ),
-    )
+    _with_short_busy(connection, _open_actions)
 
 
 def apply_read_pragmas(connection: sqlite3.Connection, filepath: str = "") -> None:

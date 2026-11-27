@@ -62,16 +62,31 @@ HEARTBEAT_PREFIX = "hb."
 PROBE_PREFIX = ".now."
 
 #: Через сколько секунд молчания аренда считается брошенной.
-LEASE_TTL_SECONDS = 6.0
+#:
+#: На школьной шаре один только ``fsync`` при commit может идти дольше
+#: десяти секунд: канал 100 Мбит делят база, обновление программы и копии
+#: базы. Прежние 6 секунд приводили к тому, что замок «перехватывали» у
+#: живого писателя, и две копии одновременно лезли в SQLite. 45 секунд —
+#: это девять пропущенных heartbeat: перехват остаётся возможным, но
+#: только после настоящей потери связи, а не после одной медленной записи.
+LEASE_TTL_SECONDS = 45.0
 
 #: Сколько ждать замок, прежде чем вернуть ``False`` (уйти в очередь).
 ACQUIRE_BUDGET_SECONDS = 1.0
 
 #: Таймаут одной файловой операции: зависший SMB не должен держать урок.
-IO_TIMEOUT_SECONDS = 1.5
+IO_TIMEOUT_SECONDS = 2.0
+
+#: Отдельный, более щедрый таймаут heartbeat: он идёт в фоновом потоке,
+#: и «моргнувшая» шара не должна объявлять аренду потерянной.
+HEARTBEAT_TIMEOUT_SECONDS = 8.0
 
 #: Как часто владелец обновляет heartbeat.
-HEARTBEAT_SECONDS = 2.0
+HEARTBEAT_SECONDS = 5.0
+
+#: Пауза перед перехватом: второй замер возраста должен подтвердить,
+#: что владелец действительно молчит (на SMB время файла «прыгает»).
+STEAL_CONFIRM_SECONDS = 0.5
 
 #: Пауза между попытками захвата (случайная, чтобы копии не бились в такт).
 POLL_MIN_SECONDS = 0.03
@@ -392,6 +407,30 @@ def _steal_lock(label: str) -> bool:
     return True
 
 
+def _stale_confirmed(holder: Holder | None) -> bool:
+    """Дважды подтверждает, что аренда просрочена, и только потом даёт перехват.
+
+    На SMB время изменения файла может «прыгать»: один замер легко принять
+    за смерть владельца. Живой писатель, у которого просто затянулся commit,
+    не должен терять замок — иначе две копии одновременно полезут в SQLite.
+    """
+    if holder is None:
+        age = max(0.0, _server_now() - _mtime(_lock_path()))
+    else:
+        age = _holder_age(holder)
+    if age <= LEASE_TTL_SECONDS:
+        return False
+
+    time.sleep(STEAL_CONFIRM_SECONDS)
+
+    current = _read_holder_file()
+    if current is None:
+        age = max(0.0, _server_now() - _mtime(_lock_path()))
+    else:
+        age = _holder_age(current)
+    return age > LEASE_TTL_SECONDS
+
+
 def _attempt(label: str, budget: float) -> bool:
     """Цикл попыток захвата: создать, дождаться, перехватить просроченный."""
     deadline = time.monotonic() + max(0.0, budget)
@@ -402,10 +441,9 @@ def _attempt(label: str, budget: float) -> bool:
         holder = _read_holder_file()
         if holder is None:
             # Полузаписанный или пустой файл: смотрим только на его время.
-            age = max(0.0, _server_now() - _mtime(_lock_path()))
-            if age > LEASE_TTL_SECONDS and _steal_lock(label):
+            if _stale_confirmed(None) and _steal_lock(label):
                 return True
-        elif _holder_age(holder) > LEASE_TTL_SECONDS:
+        elif _stale_confirmed(holder):
             if _steal_lock(label):
                 return True
 
@@ -467,11 +505,20 @@ def _heartbeat_loop() -> None:
             if _depth <= 0 or not _held:
                 continue
             token = _token
-        alive = _run_io(_touch, timeout=IO_TIMEOUT_SECONDS, default=False)
-        if not alive:
+        alive = _run_io(_touch, timeout=HEARTBEAT_TIMEOUT_SECONDS, default=False)
+        if alive:
             with _state_lock:
                 if _token == token:
-                    _lost = True
+                    _lost = False
+            continue
+        # Отличаем «замок перехватили» от «сеть моргнула»: если файл замка
+        # всё ещё наш, аренда не потеряна. Иначе одна медленная запись на
+        # загруженной шаре объявляла бы замок чужим, и копия продолжала бы
+        # писать, считая себя никем.
+        ours = _run_io(_read_token, timeout=IO_TIMEOUT_SECONDS, default=token)
+        with _state_lock:
+            if _token == token:
+                _lost = ours != token
 
 
 def _start_heartbeat() -> None:
@@ -568,6 +615,10 @@ def acquire(label: str = "", *, timeout: float | None = None) -> bool:
             if _depth > 0:
                 # Этот процесс уже держит замок: вторая запись в нём
                 # сериализуется обычными блокировками SQLite, без сети.
+                # Но если heartbeat увидел чужой токен, замок больше не наш
+                # и новую запись начинать нельзя.
+                if _lost:
+                    return False
                 _depth += 1
                 return True
 

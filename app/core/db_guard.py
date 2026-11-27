@@ -450,6 +450,16 @@ def _in_transaction(connection: sqlite3.Connection) -> bool:
         return False
 
 
+def _mark_for(connection: sqlite3.Connection) -> _WriteMark | None:
+    """Отметка записи для этого соединения (или ``None``)."""
+    key = id(connection)
+    with _marks_lock:
+        current = _marks.get(key)
+    if current is not None and current.connection is connection:
+        return current
+    return None
+
+
 @contextmanager
 def track_write(connection: sqlite3.Connection, label: str):
     """Явно отмечает запись, начало и конец которой известны вызывающему.
@@ -699,19 +709,41 @@ class _TrackedConnection(sqlite3.Connection):
         return result
 
     def commit(self):
+        # Пока commit не вернулся, соединение ещё держит блокировку SQLite —
+        # даже если in_transaction уже стало False (SQLite сбрасывает
+        # autocommit раньше, чем допишет страницы и журнал на шаре). Отметка
+        # должна оставаться «живой»: иначе сторож снимет её и отпустит
+        # write.lock ровно в тот момент, когда база заблокирована на самом
+        # деле, и остальные копии получат database is locked.
+        mark = _mark_for(self)
+        _start_activity(mark)
+        try:
+            super().commit()
+        finally:
+            _end_activity(mark)
         # При ошибке отметку не снимаем: транзакция могла остаться открытой,
         # и сторож должен иметь возможность её заметить.
-        super().commit()
         _unmark(self)
 
     def rollback(self):
-        super().rollback()
+        # rollback тоже может ждать диск/сеть, пока в журнале есть страницы.
+        mark = _mark_for(self)
+        _start_activity(mark)
+        try:
+            super().rollback()
+        finally:
+            _end_activity(mark)
         _unmark(self)
 
     def close(self):
+        # close() неявно откатывает открытую транзакцию, поэтому тоже
+        # считается работой с базой, пока не вернулся.
+        mark = _mark_for(self)
+        _start_activity(mark)
         try:
             super().close()
         finally:
+            _end_activity(mark)
             _unmark(self)
 
 
