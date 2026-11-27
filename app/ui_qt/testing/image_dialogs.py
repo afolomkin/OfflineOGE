@@ -139,8 +139,8 @@ class ImageZoomDialog(QDialog):
         )
         if not path:
             return
-        # Снимок должен остаться белым листом: временно сбрасываем масштаб,
-        # иначе в PNG попадёт серый «стол» вокруг листа.
+        # Снимок должен быть как обычный лист с картинкой: временно сбрасываем
+        # масштаб, иначе PNG повторит текущий приближённый/сдвинутый вид.
         state = self.canvas.view_state()
         self.canvas.reset_view()
         saved = self.canvas.grab().save(path)

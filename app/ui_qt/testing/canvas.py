@@ -55,9 +55,58 @@ MAX_STROKE_OVERLAY_PIXELS = 8_000_000
 FIELD_COLOR = "#F8FAFC"
 IMAGE_BORDER = "#CBD5E1"
 
-#: «Стол» — область окна за пределами листа. Лист (холст) можно приближать
-#: и двигать, но рисуется только он; стол подкрашен, чтобы это было видно.
-DESK_COLOR = "#E9EEF5"
+
+def image_rect_in(
+    width: float, height: float, image_size: QSize, compact: bool = False
+) -> QRectF:
+    """Прямоугольник картинки задания внутри области ``width`` × ``height``."""
+    pad = 10
+    avail_w = max(10, int(width) - 2 * pad)
+    avail_h = max(10, int(height) - 2 * pad)
+    if compact:
+        avail_w = max(10, int(avail_w * 0.55))
+        avail_h = max(10, int(avail_h * 0.55))
+        target = image_size.scaled(QSize(avail_w, avail_h), Qt.KeepAspectRatio)
+        return QRectF(pad, pad, target.width(), target.height())
+
+    target = image_size.scaled(QSize(avail_w, avail_h), Qt.KeepAspectRatio)
+    x = round((width - target.width()) / 2.0)
+    return QRectF(x, pad, target.width(), target.height())
+
+
+def page_rect_for(coord_size, strokes) -> QRectF:
+    """Страница черновика: холст плюс всё, что дорисовано за его краями.
+
+    Рисовать можно и по полю, вышедшему за холст (например, если ученик
+    уменьшил масштаб и сдвинул картинку). Тогда в просмотре нужно показать
+    весь рисунок, а не только область исходного холста: страница — это
+    объединение холста и габаритов штрихов.
+    """
+    try:
+        width = max(1.0, float(coord_size[0]))
+        height = max(1.0, float(coord_size[1]))
+    except (TypeError, ValueError, IndexError):
+        width, height = 1000.0, 700.0
+    page = QRectF(0.0, 0.0, width, height)
+    x1 = y1 = math.inf
+    x2 = y2 = -math.inf
+    for stroke in strokes or ():
+        try:
+            x = float(stroke[0]), float(stroke[2])
+            y = float(stroke[1]), float(stroke[3])
+        except (TypeError, ValueError, IndexError):
+            continue
+        x1 = min(x1, *x)
+        x2 = max(x2, *x)
+        y1 = min(y1, *y)
+        y2 = max(y2, *y)
+    if math.isfinite(x1) and math.isfinite(y1):
+        # Защита от битых координат: страница не раздувается больше чем в
+        # несколько холстов, иначе картинка в просмотре станет точкой.
+        limit = QRectF(-3 * width, -3 * height, 7 * width, 7 * height)
+        box = QRectF(x1, y1, x2 - x1, y2 - y1).adjusted(-1.0, -1.0, 1.0, 1.0)
+        page = page.united(box.intersected(limit))
+    return page
 
 
 def _pixmap_to_pil(pixmap: QPixmap) -> Image.Image:
@@ -103,6 +152,12 @@ class TaskCanvas(QWidget):
         self._stroke_overlay: QPixmap | None = None
         self._stroke_overlay_key: tuple | None = None
         self._stroke_overlay_count = 0
+        self._stroke_overlay_rect: QRectF | None = None
+
+        # Страница просмотра черновика: какой кусок холста показывать и где
+        # на нём картинка. Обычный холст её не использует.
+        self._page: QRectF | None = None
+        self._page_image: QRectF | None = None
 
         self._base_strokes: list[tuple] = []
         self._base_coord_size: QSize | None = None
@@ -122,7 +177,7 @@ class TaskCanvas(QWidget):
         self._drawing_enabled = False
         # Подсветка свободного поля и рамка вокруг картинки. В просмотрщике,
         # который сохраняет холст в PNG, их отключают: экспорт должен
-        # оставаться белым листом.
+        # оставаться белым.
         self._field_style = True
         self._erasing = False
         self._last_point: QPointF | None = None
@@ -181,6 +236,20 @@ class TaskCanvas(QWidget):
         self._stroke_overlay = None
         self._stroke_overlay_key = None
         self._stroke_overlay_count = 0
+        self._stroke_overlay_rect = None
+
+    def set_page(self, page: QRectF | None, image_rect: QRectF | None = None) -> None:
+        """Страница черновика в координатах холста (для окна просмотра).
+
+        Обычный холст растягивает координаты на весь виджет. Просмотр
+        черновика показывает не весь холст, а ту страницу, которую видел
+        ученик: ``page`` — её прямоугольник, ``image_rect`` — место картинки
+        в тех же координатах.
+        """
+        self._page = QRectF(page) if page is not None else None
+        self._page_image = QRectF(image_rect) if image_rect is not None else None
+        self._invalidate_stroke_overlay()
+        self.update()
 
     def set_pixmap(self, pixmap: QPixmap | None, compact: bool | None = None) -> None:
         self._invalidate_scaled_request()
@@ -465,35 +534,23 @@ class TaskCanvas(QWidget):
             center.y() + (pos.y() - center.y() - self._pan.y()) / self._zoom,
         )
 
-    def _sheet_rect(self) -> QRectF:
-        """Лист холста в координатах окна с учётом масштаба и сдвига.
-
-        Рисовать можно только по листу; всё, что вокруг, — «стол».
-        """
-        width = self.width() * self._zoom
-        height = self.height() * self._zoom
-        left = self.width() / 2.0 + self._pan.x() - width / 2.0
-        top = self.height() / 2.0 + self._pan.y() - height / 2.0
-        return QRectF(left, top, width, height)
-
-    def _base_inside(self, pos: QPointF) -> bool:
-        """Точка в координатах холста попадает на лист."""
-        return (
-            -0.5 <= pos.x() <= self.width() + 0.5
-            and -0.5 <= pos.y() <= self.height() + 0.5
-        )
-
-    def _clamp_base(self, pos: QPointF) -> QPointF:
-        return QPointF(
-            min(max(pos.x(), 0.0), float(self.width())),
-            min(max(pos.y(), 0.0), float(self.height())),
-        )
+    def _coord_map(self, coord_size: QSize) -> tuple[float, float, float, float]:
+        """Координаты холста → координаты окна: ``r = c * s + o``."""
+        page = self._page
+        if page is not None and page.width() > 0 and page.height() > 0:
+            sx = self.width() / page.width()
+            sy = self.height() / page.height()
+            return sx, sy, -page.x() * sx, -page.y() * sy
+        sx = self.width() / max(1, coord_size.width())
+        sy = self.height() / max(1, coord_size.height())
+        return sx, sy, 0.0, 0.0
 
     def _clamp_pan(self) -> None:
-        """Не даёт утащить лист целиком за пределы окна.
+        """Не даёт утащить картинку целиком за пределы окна.
 
-        Масштаб и перетаскивание свободные: лист можно уменьшить и сдвинуть.
-        Ограничение только одно — центр листа остаётся в окне, чтобы холст
+        Масштаб и перетаскивание свободные: картинку можно уменьшить и
+        сдвинуть, а рисовать — по всему видимому полю.
+        Ограничение только одно — центр картинки остаётся в окне, чтобы холст
         нельзя было потерять. При увеличении лимит растёт, иначе на большом
         масштабе не добраться до краёв задания.
         """
@@ -525,20 +582,18 @@ class TaskCanvas(QWidget):
     def _image_rect(self) -> QRectF:
         if self._pixmap is None or self._pixmap.isNull():
             return QRectF()
-        pad = 10
-        avail_w = max(10, self.width() - 2 * pad)
-        avail_h = max(10, self.height() - 2 * pad)
-        if self._compact:
-            avail_w = max(10, int(avail_w * 0.55))
-            avail_h = max(10, int(avail_h * 0.55))
-            target = self._pixmap.size().scaled(
-                QSize(avail_w, avail_h), Qt.KeepAspectRatio
+        if self._page is not None and self._page_image is not None:
+            sx, sy, ox, oy = self._coord_map(QSize(1, 1))
+            rect = self._page_image
+            return QRectF(
+                rect.x() * sx + ox,
+                rect.y() * sy + oy,
+                rect.width() * sx,
+                rect.height() * sy,
             )
-            return QRectF(pad, pad, target.width(), target.height())
-
-        target = self._pixmap.size().scaled(QSize(avail_w, avail_h), Qt.KeepAspectRatio)
-        x = round((self.width() - target.width()) / 2.0)
-        return QRectF(x, pad, target.width(), target.height())
+        return image_rect_in(
+            self.width(), self.height(), self._pixmap.size(), self._compact
+        )
 
     def _scaled_pixmap(self, target: QSize) -> QPixmap:
         """Ресайзит картинку LANCZOS (как старый Tk-холст) с лёгкой резкостью.
@@ -587,15 +642,45 @@ class TaskCanvas(QWidget):
             self._scaled_key = key
         return self._scaled
 
+    def _overlay_rect(self, coord_size: QSize) -> QRectF:
+        """Кусок окна, который должен покрывать кэш штрихов.
+
+        Штрихи могут выходить за пределы холста: при уменьшенном масштабе
+        или сдвинутой картинке ученик рисует по всему видимому полю. Поэтому
+        слой расширяется по габаритам штрихов, а не только по виджету.
+        """
+        rect = QRectF(0.0, 0.0, float(self.width()), float(self.height()))
+        if self._strokes:
+            sx, sy, ox, oy = self._coord_map(coord_size)
+            x1 = y1 = math.inf
+            x2 = y2 = -math.inf
+            for stroke in self._strokes:
+                ax = stroke[0] * sx + ox
+                ay = stroke[1] * sy + oy
+                bx = stroke[2] * sx + ox
+                by = stroke[3] * sy + oy
+                x1 = min(x1, ax, bx)
+                x2 = max(x2, ax, bx)
+                y1 = min(y1, ay, by)
+                y2 = max(y2, ay, by)
+            if math.isfinite(x1) and math.isfinite(y1):
+                rect = rect.united(QRectF(x1, y1, x2 - x1, y2 - y1))
+        # Запас, чтобы не пересоздавать слой из-за каждого штриха у края.
+        margin = max(64.0, self.width() * 0.08, self.height() * 0.08)
+        return rect.adjusted(-margin, -margin, margin, margin)
+
     def _stroke_overlay_for(self, coord_size: QSize) -> QPixmap:
         """Возвращает кэш штрихов, дописывая только новые точки."""
-        base_pixels = max(1, self.width() * self.height())
+        rect = self._overlay_rect(coord_size)
+        base_pixels = max(1, int(rect.width() * rect.height()))
         wanted_dpr = self.devicePixelRatioF() * max(1.0, self._zoom)
         max_dpr = math.sqrt(MAX_STROKE_OVERLAY_PIXELS / base_pixels)
         dpr = max(1.0, min(wanted_dpr, max_dpr))
         key = (
-            self.width(),
-            self.height(),
+            round(rect.x(), 1),
+            round(rect.y(), 1),
+            round(rect.width(), 1),
+            round(rect.height(), 1),
             coord_size.width(),
             coord_size.height(),
             round(dpr, 3),
@@ -617,13 +702,14 @@ class TaskCanvas(QWidget):
 
         if self._stroke_overlay is None:
             overlay = QPixmap(
-                max(1, round(self.width() * dpr)),
-                max(1, round(self.height() * dpr)),
+                max(1, round(rect.width() * dpr)),
+                max(1, round(rect.height() * dpr)),
             )
             overlay.setDevicePixelRatio(dpr)
             overlay.fill(Qt.transparent)
             self._stroke_overlay = overlay
             self._stroke_overlay_key = key
+            self._stroke_overlay_rect = QRectF(rect)
             self._stroke_overlay_count = 0
 
         if self._stroke_overlay_count < count:
@@ -634,6 +720,7 @@ class TaskCanvas(QWidget):
                 self._strokes[self._stroke_overlay_count :],
                 coord_size,
                 self._pen_color,
+                offset=rect.topLeft(),
             )
             painter.end()
             self._stroke_overlay_count = count
@@ -643,23 +730,11 @@ class TaskCanvas(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-        # В режиме черновика лист холста слегка подкрашен: так видно, что
-        # рисовать можно не только по картинке. Всё, что за листом, — «стол»:
-        # его видно, когда масштаб уменьшен или картинку сдвинули.
+        # В режиме черновика всё поле слегка подкрашено: так видно, что
+        # рисовать можно не только по картинке, а по всему видимому полю.
         highlight = self._drawing_enabled and self._field_style
         field_color = QColor(FIELD_COLOR) if highlight else QColor("#FFFFFF")
-        sheet = self._sheet_rect()
-        p.fillRect(self.rect(), QColor(DESK_COLOR))
-        p.fillRect(sheet, field_color)
-        if (
-            sheet.left() > 0.5
-            or sheet.top() > 0.5
-            or sheet.right() < self.width() - 0.5
-            or sheet.bottom() < self.height() - 0.5
-        ):
-            p.setPen(QPen(QColor(IMAGE_BORDER), 1))
-            p.setBrush(Qt.NoBrush)
-            p.drawRect(sheet.adjusted(0.5, 0.5, -0.5, -0.5))
+        p.fillRect(self.rect(), field_color)
 
         has_image = (
             self._pixmap is not None
@@ -671,7 +746,7 @@ class TaskCanvas(QWidget):
             font = p.font()
             font.setPointSize(13)
             p.setFont(font)
-            p.drawText(sheet, Qt.AlignCenter | Qt.TextWordWrap, self._placeholder)
+            p.drawText(self.rect(), Qt.AlignCenter | Qt.TextWordWrap, self._placeholder)
 
         p.save()
         self._apply_view(p)
@@ -709,7 +784,8 @@ class TaskCanvas(QWidget):
             overlay = self._stroke_overlay_for(
                 self._coord_size or self._current_size()
             )
-            p.drawPixmap(QPointF(0.0, 0.0), overlay)
+            origin = self._stroke_overlay_rect
+            p.drawPixmap(origin.topLeft() if origin is not None else QPointF(0.0, 0.0), overlay)
 
         self._draw_preview(p)
         p.restore()
@@ -732,17 +808,20 @@ class TaskCanvas(QWidget):
         coord_size: QSize,
         color: QColor,
         use_stroke_colors: bool = True,
+        offset: QPointF | None = None,
     ) -> None:
         if coord_size.width() <= 0 or coord_size.height() <= 0:
             return
-        sx = self.width() / coord_size.width()
-        sy = self.height() / coord_size.height()
+        sx, sy, ox, oy = self._coord_map(coord_size)
+        if offset is not None:
+            ox -= offset.x()
+            oy -= offset.y()
         p.setPen(Qt.NoPen)
         for stroke in strokes:
             x1, y1, x2, y2 = stroke[:4]
             p.setBrush(self._stroke_color(stroke, color) if use_stroke_colors else color)
-            rx1, ry1 = x1 * sx, y1 * sy
-            rx2, ry2 = x2 * sx, y2 * sy
+            rx1, ry1 = x1 * sx + ox, y1 * sy + oy
+            rx2, ry2 = x2 * sx + ox, y2 * sy + oy
             w = max(1.0, abs(rx2 - rx1))
             h = max(1.0, abs(ry2 - ry1))
             p.drawEllipse(QRectF(min(rx1, rx2), min(ry1, ry2), w, h))
@@ -787,17 +866,19 @@ class TaskCanvas(QWidget):
     # ------------------------------------------------------------------ input
     def _to_ref(self, pos: QPointF) -> QPointF:
         size = self._ensure_coord_size()
-        sx = size.width() / max(1, self.width())
-        sy = size.height() / max(1, self.height())
-        return QPointF(pos.x() * sx, pos.y() * sy)
+        sx, sy, ox, oy = self._coord_map(size)
+        sx = sx if abs(sx) > 1e-9 else 1.0
+        sy = sy if abs(sy) > 1e-9 else 1.0
+        return QPointF((pos.x() - ox) / sx, (pos.y() - oy) / sy)
 
     def _ref_half_size(self) -> tuple[float, float]:
         size = self._ensure_coord_size()
         zoom = max(1e-6, self._zoom)
         half = max(0.75, self._pen_width / 2.0)
-        sx = size.width() / max(1, self.width()) / zoom
-        sy = size.height() / max(1, self.height()) / zoom
-        return (max(0.75, half * sx), max(0.75, half * sy))
+        sx, sy, _ox, _oy = self._coord_map(size)
+        sx = sx if abs(sx) > 1e-9 else 1.0
+        sy = sy if abs(sy) > 1e-9 else 1.0
+        return (max(0.75, half / sx / zoom), max(0.75, half / sy / zoom))
 
     def _append_ref_dot(self, ref: QPointF) -> None:
         rx, ry = self._ref_half_size()
@@ -906,8 +987,11 @@ class TaskCanvas(QWidget):
             return False
         size = self._ensure_coord_size()
         zoom = max(1e-6, self._zoom)
-        rx = 15.0 * size.width() / max(1, self.width()) / zoom
-        ry = 15.0 * size.height() / max(1, self.height()) / zoom
+        sx, sy, _ox, _oy = self._coord_map(size)
+        sx = sx if abs(sx) > 1e-9 else 1.0
+        sy = sy if abs(sy) > 1e-9 else 1.0
+        rx = 15.0 / sx / zoom
+        ry = 15.0 / sy / zoom
         ref = self._to_ref(pos)
         kept = []
         erased = False
@@ -936,10 +1020,6 @@ class TaskCanvas(QWidget):
             return super().mousePressEvent(event)
 
         pos = self._view_to_base(event.position())
-        if not self._base_inside(pos):
-            # Точка на «столе» — за пределами листа холста. Там не рисуем:
-            # иначе штрих уходит в координаты вне холста и пропадает.
-            return
         if event.button() == Qt.LeftButton:
             if self._tool in {"line"} | SHAPE_TOOLS:
                 self._begin_gesture()
@@ -975,7 +1055,7 @@ class TaskCanvas(QWidget):
         if self._tool == "line":
             if self._line_start is not None:
                 self._line_end = self._snap_angle(
-                    self._line_start, self._clamp_base(pos), event.modifiers()
+                    self._line_start, pos, event.modifiers()
                 )
                 self.update()
             return
@@ -983,15 +1063,9 @@ class TaskCanvas(QWidget):
         if self._tool in SHAPE_TOOLS:
             if self._line_start is not None:
                 self._line_end = self._snap_shape(
-                    self._line_start, self._clamp_base(pos), event.modifiers()
+                    self._line_start, pos, event.modifiers()
                 )
                 self.update()
-            return
-
-        if not self._base_inside(pos):
-            # Курсор ушёл на «стол»: прерываем штрих, чтобы не записывать
-            # точки вне листа холста.
-            self._last_point = None
             return
 
         if self._tool == "eraser":
@@ -1022,7 +1096,7 @@ class TaskCanvas(QWidget):
             end = (
                 self._line_end
                 if self._line_end is not None
-                else self._clamp_base(self._view_to_base(event.position()))
+                else self._view_to_base(event.position())
             )
             if self._tool == "line":
                 end = self._snap_angle(self._line_start, end, event.modifiers())
@@ -1037,9 +1111,7 @@ class TaskCanvas(QWidget):
 
         if self._drawing_enabled and self._tool == "pen" and self._last_point is not None:
             # Дотягиваем штрих до точки отпускания, чтобы не терять хвост.
-            end = self._view_to_base(event.position())
-            if self._base_inside(end):
-                self._add_line(self._last_point, end)
+            self._add_line(self._last_point, self._view_to_base(event.position()))
             self.update()
 
         self._last_point = None

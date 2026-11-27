@@ -31,7 +31,7 @@ from app.ui_qt.design.widgets import (
     tint,
 )
 from app.ui_qt.theme import Theme
-from app.ui_qt.testing.canvas import TaskCanvas
+from app.ui_qt.testing.canvas import TaskCanvas, image_rect_in, page_rect_for
 
 TEACHER_COLOR = "#0066FF"
 
@@ -91,6 +91,11 @@ class DraftReviewWindow(QMainWindow):
         self._compact = False
         self._teacher_strokes: dict[int, list] = {}
         self._teacher_coord: tuple[int, int] | None = None
+        # Страница текущего черновика: холст ученика и всё, что он дорисовал
+        # за его пределами (рисование при уменьшенном масштабе).
+        self._page_coord: tuple[int, int] = (1000, 700)
+        self._page_strokes: list = []
+        self._page_pixmap = None
 
         self._load_data()
         self.correct_answers = {}
@@ -470,6 +475,10 @@ class DraftReviewWindow(QMainWindow):
         self.canvas.set_base_strokes(strokes, (coord_w, coord_h), "#E11D48")
         teacher = self._teacher_strokes.get(index, [])
         self.canvas.set_strokes(teacher, self._teacher_coord or (coord_w, coord_h))
+        self._page_coord = (coord_w, coord_h)
+        self._page_strokes = list(strokes) + list(erased)
+        self._page_pixmap = pixmap if not pixmap.isNull() else None
+        self._apply_page()
         self.canvas.set_base_visible(self._show_draft)
         self.canvas.set_editable_visible(self._show_draft)
         self.canvas.set_erased_visible(self._show_draft and self._show_erased)
@@ -479,6 +488,21 @@ class DraftReviewWindow(QMainWindow):
         self._update_task_buttons()
         self._update_details(task_num, image_name, image_path)
         self._update_badge()
+
+    def _apply_page(self) -> None:
+        """Показывает ту страницу холста, которую видел ученик.
+
+        Обычно это сам холст. Если ученик рисовал при уменьшенном масштабе,
+        штрихи выходят за его края — страница расширяется, чтобы в просмотре
+        был виден весь рисунок, а картинка стояла на своём месте.
+        """
+        coord_w, coord_h = self._page_coord
+        page = page_rect_for((coord_w, coord_h), self._page_strokes)
+        image_rect = None
+        pixmap = self._page_pixmap
+        if pixmap is not None and not pixmap.isNull():
+            image_rect = image_rect_in(coord_w, coord_h, pixmap.size(), self._compact)
+        self.canvas.set_page(page, image_rect)
 
     def _find_image(self, task_num: int, image_name: str) -> str:
         if image_name and os.path.isfile(image_name):
@@ -623,6 +647,7 @@ class DraftReviewWindow(QMainWindow):
     def _toggle_zoom(self) -> None:
         self._compact = not self._compact
         self.canvas.set_compact(self._compact)
+        self._apply_page()
         if self._compact:
             restyle_button(self.zoom_btn, "primary", "fa5s.search-plus")
             self.zoom_btn.setToolTip("Увеличить изображение")
