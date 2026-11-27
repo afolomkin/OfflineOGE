@@ -920,12 +920,18 @@ def probe_lock(base_path: str, *, timeout: float = 1.5) -> LockStatus:
     Открывает отдельное соединение, делает ``BEGIN IMMEDIATE`` и сразу
     ``ROLLBACK``. Это не меняет данные, но честно показывает, свободна ли
     база для записи. Никогда не бросает исключений.
+
+    Живой замок записи — не приговор: соседняя копия может завершать обычную
+    короткую транзакцию. Поэтому в пределах ``timeout`` проба ждёт, пока
+    замок исчезнет, и только потом сообщает о занятости. Иначе одновременный
+    старт нескольких компьютеров давал ложную полосу «база занята».
     """
     database = os.path.join(base_path or "", "database.db")
     journal = database + "-journal"
     modified, size = _file_info(database)
     journal_modified, _ = _file_info(journal)
     started = time.monotonic()
+    deadline = started + max(0.1, float(timeout))
     locked = False
     error = ""
     if not os.path.isfile(database):
@@ -939,27 +945,41 @@ def probe_lock(base_path: str, *, timeout: float = 1.5) -> LockStatus:
             database_size=size,
         )
 
-    # Замок записи знает владельца: если его держит живая копия, не нужно
-    # ждать полный ``busy_timeout`` на ``BEGIN IMMEDIATE``, чтобы это выяснить.
+    # Замок записи знает владельца. Если его держит живая копия, даём ей
+    # короткое время завершить транзакцию, не трогая SQLite: иначе проба
+    # мгновенно объявляет базу занятой и включает безопасный режим.
     try:
         gate = write_lock.status(base_path)
     except Exception:  # noqa: BLE001 — диагностика не должна падать
         gate = None
     if gate is not None and gate.locked and not gate.stale:
-        return LockStatus(
-            locked=True,
-            waited=0.0,
-            error=f"пишет {write_lock.describe_holder(gate)}",
-            database_modified=modified,
-            journal_exists=os.path.exists(journal),
-            journal_modified=journal_modified,
-            database_size=size,
+        lock_path = os.path.join(
+            write_lock.locks_dir(base_path), write_lock.LOCK_FILENAME
         )
+        while time.monotonic() < deadline:
+            if not os.path.exists(lock_path):
+                break
+            time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+        try:
+            gate = write_lock.status(base_path)
+        except Exception:  # noqa: BLE001 — диагностика не должна падать
+            gate = None
+        if gate is not None and gate.locked and not gate.stale:
+            return LockStatus(
+                locked=True,
+                waited=time.monotonic() - started,
+                error=f"пишет {write_lock.describe_holder(gate)}",
+                database_modified=modified,
+                journal_exists=os.path.exists(journal),
+                journal_modified=journal_modified,
+                database_size=size,
+            )
 
+    remaining = max(0.1, deadline - time.monotonic())
     connection = None
     try:
-        connection = _real_connect(database, timeout=max(0.1, float(timeout)))
-        connection.execute("PRAGMA busy_timeout = %d" % int(max(0.1, timeout) * 1000))
+        connection = _real_connect(database, timeout=remaining)
+        connection.execute("PRAGMA busy_timeout = %d" % int(remaining * 1000))
         connection.execute("BEGIN IMMEDIATE")
         connection.rollback()
         error = ""

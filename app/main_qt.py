@@ -155,7 +155,10 @@ def _probe_busy(filepath: str) -> bool:
     if not filepath:
         return False
     try:
-        return bool(db_guard.probe_lock(filepath, timeout=1.2).locked)
+        # 3 с, а не 1,2: соседняя копия может как раз завершать короткую
+        # запись. За это время она успевает отпустить замок, и клиент не
+        # уходит в безопасный режим с таймаутами 1 с.
+        return bool(db_guard.probe_lock(filepath, timeout=3.0).locked)
     except Exception:  # noqa: BLE001 — проба не должна мешать запуску
         return False
 
@@ -306,7 +309,9 @@ def _create_app():
 class _DatabaseReleaseWatcher(QObject):
     """Единственная фоновая проба занятости с polling в потоке Qt."""
 
-    POLL_INTERVAL_MS = 15000
+    # 5 с, а не 15: короткая соседняя запись не должна оставлять полосу
+    # «база занята» на весь перерыв между уроками.
+    POLL_INTERVAL_MS = 5000
     _probe_finished = Signal(bool)
 
     def __init__(self, window) -> None:
@@ -412,7 +417,7 @@ def _stop_database_release_watcher() -> None:
 
 
 def _watch_database_release(window) -> None:
-    """Пока база занята, раз в 15 с проверяет её вне потока Qt.
+    """Пока база занята, раз в 5 с проверяет её вне потока Qt.
 
     Как только блокировка снята, настройки перечитываются, полоса «база
     занята» исчезает, графики обновляются. Одновременно идёт не более одной

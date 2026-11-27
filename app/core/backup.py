@@ -265,8 +265,11 @@ def latest_backup(base_path: str, name: str = "database.db") -> BackupInfo | Non
 def _acquire_lock(directory: str) -> str | None:
     """Пытается взять блокировку копирования.
 
-    ``None`` — копию уже делает другой запуск. Пустая строка — блокировку
-    создать не удалось; копию всё равно делаем, но без защиты от дублей.
+    ``None`` — копию уже делает другой запуск или замок создать не удалось.
+    На сетевой папке ``O_EXCL`` иногда отвечает не ``FileExistsError``, а
+    общей ошибкой доступа; раньше в этом случае копия всё равно начиналась,
+    и два компьютера одновременно писали по 87 МБ. Лучше пропустить
+    автоматическую копию до следующего запуска, чем устроить гонку.
     """
     path = os.path.join(directory, LOCK_FILENAME)
     for _attempt in range(2):
@@ -276,16 +279,16 @@ def _acquire_lock(directory: str) -> str | None:
             try:
                 age = time.time() - os.path.getmtime(path)
             except OSError:
-                return ""
+                return None
             if age < LOCK_STALE_SECONDS:
                 return None
             try:
                 os.remove(path)
             except OSError:
-                return ""
+                return None
             continue
         except OSError:
-            return ""
+            return None
         try:
             os.write(fd, str(os.getpid()).encode("ascii", "ignore"))
         finally:
@@ -403,10 +406,14 @@ def create_backup(
     keep: int = KEEP_BACKUPS,
     force: bool = False,
     min_interval_hours: float = MIN_INTERVAL_HOURS,
+    include_drafts: bool = True,
 ) -> BackupResult:
     """Создаёт копии баз, если с прошлой копии прошло достаточно времени.
 
     ``force=True`` — копировать всегда (кнопка «Создать копию сейчас»).
+    ``include_drafts=False`` — не копировать ``drafts.db``: автоматическая
+    стартовая копия на сетевой папке не должна тянуть десятки мегабайт
+    одновременно с запуском нескольких компьютеров.
     """
     if not base_path:
         return BackupResult(skipped="папка данных не задана")
@@ -448,6 +455,8 @@ def create_backup(
     try:
         stamp = _stamp()
         for name in DATABASES:
+            if name == "drafts.db" and not include_drafts:
+                continue
             source = _database_path(base_path, name)
             if not os.path.isfile(source):
                 continue
@@ -501,17 +510,22 @@ def run_startup_maintenance(
     *,
     keep: int = KEEP_BACKUPS,
     force: bool = False,
+    include_drafts: bool = False,
 ) -> BackupResult:
     """Копия и проверка целостности при запуске.
 
     ``force=True`` — принудительная копия перед миграцией схемы, даже если
     суточная копия уже есть. В обычном запуске копия делается не чаще
     ``MIN_INTERVAL_HOURS``, поэтому параллельные запуски учеников её не
-    создают. Ошибки не пробрасываются: приложение должно запускаться даже
-    при занятом или недоступном файле.
+    создают. ``drafts.db`` по умолчанию не копируется: она крупная, а
+    стартовая копия идёт одновременно на всех компьютерах. Ошибки не
+    пробрасываются: приложение должно запускаться даже при занятом или
+    недоступном файле.
     """
     try:
-        result = create_backup(base_path, keep=keep, force=force)
+        result = create_backup(
+            base_path, keep=keep, force=force, include_drafts=include_drafts
+        )
         if not base_path or not os.path.isdir(base_path):
             return result
         intact, message = check_integrity(base_path)
