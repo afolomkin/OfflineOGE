@@ -139,7 +139,13 @@ class ImageZoomDialog(QDialog):
         )
         if not path:
             return
-        if self.canvas.grab().save(path):
+        # Снимок должен остаться белым листом: временно сбрасываем масштаб,
+        # иначе в PNG попадёт серый «стол» вокруг листа.
+        state = self.canvas.view_state()
+        self.canvas.reset_view()
+        saved = self.canvas.grab().save(path)
+        self.canvas.set_view_state(state)
+        if saved:
             QMessageBox.information(self, "Успех", f"Изображение сохранено:\n{path}")
         else:
             QMessageBox.critical(self, "Ошибка", "Не удалось сохранить изображение.")

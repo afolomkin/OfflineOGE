@@ -1030,10 +1030,10 @@ class TestWindow(QMainWindow):
             hl.addWidget(button)
 
         hl.addStretch()
-        self.draft_hint = QLabel("Рисуйте в любом месте поля")
+        self.draft_hint = QLabel("Рисуйте в любом месте листа")
         self.draft_hint.setToolTip(
-            "Рисовать можно по всей белой области, не только по картинке.\n"
-            "Ctrl+колесо — масштаб, СКМ — двигать картинку."
+            "Рисовать можно по всему листу, не только по картинке.\n"
+            "Колесо — масштаб, СКМ — двигать лист. Серое вокруг листа — не поле."
         )
         self.draft_hint.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"

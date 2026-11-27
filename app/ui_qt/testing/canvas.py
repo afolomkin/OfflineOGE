@@ -38,7 +38,7 @@ PEN_COLORS = (
     "#F59E0B",  # оранжевый
 )
 
-MIN_ZOOM = 1.0
+MIN_ZOOM = 0.5
 MAX_ZOOM = 6.0
 ZOOM_STEP = 1.15
 UNDO_LIMIT = 60
@@ -54,6 +54,10 @@ MAX_STROKE_OVERLAY_PIXELS = 8_000_000
 #: белые, и без неё ученик не понимает, где можно рисовать.
 FIELD_COLOR = "#F8FAFC"
 IMAGE_BORDER = "#CBD5E1"
+
+#: «Стол» — область окна за пределами листа. Лист (холст) можно приближать
+#: и двигать, но рисуется только он; стол подкрашен, чтобы это было видно.
+DESK_COLOR = "#E9EEF5"
 
 
 def _pixmap_to_pil(pixmap: QPixmap) -> Image.Image:
@@ -434,6 +438,17 @@ class TaskCanvas(QWidget):
             self._schedule_view_refresh()
         self.update()
 
+    def view_state(self) -> tuple[float, QPointF]:
+        """Текущий масштаб и сдвиг (нужно, чтобы временно сбросить вид)."""
+        return self._zoom, QPointF(self._pan)
+
+    def set_view_state(self, state: tuple[float, QPointF]) -> None:
+        self._zoom, pan = state
+        self._pan = QPointF(pan)
+        self._clamp_pan()
+        self._schedule_view_refresh()
+        self.update()
+
     def _apply_view(self, painter: QPainter) -> None:
         center = QPointF(self.width() / 2.0, self.height() / 2.0)
         painter.translate(center + self._pan)
@@ -450,19 +465,40 @@ class TaskCanvas(QWidget):
             center.y() + (pos.y() - center.y() - self._pan.y()) / self._zoom,
         )
 
-    def _clamp_pan(self) -> None:
-        """Держит видимую область внутри холста.
+    def _sheet_rect(self) -> QRectF:
+        """Лист холста в координатах окна с учётом масштаба и сдвига.
 
-        Штрихи хранятся в координатах холста, а слой со штрихами — размером с
-        виджет. Если показать область за пределами холста (уменьшить масштаб
-        или утащить картинку), точка под курсором превращается в координату
-        вне холста: штрих записывается, но при отрисовке попадает за границу
-        слоя и пропадает. Отсюда и «рисует только внутри задания». Поэтому
-        масштаб не опускается ниже 1, а сдвиг ограничен так, чтобы видимая
-        область оставалась внутри холста.
+        Рисовать можно только по листу; всё, что вокруг, — «стол».
         """
-        limit_x = max(0.0, self.width() / 2.0 * (self._zoom - 1.0))
-        limit_y = max(0.0, self.height() / 2.0 * (self._zoom - 1.0))
+        width = self.width() * self._zoom
+        height = self.height() * self._zoom
+        left = self.width() / 2.0 + self._pan.x() - width / 2.0
+        top = self.height() / 2.0 + self._pan.y() - height / 2.0
+        return QRectF(left, top, width, height)
+
+    def _base_inside(self, pos: QPointF) -> bool:
+        """Точка в координатах холста попадает на лист."""
+        return (
+            -0.5 <= pos.x() <= self.width() + 0.5
+            and -0.5 <= pos.y() <= self.height() + 0.5
+        )
+
+    def _clamp_base(self, pos: QPointF) -> QPointF:
+        return QPointF(
+            min(max(pos.x(), 0.0), float(self.width())),
+            min(max(pos.y(), 0.0), float(self.height())),
+        )
+
+    def _clamp_pan(self) -> None:
+        """Не даёт утащить лист целиком за пределы окна.
+
+        Масштаб и перетаскивание свободные: лист можно уменьшить и сдвинуть.
+        Ограничение только одно — центр листа остаётся в окне, чтобы холст
+        нельзя было потерять. При увеличении лимит растёт, иначе на большом
+        масштабе не добраться до краёв задания.
+        """
+        limit_x = self.width() / 2.0 * max(1.0, self._zoom - 1.0)
+        limit_y = self.height() / 2.0 * max(1.0, self._zoom - 1.0)
         x = min(limit_x, max(-limit_x, self._pan.x()))
         y = min(limit_y, max(-limit_y, self._pan.y()))
         if x != self._pan.x() or y != self._pan.y():
@@ -607,11 +643,23 @@ class TaskCanvas(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-        # В режиме черновика всё поле слегка подкрашено: так видно, что
-        # рисовать можно не только по картинке. В обычном режиме — белый лист.
+        # В режиме черновика лист холста слегка подкрашен: так видно, что
+        # рисовать можно не только по картинке. Всё, что за листом, — «стол»:
+        # его видно, когда масштаб уменьшен или картинку сдвинули.
         highlight = self._drawing_enabled and self._field_style
         field_color = QColor(FIELD_COLOR) if highlight else QColor("#FFFFFF")
-        p.fillRect(self.rect(), field_color)
+        sheet = self._sheet_rect()
+        p.fillRect(self.rect(), QColor(DESK_COLOR))
+        p.fillRect(sheet, field_color)
+        if (
+            sheet.left() > 0.5
+            or sheet.top() > 0.5
+            or sheet.right() < self.width() - 0.5
+            or sheet.bottom() < self.height() - 0.5
+        ):
+            p.setPen(QPen(QColor(IMAGE_BORDER), 1))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(sheet.adjusted(0.5, 0.5, -0.5, -0.5))
 
         has_image = (
             self._pixmap is not None
@@ -623,7 +671,7 @@ class TaskCanvas(QWidget):
             font = p.font()
             font.setPointSize(13)
             p.setFont(font)
-            p.drawText(self.rect(), Qt.AlignCenter | Qt.TextWordWrap, self._placeholder)
+            p.drawText(sheet, Qt.AlignCenter | Qt.TextWordWrap, self._placeholder)
 
         p.save()
         self._apply_view(p)
@@ -880,10 +928,6 @@ class TaskCanvas(QWidget):
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MiddleButton:
-            # При 100 % картинка уже вписана целиком, двигать нечего:
-            # иначе холст можно утащить и рисование «пропадает» у краёв.
-            if self._zoom <= 1.0 + 1e-6:
-                return
             self._panning = True
             self._pan_origin = event.position() - self._pan
             self.setCursor(Qt.ClosedHandCursor)
@@ -892,6 +936,10 @@ class TaskCanvas(QWidget):
             return super().mousePressEvent(event)
 
         pos = self._view_to_base(event.position())
+        if not self._base_inside(pos):
+            # Точка на «столе» — за пределами листа холста. Там не рисуем:
+            # иначе штрих уходит в координаты вне холста и пропадает.
+            return
         if event.button() == Qt.LeftButton:
             if self._tool in {"line"} | SHAPE_TOOLS:
                 self._begin_gesture()
@@ -927,7 +975,7 @@ class TaskCanvas(QWidget):
         if self._tool == "line":
             if self._line_start is not None:
                 self._line_end = self._snap_angle(
-                    self._line_start, pos, event.modifiers()
+                    self._line_start, self._clamp_base(pos), event.modifiers()
                 )
                 self.update()
             return
@@ -935,9 +983,15 @@ class TaskCanvas(QWidget):
         if self._tool in SHAPE_TOOLS:
             if self._line_start is not None:
                 self._line_end = self._snap_shape(
-                    self._line_start, pos, event.modifiers()
+                    self._line_start, self._clamp_base(pos), event.modifiers()
                 )
                 self.update()
+            return
+
+        if not self._base_inside(pos):
+            # Курсор ушёл на «стол»: прерываем штрих, чтобы не записывать
+            # точки вне листа холста.
+            self._last_point = None
             return
 
         if self._tool == "eraser":
@@ -968,7 +1022,7 @@ class TaskCanvas(QWidget):
             end = (
                 self._line_end
                 if self._line_end is not None
-                else self._view_to_base(event.position())
+                else self._clamp_base(self._view_to_base(event.position()))
             )
             if self._tool == "line":
                 end = self._snap_angle(self._line_start, end, event.modifiers())
@@ -983,7 +1037,9 @@ class TaskCanvas(QWidget):
 
         if self._drawing_enabled and self._tool == "pen" and self._last_point is not None:
             # Дотягиваем штрих до точки отпускания, чтобы не терять хвост.
-            self._add_line(self._last_point, self._view_to_base(event.position()))
+            end = self._view_to_base(event.position())
+            if self._base_inside(end):
+                self._add_line(self._last_point, end)
             self.update()
 
         self._last_point = None
@@ -994,11 +1050,7 @@ class TaskCanvas(QWidget):
         super().mouseReleaseEvent(event)
 
     def wheelEvent(self, event) -> None:  # noqa: N802
-        # Масштаб — только с Ctrl, как написано в подсказке. Обычное колесо
-        # (в том числе прокрутка тачпада) иначе незаметно уменьшало картинку,
-        # и черновик выглядел «сломанным».
-        if not (event.modifiers() & Qt.ControlModifier):
-            return super().wheelEvent(event)
+        # Колесо мыши масштабирует холст (как в 4.1.30 и раньше).
         delta = event.angleDelta().y()
         if delta == 0:
             return super().wheelEvent(event)
