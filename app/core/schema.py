@@ -143,7 +143,12 @@ _MAIN_SCHEMA = (
 _INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_messages_student ON messages(student_id)",
     "CREATE INDEX IF NOT EXISTS idx_messages_unread ON messages(student_id, is_read)",
-    "CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_image_path ON tasks(image_path)",
+    # Не уникальный: в старых базах встречаются повторяющиеся image_path.
+    # Уникальный индекс тогда не создаётся, а проверка готовности схемы
+    # снова и снова запускает полную миграцию — на сетевой папке это
+    # заканчивается зависшей записью и «база заблокирована» у всего класса.
+    # Для поиска достаточно обычного индекса.
+    "CREATE INDEX IF NOT EXISTS idx_tasks_image_path ON tasks(image_path)",
     "CREATE INDEX IF NOT EXISTS idx_tasks_active ON tasks(active)",
     "CREATE INDEX IF NOT EXISTS idx_task_mistakes_task_path "
     "ON task_mistakes(task_path)",
@@ -331,21 +336,47 @@ def ensure_full_schema(base_path: str, *, timeout: float = 15.0) -> str:
     os.makedirs(base_path, exist_ok=True)
     db_path = database_path(base_path)
     # Быстрый путь для сетевой папки: если схема уже актуальна, не выполняем
-    # ни CREATE, ни ALTER, ни PRAGMA-запись — только читаем user_version и
-    # проверяем наличие индексов. Одного user_version мало: индекс
-    # idx_tasks_image_path не создаётся при дублях, и такая база иначе
-    # навсегда осталась бы без индекса.
+    # ни CREATE TABLE, ни ALTER, ни PRAGMA-запись — только читаем
+    # user_version и проверяем наличие индексов. Одного user_version мало:
+    # индексы могли появиться в более новой версии программы.
+    #
+    # Если версия схемы уже актуальна, но индексов не хватает, чиним только
+    # индексы. Полную миграцию в этом случае запускать нельзя: один индекс,
+    # который не создаётся (например, из-за дублей), иначе заставляет каждую
+    # копию при каждом запуске выполнять десятки CREATE/ALTER и надолго
+    # занимать сетевую базу.
     if os.path.exists(db_path):
         probe = None
         try:
             probe = sqlite3.connect(db_path, timeout=min(timeout, FAST_PROBE_TIMEOUT))
             try:
-                version = probe.execute("PRAGMA user_version").fetchone()[0]
-                if int(version) >= SCHEMA_VERSION and not _missing_indexes(probe):
+                version = int(probe.execute("PRAGMA user_version").fetchone()[0])
+                missing = _missing_indexes(probe)
+                if version >= SCHEMA_VERSION:
+                    if not missing:
+                        return db_path
+                    try:
+                        probe.execute("BEGIN IMMEDIATE")
+                    except sqlite3.OperationalError as exc:
+                        if _is_busy_error(exc):
+                            raise DbBusy(str(exc)) from exc
+                        raise
+                    try:
+                        ensure_indexes(probe)
+                        probe.commit()
+                    except sqlite3.OperationalError as exc:
+                        if _is_busy_error(exc):
+                            raise DbBusy(str(exc)) from exc
+                        print(f"[schema] индексы не обновлены: {exc}")
+                    finally:
+                        try:
+                            probe.rollback()
+                        except sqlite3.Error:
+                            pass
                     return db_path
-                # Схема устарела: сейчас начнётся запись. Проверяем, можно ли
-                # её вообще начать, иначе первый же CREATE будет ждать весь
-                # ``timeout`` (15 с) — а база занята надолго.
+                # Схема устарела: сейчас начнётся полная миграция. Проверяем,
+                # можно ли вообще начать запись, иначе первый же CREATE будет
+                # ждать весь ``timeout`` (15 с) — а база занята надолго.
                 try:
                     probe.execute("BEGIN IMMEDIATE")
                     probe.execute("ROLLBACK")
