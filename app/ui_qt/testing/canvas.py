@@ -38,7 +38,7 @@ PEN_COLORS = (
     "#F59E0B",  # оранжевый
 )
 
-MIN_ZOOM = 0.5
+MIN_ZOOM = 1.0
 MAX_ZOOM = 6.0
 ZOOM_STEP = 1.15
 UNDO_LIMIT = 60
@@ -450,6 +450,24 @@ class TaskCanvas(QWidget):
             center.y() + (pos.y() - center.y() - self._pan.y()) / self._zoom,
         )
 
+    def _clamp_pan(self) -> None:
+        """Держит видимую область внутри холста.
+
+        Штрихи хранятся в координатах холста, а слой со штрихами — размером с
+        виджет. Если показать область за пределами холста (уменьшить масштаб
+        или утащить картинку), точка под курсором превращается в координату
+        вне холста: штрих записывается, но при отрисовке попадает за границу
+        слоя и пропадает. Отсюда и «рисует только внутри задания». Поэтому
+        масштаб не опускается ниже 1, а сдвиг ограничен так, чтобы видимая
+        область оставалась внутри холста.
+        """
+        limit_x = max(0.0, self.width() / 2.0 * (self._zoom - 1.0))
+        limit_y = max(0.0, self.height() / 2.0 * (self._zoom - 1.0))
+        x = min(limit_x, max(-limit_x, self._pan.x()))
+        y = min(limit_y, max(-limit_y, self._pan.y()))
+        if x != self._pan.x() or y != self._pan.y():
+            self._pan = QPointF(x, y)
+
     def _zoom_at(self, pos: QPointF, factor: float) -> None:
         old = self._zoom
         new = min(MAX_ZOOM, max(MIN_ZOOM, old * factor))
@@ -463,6 +481,7 @@ class TaskCanvas(QWidget):
             pos.y() - center.y() - new * (base_y - center.y()),
         )
         self._zoom = new
+        self._clamp_pan()
         self._schedule_view_refresh()
         self.update()
 
@@ -861,6 +880,10 @@ class TaskCanvas(QWidget):
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MiddleButton:
+            # При 100 % картинка уже вписана целиком, двигать нечего:
+            # иначе холст можно утащить и рисование «пропадает» у краёв.
+            if self._zoom <= 1.0 + 1e-6:
+                return
             self._panning = True
             self._pan_origin = event.position() - self._pan
             self.setCursor(Qt.ClosedHandCursor)
@@ -894,6 +917,7 @@ class TaskCanvas(QWidget):
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         if self._panning:
             self._pan = event.position() - self._pan_origin
+            self._clamp_pan()
             self.update()
             return
         if not self._drawing_enabled:
@@ -999,6 +1023,7 @@ class TaskCanvas(QWidget):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         self._ensure_coord_size()
+        self._clamp_pan()
         if event.size() != event.oldSize() and self._scaled is not None:
             self._schedule_view_refresh()
         else:
