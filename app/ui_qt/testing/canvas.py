@@ -49,6 +49,12 @@ SHAPE_STEP = 2.5
 SCALE_DEBOUNCE_MS = 90
 MAX_STROKE_OVERLAY_PIXELS = 8_000_000
 
+#: Цвет свободного поля в режиме черновика и рамки вокруг картинки. Рамка
+#: нужна, чтобы граница «картинка / поле» была видна: картинка и холст оба
+#: белые, и без неё ученик не понимает, где можно рисовать.
+FIELD_COLOR = "#F8FAFC"
+IMAGE_BORDER = "#CBD5E1"
+
 
 def _pixmap_to_pil(pixmap: QPixmap) -> Image.Image:
     image = pixmap.toImage().convertToFormat(QImage.Format_RGBA8888)
@@ -170,9 +176,17 @@ class TaskCanvas(QWidget):
 
     def set_pixmap(self, pixmap: QPixmap | None, compact: bool | None = None) -> None:
         self._invalidate_scaled_request()
+        changed = pixmap is not self._pixmap
         self._pixmap = pixmap
         if compact is not None:
             self._compact = bool(compact)
+        if changed:
+            # Новое задание всегда открывается в исходном виде: случайный
+            # зум/сдвиг колесом или СКМ не должен «прятать» картинку в углу
+            # и создавать ощущение, что свободное поле не рисуется.
+            self._zoom = 1.0
+            self._pan = QPointF(0.0, 0.0)
+            self._panning = False
         self.update()
 
     def set_placeholder(self, text: str) -> None:
@@ -565,7 +579,12 @@ class TaskCanvas(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-        p.fillRect(self.rect(), QColor("#FFFFFF"))
+        # В режиме черновика всё поле слегка подкрашено: так видно, что
+        # рисовать можно не только по картинке. В обычном режиме — белый лист.
+        field_color = QColor(FIELD_COLOR)
+        if not self._drawing_enabled:
+            field_color = QColor("#FFFFFF")
+        p.fillRect(self.rect(), field_color)
 
         has_image = (
             self._pixmap is not None
@@ -584,9 +603,17 @@ class TaskCanvas(QWidget):
 
         if has_image:
             image_rect = self._image_rect()
+            # Белая подложка: картинка задания должна оставаться на белом,
+            # даже если поле вокруг неё подкрашено.
+            p.fillRect(image_rect, QColor("#FFFFFF"))
             displayed = self._display_pixmap(image_rect, self._zoom)
             if displayed is not None and not displayed.isNull():
                 p.drawPixmap(image_rect.topLeft(), displayed)
+            if self._drawing_enabled:
+                pen = QPen(QColor(IMAGE_BORDER), 1)
+                p.setPen(pen)
+                p.setBrush(Qt.NoBrush)
+                p.drawRect(image_rect.adjusted(-0.5, -0.5, 0.5, 0.5))
 
         if self._ghost_visible and self._ghost_strokes:
             self._draw_layer(
@@ -935,6 +962,11 @@ class TaskCanvas(QWidget):
         super().mouseReleaseEvent(event)
 
     def wheelEvent(self, event) -> None:  # noqa: N802
+        # Масштаб — только с Ctrl, как написано в подсказке. Обычное колесо
+        # (в том числе прокрутка тачпада) иначе незаметно уменьшало картинку,
+        # и черновик выглядел «сломанным».
+        if not (event.modifiers() & Qt.ControlModifier):
+            return super().wheelEvent(event)
         delta = event.angleDelta().y()
         if delta == 0:
             return super().wheelEvent(event)
