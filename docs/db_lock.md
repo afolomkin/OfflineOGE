@@ -120,6 +120,10 @@ testparm -sv 2>/dev/null | grep -Ei 'deadtime|keepalive'
 в старых версиях Samba; `10` секунд поддерживается в 4.x и трактуется как
 10 секунд простоя.
 
+Если нужен сторож, который сам закрывает зависшую сессию, см.
+[`server_db_watchdog.md`](server_db_watchdog.md): готовые скрипты для
+Windows Server и Linux/Samba.
+
 ## 5. Кто держит блокировку прямо сейчас
 
 На сервере (нужен root):

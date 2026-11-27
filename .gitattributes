@@ -1,0 +1,3 @@
+# Bash-скрипты должны лежать с LF: иначе на Linux/Samba появится \r
+# в shebang и командах.
+*.sh text eol=lf
