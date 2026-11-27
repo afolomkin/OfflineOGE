@@ -74,8 +74,20 @@ INTERRUPT_RETRY_SECONDS = 30.0
 
 #: Если письменная транзакция молчит (на соединении ничего не выполняется)
 #: дольше этого времени — это клинч: пишем в журнал ошибок приложения.
-#: Процесс всё равно не завершается, только сигналим.
 CLINCH_SECONDS = 180.0
+
+#: Через сколько секунд инструкция или ``commit``, которые всё ещё
+#: выполняются, считаются намертво зависшими в сетевом вызове. Такой вызов
+#: нельзя ни прервать, ни откатить: соединение держит базу эксклюзивно и
+#: блокирует все копии программы, а ``interrupt()`` не помогает, потому что
+#: поток стоит в ядре, а не в виртуальной машине SQLite. Единственный
+#: способ отпустить базу — завершить процесс: ОС закроет дескриптор, а
+#: незавершённый журнал SQLite откатит при следующем открытии.
+#: Законно долгие операции исключены: они идут внутри ``long_operation``.
+COMMIT_HANG_EXIT_SECONDS = 180.0
+
+#: Код возврата при аварийном завершении зависшей записи.
+HUNG_WRITE_EXIT_CODE = 9
 
 #: Через сколько секунд молчащая операция внутри :func:`long_operation`
 #: всё же оставляет тихую отметку в журнале сторожа.
@@ -775,6 +787,7 @@ def _watchdog_loop(
         clinches: list[tuple[_WriteMark, float]] = []
         long_notes: list[tuple[_WriteMark, float]] = []
         interrupts: list[tuple[_WriteMark, float]] = []
+        exits: list[tuple[_WriteMark, float]] = []
         with _marks_lock:
             for key, mark in list(_marks.items()):
                 age = now - mark.started
@@ -801,6 +814,14 @@ def _watchdog_loop(
                     continue
                 idle = now - mark.last_active
                 busy = mark.active > 0
+                if busy and idle >= COMMIT_HANG_EXIT_SECONDS:
+                    # Инструкция или commit выполняются, но на соединении
+                    # давно ничего не менялось: поток стоит в сетевом
+                    # вызове, база захвачена эксклюзивно и никого не
+                    # пускает. Прервать такой вызов нельзя — остаётся
+                    # завершить процесс и отпустить дескриптор.
+                    exits.append((mark, idle))
+                    continue
                 if age >= warn_seconds and not mark.warned:
                     mark.warned = True
                     warnings.append((mark, age))
@@ -821,6 +842,28 @@ def _watchdog_loop(
                 ):
                     mark.last_interrupt = now
                     interrupts.append((mark, age))
+        if exits and intervene:
+            # Последняя мера. Сначала снимаем заявки, чтобы другие копии
+            # не ждали TTL, затем завершаем процесс: ОС закроет дескриптор
+            # базы, и сервер отпустит её блокировку.
+            for mark, idle_seconds in exits:
+                _log(
+                    f"запись не двигается {idle_seconds:.0f} с — завершаю "
+                    f"программу, чтобы отпустить базу: {mark.label}"
+                )
+            try:
+                write_lock.sync_depth(0)
+            except Exception:  # noqa: BLE001 — завершаемся в любом случае
+                pass
+            try:
+                write_lease.sync_depth(0)
+            except Exception:  # noqa: BLE001 — завершаемся в любом случае
+                pass
+            try:
+                print("[db_watchdog] аварийное завершение из-за зависшей записи")
+            except Exception:  # noqa: BLE001
+                pass
+            os._exit(HUNG_WRITE_EXIT_CODE)
         # Отметки могли исчезнуть (завершённые или устаревшие): держим
         # заявку «кто пишет» в согласии с их фактическим числом.
         _lease_sync()
@@ -833,7 +876,8 @@ def _watchdog_loop(
         for mark, age in stuck:
             _log(
                 f"ЗАВИСЛА запись {age:.0f} с: {mark.label}. "
-                "Процесс не завершаю, продолжаю ждать."
+                f"Если она не очнётся за {COMMIT_HANG_EXIT_SECONDS:.0f} с, "
+                "программа завершится, чтобы отпустить базу."
             )
         for mark, age in clinches:
             _log(f"клинч: письменная транзакция молчит {age:.0f} с: {mark.label}")
@@ -844,21 +888,23 @@ def _watchdog_loop(
             _notify_user(
                 "Долгая запись в базу",
                 f"Операция «{mark.label}» выполняется {age:.0f} с. "
-                "Программа продолжает ждать и не закрывается.",
+                "Программа продолжает ждать.",
             )
         for mark, age in stuck:
             _notify_user(
                 "Запись в базу зависла",
                 f"Операция «{mark.label}» не завершается {age:.0f} с. "
                 "Если базу удерживает другая копия программы, закройте её "
-                "или перезагрузите тот компьютер.",
+                "или перезагрузите тот компьютер. Если не отпустит — через "
+                f"{COMMIT_HANG_EXIT_SECONDS:.0f} с программа закроется сама, "
+                "чтобы не блокировать базу.",
             )
         for mark, age in clinches:
             _notify_user(
                 "База, похоже, удерживается",
                 f"Письменная транзакция не двигается {age:.0f} с: "
-                f"«{mark.label}». Ничего не закрывайте — сохраните работу и "
-                "проверьте «Здоровье базы».",
+                f"«{mark.label}». Сохраните работу и проверьте «Здоровье "
+                "базы»: если запись не очнётся, программа закроется сама.",
             )
         for mark, age in interrupts:
             try:

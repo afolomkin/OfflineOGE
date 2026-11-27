@@ -219,9 +219,9 @@ def cleanup_old(base_path: str, *, now: float | None = None) -> int:
     """Удаляет отметки, которые не обновлялись больше суток.
 
     Заодно убирает полузаписанные ``*.json.tmp`` старше
-    :data:`TEMP_CLEANUP_AFTER_SECONDS`. Число удалённых файлов пишется в
-    журнал действий: уборка общая для всех компьютеров, и её причину потом
-    видно в «Журнале действий».
+    :data:`TEMP_CLEANUP_AFTER_SECONDS`. В базу уборка не пишет: это
+    служебная операция на старте, и лишний INSERT в ``app_log`` на сетевой
+    базе — ещё один шанс застрять в блокировке раньше, чем откроется окно.
     """
     directory = presence_dir(base_path)
     try:
@@ -231,7 +231,6 @@ def cleanup_old(base_path: str, *, now: float | None = None) -> int:
 
     moment = time.time() if now is None else now
     removed = 0
-    removed_temp = 0
     for name in names:
         # Порядок важен: ``.json.tmp`` оканчивается и на ``.json``.
         if name.endswith(TEMP_SUFFIX):
@@ -246,26 +245,9 @@ def cleanup_old(base_path: str, *, now: float | None = None) -> int:
                 continue
             os.remove(path)
             removed += 1
-            if name.endswith(TEMP_SUFFIX):
-                removed_temp += 1
         except OSError:
             continue
-    if removed:
-        _log_cleanup(base_path, removed, removed_temp)
     return removed
-
-
-def _log_cleanup(base_path: str, removed: int, removed_temp: int) -> None:
-    """Пишет в журнал действий, сколько отметок убрано и сколько из них — мусор."""
-    try:
-        from app.core.log_repo import append_log
-
-        detail = f"Уборка «presence»: удалено {removed} отметок"
-        if removed_temp:
-            detail += f", из них полузаписанных {removed_temp}"
-        append_log(base_path, detail)
-    except Exception:  # noqa: BLE001 — журнал не должен мешать уборке
-        pass
 
 
 def count_ghosts(base_path: str, *, now: float | None = None) -> int:
