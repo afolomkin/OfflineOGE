@@ -5,7 +5,7 @@ import sqlite3
 
 from app import _state
 from app.core import ref_cache, test_history_repo
-from app.core.db_pool import SCREEN_TIMEOUT, get_connection
+from app.core.db_pool import SCREEN_TIMEOUT, open_read_connection
 
 
 STUDENTS_DF_COLUMNS = [
@@ -58,6 +58,11 @@ def _select_student_rows(cursor, academic_year):
         try:
             cursor.execute(sql, sql_params)
         except sqlite3.OperationalError as exc:
+            # Занятость базы не лечится другим набором колонок: три попытки
+            # лишь утраивали ожидание. Откат на старую схему нужен только
+            # для ошибок «no such column».
+            if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+                raise
             last_error = exc
             continue
         return cursor.fetchall()
@@ -71,12 +76,17 @@ def _query_students(db_path, academic_year=None):
     «пустой список учеников», иначе занятая база оставила бы экран пустым
     до следующего изменения файла.
     """
-    # Соединение берём из пула: на сетевой папке открытие нового файла
-    # базы заметно дороже повторного использования уже открытого.
+    # Читаем отдельным соединением mode=ro: оно не выполняет пишущие
+    # PRAGMA при открытии и не упирается в блокировку соседней копии.
     # Таймаут короткий — занятая база не должна подвешивать список.
-    conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
-    rows = _select_student_rows(conn.cursor(), academic_year)
-    # Соединение остаётся в пуле: close() закрывал бы общий файл базы.
+    conn = open_read_connection(db_path, timeout=SCREEN_TIMEOUT)
+    try:
+        rows = _select_student_rows(conn.cursor(), academic_year)
+    finally:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
 
     return [
         {
@@ -95,7 +105,7 @@ def _query_students(db_path, academic_year=None):
     ]
 
 
-def read_students_from_db(db_path, academic_year=None):
+def read_students_from_db(db_path, academic_year=None, *, raise_on_error=False):
     """Возвращает список словарей с данными учеников из таблицы students.
 
     Каждый словарь содержит ключи: ``klass``, ``lname``, ``fname``, ``och``,
@@ -103,6 +113,9 @@ def read_students_from_db(db_path, academic_year=None):
 
     Если ``academic_year`` задан — возвращаются только ученики этого года.
     Если ``academic_year`` пуст или None — все ученики (для обратной совместимости).
+
+    ``raise_on_error`` нужен экранам, которые умеют повторить чтение: иначе
+    занятая база превращается в пустой список и не отличается от «учеников нет».
     """
     if not os.path.exists(db_path):
         return []
@@ -118,6 +131,8 @@ def read_students_from_db(db_path, academic_year=None):
         )
     except Exception as e:
         print(f"Ошибка при чтении students из database.db: {e}")
+        if raise_on_error:
+            raise
         return []
 
 

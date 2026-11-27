@@ -391,7 +391,9 @@ class _ChartData:
                 self.load_error = _load_error_text(ex)
             try:
                 self._student_rows = read_students_from_db(
-                    self.stats_db, academic_year=self.academic_year or None
+                    self.stats_db,
+                    academic_year=self.academic_year or None,
+                    raise_on_error=True,
                 )
             except Exception as ex:
                 log_ui_error("Не удалось прочитать список учеников для графиков", ex)

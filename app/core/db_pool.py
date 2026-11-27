@@ -185,8 +185,20 @@ def get_connection(
             # locked» уже на подтверждении.
             isolation_level="IMMEDIATE",
         )
-        # Настройки файла и кэша — один раз на соединение, сразу после открытия.
-        apply_open_pragmas(connection, db_path)
+        # Настройки файла и кэша — один раз на соединение, сразу после
+        # открытия. Необязательные PRAGMA не должны ждать чужую блокировку
+        # полным таймаутом: иначе открытие писательского соединения на
+        # занятой базе «висело» десятки секунд ещё до первого запроса.
+        try:
+            connection.execute("PRAGMA busy_timeout = 100")
+            apply_open_pragmas(connection, db_path)
+        finally:
+            try:
+                connection.execute(
+                    f"PRAGMA busy_timeout = {int(max(0.0, timeout) * 1000)}"
+                )
+            except sqlite3.Error:
+                pass
         _connections[(thread_id, db_path)] = _ConnectionEntry(
             db_path,
             connection,
@@ -209,9 +221,21 @@ def open_read_connection(
     if not os.path.isfile(db_path):
         raise sqlite3.OperationalError(f"нет файла базы: {db_path}")
     uri = sqlite_uri(db_path)
-    connection = sqlite3.connect(uri, uri=True, timeout=_effective_timeout(timeout))
-    # Режим журнала и optimize пропускаются: запись в базу здесь запрещена.
-    apply_read_pragmas(connection, db_path)
+    timeout = _effective_timeout(timeout)
+    connection = sqlite3.connect(uri, uri=True, timeout=timeout)
+    # Режим журнала и optimize пропущены: запись в базу здесь запрещена.
+    # Необязательные PRAGMA кэша не должны ждать чужую блокировку полным
+    # таймаутом каждый: на занятой базе четыре PRAGMA давали 9 секунд
+    # ожидания до первого полезного чтения. Само чтение ниже снова получает
+    # полный таймаут.
+    try:
+        connection.execute("PRAGMA busy_timeout = 100")
+        apply_read_pragmas(connection, db_path)
+    finally:
+        try:
+            connection.execute(f"PRAGMA busy_timeout = {int(max(0.0, timeout) * 1000)}")
+        except sqlite3.Error:
+            pass
     return connection
 
 

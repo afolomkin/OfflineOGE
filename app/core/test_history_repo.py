@@ -52,6 +52,7 @@ from app.core.db_pool import (
     SCREEN_TIMEOUT,
     close_connection,
     get_connection,
+    open_read_connection,
     sqlite_uri,
 )
 
@@ -791,7 +792,11 @@ def iter_chart_rows(
     """
     if not os.path.exists(db_path):
         return []
-    conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
+    # Только чтение: открытие пишущего соединения выполняет PRAGMA
+    # journal_mode/optimize, которым нужна блокировка записи. Если в этот
+    # момент результат теста пишет соседняя копия, графики получали
+    # «database is locked», хотя прочитать базу было можно.
+    conn = open_read_connection(db_path, timeout=SCREEN_TIMEOUT)
     try:
         if not _table_exists(conn, db_path):
             return []
@@ -812,16 +817,20 @@ def iter_chart_rows(
             params.append(date_to)
         sql += " ORDER BY th.test_date, th.id"
         return conn.execute(sql, params).fetchall()
-    except sqlite3.Error:
-        _reset_connection(db_path)
-        raise
+    finally:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
 
 
 def count_records(db_path: str, *, include_blocked: bool = False) -> int:
     """Число записей ``test_history`` без чтения и разбора JSON задач."""
     if not os.path.exists(db_path):
         return 0
-    conn = _connect(db_path)
+    # Это экранное чтение: не открываем пишущее соединение и не выполняем
+    # PRAGMA, которым нужна блокировка записи соседней копии.
+    conn = open_read_connection(db_path, timeout=SCREEN_TIMEOUT)
     try:
         if not _table_exists(conn, db_path):
             return 0
@@ -829,9 +838,11 @@ def count_records(db_path: str, *, include_blocked: bool = False) -> int:
         if not include_blocked:
             sql += " WHERE COALESCE(blocked, 0) = 0"
         return int(conn.execute(sql).fetchone()[0])
-    except sqlite3.Error:
-        _reset_connection(db_path)
-        raise
+    finally:
+        try:
+            conn.close()
+        except sqlite3.Error:
+            pass
 
 
 def _legacy_fields(record: dict) -> list[str]:

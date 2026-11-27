@@ -659,6 +659,17 @@ class MainWindow(QMainWindow):
         self._chart_loading = False
         if self._chart_loaded:
             return
+        # Короткая запись соседней копии могла не уложиться в таймаут чтения.
+        # Не оставляем «database is locked» на весь урок: пробуем снова сами.
+        load_error = str(getattr(data, "load_error", "") or "")
+        if "locked" in load_error.lower():
+            placeholder = getattr(self, "chart_panel", None)
+            if isinstance(placeholder, _ChartPlaceholder):
+                placeholder._hint.setText(
+                    "База занята другой копией — графики обновятся автоматически…"
+                )
+            QTimer.singleShot(3000, self, self._load_chart_panel)
+            return
         try:
             from app.ui_qt.main_charts import ChartPanel
 
@@ -687,6 +698,13 @@ class MainWindow(QMainWindow):
         self._chart_loading = False
         print(f"[MainWindow] Не удалось загрузить графики: {message}")
         placeholder = getattr(self, "chart_panel", None)
+        if "locked" in str(message).lower():
+            if isinstance(placeholder, _ChartPlaceholder):
+                placeholder._hint.setText(
+                    "База занята другой копией — графики обновятся автоматически…"
+                )
+            QTimer.singleShot(3000, self, self._load_chart_panel)
+            return
         if isinstance(placeholder, _ChartPlaceholder):
             placeholder._hint.setText("Не удалось загрузить графики")
 
@@ -1055,6 +1073,12 @@ class MainWindow(QMainWindow):
     def refresh_after_db_release(self) -> None:
         """Вызывается, когда база освободилась: снимает полосу и обновляет экран."""
         self._set_db_busy(False)
+        if not self._chart_loaded:
+            # Фоновая загрузка могла зависнуть на сетевом чтении. Даём ей
+            # шанс завершиться и пробуем собрать графики заново.
+            self._chart_loading = False
+            self._load_chart_panel()
+            return
         try:
             self.chart_panel.refresh()
         except Exception:  # noqa: BLE001 — база могла снова стать занятой

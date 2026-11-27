@@ -980,7 +980,9 @@ def start_background(data_dir: str, db_path: str) -> None:
     if not data_dir or not db_path:
         return
     try:
-        writer_lease.configure(data_dir)
+        from app.version import APP_VERSION
+
+        writer_lease.configure(data_dir, version=APP_VERSION)
     except Exception:  # noqa: BLE001 — писатель не должен мешать запуску
         pass
     with _worker_lock:
