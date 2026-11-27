@@ -158,7 +158,9 @@ def _probe_busy(filepath: str) -> bool:
         # 3 с, а не 1,2: соседняя копия может как раз завершать короткую
         # запись. За это время она успевает отпустить замок, и клиент не
         # уходит в безопасный режим с таймаутами 1 с.
-        return bool(db_guard.probe_lock(filepath, timeout=3.0).locked)
+        return bool(
+            db_guard.probe_lock(filepath, timeout=3.0, write=False).locked
+        )
     except Exception:  # noqa: BLE001 — проба не должна мешать запуску
         return False
 

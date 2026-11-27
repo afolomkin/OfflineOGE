@@ -914,12 +914,21 @@ def _file_info(path: str) -> tuple[float, int]:
         return 0.0, 0
 
 
-def probe_lock(base_path: str, *, timeout: float = 1.5) -> LockStatus:
+def probe_lock(
+    base_path: str, *, timeout: float = 1.5, write: bool = True
+) -> LockStatus:
     """Проверяет, можно ли сейчас взять блокировку записи.
 
     Открывает отдельное соединение, делает ``BEGIN IMMEDIATE`` и сразу
     ``ROLLBACK``. Это не меняет данные, но честно показывает, свободна ли
     база для записи. Никогда не бросает исключений.
+
+    ``write=False`` — проба только на чтение (``SELECT`` из
+    ``sqlite_master``): блокировку записи она не берёт. Так проверяют базу
+    при старте ученических копий: десятки компьютеров, одновременно взявшие
+    ``BEGIN IMMEDIATE`` «для проверки», сами блокируют друг друга и
+    переводят приложение в безопасный режим. Читатель упирается только в
+    зависший ``commit`` (монопольная блокировка), а это и есть «база занята».
 
     Живой замок записи — не приговор: соседняя копия может завершать обычную
     короткую транзакцию. Поэтому в пределах ``timeout`` проба ждёт, пока
@@ -980,8 +989,11 @@ def probe_lock(base_path: str, *, timeout: float = 1.5) -> LockStatus:
     try:
         connection = _real_connect(database, timeout=remaining)
         connection.execute("PRAGMA busy_timeout = %d" % int(remaining * 1000))
-        connection.execute("BEGIN IMMEDIATE")
-        connection.rollback()
+        if write:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.rollback()
+        else:
+            connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
         error = ""
     except sqlite3.OperationalError as exc:
         message = str(exc)

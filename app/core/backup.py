@@ -34,6 +34,7 @@
 from __future__ import annotations
 
 import os
+import random
 import shutil
 import sqlite3
 import time
@@ -505,6 +506,39 @@ def create_backup(
             _release_lock(lock_path)
 
 
+#: Разброс старта обслуживания (секунды): копии класса не лезут в базу разом.
+STARTUP_JITTER_SECONDS = 8.0
+
+#: Как часто на всю школу достаточно ``quick_check`` (секунды). Он читает весь
+#: файл базы по сети; запуск 25 компьютеров подряд не должен делать это 25 раз.
+INTEGRITY_INTERVAL_SECONDS = 6 * 3600.0
+
+_INTEGRITY_STAMP = "integrity_ok.stamp"
+
+
+def _integrity_stamp_path(base_path: str) -> str:
+    return os.path.join(backup_dir(base_path), _INTEGRITY_STAMP)
+
+
+def _integrity_checked_recently(base_path: str) -> bool:
+    """True, если какая-то копия уже проверила базу недавно и нашла её целой."""
+    try:
+        age = time.time() - os.path.getmtime(_integrity_stamp_path(base_path))
+    except OSError:
+        return False
+    return 0 <= age < INTEGRITY_INTERVAL_SECONDS
+
+
+def _mark_integrity_checked(base_path: str) -> None:
+    """Отмечает успешную проверку. Только при ``ok``: повреждение не прячется."""
+    try:
+        os.makedirs(backup_dir(base_path), exist_ok=True)
+        with open(_integrity_stamp_path(base_path), "w", encoding="utf-8") as fh:
+            fh.write(datetime.now().isoformat(timespec="seconds"))
+    except OSError:
+        pass
+
+
 def run_startup_maintenance(
     base_path: str,
     *,
@@ -523,12 +557,27 @@ def run_startup_maintenance(
     недоступном файле.
     """
     try:
+        if not force:
+            # Разброс старта: все компьютеры класса запускаются в одну секунду,
+            # и копия с проверкой иначе начинается у всех одновременно.
+            time.sleep(random.uniform(0.0, STARTUP_JITTER_SECONDS))
         result = create_backup(
             base_path, keep=keep, force=force, include_drafts=include_drafts
         )
         if not base_path or not os.path.isdir(base_path):
             return result
+        if not force and _integrity_checked_recently(base_path):
+            return BackupResult(
+                created=result.created,
+                skipped=result.skipped,
+                skipped_files=result.skipped_files,
+                removed=result.removed,
+                integrity="ok",
+                error=result.error,
+            )
         intact, message = check_integrity(base_path)
+        if intact:
+            _mark_integrity_checked(base_path)
     except Exception as exc:  # noqa: BLE001 — запуск важнее обслуживания
         return BackupResult(error=f"обслуживание не выполнено: {exc}")
     return BackupResult(
