@@ -3,17 +3,18 @@
 # Сторож общей базы OfflineOGE для Linux/Samba.
 #
 # Запускается на самом файловом сервере. Раз в INTERVAL_SECONDS смотрит,
-# не остался ли на database.db «горячий» журнал SQLite и не висит ли на нём
-# блокировка Samba. По умолчанию только пишет в журнал. С AUTO_CLOSE=1
-# закрывает шару SHARE_NAME через smbcontrol, если журнал не меняется
-# дольше STUCK_SECONDS.
+# не остался ли на database.db журнал SQLite и не висит ли на нём блокировка
+# Samba. Горячий журнал и застарелый негорячий журнал (нулевой заголовок,
+# но файл не меняется) считаются подозрительными. По умолчанию сторож только
+# пишет в журнал. С AUTO_CLOSE=1 закрывает шару SHARE_NAME через smbcontrol,
+# если **горячий** журнал не меняется дольше STUCK_SECONDS.
 #
 # Внимание: закрытие шары — крайняя мера, текущая незавершённая операция
 # будет потеряна. SQLite откатит журнал при следующем подключении, но
 # несохранённая работа ученика пропадёт. Сначала погоняйте в режиме
 # наблюдения (AUTO_CLOSE=0).
 #
-# Для Samba обычно достаточно встроенного deadtime = 10 в smb.conf:
+# Для Samba обычно достаточно встроенного deadtime = 10 (минут) в smb.conf:
 # он сам закрывает молчащие сессии. Этот скрипт нужен, если deadtime
 # не помогает или нужен журнал/автодействие.
 #
@@ -137,14 +138,28 @@ while true; do
         age="$(journal_age)"
 
         if [ "$age" -ge "$STUCK_SECONDS" ]; then
-            if [ "$warned_signature" != "$signature" ]; then
-                warned_signature="$signature"
+            if [ "$warned_signature" != "hot:$signature" ]; then
+                warned_signature="hot:$signature"
                 log "ГОРЯЧИЙ журнал не меняется ${age}s (порог ${STUCK_SECONDS}s), файл $JOURNAL, размер $(stat -c %s "$JOURNAL" 2>/dev/null || echo '?') Б. Блокировки Samba: $(samba_lock_line)"
                 if [ "$AUTO_CLOSE" = "1" ]; then
                     close_share
                 else
                     log "Режим наблюдения: хэндлы не закрываю. Для автодействия задайте AUTO_CLOSE=1 и SHARE_NAME."
                 fi
+            fi
+        fi
+        last_signature="$signature"
+    elif [ -f "$JOURNAL" ] && [ -s "$JOURNAL" ]; then
+        # Нулевой заголовок не даёт SQLite считать журнал горячим, но SMB-хэндл
+        # может продолжать держать базу. Такой случай тоже нужно показывать.
+        signature="$(journal_signature)"
+        age="$(journal_age)"
+
+        if [ "$age" -ge "$STUCK_SECONDS" ]; then
+            if [ "$warned_signature" != "nonhot:$signature" ]; then
+                warned_signature="nonhot:$signature"
+                log "НЕГОРЯЧИЙ журнал не меняется ${age}s (порог ${STUCK_SECONDS}s), файл $JOURNAL, размер $(stat -c %s "$JOURNAL" 2>/dev/null || echo '?') Б. Блокировки Samba: $(samba_lock_line)"
+                log "Режим наблюдения: негорячий журнал автоматически не закрываю. Проверьте SMB-хэндлы вручную; AUTO_CLOSE применяется только к горячему журналу."
             fi
         fi
         last_signature="$signature"
