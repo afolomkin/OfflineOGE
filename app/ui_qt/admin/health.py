@@ -28,7 +28,16 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import backup, db_guard, error_log, presence, write_lease, write_lock
+from app.core import (
+    backup,
+    db_guard,
+    error_log,
+    presence,
+    result_queue,
+    write_lease,
+    write_lock,
+    writer_lease,
+)
 from app.core.db_health import build_report, delete_orphan_tests
 from app.ui_qt.common import ask_yes_no
 from app.ui_qt.design.widgets import Card, fit_table_columns, make_button
@@ -207,6 +216,8 @@ class HealthPage(QWidget):
         card.body.addWidget(self.lock_writers)
         self.lock_gate = _hint("")
         card.body.addWidget(self.lock_gate)
+        self.lock_writer = _hint("")
+        card.body.addWidget(self.lock_writer)
         self.lock_clients = _hint("")
         card.body.addWidget(self.lock_clients)
         return card
@@ -557,6 +568,7 @@ class HealthPage(QWidget):
         self.lock_detail.setText(detail)
         self._render_writers(status)
         self._render_gate()
+        self._render_writer()
 
         stale = self._stale_clients(_state.filepath or "")
         if status is None or not status.locked:
@@ -610,6 +622,37 @@ class HealthPage(QWidget):
         self.lock_gate.setText(
             f"Замок записи: держит {name} ({age_text}, {state}){what}."
         )
+
+    def _render_writer(self) -> None:
+        """Кто применяет общую очередь результатов."""
+        try:
+            base = _state.filepath or ""
+            writer_lease.configure(base)
+            holder = writer_lease.status()
+            age = writer_lease.holder_age() if holder is not None else 0.0
+            waiting = result_queue.pending(base)
+        except Exception as exc:  # noqa: BLE001 — диагностика не должна падать
+            self.lock_writer.setText(f"Писатель очереди: не удалось прочитать ({exc}).")
+            return
+        if holder is None:
+            text = (
+                "Писатель очереди: не выбран — результаты тестов ждут в inbox. "
+                "Они применятся, когда запустится любая копия 4.1.26+."
+            )
+        else:
+            name = holder.display_name()
+            if writer_lease.is_writer():
+                state = "эта копия"
+            elif age > writer_lease.LEASE_TTL_SECONDS:
+                state = "не отвечает, аренда скоро перейдёт другой копии"
+            else:
+                state = "работает"
+            age_text = "меньше секунды" if age < 1.0 else f"{age:.0f} с"
+            text = (
+                f"Писатель очереди: {name} ({age_text}, {state}). "
+                f"В очереди: {waiting}."
+            )
+        self.lock_writer.setText(text)
 
     def _render_writers(self, status) -> None:
         """Показывает заявки «кто пишет»: они и выдают держателя блокировки.

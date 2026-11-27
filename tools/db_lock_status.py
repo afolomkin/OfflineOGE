@@ -38,7 +38,7 @@ if REPO_ROOT not in sys.path:
 
 from app.core.app_paths import read_set_txt  # noqa: E402
 from app.core.computer_names import CACHE_FILENAME  # noqa: E402
-from app.core import write_lock  # noqa: E402
+from app.core import write_lock, writer_lease  # noqa: E402
 from app.core.db_guard import probe_lock  # noqa: E402
 from app.core.presence import STALE_AFTER_SECONDS, read_entries  # noqa: E402
 from app.core.write_lease import read_entries as read_writers  # noqa: E402
@@ -294,6 +294,36 @@ def _collect_gate(base_path: str) -> dict:
     }
 
 
+def _collect_writer(base_path: str) -> dict:
+    """Кто применяет общую очередь результатов."""
+    try:
+        writer_lease.configure(base_path)
+        holder = writer_lease.status()
+        age = writer_lease.holder_age() if holder is not None else 0.0
+    except Exception as exc:  # noqa: BLE001 — отчёт не должен падать
+        return {"error": str(exc)}
+    return {
+        "computer": holder.computer_name if holder else "",
+        "user": holder.username if holder else "",
+        "pid": holder.pid if holder else 0,
+        "version": holder.version if holder else "",
+        "age": age,
+        "stale": bool(holder) and age > writer_lease.LEASE_TTL_SECONDS,
+    }
+
+
+def _inbox_count(base_path: str) -> int:
+    folder = os.path.join(base_path, "inbox")
+    try:
+        return sum(
+            1
+            for name in os.listdir(folder)
+            if name.endswith(".json") and os.path.isfile(os.path.join(folder, name))
+        )
+    except OSError:
+        return 0
+
+
 def _integrity_check(database: str) -> str:
     import sqlite3
 
@@ -346,6 +376,8 @@ def _build_report(args: argparse.Namespace) -> dict:
         "journal": journal,
         "probe": probe,
         "write_lock": _collect_gate(base_path),
+        "writer": _collect_writer(base_path),
+        "inbox": _inbox_count(base_path),
         "writers": _collect_writers(base_path),
         "clients": _collect_clients(base_path, max(0.1, args.stale_hours)),
         "checked_at": time.time(),
@@ -443,6 +475,23 @@ def _print_report(report: dict) -> None:
         if gate.get("label"):
             line += f"\n  операция: {gate['label'][:100]}"
         print(line)
+
+    writer = report.get("writer") or {}
+    if writer.get("error"):
+        print(f"\nПисатель очереди: ошибка проверки ({writer['error']})")
+    elif not writer.get("computer"):
+        print("\nПисатель очереди: не выбран (никто не применяет inbox)")
+    else:
+        who = writer.get("computer") or "неизвестный ПК"
+        if writer.get("user"):
+            who += f" / {writer['user']}"
+        tail = "НЕ ОТВЕЧАЕТ" if writer.get("stale") else "работает"
+        age_text = _age_text(writer.get("age") or 0.0)
+        print(f"\nПисатель очереди: {who} ({tail}, heartbeat {age_text})")
+
+    inbox = int(report.get("inbox") or 0)
+    if inbox:
+        print(f"В inbox ждёт применения: {inbox}")
 
     print(f"Проверено: {_stamp(moment)}")
 

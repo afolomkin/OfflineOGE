@@ -323,8 +323,8 @@ class ResultPage(QWidget):
                 )
             else:
                 queue_text = (
-                    "Результат сохранён и попадёт в журнал автоматически, "
-                    "как только освободится база."
+                    "Результат сохранён и попадёт в журнал автоматически "
+                    "в течение нескольких секунд."
                 )
             queued_hint = QLabel(queue_text)
             queued_hint.setWordWrap(True)

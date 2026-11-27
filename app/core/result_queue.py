@@ -35,7 +35,14 @@ import uuid
 from dataclasses import dataclass
 
 from app import _state
-from app.core import db_guard, db_pool, drafts_repo, ref_cache, test_history_repo
+from app.core import (
+    db_guard,
+    db_pool,
+    drafts_repo,
+    ref_cache,
+    test_history_repo,
+    writer_lease,
+)
 from app.core.app_paths import atomic_write_text
 from app.core.self_update import log_update
 from app.core.utils import Utils
@@ -49,9 +56,6 @@ FAST_TIMEOUT = 3.0
 #: В фоне можно подождать подольше: ученик уже не ждёт.
 FLUSH_TIMEOUT = 20.0
 
-#: Как часто фон проверяет очередь, если её никто не трогал.
-IDLE_SECONDS = 60.0
-
 #: Повтор, если в очереди что-то осталось: база, скорее всего, уже освободилась.
 RETRY_SECONDS = 15.0
 
@@ -59,7 +63,9 @@ RETRY_SECONDS = 15.0
 FAIL_LOG_SECONDS = 300.0
 
 #: Захваченный файл, который никто не отпустил дольше этого, считаем брошенным.
-CLAIM_STALE_SECONDS = 600.0
+#: Применение одной записи — короткая операция; минуты достаточно, чтобы
+#: пережить сбой писателя и не заставлять школу ждать десять минут.
+CLAIM_STALE_SECONDS = 60.0
 
 #: Совсем старые записи убираем из очереди (но не удаляем: см. quarantine).
 DROP_AFTER_SECONDS = 30 * 24 * 60 * 60
@@ -124,6 +130,15 @@ def quarantine_dir() -> str:
     return os.path.join(local_dir(), _QUARANTINE_DIR)
 
 
+def inbox_dir(data_dir: str) -> str:
+    """Общая очередь на сетевой папке.
+
+    Сюда ученические копии кладут результат, а забирает его только писатель.
+    Папка находится рядом с базой, поэтому её видит любой ПК школы.
+    """
+    return os.path.join(os.path.abspath(data_dir), "inbox")
+
+
 _worker: dict | None = None
 _worker_lock = threading.Lock()
 _last_fail_log = 0.0
@@ -168,9 +183,13 @@ def make_job(data_dir: str) -> dict:
 
 
 def enqueue(job: dict) -> str:
-    """Кладёт запись в очередь. Возвращает путь к файлу."""
-    folder = local_dir()
-    os.makedirs(folder, exist_ok=True)
+    """Кладёт запись в очередь. Возвращает путь к файлу.
+
+    Сначала пробуем общую папку ``inbox``: тогда результат применит
+    единственный писатель и ни одна ученическая копия не возьмёт блокировку
+    базы. Если сети нет, запись остаётся в локальной очереди и уедет на
+    сервер, когда связь вернётся.
+    """
     job = dict(job)
     job["version"] = JOB_VERSION
     # Ключ записи обязателен: по нему досылка отличает дубль.
@@ -178,28 +197,53 @@ def enqueue(job: dict) -> str:
     job["uid"] = uid
     job.setdefault("created", time.time())
     job["attempts"] = int(job.get("attempts") or 0)
-    path = os.path.join(folder, f"{time.time_ns():020d}-{uid}{_SUFFIX}")
-    atomic_write_text(path, json.dumps(job, ensure_ascii=False, indent=1))
-    return path
+
+    data_dir = str(job.get("data_dir") or "")
+    folders: list[str] = []
+    if data_dir:
+        folders.append(inbox_dir(data_dir))
+    folders.append(local_dir())
+
+    text = json.dumps(job, ensure_ascii=False, indent=1)
+    name = f"{time.time_ns():020d}-{uid}{_SUFFIX}"
+    last_error: OSError | None = None
+    for folder in folders:
+        try:
+            os.makedirs(folder, exist_ok=True)
+            path = os.path.join(folder, name)
+            atomic_write_text(path, text)
+            return path
+        except OSError as exc:
+            last_error = exc
+    if last_error is not None:
+        raise last_error
+    raise OSError("очередь результатов недоступна")
 
 
-def pending() -> int:
+def pending(data_dir: str | None = None) -> int:
     """Сколько записей ждёт отправки в базу.
 
-    Карантин — отдельная подпапка, поэтому в счётчик не попадает.
+    Учитываем и локальную очередь, и общий ``inbox``: для ученика результат
+    уже лежит на сервере, хотя применяет его писатель. Карантин — отдельная
+    подпапка, поэтому в счётчик не попадает.
     """
-    folder = local_dir()
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return 0
+    folders = [local_dir()]
+    root = data_dir or str(getattr(_state, "filepath", "") or "")
+    if root:
+        folders.append(inbox_dir(root))
+
     total = 0
-    for name in names:
-        if not name.endswith(_SUFFIX):
+    for folder in folders:
+        try:
+            names = os.listdir(folder)
+        except OSError:
             continue
-        # Подпапка с именем на ``.json`` не должна считаться записью.
-        if os.path.isfile(os.path.join(folder, name)):
-            total += 1
+        for name in names:
+            if not name.endswith(_SUFFIX) or name.endswith(_CLAIM_SUFFIX):
+                continue
+            # Подпапка с именем на ``.json`` не должна считаться записью.
+            if os.path.isfile(os.path.join(folder, name)):
+                total += 1
     return total
 
 
@@ -218,13 +262,17 @@ def _drop(path: str) -> None:
         pass
 
 
-def _quarantine(path: str, reason: str) -> str | None:
+def _quarantine(path: str, reason: str, folder: str | None = None) -> str | None:
     """Переносит запись в ``quarantine`` вместо удаления.
 
     Удалять просроченный результат нельзя: в нём ответы и рисунки ученика,
     которые уже не восстановить. Возвращает путь в карантине.
     """
-    folder = quarantine_dir()
+    folder = (
+        os.path.join(folder, _QUARANTINE_DIR)
+        if folder
+        else quarantine_dir()
+    )
     name = os.path.basename(path)
     if name.endswith(_CLAIM_SUFFIX):
         name = name[: -len(_CLAIM_SUFFIX)]
@@ -570,11 +618,15 @@ def _free_jobs(folder: str) -> list[str]:
     return free
 
 
-def flush(
-    data_dir: str, db_path: str, *, batch: int = BATCH
+def _flush_folder(
+    folder: str,
+    data_dir: str,
+    db_path: str,
+    *,
+    batch: int = BATCH,
+    shared: bool = False,
 ) -> int:
-    """Досылает очередь в базу. Возвращает число сохранённых записей."""
-    folder = local_dir()
+    """Применяет записи из одной папки. Возвращает число сохранённых."""
     if not os.path.isdir(folder):
         return 0
     target = os.path.abspath(data_dir)
@@ -590,9 +642,17 @@ def flush(
             _drop(claim)
             continue
 
-        # Запись сделана для другой папки данных: не смешиваем школы.
         job_dir = os.path.abspath(str(job.get("data_dir") or ""))
-        if job_dir and job_dir != target:
+        if shared:
+            # Общая очередь лежит рядом с базой, поэтому путь из файла
+            # может быть сетевым путём ученика (``Z:\...``). Для писателя
+            # он не имеет смысла: все операции должны идти в его папку.
+            if job_dir:
+                job["source_data_dir"] = job_dir
+            job["data_dir"] = target
+        elif job_dir and job_dir != target:
+            # Локальная запись сделана для другой папки данных: не смешиваем
+            # школы.
             try:
                 atomic_write_text(path, json.dumps(job, ensure_ascii=False, indent=1))
             finally:
@@ -626,7 +686,9 @@ def flush(
             age = time.time() - float(job.get("created") or 0)
             if age > DROP_AFTER_SECONDS:
                 _save_claim(claim, job)
-                if _quarantine(claim, "черновики так и не сохранились") is None:
+                if _quarantine(
+                    claim, "черновики так и не сохранились", folder
+                ) is None:
                     _return_to_queue(path, claim, job)
                 continue
             _log_failure(exc)
@@ -640,7 +702,7 @@ def flush(
             if age > DROP_AFTER_SECONDS:
                 _log(f"запись старше месяца убрана в карантин: {exc}")
                 _save_claim(claim, job)
-                if _quarantine(claim, "запись старше месяца") is None:
+                if _quarantine(claim, "запись старше месяца", folder) is None:
                     _return_to_queue(path, claim, job)
                 continue
             _log_failure(exc)
@@ -653,6 +715,22 @@ def flush(
     if done:
         _log(f"дослано записей: {done}")
     return done
+
+
+def flush(
+    data_dir: str, db_path: str, *, batch: int = BATCH
+) -> int:
+    """Досылает локальную очередь этого компьютера."""
+    return _flush_folder(local_dir(), data_dir, db_path, batch=batch)
+
+
+def flush_inbox(
+    data_dir: str, db_path: str, *, batch: int = BATCH
+) -> int:
+    """Досылает общую очередь писателя."""
+    return _flush_folder(
+        inbox_dir(data_dir), data_dir, db_path, batch=batch, shared=True
+    )
 
 
 def _file_size(path: str) -> int:
@@ -710,14 +788,23 @@ def _entry_from_job(job: dict, path: str, *, quarantined: bool) -> QueueEntry:
     )
 
 
-def list_queue() -> list[QueueEntry]:
+def list_queue(data_dir: str | None = None) -> list[QueueEntry]:
     """Записи очереди и карантина, старые сверху.
 
     Только чтение: файлы не захватываются и не меняются, поэтому страница
     админки может смотреть очередь, пока фон досылает её же.
     """
     result: list[QueueEntry] = []
-    for folder, quarantined in ((local_dir(), False), (quarantine_dir(), True)):
+    folders: list[tuple[str, bool]] = [
+        (local_dir(), False),
+        (quarantine_dir(), True),
+    ]
+    root = data_dir or str(getattr(_state, "filepath", "") or "")
+    if root:
+        inbox = inbox_dir(root)
+        folders.append((inbox, False))
+        folders.append((os.path.join(inbox, _QUARANTINE_DIR), True))
+    for folder, quarantined in folders:
         try:
             names = sorted(os.listdir(folder))
         except OSError:
@@ -828,11 +915,74 @@ def send_all(data_dir: str, db_path: str) -> tuple[int, int]:
 
 
 
+def _upload_local_to_inbox(data_dir: str) -> int:
+    """Переносит локальные записи в общую очередь.
+
+    Нужно, когда сеть вернулась, а эта копия не является писателем. После
+    успешного переноса запись увидит любой писатель школы.
+    """
+    folder = local_dir()
+    if not os.path.isdir(folder):
+        return 0
+    target = os.path.abspath(data_dir)
+    inbox = inbox_dir(target)
+    try:
+        os.makedirs(inbox, exist_ok=True)
+    except OSError:
+        return 0
+
+    moved = 0
+    for path in _free_jobs(folder)[:BATCH]:
+        claim = _claim(path)
+        if claim is None:
+            continue
+        try:
+            job = _read(claim)
+        except (OSError, ValueError) as exc:
+            _log(f"битая локальная запись удалена: {exc}")
+            _drop(claim)
+            continue
+
+        job_dir = os.path.abspath(str(job.get("data_dir") or ""))
+        if job_dir and job_dir != target:
+            # Это очередь другого школьного каталога.
+            _return_to_queue(path, claim, job)
+            continue
+
+        job["data_dir"] = target
+        name = os.path.basename(path)
+        if name.endswith(_CLAIM_SUFFIX):
+            name = name[: -len(_CLAIM_SUFFIX)]
+        target_path = os.path.join(inbox, name)
+        try:
+            atomic_write_text(
+                target_path, json.dumps(job, ensure_ascii=False, indent=1)
+            )
+        except OSError as exc:
+            _log_failure(exc)
+            _return_to_queue(path, claim, job)
+            continue
+        _drop(claim)
+        moved += 1
+    if moved:
+        _log(f"перенесено в общую очередь: {moved}")
+    return moved
+
+
 def start_background(data_dir: str, db_path: str) -> None:
-    """Запускает фоновую досылку (один поток на программу)."""
+    """Запускает фоновую досылку и выборы писателя.
+
+    Писателем становится ровно одна копия программы. Она забирает общую
+    очередь и локальную очередь этого компьютера; остальные только
+    переносят локальные записи в общую очередь и ждут.
+    """
     global _worker
     if not data_dir or not db_path:
         return
+    try:
+        writer_lease.configure(data_dir)
+    except Exception:  # noqa: BLE001 — писатель не должен мешать запуску
+        pass
     with _worker_lock:
         if _worker is not None:
             _worker["data_dir"] = data_dir
@@ -856,18 +1006,28 @@ def _loop() -> None:
         worker = _worker
         if worker is None:
             return
+        data_dir = worker["data_dir"]
+        db_path = worker["db_path"]
         try:
-            flush(worker["data_dir"], worker["db_path"])
+            if writer_lease.is_writer():
+                flush_inbox(data_dir, db_path)
+                flush(data_dir, db_path)
+            else:
+                # Пока мы не писатель, результаты остаются в общей очереди,
+                # а локальные записи переносим туда: их применит владелец.
+                _upload_local_to_inbox(data_dir)
+                writer_lease.try_acquire()
         except Exception as exc:  # noqa: BLE001 — фон не должен падать
             _log(f"фоновая досылка: {exc}")
         finally:
             try:
                 # Не держим соединение с сетевой папкой в фоновом потоке.
-                db_pool.close_connection(worker["db_path"])
+                db_pool.close_connection(db_path)
             except Exception:  # noqa: BLE001
                 pass
-        # Пока в очереди что-то есть, пробуем чаще: база могла освободиться.
-        hold = RETRY_SECONDS if pending() else IDLE_SECONDS
+        # Писатель проверяет очередь часто; остальные не так часто, чтобы
+        # не дёргать сетевую папку и не мешать writer.lock.
+        hold = 2.0 if writer_lease.is_writer() else RETRY_SECONDS
         worker["event"].wait(hold)
         worker["event"].clear()
 
@@ -883,6 +1043,8 @@ __all__ = [
     "apply_job",
     "enqueue",
     "flush",
+    "flush_inbox",
+    "inbox_dir",
     "list_queue",
     "local_dir",
     "make_job",

@@ -23,6 +23,7 @@ from app.core import (
     presence,
     result_queue,
     settings_repo,
+    writer_lease,
 )
 from app.core.db_pool import SCREEN_TIMEOUT, get_connection
 from app.core.error_log import log_ui_error, write as log_line
@@ -1035,52 +1036,54 @@ class TestSession:
         return job
 
     def _save_result(self, job: dict) -> int | None:
-        """Пишет результат в общую базу, а при занятой базе — в очередь.
+        """Пишет результат только через писателя либо в общую очередь.
 
-        Раньше при блокировке сдача работы падала с ошибкой, и результат
-        выпадал из журнала. Теперь он либо сразу ложится в базу (одна
-        транзакция), либо уезжает в локальную очередь и доезжает фоном.
-        Если недоступна и очередь, результат остаётся в отложенной сессии
-        ученика. Возвращает id записи или ``None``, если результат отложен.
+        Ученическая копия не должна брать блокировку ``database.db``: при
+        одновременной сдаче нескольких классов именно такие блокировки и
+        превращались в «база занята». Поэтому писать напрямую может только
+        владелец ``writer.lock``; остальные кладут запись в ``inbox``.
+        Возвращает id записи или ``None``, если результат отложен.
         """
-        try:
-            test_id, plant_stage = result_queue.apply_job(
-                self.db_path, job, timeout=result_queue.FAST_TIMEOUT
-            )
-        except (sqlite3.Error, OSError, RuntimeError) as exc:
-            # Любая ошибка записи — не повод терять работу ученика.
-            self.queued_result = True
-            # Навыки ещё не применены: пусть их применит очередь.
-            _state.skills_updated_flag = False
+        if writer_lease.is_writer():
             try:
-                path = result_queue.enqueue(job)
-                log_ui_error(
-                    "База занята: результат теста отложен в очередь", exc
+                test_id, plant_stage = result_queue.apply_job(
+                    self.db_path, job, timeout=result_queue.FAST_TIMEOUT
                 )
-            except (OSError, sqlite3.Error, RuntimeError) as queue_exc:
-                # Очередь тоже недоступна: держим результат в отложенной
-                # сессии — она уйдёт в базу при следующем старте.
-                self.queued_local = True
-                self._write_pending(
-                    include_drawings=True,
-                    total_spent=self.elapsed_total(),
-                )
-                log_ui_error(
-                    "Очередь результатов недоступна: результат в отложенной "
-                    "сессии ученика",
-                    queue_exc,
-                )
-            # Будим фон: как только база освободится, запись уедет в неё.
-            try:
-                result_queue.notify()
-            except (OSError, RuntimeError) as notify_exc:
-                log_ui_error("Не удалось разбудить очередь результатов", notify_exc)
-            return None
+            except (sqlite3.Error, OSError, RuntimeError):
+                # Писатель тоже может упереться в чужую/зависшую блокировку.
+                # Тогда запись уходит в общую очередь и повторится позже.
+                pass
+            else:
+                if plant_stage is not None:
+                    self.plant_stage = plant_stage
+                    _state.plant_stage = plant_stage
+                return test_id
 
-        if plant_stage is not None:
-            self.plant_stage = plant_stage
-            _state.plant_stage = plant_stage
-        return test_id
+        # Любая ошибка записи — не повод терять работу ученика.
+        self.queued_result = True
+        # Навыки ещё не применены: пусть их применит писатель.
+        _state.skills_updated_flag = False
+        try:
+            result_queue.enqueue(job)
+        except (OSError, sqlite3.Error, RuntimeError) as queue_exc:
+            # Общая и локальная очередь недоступны: держим результат в
+            # отложенной сессии — она уйдёт в базу при следующем старте.
+            self.queued_local = True
+            self._write_pending(
+                include_drawings=True,
+                total_spent=self.elapsed_total(),
+            )
+            log_ui_error(
+                "Очередь результатов недоступна: результат в отложенной "
+                "сессии ученика",
+                queue_exc,
+            )
+        # Будим фон: писатель применит запись в ближайшие секунды.
+        try:
+            result_queue.notify()
+        except (OSError, RuntimeError) as notify_exc:
+            log_ui_error("Не удалось разбудить очередь результатов", notify_exc)
+        return None
 
     def _collect_drafts(self, image_names: list[str], user_ans_log: list[str]) -> dict:
         """Собирает текущий рисунок и архив стёртого для каждого задания.
