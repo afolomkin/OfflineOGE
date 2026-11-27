@@ -116,6 +116,10 @@ class TaskCanvas(QWidget):
         self._pen_index: int | None = None
         self._pen_width = 3.0
         self._drawing_enabled = False
+        # Подсветка свободного поля и рамка вокруг картинки. В просмотрщике,
+        # который сохраняет холст в PNG, их отключают: экспорт должен
+        # оставаться белым листом.
+        self._field_style = True
         self._erasing = False
         self._last_point: QPointF | None = None
         self._changed = False
@@ -237,6 +241,11 @@ class TaskCanvas(QWidget):
 
     def drawing_enabled(self) -> bool:
         return self._drawing_enabled
+
+    def set_field_style(self, enabled: bool) -> None:
+        """Подсветка свободного поля и рамка вокруг картинки в режиме черновика."""
+        self._field_style = bool(enabled)
+        self.update()
 
     def set_tool(self, tool: str) -> None:
         """Инструмент: перо, линия, ластик, прямоугольник, окружность, стрелка."""
@@ -581,9 +590,8 @@ class TaskCanvas(QWidget):
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         # В режиме черновика всё поле слегка подкрашено: так видно, что
         # рисовать можно не только по картинке. В обычном режиме — белый лист.
-        field_color = QColor(FIELD_COLOR)
-        if not self._drawing_enabled:
-            field_color = QColor("#FFFFFF")
+        highlight = self._drawing_enabled and self._field_style
+        field_color = QColor(FIELD_COLOR) if highlight else QColor("#FFFFFF")
         p.fillRect(self.rect(), field_color)
 
         has_image = (
@@ -609,7 +617,7 @@ class TaskCanvas(QWidget):
             displayed = self._display_pixmap(image_rect, self._zoom)
             if displayed is not None and not displayed.isNull():
                 p.drawPixmap(image_rect.topLeft(), displayed)
-            if self._drawing_enabled:
+            if highlight:
                 pen = QPen(QColor(IMAGE_BORDER), 1)
                 p.setPen(pen)
                 p.setBrush(Qt.NoBrush)

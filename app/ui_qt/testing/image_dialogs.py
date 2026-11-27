@@ -75,6 +75,9 @@ class ImageZoomDialog(QDialog):
         self.canvas = TaskCanvas(self)
         self.canvas.set_pen_color(Theme.DANGER)
         self.canvas.set_drawing_enabled(True)
+        # Здесь холст сохраняется в PNG, поэтому поле не подсвечиваем:
+        # экспорт должен выглядеть как обычный белый лист с картинкой.
+        self.canvas.set_field_style(False)
         pixmap = QPixmap(image_path)
         if pixmap.isNull():
             self.canvas.set_placeholder("Не удалось открыть изображение")
