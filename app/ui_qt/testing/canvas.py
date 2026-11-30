@@ -198,7 +198,7 @@ class TaskCanvas(QWidget):
         self._redo: list[list[tuple]] = []
         self._pending_snapshot: list[tuple] | None = None
 
-        self.setCursor(Qt.ArrowCursor)
+        self._refresh_cursor()
 
     # ------------------------------------------------------------------ data
     @property
@@ -302,11 +302,23 @@ class TaskCanvas(QWidget):
     def pen_width(self) -> float:
         return self._pen_width
 
+    def _refresh_cursor(self) -> None:
+        """Курсор холста: перекрестие при рисовании, стрелка в просмотре.
+
+        Стрелка закрывает собой часть картинки и точку под кончиком, поэтому
+        в режиме черновика рисуем перекрестием: тонкие линии почти не мешают
+        видеть задание, а пересечение показывает точку штриха.
+        """
+        if self._panning:
+            self.setCursor(Qt.ClosedHandCursor)
+        elif self._drawing_enabled:
+            self.setCursor(Qt.CrossCursor)
+        else:
+            self.setCursor(Qt.ArrowCursor)
+
     def set_drawing_enabled(self, enabled: bool) -> None:
         self._drawing_enabled = bool(enabled)
-        # Обычная стрелка вместо перекрестия: видно, где именно кончик
-        # указателя, и проще попасть в нужную точку черновика.
-        self.setCursor(Qt.ArrowCursor)
+        self._refresh_cursor()
         if not enabled:
             self._line_start = None
             self._line_end = None
@@ -325,7 +337,7 @@ class TaskCanvas(QWidget):
         self._tool = tool if tool in DRAW_TOOLS else "pen"
         self._line_start = None
         self._line_end = None
-        self.setCursor(Qt.ArrowCursor)
+        self._refresh_cursor()
         self.update()
 
     def tool(self) -> str:
@@ -1014,7 +1026,7 @@ class TaskCanvas(QWidget):
         if event.button() == Qt.MiddleButton:
             self._panning = True
             self._pan_origin = event.position() - self._pan
-            self.setCursor(Qt.ClosedHandCursor)
+            self._refresh_cursor()
             return
         if not self._drawing_enabled:
             return super().mousePressEvent(event)
@@ -1089,7 +1101,7 @@ class TaskCanvas(QWidget):
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MiddleButton and self._panning:
             self._panning = False
-            self.setCursor(Qt.ArrowCursor)
+            self._refresh_cursor()
             return
 
         if self._drawing_enabled and self._line_start is not None:
