@@ -1,6 +1,7 @@
 import datetime
 import os
 import shutil
+import sqlite3
 
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -15,7 +16,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QPixmap, QColor, QKeySequence, QShortcut
 
 from app import _state
-from app.core import ref_cache
+from app.core import db_write, ref_cache
 from app.core.action_log import log_action
 from app.core.app_paths import read_set_txt
 from app.core.db_pool import DEFAULT_TIMEOUT, get_connection
@@ -59,6 +60,7 @@ from app.ui_qt.design.widgets import (
 )
 from app.ui_qt.theme import Theme
 from app.ui_qt.bridge import app_bridge
+from app.ui_qt.db_write_progress import run_db_write
 from app.editors.task_dialogs_qt import show_add_task_dialog, show_error_management_dialog
 
 
@@ -1010,10 +1012,20 @@ class TasksEditorQt(QMainWindow):
             "Сколько микронавыков отмечено у задания"
         )
         head.addWidget(self.task_skills_count_badge)
+        self.rename_skill_btn = make_icon_button(
+            "fa5s.pen",
+            "Переименовать микронавык и изменить приоритет "
+            "(или правый клик по строке)",
+            size=Theme.CONTROL_HEIGHT_SM,
+            parent=self,
+        )
+        self.rename_skill_btn.clicked.connect(self._rename_selected_skill)
+        head.addWidget(self.rename_skill_btn)
         card.body.addLayout(head)
 
         self.task_skills_table = make_table(["Навык", "Приоритет"], parent=self)
-        self.task_skills_table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.task_skills_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.task_skills_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.task_skills_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.task_skills_table.setWordWrap(False)
         self.task_skills_table.verticalHeader().setVisible(False)
@@ -1026,6 +1038,10 @@ class TasksEditorQt(QMainWindow):
         self.task_skills_table.setColumnWidth(1, 140)
         self.task_skills_table.itemChanged.connect(
             self._on_task_skill_item_changed
+        )
+        self.task_skills_table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.task_skills_table.customContextMenuRequested.connect(
+            self._show_task_skills_menu
         )
         card.body.addWidget(self.task_skills_table, 1)
         return card
@@ -2164,6 +2180,155 @@ class TasksEditorQt(QMainWindow):
             return
         self._skills_dirty = True
         self._schedule_task_skills_autosave()
+
+    # -----------------------------------------------------------------------
+    # Правка микронавыка из списка задания
+    # -----------------------------------------------------------------------
+
+    def _rename_selected_skill(self) -> None:
+        """Кнопка «карандаш»: правит микронавык выбранной строки."""
+        table = getattr(self, "task_skills_table", None)
+        if table is None:
+            return
+        row = table.currentRow()
+        if row < 0:
+            self._show_toast("Выберите микронавык в списке", error=True)
+            return
+        self._edit_task_skill(row)
+
+    def _show_task_skills_menu(self, pos) -> None:
+        """Контекстное меню строки: те же действия, что и кнопкой."""
+        table = getattr(self, "task_skills_table", None)
+        if table is None:
+            return
+        index = table.indexAt(pos)
+        if not index.isValid():
+            return
+        row = index.row()
+        table.selectRow(row)
+        menu = QMenu(table)
+        edit_action = menu.addAction("Изменить название и приоритет…")
+        if menu.exec(table.viewport().mapToGlobal(pos)) is edit_action:
+            self._edit_task_skill(row)
+
+    def _edit_task_skill(self, row: int) -> None:
+        """Переименование микронавыка и смена приоритета прямо в списке.
+
+        Названия навыков общие для всех заданий, поэтому имя и приоритет по
+        умолчанию пишутся в справочник сразу. У отмеченного навыка заодно
+        меняется приоритет этого задания: строка не должна расходиться с
+        базой, а автосохранение запишет новый вес связи.
+        """
+        table = getattr(self, "task_skills_table", None)
+        if table is None:
+            return
+        item = table.item(row, 0)
+        if item is None:
+            return
+        skill_id = int(item.data(Qt.UserRole))
+        old_name = item.text()
+        combo = table.cellWidget(row, 1)
+        current_priority = (
+            combo.currentData() if combo is not None else "средний"
+        ) or "средний"
+        attached = item.checkState() == Qt.Checked
+
+        from app.skills.skills_editor_qt import SkillFormDialog
+
+        dialog = SkillFormDialog(
+            self,
+            title="Редактировать микронавык",
+            initial_name=old_name,
+            initial_priority=current_priority,
+        )
+        if not dialog.exec():
+            return
+
+        new_name, new_priority = dialog.get_data()
+        new_priority = str(new_priority or "средний").lower()
+        if new_name == old_name and new_priority == current_priority:
+            return
+
+        db_file = self.db_path or (
+            os.path.join(_state.filepath, "database.db") if _state.filepath else ""
+        )
+        if not db_file:
+            self._show_toast("Не найден путь к базе данных", error=True)
+            return
+
+        try:
+            data_dir = db_write.data_dir_of(db_file)
+
+            def _action() -> None:
+                # Имя и приоритет по умолчанию живут в справочнике skills и
+                # общие для всех заданий; вес связи этого задания пишется
+                # автосохранением списка.
+                with db_write.transaction(db_file) as conn:
+                    conn.execute(
+                        "UPDATE skills SET skill_name = ?, priority = ? "
+                        "WHERE skill_id = ?",
+                        (new_name, new_priority, skill_id),
+                    )
+
+            ok, result = run_db_write(
+                self,
+                f"Сохранение микронавыка «{new_name}»…",
+                _action,
+                base_path=data_dir,
+                title="Изменение микронавыка",
+            )
+            if not ok:
+                if isinstance(result, sqlite3.IntegrityError) or "UNIQUE" in str(result):
+                    self._show_toast(
+                        "Навык с таким названием уже существует", error=True
+                    )
+                else:
+                    self._show_toast(
+                        "Не удалось изменить микронавык: "
+                        + db_write.explain(result, data_dir),
+                        error=True,
+                    )
+                return
+        except Exception as exc:  # noqa: BLE001 — база занята или недоступна
+            self._show_toast(f"Не удалось изменить микронавык: {exc}", error=True)
+            return
+        ref_cache.invalidate(db_file)
+
+        table.blockSignals(True)
+        try:
+            item.setText(new_name)
+            item.setToolTip(new_name)
+        finally:
+            table.blockSignals(False)
+
+        if combo is not None:
+            index = combo.findData(new_priority)
+            if index >= 0:
+                if attached:
+                    # Сигнал комбо отметит изменение и запустит автосохранение.
+                    combo.setCurrentIndex(index)
+                else:
+                    combo.blockSignals(True)
+                    try:
+                        combo.setCurrentIndex(index)
+                    finally:
+                        combo.blockSignals(False)
+
+        self._skill_catalog = [
+            (entry[0], new_name, entry[2]) if entry[0] == skill_id else entry
+            for entry in self._skill_catalog
+        ]
+        self._populate_skill_filter(self._skill_catalog)
+
+        log_action(
+            f"Изменён микронавык «{old_name}» → «{new_name}» (ID {skill_id}, "
+            f"приоритет {current_priority} → {new_priority})"
+        )
+        self._show_toast(f"Микронавык «{new_name}» обновлён")
+        try:
+            app_bridge.skills_editor_saved.emit()
+        except Exception:
+            pass
 
     def _update_task_skills_count(self) -> None:
         table = getattr(self, "task_skills_table", None)

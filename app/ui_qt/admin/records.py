@@ -41,6 +41,7 @@ from PIL import Image
 
 from app import _state
 from app.core import anti_cheat, drafts_repo
+from app.core import db_write
 from app.core import test_history_repo
 from app.core.action_log import log_action
 from app.core.db_pool import SCREEN_TIMEOUT, get_connection
@@ -58,6 +59,7 @@ from app.ui_qt.common import (
     ask_yes_no,
     pil_to_pixmap,
 )
+from app.ui_qt.db_write_progress import run_db_write
 from app.ui_qt.design.widgets import (
     Card,
     apply_card,
@@ -2507,7 +2509,24 @@ class RecordsPage(QWidget):
                     )
 
         try:
-            test_history_repo.save_legacy_lines(self.db_path, records)
+            # Сохранение переписывает записи по одной, и на школьной шаре
+            # commit такого объёма ждёт сервер десятки секунд. В фоне окно
+            # остаётся живым, а если база занята — придёт имя держателя.
+            ok, result = run_db_write(
+                self,
+                "Сохранение записей в базу…",
+                lambda: test_history_repo.save_legacy_lines(self.db_path, records),
+                base_path=self.filepath,
+                title="Сохранение записей",
+            )
+            if not ok:
+                QMessageBox.critical(
+                    self,
+                    "Ошибка",
+                    "Не удалось сохранить записи: "
+                    + db_write.explain(result, self.filepath),
+                )
+                return
             try:
                 drafts_repo.cleanup_orphan_drafts(self.filepath)
             except Exception:
@@ -2533,7 +2552,11 @@ class RecordsPage(QWidget):
             self._reload_page()
             self._reselect_current_record()
         except Exception as exc:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить записи: {exc}")
+            QMessageBox.critical(
+                self,
+                "Ошибка",
+                "Не удалось сохранить записи: " + db_write.explain(exc, self.filepath),
+            )
 
     def _reselect_current_record(self) -> None:
         index = self.current_record_index

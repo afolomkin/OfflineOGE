@@ -371,6 +371,36 @@ def status() -> Holder | None:
     return _read_holder()
 
 
+def cleanup_old(base_path: str, *, now: float | None = None) -> int:
+    """Убирает heartbeat и пробы от давно закрытых запусков (старше суток).
+
+    Аренды этого модуля никто не снимал при аварийном завершении, и в
+    ``locks/`` копились сотни файлов ``whb.*`` и ``.wnow.*`` от всех
+    компьютеров школы. Сами по себе они никому не мешают (живость аренды
+    проверяется по времени, а не по наличию файла), но папка данных растёт
+    без предела и путает диагностику «кто держит базу».
+    """
+    directory = os.path.join(base_path or "", write_lock.LOCK_DIRNAME)
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return 0
+    moment = time.time() if now is None else now
+    removed = 0
+    for name in names:
+        if not (name.startswith(HEARTBEAT_PREFIX) or name.startswith(PROBE_PREFIX)):
+            continue
+        path = os.path.join(directory, name)
+        try:
+            if moment - _mtime(path) <= 24 * 60 * 60:
+                continue
+            os.remove(path)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
 def holder_age() -> float:
     """Сколько секунд владелец не подавал признаков жизни (0 — нет)."""
     holder = _read_holder()
@@ -397,6 +427,7 @@ _register_atexit()
 __all__ = [
     "Holder",
     "LEASE_TTL_SECONDS",
+    "cleanup_old",
     "configure",
     "holder_age",
     "is_writer",

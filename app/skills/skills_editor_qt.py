@@ -54,12 +54,13 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core.action_log import log_action
-from app.core import db_guard, ref_cache, test_history_repo
+from app.core import db_guard, db_write, ref_cache, test_history_repo
 from app.core.app_paths import read_set_txt
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import active_task_filenames
 from app.ui_qt.bridge import app_bridge
+from app.ui_qt.db_write_progress import run_db_write
 from app.ui_qt.design.widgets import remove_window_close_button
 from app.ui_qt.theme import Theme
 from app.version import APP_VERSION
@@ -246,112 +247,6 @@ class SkillFormDialog(QDialog):
 
     def get_data(self) -> tuple[str, str]:
         return self.name_edit.text().strip(), self.prio_combo.currentData()
-
-
-class ChangePriorityDialog(QDialog):
-    """Диалог изменения приоритета навыка."""
-
-    def __init__(self, skill_name: str, current_priority: str, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Изменить приоритет навыка")
-        remove_window_close_button(self)
-        self.setFixedSize(460, 270)
-        self.setStyleSheet(f"background-color: {Theme.BG_BASE};")
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 18, 18, 18)
-        layout.setSpacing(14)
-
-        card = QFrame()
-        card.setStyleSheet(f"""
-            QFrame {{
-                background-color: {Theme.BG_PANEL};
-                border: 1px solid {Theme.BORDER};
-                border-radius: 12px;
-            }}
-        """)
-        _shadow(card)
-        cl = QVBoxLayout(card)
-        cl.setContentsMargins(18, 16, 18, 16)
-        cl.setSpacing(10)
-
-        lbl = QLabel("Навык:")
-        lbl.setStyleSheet(f"font-size: 11px; font-weight: bold; color: {Theme.TEXT_TERTIARY}; border: none;")
-        cl.addWidget(lbl)
-
-        name_lbl = QLabel(skill_name)
-        name_lbl.setWordWrap(True)
-        name_lbl.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {Theme.TEXT_PRIMARY}; border: none;")
-        cl.addWidget(name_lbl)
-
-        prio_lbl = QLabel("Выберите приоритет:")
-        prio_lbl.setStyleSheet(f"font-size: 11px; font-weight: bold; color: {Theme.TEXT_TERTIARY}; border: none; margin-top: 6px;")
-        cl.addWidget(prio_lbl)
-
-        self.radios = {}
-        for cat in PRIORITY_VALUES:
-            rb = QRadioButton(cat.capitalize())
-            rb.setStyleSheet(f"""
-                QRadioButton {{
-                    font-size: 13px;
-                    font-weight: 500;
-                    color: {Theme.TEXT_PRIMARY};
-                    border: none;
-                    padding: 3px 0;
-                }}
-            """)
-            if cat == current_priority.lower():
-                rb.setChecked(True)
-            cl.addWidget(rb)
-            self.radios[cat] = rb
-
-        layout.addWidget(card)
-
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-
-        cancel_btn = QPushButton("Отмена")
-        cancel_btn.setCursor(Qt.PointingHandCursor)
-        cancel_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {Theme.BG_PANEL};
-                color: {Theme.TEXT_PRIMARY};
-                border: 1px solid {Theme.BORDER};
-                border-radius: 8px;
-                padding: 8px 20px;
-                font-size: 13px;
-            }}
-            QPushButton:hover {{ border-color: {Theme.PRIMARY}; color: {Theme.PRIMARY}; }}
-        """)
-        cancel_btn.clicked.connect(self.reject)
-        btn_row.addWidget(cancel_btn)
-
-        save_btn = QPushButton("Сохранить")
-        save_btn.setIcon(qta.icon("fa5s.check", color="white"))
-        save_btn.setIconSize(QSize(13, 13))
-        save_btn.setCursor(Qt.PointingHandCursor)
-        save_btn.setStyleSheet(f"""
-            QPushButton {{
-                background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                    stop:0 {Theme.PRIMARY}, stop:1 #0284C7);
-                color: white; border: none; border-radius: 8px;
-                padding: 8px 24px; font-size: 13px; font-weight: bold;
-            }}
-            QPushButton:hover {{
-                background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                    stop:0 #1D4ED8, stop:1 #0369A1);
-            }}
-        """)
-        save_btn.clicked.connect(self.accept)
-        btn_row.addWidget(save_btn)
-
-        layout.addLayout(btn_row)
-
-    def get_priority(self) -> str:
-        for cat, rb in self.radios.items():
-            if rb.isChecked():
-                return cat
-        return "средний"
 
 
 # ---------------------------------------------------------------------------
@@ -1031,33 +926,56 @@ class ManageSkillsDialog(QDialog):
             for it in (id_item, tt_item, name_item, prio_item, u_item):
                 it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
 
+    def _write_skill(self, message: str, sql: str, params: tuple):
+        """Выполняет одну пишущую инструкцию по справочнику навыков.
+
+        Запись идёт в фоновом потоке (:func:`run_db_write`): на школьной шаре
+        ``commit`` иногда ждёт файловый сервер десятки секунд, и делать это в
+        потоке интерфейса нельзя — окно перестаёт отвечать. Повторы на случай
+        чужой короткой транзакции и сообщение с именем держателя — там же.
+        """
+        data_dir = db_write.data_dir_of(self.db_file)
+
+        def _action() -> None:
+            with db_guard.long_operation(message.lower()):
+                with db_write.transaction(self.db_file) as conn:
+                    conn.execute(sql, params)
+
+        ok, result = run_db_write(
+            self,
+            f"{message}…",
+            _action,
+            base_path=data_dir,
+            title=message,
+        )
+        if ok:
+            return True, None
+        return False, db_write.explain(result, data_dir)
+
     def _create_skill(self):
         t_type = self.task_filter_combo.currentData() or self.current_task_type or 1
         dlg = SkillFormDialog(self, title=f"Новый навык (Задание № {t_type})")
         if dlg.exec():
             name, priority = dlg.get_data()
-            try:
-                with db_guard.long_operation("добавление микронавыка"):
-                    conn = sqlite3.connect(self.db_file)
-                    c = conn.cursor()
-                    c.execute(
-                        "INSERT INTO skills (task_type, skill_name, priority, reference_priority) VALUES (?, ?, ?, ?)",
-                        (t_type, name, priority, priority),
-                    )
-                    conn.commit()
-                    conn.close()
-                # Набор task_skills собирается с join по skills — правка
-                # справочника меняет и его, поэтому сброс сразу после записи.
-                ref_cache.invalidate(self.db_file)
-                log_action(
-                    f"Добавлен микронавык «{name}» (задание №{t_type}, "
-                    f"приоритет {priority})"
-                )
-                self._load_skills()
-            except sqlite3.IntegrityError:
-                QMessageBox.critical(self, "Ошибка", "Навык с таким названием уже существует!")
-            except Exception as ex:
-                QMessageBox.critical(self, "Ошибка", f"Ошибка создания: {ex}")
+            ok, error = self._write_skill(
+                "Добавление микронавыка",
+                "INSERT INTO skills (task_type, skill_name, priority, reference_priority) "
+                "VALUES (?, ?, ?, ?)",
+                (t_type, name, priority, priority),
+            )
+            if not ok:
+                if "UNIQUE" in str(error) or "уникаль" in str(error).lower():
+                    error = "Навык с таким названием уже существует!"
+                QMessageBox.critical(self, "Ошибка", f"Ошибка создания: {error}")
+                return
+            # Набор task_skills собирается с join по skills — правка
+            # справочника меняет и его, поэтому сброс сразу после записи.
+            ref_cache.invalidate(self.db_file)
+            log_action(
+                f"Добавлен микронавык «{name}» (задание №{t_type}, "
+                f"приоритет {priority})"
+            )
+            self._load_skills()
 
     def _edit_selected(self):
         row = self.table.currentRow()
@@ -1072,28 +990,24 @@ class ManageSkillsDialog(QDialog):
         dlg = SkillFormDialog(self, title="Редактировать навык", initial_name=current_name, initial_priority=current_prio)
         if dlg.exec():
             new_name, new_prio = dlg.get_data()
-            try:
-                with db_guard.long_operation("изменение микронавыка"):
-                    conn = sqlite3.connect(self.db_file)
-                    c = conn.cursor()
-                    c.execute(
-                        "UPDATE skills SET skill_name = ?, priority = ? WHERE skill_id = ?",
-                        (new_name, new_prio, skill_id),
-                    )
-                    conn.commit()
-                    conn.close()
-                # Набор task_skills собирается с join по skills — правка
-                # справочника меняет и его, поэтому сброс сразу после записи.
-                ref_cache.invalidate(self.db_file)
-                log_action(
-                    f"Изменён микронавык «{current_name}» → «{new_name}» "
-                    f"(ID {skill_id}, приоритет {current_prio} → {new_prio})"
-                )
-                self._load_skills()
-            except sqlite3.IntegrityError:
-                QMessageBox.critical(self, "Ошибка", "Навык с таким названием уже существует!")
-            except Exception as ex:
-                QMessageBox.critical(self, "Ошибка", f"Ошибка обновления: {ex}")
+            ok, error = self._write_skill(
+                "Изменение микронавыка",
+                "UPDATE skills SET skill_name = ?, priority = ? WHERE skill_id = ?",
+                (new_name, new_prio, skill_id),
+            )
+            if not ok:
+                if "UNIQUE" in str(error) or "уникаль" in str(error).lower():
+                    error = "Навык с таким названием уже существует!"
+                QMessageBox.critical(self, "Ошибка", f"Ошибка обновления: {error}")
+                return
+            # Набор task_skills собирается с join по skills — правка
+            # справочника меняет и его, поэтому сброс сразу после записи.
+            ref_cache.invalidate(self.db_file)
+            log_action(
+                f"Изменён микронавык «{current_name}» → «{new_name}» "
+                f"(ID {skill_id}, приоритет {current_prio} → {new_prio})"
+            )
+            self._load_skills()
 
     def _delete_selected(self):
         row = self.table.currentRow()
@@ -1110,23 +1024,40 @@ class ManageSkillsDialog(QDialog):
             msg += f"\n\nВнимание: он привязан к {usage} — все связи будут безвозвратно удалены!"
 
         if QMessageBox.question(self, "Подтверждение удаления", msg, QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes:
-            try:
+            data_dir = db_write.data_dir_of(self.db_file)
+
+            def _action() -> None:
+                # Обе таблицы меняются одной транзакцией: удаление связей и
+                # самого навыка должно пройти целиком или не пройти вовсе.
                 with db_guard.long_operation("удаление микронавыка"):
-                    conn = sqlite3.connect(self.db_file)
-                    c = conn.cursor()
-                    c.execute("DELETE FROM task_skills WHERE skill_id = ?", (skill_id,))
-                    c.execute("DELETE FROM skills WHERE skill_id = ?", (skill_id,))
-                    conn.commit()
-                    conn.close()
-                # Удаление рвёт связи task_skills — набор справочника сбрасываем.
-                ref_cache.invalidate(self.db_file)
-                log_action(
-                    f"Удалён микронавык «{name}» (ID {skill_id}), "
-                    f"связей с заданиями: {usage}"
+                    with db_write.transaction(self.db_file) as conn:
+                        conn.execute(
+                            "DELETE FROM task_skills WHERE skill_id = ?", (skill_id,)
+                        )
+                        conn.execute(
+                            "DELETE FROM skills WHERE skill_id = ?", (skill_id,)
+                        )
+
+            ok, result = run_db_write(
+                self,
+                f"Удаление микронавыка «{name}»…",
+                _action,
+                base_path=data_dir,
+                title="Удаление микронавыка",
+            )
+            if not ok:
+                QMessageBox.critical(
+                    self, "Ошибка удаления",
+                    db_write.explain(result, data_dir),
                 )
-                self._load_skills()
-            except Exception as ex:
-                QMessageBox.critical(self, "Ошибка", f"Ошибка удаления: {ex}")
+                return
+            # Удаление рвёт связи task_skills — набор справочника сбрасываем.
+            ref_cache.invalidate(self.db_file)
+            log_action(
+                f"Удалён микронавык «{name}» (ID {skill_id}), "
+                f"связей с заданиями: {usage}"
+            )
+            self._load_skills()
 
 
 # ---------------------------------------------------------------------------
@@ -2467,13 +2398,14 @@ class SkillsEditorQt(QMainWindow):
         add_skill_btn.clicked.connect(self._add_skill_dialog)
         sk_hdr.addWidget(add_skill_btn)
 
-        edit_prio_btn = QPushButton("Приоритет")
-        edit_prio_btn.setIcon(qta.icon("fa5s.sliders-h", color=Theme.TEXT_PRIMARY))
-        edit_prio_btn.setIconSize(QSize(12, 12))
-        edit_prio_btn.setCursor(Qt.PointingHandCursor)
-        edit_prio_btn.setStyleSheet(self._subtle_action_btn())
-        edit_prio_btn.clicked.connect(self._edit_selected_priority)
-        sk_hdr.addWidget(edit_prio_btn)
+        edit_skill_btn = QPushButton("Изменить")
+        edit_skill_btn.setIcon(qta.icon("fa5s.edit", color=Theme.TEXT_PRIMARY))
+        edit_skill_btn.setIconSize(QSize(12, 12))
+        edit_skill_btn.setToolTip("Переименовать микронавык и изменить его приоритет")
+        edit_skill_btn.setCursor(Qt.PointingHandCursor)
+        edit_skill_btn.setStyleSheet(self._subtle_action_btn())
+        edit_skill_btn.clicked.connect(self._edit_selected_skill)
+        sk_hdr.addWidget(edit_skill_btn)
 
         del_skill_btn = QPushButton()
         del_skill_btn.setIcon(qta.icon("fa5s.trash-alt", color=Theme.DANGER))
@@ -2535,7 +2467,7 @@ class SkillsEditorQt(QMainWindow):
                 padding: 6px;
             }}
         """)
-        self.skills_table.doubleClicked.connect(self._edit_selected_priority)
+        self.skills_table.doubleClicked.connect(self._edit_selected_skill)
         sl.addWidget(self.skills_table, 1)
 
         # Quick save button in bottom of skills card
@@ -2995,33 +2927,98 @@ class SkillsEditorQt(QMainWindow):
             self._update_status()
             self._show_toast(f"Добавлено навыков: {len(dlg.selected_skills)}")
 
-    def _edit_selected_priority(self):
+    def _edit_selected_skill(self):
+        """Переименование навыка и смена приоритета прямо в редакторе.
+
+        Имя живёт в справочнике ``skills`` и общее для всех заданий, поэтому
+        пишется сразу. Приоритет меняется и у привязки текущего задания
+        (колонка «Приоритет»), и в справочнике как приоритет по умолчанию для
+        новых привязок. Обе записи идут сразу: иначе, если после правки не
+        нажать «Сохранить изменения», имя уже изменилось бы, а вес нет.
+        """
         row = self.skills_table.currentRow()
         if row < 0:
             QMessageBox.information(self, "Внимание", "Выберите навык в таблице")
             return
 
+        id_item = self.skills_table.item(row, 0)
         name_item = self.skills_table.item(row, 1)
         prio_item = self.skills_table.item(row, 2)
-        if not name_item or not prio_item:
+        if not id_item or not name_item or not prio_item:
             return
 
-        skill_name = name_item.text()
-        current_cat = prio_item.data(Qt.UserRole) or prio_item.text().lower()
+        skill_id = int(id_item.text())
+        old_name = name_item.text()
+        current_cat = str(
+            prio_item.data(Qt.UserRole) or prio_item.text().lower()
+        ).lower()
 
-        dlg = ChangePriorityDialog(skill_name, current_cat, self)
-        if dlg.exec():
-            new_cat = dlg.get_priority()
-            if new_cat != current_cat:
-                prio_item.setText(new_cat.capitalize())
-                prio_item.setData(Qt.UserRole, new_cat)
-                bg, fg = get_priority_color(new_cat)
-                prio_item.setBackground(QColor(bg))
-                prio_item.setForeground(QColor(fg))
+        dlg = SkillFormDialog(
+            self,
+            title="Редактировать микронавык",
+            initial_name=old_name,
+            initial_priority=current_cat,
+        )
+        if not dlg.exec():
+            return
 
-                self.unsaved_changes = True
-                self._update_status()
-                self._show_toast(f"Приоритет изменён на: {new_cat}")
+        new_name, new_priority = dlg.get_data()
+        new_priority = str(new_priority or "средний").lower()
+        if new_name == old_name and new_priority == current_cat:
+            return
+
+        task_id = f"{self.current_task_type}/{self.current_file}"
+        data_dir = db_write.data_dir_of(self.db_file)
+
+        def _action() -> None:
+            # Имя и приоритет пишутся сразу: приоритет меняется и у привязки
+            # текущего задания, и в справочнике как значение по умолчанию.
+            with db_guard.long_operation("изменение микронавыка"):
+                with db_write.transaction(self.db_file) as conn:
+                    conn.execute(
+                        "UPDATE skills SET skill_name = ?, priority = ? WHERE skill_id = ?",
+                        (new_name, new_priority, skill_id),
+                    )
+                    conn.execute(
+                        "UPDATE task_skills SET weight = ? "
+                        "WHERE task_id = ? AND skill_id = ?",
+                        (category_to_weight(new_priority), task_id, skill_id),
+                    )
+
+        ok, result = run_db_write(
+            self,
+            f"Сохранение микронавыка «{new_name}»…",
+            _action,
+            base_path=data_dir,
+            title="Изменение микронавыка",
+        )
+        if not ok:
+            if "UNIQUE" in str(result):
+                QMessageBox.critical(self, "Ошибка", "Навык с таким названием уже существует!")
+            else:
+                QMessageBox.critical(
+                    self, "Ошибка",
+                    f"Не удалось изменить навык: {db_write.explain(result, data_dir)}",
+                )
+            return
+        # Набор task_skills собирается join'ом по skills — правка
+        # справочника меняет и его, поэтому сброс сразу после записи.
+        ref_cache.invalidate(self.db_file)
+
+        name_item.setText(new_name)
+        if new_priority != current_cat:
+            prio_item.setText(new_priority.capitalize())
+            prio_item.setData(Qt.UserRole, new_priority)
+            bg, fg = get_priority_color(new_priority)
+            prio_item.setBackground(QColor(bg))
+            prio_item.setForeground(QColor(fg))
+
+        log_action(
+            f"Изменён микронавык «{old_name}» → «{new_name}» (ID {skill_id}, "
+            f"задание {task_id}, приоритет {current_cat} → {new_priority})"
+        )
+        self._show_toast("Микронавык обновлён")
+        app_bridge.skills_editor_saved.emit()
 
     def _delete_selected_skill(self):
         row = self.skills_table.currentRow()

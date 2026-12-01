@@ -25,6 +25,7 @@ from app.core import (
     workspace,
     write_lease,
     write_lock,
+    writer_lease,
 )
 from app.core.student_profile_repo import load_profile
 from app.core.subject_profile import load_subject_profile
@@ -164,6 +165,12 @@ def _cleanup_presence_async(filepath: str) -> None:
             write_lock.cleanup_old(filepath)
         except Exception as exc:  # noqa: BLE001 — уборка необязательна
             print(f"[write_lock] очистка старых файлов замка: {exc}")
+        try:
+            # Аренды прежнего механизма «один писатель»: их никто не снимал
+            # при аварийном завершении, и папка замков росла без предела.
+            writer_lease.cleanup_old(filepath)
+        except Exception as exc:  # noqa: BLE001 — уборка необязательна
+            print(f"[writer_lease] очистка старых аренд: {exc}")
 
     threading.Thread(
         target=worker, name="presence-cleanup", daemon=True

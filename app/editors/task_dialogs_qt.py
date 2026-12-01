@@ -1,13 +1,15 @@
 """Qt-диалоги редактора заданий (замена old_tk_dialogs на PySide6).
 
 - show_add_task_dialog — добавление задачи: изображение из буфера обмена,
-  префикс/ответ/сложность/номер задания, привязка микронавыков.
+  префикс/ответ/сложность/номер задания, привязка микронавыков, создание и
+  правка микронавыков прямо в диалоге (плюс полный справочник).
 - show_error_management_dialog — работа с ошибками: таблица ошибок,
   правка ответа, каскадный пересчёт оценок в test_history.
 """
 
 import os
 import random
+import sqlite3
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QPixmap
@@ -17,6 +19,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -32,11 +35,13 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core.action_log import log_action
 from app.core.db_pool import DEFAULT_TIMEOUT, SCREEN_TIMEOUT, get_connection
+from app.core import db_write, log_repo, ref_cache, test_history_repo
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import list_tasks, upsert_task
 from app.core import log_repo, ref_cache, test_history_repo
 from app.ui_qt.common import ask_yes_no
+from app.ui_qt.db_write_progress import run_db_write
 from app.ui_qt.design.widgets import (
     Card,
     FilterBar,
@@ -94,6 +99,9 @@ class _AddTaskDialog(QDialog):
         self.setWindowTitle("Добавить задачу")
         remove_window_close_button(self)
         self.resize(1400, 900)
+        # Диалог открывается сразу развёрнутым на весь экран: иначе на
+        # небольших мониторах панель навыков и таблица задания уходят вниз.
+        self.setWindowState(self.windowState() | Qt.WindowMaximized)
         fit_window_to_screen(self, min_size=(900, 600))
         self._on_save_callback = on_save_callback
         self._image = None  # QPixmap текущего изображения
@@ -161,15 +169,51 @@ class _AddTaskDialog(QDialog):
         right = right_card.body
         body.addWidget(right_card, 2)
 
+        skills_head = QHBoxLayout()
         caption = QLabel("Доступные микронавыки")
         caption.setProperty("role", "cardTitle")
-        right.addWidget(caption)
+        skills_head.addWidget(caption)
+        skills_head.addStretch()
+        dictionary_btn = _btn("Справочник", icon="fa5s.book-open")
+        dictionary_btn.setToolTip(
+            "Открыть полный справочник микронавыков: добавление, правка, удаление"
+        )
+        dictionary_btn.clicked.connect(self._open_skills_dictionary)
+        skills_head.addWidget(dictionary_btn)
+        right.addLayout(skills_head)
 
         self.skills_list = QListWidget()
         self.skills_list.setTextElideMode(Qt.ElideRight)
         self.skills_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.skills_list.itemDoubleClicked.connect(lambda _item: self._add_selected_skill())
         right.addWidget(self.skills_list, 1)
+
+        new_skill_row = QHBoxLayout()
+        self.new_skill_edit = QLineEdit()
+        self.new_skill_edit.setPlaceholderText("Название нового микронавыка…")
+        self.new_skill_edit.setToolTip(
+            "Новый навык получит текущий приоритет и номер задания из формы"
+        )
+        new_skill_row.addWidget(self.new_skill_edit, 1)
+        create_skill_btn = _btn("Добавить навык", icon="fa5s.plus")
+        create_skill_btn.setToolTip(
+            "Создать микронавык для текущего задания и сразу добавить его в задание"
+        )
+        create_skill_btn.clicked.connect(self._create_skill)
+        new_skill_row.addWidget(create_skill_btn)
+        right.addLayout(new_skill_row)
+
+        skill_edit_row = QHBoxLayout()
+        edit_skill_btn = _btn("Изменить", icon="fa5s.edit")
+        edit_skill_btn.setToolTip("Переименовать выбранный микронавык или сменить приоритет")
+        edit_skill_btn.clicked.connect(self._edit_skill)
+        skill_edit_row.addWidget(edit_skill_btn)
+        delete_skill_btn = _btn("Удалить", danger=True, icon="fa5s.trash-alt")
+        delete_skill_btn.setToolTip("Удалить выбранный микронавык из справочника")
+        delete_skill_btn.clicked.connect(self._delete_skill)
+        skill_edit_row.addWidget(delete_skill_btn)
+        skill_edit_row.addStretch()
+        right.addLayout(skill_edit_row)
 
         prio_row = QHBoxLayout()
         prio_row.addWidget(_field("Приоритет"))
@@ -181,6 +225,13 @@ class _AddTaskDialog(QDialog):
 
         right.addWidget(_field("Навыки в задании"))
         self.selected_table = _styled_table(["Навык", "Приоритет"], widths=[430])
+        # Колонка приоритета фиксированной ширины, название тянется: иначе
+        # 430 + 100 не влезали в панель и появлялась горизонтальная прокрутка.
+        header = self.selected_table.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.Fixed)
+        self.selected_table.setColumnWidth(1, 130)
         right.addWidget(self.selected_table, 1)
 
         actions = QHBoxLayout()
@@ -195,22 +246,12 @@ class _AddTaskDialog(QDialog):
         actions.addWidget(clear_btn)
         right.addLayout(actions)
 
-        # все навыки: (skill_id, skill_name, task_type, priority)
+        # Навыки в текущем задании: (skill_id, display_name, priority)
+        self._selected_skills = []
+        # Справочник: (skill_id, skill_name, task_type, priority)
         self._all_skills = []
-        try:
-            # Список навыков для диалога: короткий экранный таймаут.
-            conn = get_connection(self._db_path, timeout=SCREEN_TIMEOUT)
-            c = conn.cursor()
-            c.execute(
-                "SELECT skill_id, skill_name, task_type, priority "
-                "FROM skills ORDER BY task_type, skill_name"
-            )
-            self._all_skills = c.fetchall()
-            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
-        except Exception as e:
-            self.skills_list.addItem(f"Ошибка загрузки навыков: {e}")
-
-        self._selected_skills = []  # (skill_id, display_name, priority)
+        self._skills_error = ""
+        self._load_all_skills()
 
         if task_type is not None:
             self.task_num_combo.setCurrentText(str(task_type))
@@ -225,13 +266,285 @@ class _AddTaskDialog(QDialog):
                     break
 
     # ------------------------------------------------------------------
-    def _refresh_skills_list(self, task_type_val):
+    def _skill_label(self, name, skill_id):
+        """Подпись навыка в списке и в таблице выбранных."""
+        return f"{name} (ID: {skill_id})"
+
+    def _load_all_skills(self):
+        """Перечитывает справочник микронавыков из базы."""
+        self._all_skills = []
+        self._skills_error = ""
+        try:
+            # Список навыков для диалога: короткий экранный таймаут.
+            conn = get_connection(self._db_path, timeout=SCREEN_TIMEOUT)
+            c = conn.cursor()
+            c.execute(
+                "SELECT skill_id, skill_name, task_type, priority "
+                "FROM skills ORDER BY task_type, skill_name"
+            )
+            self._all_skills = c.fetchall()
+            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
+        except Exception as e:
+            self._skills_error = str(e)
+
+    def _refresh_skills_list(self, task_type_val=None, select_id=None):
+        """Перерисовывает доступные навыки для выбранного номера задания.
+
+        ``task_type_val`` приходит из сигнала ``currentTextChanged`` (строка);
+        выбранный ранее навык и ``select_id`` сохраняются после перерисовки.
+        """
+        if task_type_val is None:
+            task_type_val = self.task_num_combo.currentText()
+        if select_id is None:
+            current = self.skills_list.currentItem()
+            if current is not None:
+                select_id = current.data(Qt.UserRole)
+
         self.skills_list.clear()
         for sid, sname, stype, _prio in self._all_skills:
             if str(stype) == str(task_type_val):
-                item = QListWidgetItem(f"{sname} (ID: {sid})")
+                item = QListWidgetItem(self._skill_label(sname, sid))
                 item.setData(Qt.UserRole, sid)
                 self.skills_list.addItem(item)
+                if sid == select_id:
+                    self.skills_list.setCurrentItem(item)
+        if self._skills_error:
+            self.skills_list.addItem(f"Ошибка загрузки навыков: {self._skills_error}")
+
+    def _find_skill_by_name(self, name):
+        """Ищет навык по названию (уникально для всех заданий)."""
+        try:
+            conn = get_connection(self._db_path, timeout=SCREEN_TIMEOUT)
+            c = conn.cursor()
+            c.execute(
+                "SELECT skill_id, skill_name, task_type, priority FROM skills "
+                "WHERE skill_name = ? COLLATE NOCASE",
+                (name,),
+            )
+            return c.fetchone()
+        except Exception:
+            return None
+
+    def _skill_usage_count(self, skill_id):
+        """Сколько активных заданий привязано к навыку."""
+        try:
+            conn = get_connection(self._db_path, timeout=SCREEN_TIMEOUT)
+            c = conn.cursor()
+            c.execute(
+                "SELECT COUNT(*) FROM task_skills ts "
+                "JOIN tasks t ON t.image_path = ts.task_id "
+                "WHERE ts.skill_id = ? AND COALESCE(t.active, 1) = 1",
+                (skill_id,),
+            )
+            return c.fetchone()[0]
+        except Exception:
+            return 0
+
+    def _sync_selected_skills(self):
+        """Подтягивает названия выбранных навыков после правки справочника."""
+        names = {sid: name for sid, name, _type, _prio in self._all_skills}
+        table = self.selected_table
+        for row in range(table.rowCount() - 1, -1, -1):
+            skill_id = self._selected_skills[row][0]
+            if skill_id not in names:
+                # Навык удалён из справочника — убираем и из задания.
+                table.removeRow(row)
+                del self._selected_skills[row]
+                continue
+            label = self._skill_label(names[skill_id], skill_id)
+            item = table.item(row, 0)
+            if item is not None and item.text() != label:
+                item.setText(label)
+                self._selected_skills[row] = (
+                    skill_id,
+                    label,
+                    self._selected_skills[row][2],
+                )
+
+    def _create_skill(self):
+        name = self.new_skill_edit.text().strip()
+        if not name:
+            _warn(self, "Новый микронавык", "Введите название микронавыка")
+            self.new_skill_edit.setFocus()
+            return
+        task_num = int(self.task_num_combo.currentText())
+        priority = self.priority_combo.currentText().strip() or "средний"
+        try:
+            # Запись в справочник: ждём освобождения базы.
+            conn = get_connection(self._db_path, timeout=DEFAULT_TIMEOUT)
+            c = conn.cursor()
+            c.execute(
+                "INSERT INTO skills (task_type, skill_name, priority, reference_priority) "
+                "VALUES (?, ?, ?, ?)",
+                (task_num, name, priority, priority),
+            )
+            new_id = c.lastrowid
+            conn.commit()
+            # Набор task_skills собирается join'ом по skills — сбрасываем кэш.
+            ref_cache.invalidate(self._db_path)
+        except sqlite3.IntegrityError:
+            existing = self._find_skill_by_name(name)
+            if existing is not None and int(existing[2]) != task_num:
+                _warn(
+                    self,
+                    "Навык уже существует",
+                    f"Микронавык «{name}» уже есть у задания №{existing[2]}: "
+                    "названия навыков уникальны для всех заданий.",
+                )
+            else:
+                _warn(
+                    self,
+                    "Навык уже существует",
+                    f"Микронавык «{name}» уже есть в справочнике.",
+                )
+            return
+        except Exception as e:
+            _warn(self, "Не удалось создать микронавык", str(e))
+            return
+
+        log_action(
+            f"Добавлен микронавык «{name}» (задание №{task_num}, "
+            f"приоритет {priority})"
+        )
+        self.new_skill_edit.clear()
+        self._load_all_skills()
+        self._refresh_skills_list(select_id=new_id)
+        # Новый навык сразу привязывается к создаваемому заданию.
+        self._add_selected_skill()
+
+    def _edit_skill(self):
+        item = self.skills_list.currentItem()
+        if item is None:
+            _warn(self, "Изменение микронавыка", "Сначала выберите микронавык из списка")
+            return
+        skill_id = item.data(Qt.UserRole)
+        row = next((r for r in self._all_skills if r[0] == skill_id), None)
+        if row is None:
+            return
+        old_name, old_prio = row[1], (row[3] or "средний")
+
+        from app.skills.skills_editor_qt import SkillFormDialog
+
+        dialog = SkillFormDialog(
+            self,
+            title="Редактировать микронавык",
+            initial_name=old_name,
+            initial_priority=old_prio,
+        )
+        if not dialog.exec():
+            return
+        new_name, new_prio = dialog.get_data()
+        if new_name == old_name and new_prio == old_prio:
+            return
+        try:
+            conn = get_connection(self._db_path, timeout=DEFAULT_TIMEOUT)
+            c = conn.cursor()
+            c.execute(
+                "UPDATE skills SET skill_name = ?, priority = ? WHERE skill_id = ?",
+                (new_name, new_prio, skill_id),
+            )
+            conn.commit()
+            ref_cache.invalidate(self._db_path)
+        except sqlite3.IntegrityError:
+            _warn(
+                self,
+                "Навык уже существует",
+                f"Микронавык «{new_name}» уже есть в справочнике.",
+            )
+            return
+        except Exception as e:
+            _warn(self, "Не удалось изменить микронавык", str(e))
+            return
+
+        log_action(
+            f"Изменён микронавык «{old_name}» → «{new_name}» "
+            f"(ID {skill_id}, приоритет {old_prio} → {new_prio})"
+        )
+        self._load_all_skills()
+        self._refresh_skills_list(select_id=skill_id)
+        self._sync_selected_skills()
+
+    def _delete_skill(self):
+        item = self.skills_list.currentItem()
+        if item is None:
+            _warn(self, "Удаление микронавыка", "Сначала выберите микронавык из списка")
+            return
+        skill_id = item.data(Qt.UserRole)
+        row = next((r for r in self._all_skills if r[0] == skill_id), None)
+        name = row[1] if row else item.text()
+        usage = self._skill_usage_count(skill_id)
+
+        message = f"Удалить микронавык «{name}» из справочника?"
+        if usage:
+            message += (
+                f"\n\nОн привязан к заданиям: {usage} — "
+                "все эти связи будут удалены."
+            )
+        if any(sid == skill_id for sid, _n, _p in self._selected_skills):
+            message += "\n\nНавык также убирается из текущего задания."
+        if not ask_yes_no(
+            self,
+            "Удалить микронавык",
+            message,
+            yes_text="Удалить",
+            no_text="Отмена",
+        ):
+            return
+        data_dir = db_write.data_dir_of(self._db_path)
+        try:
+            def _action() -> None:
+                # Связи и навык удаляются одной транзакцией: половина
+                # удаления оставила бы связи с несуществующим навыком.
+                with db_write.transaction(self._db_path) as conn:
+                    conn.execute(
+                        "DELETE FROM task_skills WHERE skill_id = ?", (skill_id,)
+                    )
+                    conn.execute("DELETE FROM skills WHERE skill_id = ?", (skill_id,))
+
+            ok, result = run_db_write(
+                self,
+                f"Удаление микронавыка «{name}»…",
+                _action,
+                base_path=data_dir,
+                title="Удаление микронавыка",
+            )
+            if not ok:
+                _warn(
+                    self,
+                    "Не удалось удалить микронавык",
+                    db_write.explain(result, data_dir),
+                )
+                return
+            ref_cache.invalidate(self._db_path)
+        except Exception as e:
+            _warn(
+                self,
+                "Не удалось удалить микронавык",
+                db_write.explain(e, data_dir),
+            )
+            return
+
+        log_action(f"Удалён микронавык «{name}» (ID {skill_id}), связей: {usage}")
+        self._load_all_skills()
+        self._refresh_skills_list()
+        self._sync_selected_skills()
+
+    def _open_skills_dictionary(self):
+        """Полный справочник микронавыков (существующий редактор)."""
+        try:
+            from app.skills.skills_editor_qt import ManageSkillsDialog
+        except Exception as e:
+            _warn(self, "Справочник недоступен", str(e))
+            return
+        dialog = ManageSkillsDialog(
+            int(self.task_num_combo.currentText()),
+            self._db_path,
+            parent=self,
+        )
+        dialog.exec()
+        self._load_all_skills()
+        self._refresh_skills_list()
+        self._sync_selected_skills()
 
     def _insert_image(self):
         clipboard_image = QGuiApplication.clipboard().image()
