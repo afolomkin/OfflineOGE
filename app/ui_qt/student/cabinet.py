@@ -990,6 +990,11 @@ class StudentProfilePage(QWidget):
         for column in range(columns):
             grid.setColumnStretch(column, 1)
         card.body.addWidget(holder)
+        card.body.addWidget(
+            _caption(
+                "Наведи на достижение, чтобы узнать, за что оно выдано."
+            )
+        )
         return card
 
     @staticmethod

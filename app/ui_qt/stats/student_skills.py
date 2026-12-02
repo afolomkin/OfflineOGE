@@ -337,7 +337,8 @@ class StudentSkillsPage(QWidget):
             QMessageBox.critical(self, "Ошибка", "Ученик не найден в БД.")
             return
 
-        self._report = load_student_skills(db_path(), student_id)
+        year = str(getattr(_state, "current_academic_year", "") or "").strip()
+        self._report = load_student_skills(db_path(), student_id, year or None)
         if self._report is None:
             QMessageBox.critical(self, "Ошибка", "Данные не найдены.")
             return

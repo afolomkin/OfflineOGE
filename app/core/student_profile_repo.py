@@ -1,9 +1,11 @@
 """Снимок профиля ученика для кабинета «Мой прогресс».
 
-Модуль только читает базу: XP, освоенность навыков, цели недели, достижения и
-последние тесты считаются из ``test_history`` и ``students.skills``. Поэтому
-одинаковый результат получается и на компьютере ученика, и после импорта
-результата учителем — отдельной синхронизации наград не нужно.
+Модуль только читает базу: XP, освоенность навыков, цели недели,
+достижения и последние тесты считаются из ``test_history``, ``messages`` и
+тренировок. Накопленный JSON ``students.skills`` используется только без
+учебного года; с годом навыки восстанавливаются из тестов этого года.
+Поэтому одинаковый результат получается и на компьютере ученика, и после
+импорта результата учителем — отдельной синхронизации наград не нужно.
 """
 
 from __future__ import annotations
@@ -39,6 +41,9 @@ GOAL_WEAK_TASKS = 3
 GROWTH_SAMPLE_TESTS = 6
 GROWTH_MIN_TESTS = 2
 GROWTH_RELIABLE_TESTS = 4
+
+#: Сколько id кладём в один ``IN ()``: SQLite ограничен 999 параметрами.
+_ID_CHUNK = 500
 
 _LEVEL_TITLES = (
     (2, "Новичок"),
@@ -394,20 +399,292 @@ def _badges(
     mastered_count: int,
     streak_weeks: int,
     week_solved: int,
+    week_tests: int,
+    messages_sent: int,
+    replies_sent: int,
+    questions_asked: int,
+    practice_count: int,
+    clean_tests: int,
+    growth_events: int,
+    theory_tasks: int,
+    active_days: int,
+    active_weeks: int,
+    total_tasks: int,
 ) -> list[Badge]:
+    """Собирает полный список достижений с отметкой «получено».
+
+    Все счётчики приходят уже в границах учебного года (если он задан),
+    поэтому награды за объём не тянут прошлогодние тесты.
+    """
+    accuracy = solved_total / total_tasks if total_tasks else 0.0
     defs = [
+        # Тесты: частая серия небольших целей, чтобы награда была видна
+        # уже после первых недель, а не только к концу года.
         ("first_test", "Первый шаг", "Пройти первый тест", "fa5s.flag-checkered", tests_total >= 1),
+        ("tests_3", "Три теста", "Пройти 3 теста", "fa5s.flag", tests_total >= 3),
         ("tests_5", "Пять тестов", "Пройти 5 тестов", "fa5s.medal", tests_total >= 5),
         ("tests_10", "Десять тестов", "Пройти 10 тестов", "fa5s.award", tests_total >= 10),
+        ("tests_15", "Пятнадцать тестов", "Пройти 15 тестов", "fa5s.ribbon", tests_total >= 15),
         ("tests_25", "Двадцать пять", "Пройти 25 тестов", "fa5s.trophy", tests_total >= 25),
+        ("tests_50", "Полсотни тестов", "Пройти 50 тестов", "fa5s.crown", tests_total >= 50),
+        ("tests_100", "Сто тестов", "Пройти 100 тестов", "fa5s.chess-queen", tests_total >= 100),
+        # Решённые задания: основной счётчик объёма работы.
+        ("solved_10", "Десять задач", "Решить 10 заданий", "fa5s.check", solved_total >= 10),
+        (
+            "solved_25",
+            "Двадцать пять задач",
+            "Решить 25 заданий",
+            "fa5s.list-check",
+            solved_total >= 25,
+        ),
         ("solved_50", "Пятьдесят задач", "Решить 50 заданий", "fa5s.tasks", solved_total >= 50),
+        (
+            "solved_75",
+            "Семьдесят пять задач",
+            "Решить 75 заданий",
+            "fa5s.clipboard-check",
+            solved_total >= 75,
+        ),
         ("solved_100", "Сто задач", "Решить 100 заданий", "fa5s.layer-group", solved_total >= 100),
-        ("solved_250", "Двести пятьдесят", "Решить 250 заданий", "fa5s.mountain", solved_total >= 250),
+        (
+            "solved_250",
+            "Двести пятьдесят",
+            "Решить 250 заданий",
+            "fa5s.mountain",
+            solved_total >= 250,
+        ),
+        ("solved_500", "Пятьсот задач", "Решить 500 заданий", "fa5s.rocket", solved_total >= 500),
+        (
+            "solved_1000",
+            "Тысяча задач",
+            "Решить 1000 заданий",
+            "fa5s.infinity",
+            solved_total >= 1000,
+        ),
+        # Качество: ошибки не мешают получать награды за объём.
         ("perfect", "Без ошибок", "Сдать тест без ошибок", "fa5s.star", perfect_tests >= 1),
-        ("skill_1", "Навык освоен", "Довести навык до 85%", "fa5s.graduation-cap", mastered_count >= 1),
+        (
+            "perfect_3",
+            "Три чистых теста",
+            "Сдать 3 теста без ошибок",
+            "fa5s.star-half-alt",
+            perfect_tests >= 3,
+        ),
+        (
+            "perfect_5",
+            "Пять без ошибок",
+            "Сдать 5 тестов без ошибок",
+            "fa5s.medal",
+            perfect_tests >= 5,
+        ),
+        (
+            "perfect_10",
+            "Десять без ошибок",
+            "Сдать 10 тестов без ошибок",
+            "fa5s.crown",
+            perfect_tests >= 10,
+        ),
+        (
+            "skill_1",
+            "Навык освоен",
+            "Довести навык до 85%",
+            "fa5s.graduation-cap",
+            mastered_count >= 1,
+        ),
         ("skill_3", "Три навыка", "Освоить 3 навыка", "fa5s.brain", mastered_count >= 3),
+        (
+            "skill_5",
+            "Пять навыков",
+            "Освоить 5 навыков",
+            "fa5s.project-diagram",
+            mastered_count >= 5,
+        ),
+        ("skill_10", "Десять навыков", "Освоить 10 навыков", "fa5s.sitemap", mastered_count >= 10),
+        # Регулярность.
         ("streak_3", "Не сдаваться", "Заниматься 3 недели подряд", "fa5s.fire", streak_weeks >= 3),
-        ("week_15", "Ударная неделя", "Решить 15 заданий за неделю", "fa5s.bolt", week_solved >= GOAL_WEEK_TASKS),
+        (
+            "streak_5",
+            "Пять недель",
+            "Заниматься 5 недель подряд",
+            "fa5s.fire-alt",
+            streak_weeks >= 5,
+        ),
+        (
+            "streak_10",
+            "Десять недель",
+            "Заниматься 10 недель подряд",
+            "fa5s.bolt",
+            streak_weeks >= 10,
+        ),
+        (
+            "week_15",
+            "Ударная неделя",
+            "Решить 15 заданий за неделю",
+            "fa5s.bolt",
+            week_solved >= GOAL_WEEK_TASKS,
+        ),
+        (
+            "week_30",
+            "Марафон недели",
+            "Решить 30 заданий за неделю",
+            "fa5s.rocket",
+            week_solved >= 30,
+        ),
+        (
+            "week_tests_3",
+            "Три теста за неделю",
+            "Пройти 3 теста за одну неделю",
+            "fa5s.calendar-week",
+            week_tests >= 3,
+        ),
+        # Усердие: тренировки, теория и разные дни занятий.
+        (
+            "perseverance",
+            "Настойчивость",
+            "Пройти разминку или тренировку: «Мой прогресс» → "
+            "«Разминка · 3 задания» или «Потренировать» у слабого задания.",
+            "fa5s.dumbbell",
+            practice_count >= 1,
+        ),
+        (
+            "practice_3",
+            "Три тренировки",
+            "Пройти 3 разминки или тренировки",
+            "fa5s.dumbbell",
+            practice_count >= 3,
+        ),
+        (
+            "practice_10",
+            "Десять тренировок",
+            "Пройти 10 разминок или тренировок",
+            "fa5s.dumbbell",
+            practice_count >= 10,
+        ),
+        (
+            "theory_5",
+            "Теория в помощь",
+            "Использовать теорию при решении 5 заданий",
+            "fa5s.book-open",
+            theory_tasks >= 5,
+        ),
+        (
+            "theory_10",
+            "Теория в деле",
+            "Использовать теорию при решении 10 заданий",
+            "fa5s.book-open",
+            theory_tasks >= 10,
+        ),
+        (
+            "theory_50",
+            "Теория освоена",
+            "Использовать теорию при решении 50 заданий",
+            "fa5s.book",
+            theory_tasks >= 50,
+        ),
+        (
+            "active_days_10",
+            "Усердие",
+            "Пройти тесты в 10 разных дней учебного года",
+            "fa5s.calendar-check",
+            active_days >= 10,
+        ),
+        (
+            "active_weeks_10",
+            "Постоянство",
+            "Заниматься в 10 разных неделях учебного года",
+            "fa5s.calendar-alt",
+            active_weeks >= 10,
+        ),
+        # Точность.
+        (
+            "accuracy_80",
+            "Точность 80%",
+            "Решить не меньше 80% заданий, если в тестах было 10+ заданий",
+            "fa5s.bullseye",
+            total_tasks >= 10 and accuracy >= 0.8,
+        ),
+        (
+            "accuracy_90",
+            "Точность 90%",
+            "Решить не меньше 90% заданий, если в тестах было 20+ заданий",
+            "fa5s.crosshairs",
+            total_tasks >= 20 and accuracy >= 0.9,
+        ),
+        (
+            "focus",
+            "Собранность",
+            "Пройти тест без замечаний античита: не отвлекаться, не отвечать "
+            "слишком быстро, уложиться во время и заполнить все задания.",
+            "fa5s.crosshairs",
+            clean_tests >= 1,
+        ),
+        (
+            "clean_3",
+            "Три собранных теста",
+            "Пройти 3 теста без замечаний античита",
+            "fa5s.shield-alt",
+            clean_tests >= 3,
+        ),
+        (
+            "growth",
+            "Рост",
+            "Улучшить точность следующего теста не меньше чем на 10 "
+            "процентных пунктов по сравнению с предыдущим.",
+            "fa5s.chart-line",
+            growth_events >= 1,
+        ),
+        (
+            "growth_3",
+            "Три рывка",
+            "Улучшить точность на 10 п.п. три раза за год",
+            "fa5s.chart-area",
+            growth_events >= 3,
+        ),
+        # Общение с учителем.
+        (
+            "letter",
+            "Письмо учителю",
+            "Написать учителю в кабинете: «Мой прогресс» → «Почта» → "
+            "«Чат с учителем».",
+            "fa5s.envelope",
+            messages_sent >= 1,
+        ),
+        (
+            "letter_3",
+            "Три письма",
+            "Написать учителю 3 письма в «Почте»",
+            "fa5s.envelope-open-text",
+            messages_sent >= 3,
+        ),
+        (
+            "reply",
+            "Ответ учителю",
+            "Ответить на письмо учителя в чате: кнопка «Ответить» под "
+            "сообщением.",
+            "fa5s.reply",
+            replies_sent >= 1,
+        ),
+        (
+            "reply_3",
+            "Три ответа",
+            "Ответить на 3 письма учителя",
+            "fa5s.reply-all",
+            replies_sent >= 3,
+        ),
+        (
+            "curiosity",
+            "Почемучка",
+            "Задать в чате с учителем вопрос по теме — сообщение с «?».",
+            "fa5s.search",
+            questions_asked >= 1,
+        ),
+        (
+            "questions_3",
+            "Три вопроса",
+            "Задать учителю 3 вопроса в чате",
+            "fa5s.comments",
+            questions_asked >= 3,
+        ),
     ]
     return [
         Badge(key=key, title=title, description=desc, icon=icon, earned=bool(earned))
@@ -429,8 +706,9 @@ def load_profile(
     ``with_growth=False`` пропускает расчёт места в классе: он нужен кабинету
     и карточке, но не отчётам, которым важны только достижения или навыки.
 
-    ``academic_year`` ограничивает рейтинг прироста текущим учебным годом.
-    По умолчанию берётся значение из «Настройка → Год и школа».
+    ``academic_year`` ограничивает текущим учебным годом последние тесты,
+    средний балл, достижения и навыки. По умолчанию берётся значение из
+    «Настройка → Год и школа». Без года профиль считается по всей истории.
     """
     if academic_year is None:
         academic_year = settings_repo.get_current_academic_year(filepath)
@@ -468,19 +746,26 @@ def load_profile(
             raw_skills = {}
         if not isinstance(raw_skills, dict):
             raw_skills = {}
-        student_skills: dict[int, float] = {}
+        stored_skills: dict[int, float] = {}
         for key, value in raw_skills.items():
             try:
-                student_skills[int(key)] = _clamp(value)
+                stored_skills[int(key)] = _clamp(value)
             except (TypeError, ValueError):
                 continue
+
+        tests = _load_tests(
+            conn, int(student_id), today or date.today(), academic_year
+        )
+        # students.skills копится за все годы. Если задан учебный год, карту
+        # навыков восстанавливаем из тестов этого года, иначе прошлогодние
+        # значения попадают в XP, достижения и цель «слабое задание».
+        student_skills = tests["skills"] if academic_year else stored_skills
 
         profile.raw_skills = dict(student_skills)
         profile.skills, profile.mastered_count, profile.skills_total = _skill_groups(
             conn, student_skills
         )
 
-        tests = _load_tests(conn, int(student_id), today or date.today())
         profile.recent_tests = tests["recent"]
         profile.tests_total = tests["count"]
         profile.solved_total = tests["solved"]
@@ -515,6 +800,12 @@ def load_profile(
         )
         if class_goal is not None:
             profile.goals.append(class_goal)
+        message_stats = _load_message_stats(
+            conn, [int(student_id)], academic_year
+        ).get(int(student_id), {"sent": 0, "replies": 0, "questions": 0})
+        practice_count = _load_practice_counts(
+            conn, [int(student_id)], academic_year
+        ).get(int(student_id), 0)
         profile.badges = _badges(
             tests_total=profile.tests_total,
             solved_total=profile.solved_total,
@@ -522,8 +813,18 @@ def load_profile(
             mastered_count=profile.mastered_count,
             streak_weeks=profile.streak_weeks,
             week_solved=profile.week_solved,
+            week_tests=profile.week_tests,
+            messages_sent=int(message_stats["sent"]),
+            replies_sent=int(message_stats["replies"]),
+            questions_asked=int(message_stats["questions"]),
+            practice_count=practice_count,
+            clean_tests=int(tests["clean_tests"]),
+            growth_events=int(tests["growth_events"]),
+            theory_tasks=int(tests["theory_tasks"]),
+            active_days=int(tests["active_days"]),
+            active_weeks=int(tests["active_weeks"]),
+            total_tasks=int(tests["total_tasks"]),
         )
-        profile.badges.extend(_manual_badges(prefs, profile.student_id))
         profile.unread_messages = _unread_messages(conn, int(student_id))
         return profile
     except sqlite3.Error:
@@ -585,7 +886,80 @@ def _skill_groups(
     return groups, mastered, total
 
 
-def _load_tests(conn: sqlite3.Connection, student_id: int, today: date) -> dict:
+def _task_skill_map(
+    conn: sqlite3.Connection, task_ids: list[str]
+) -> dict[str, list[int]]:
+    """Навыки заданий одним запросом на чанк: ``task_id`` → ``[skill_id]``."""
+    mapping: dict[str, list[int]] = {}
+    unique = list(dict.fromkeys(task_ids))
+    for start in range(0, len(unique), 400):
+        part = unique[start : start + 400]
+        placeholders = ",".join("?" for _ in part)
+        try:
+            rows = conn.execute(
+                f"SELECT task_id, skill_id FROM task_skills "
+                f"WHERE task_id IN ({placeholders})",
+                part,
+            ).fetchall()
+        except sqlite3.Error:
+            continue
+        for task_id, skill_id in rows:
+            mapping.setdefault(str(task_id), []).append(int(skill_id))
+    return mapping
+
+
+def _solved_skill_items(tasks: dict) -> list[tuple[str, bool]]:
+    """Решённые задания теста как ``(task_id, была ли теория)``."""
+    items: list[tuple[str, bool]] = []
+    for number, item in tasks.items():
+        if not isinstance(item, dict):
+            continue
+        if not int(item.get("is_solved") or 0):
+            continue
+        image = str(item.get("image") or "")
+        if not image:
+            continue
+        try:
+            theory_used = int(item.get("theory_used") or 0) > 0
+        except (TypeError, ValueError):
+            theory_used = False
+        items.append((f"{number}/{image}", theory_used))
+    return items
+
+
+def _skills_from_mapping(
+    items: list[tuple[str, bool]], mapping: dict[str, list[int]]
+) -> dict[int, float]:
+    """Накапливает навыки по готовой карте ``task_id`` → ``[skill_id]``."""
+    skills: dict[int, float] = {}
+    for task_id, theory_used in items:
+        step = 0.15 if theory_used else 0.2
+        for skill_id in set(mapping.get(task_id, ())):
+            skills[skill_id] = round(min(1.0, skills.get(skill_id, 0.0) + step), 2)
+    return skills
+
+
+def _skills_from_items(
+    conn: sqlite3.Connection, items: list[tuple[str, bool]]
+) -> dict[int, float]:
+    """Восстанавливает навыки по решённым заданиям за период.
+
+    Шаг совпадает с сохранением теста: +0,2 за задание, +0,15 если была
+    использована теория, но не выше 1,0. Так значения за учебный год не
+    тянут прошлогодние накопления из ``students.skills``.
+    """
+    if not items:
+        return {}
+    mapping = _task_skill_map(conn, [task_id for task_id, _ in items])
+    return _skills_from_mapping(items, mapping)
+
+
+def _load_tests(
+    conn: sqlite3.Connection,
+    student_id: int,
+    today: date,
+    academic_year: str = "",
+) -> dict:
     empty = {
         "count": 0,
         "solved": 0,
@@ -598,18 +972,32 @@ def _load_tests(conn: sqlite3.Connection, student_id: int, today: date) -> dict:
         "dates": [],
         "recent": [],
         "week_items": [],
+        "skills": {},
+        "clean_tests": 0,
+        "growth_events": 0,
+        "total_tasks": 0,
+        "theory_tasks": 0,
+        "active_days": 0,
+        "active_weeks": 0,
     }
+    sql = (
+        "SELECT th.id AS id, th.test_date AS test_date, "
+        "COALESCE(th.duration, '') AS duration, "
+        "COALESCE(th.total_score, 0) AS total_score, "
+        "COALESCE(th.grade, 0) AS grade, "
+        "COALESCE(th.tasks, '{}') AS tasks, "
+        "COALESCE(th.anti_cheat, '') AS anti_cheat "
+        "FROM test_history th "
+        "LEFT JOIN students s ON s.id = th.student_id "
+        "WHERE th.student_id = ? AND COALESCE(th.blocked, 0) = 0"
+    )
+    params: list = [student_id]
+    if academic_year:
+        sql += " AND COALESCE(NULLIF(th.academic_year, ''), s.academic_year, '') = ?"
+        params.append(academic_year)
+    sql += " ORDER BY th.test_date, th.id"
     try:
-        rows = conn.execute(
-            "SELECT id AS id, test_date AS test_date, "
-            "COALESCE(duration, '') AS duration, "
-            "COALESCE(total_score, 0) AS total_score, "
-            "COALESCE(grade, 0) AS grade, "
-            "COALESCE(tasks, '{}') AS tasks "
-            "FROM test_history WHERE student_id = ? AND COALESCE(blocked, 0) = 0 "
-            "ORDER BY test_date, id",
-            (student_id,),
-        ).fetchall()
+        rows = conn.execute(sql, params).fetchall()
     except sqlite3.Error:
         return empty
     if not rows:
@@ -626,6 +1014,11 @@ def _load_tests(conn: sqlite3.Connection, student_id: int, today: date) -> dict:
     week_tests = 0
     week_items: list[tuple[int, str]] = []
     recent: list[TestSummary] = []
+    skill_items: list[tuple[str, bool]] = []
+    clean_tests = 0
+    total_tasks = 0
+    theory_tasks = 0
+    accuracies: list[float] = []
 
     for row in rows:
         tasks = _tasks_of(row)
@@ -633,10 +1026,25 @@ def _load_tests(conn: sqlite3.Connection, student_id: int, today: date) -> dict:
         total = len(tasks)
         task_solved = sum(1 for item in tasks.values() if int(item.get("is_solved") or 0))
         solved += task_solved
+        total_tasks += total
         total_score_sum += score
         best = max(best, score)
         if total and score >= total:
             perfect += 1
+        if _is_clean_test(tasks, row["anti_cheat"]):
+            clean_tests += 1
+        for item in tasks.values():
+            if not isinstance(item, dict):
+                continue
+            try:
+                used_theory = int(item.get("theory_used") or 0) > 0
+            except (TypeError, ValueError):
+                continue
+            if used_theory and str(item.get("answer") or "").strip():
+                theory_tasks += 1
+        accuracy = _test_accuracy(tasks)
+        if accuracy is not None:
+            accuracies.append(accuracy)
 
         test_date = _parse_date(row["test_date"])
         if test_date is not None:
@@ -664,6 +1072,9 @@ def _load_tests(conn: sqlite3.Connection, student_id: int, today: date) -> dict:
                     except (TypeError, ValueError):
                         continue
 
+        if academic_year:
+            skill_items.extend(_solved_skill_items(tasks))
+
     recent = list(reversed(recent[-5:]))
     return {
         "count": len(rows),
@@ -677,6 +1088,13 @@ def _load_tests(conn: sqlite3.Connection, student_id: int, today: date) -> dict:
         "dates": dates,
         "recent": recent,
         "week_items": week_items,
+        "skills": _skills_from_items(conn, skill_items) if academic_year else {},
+        "clean_tests": clean_tests,
+        "growth_events": _growth_events(accuracies),
+        "total_tasks": total_tasks,
+        "theory_tasks": theory_tasks,
+        "active_days": len(set(dates)),
+        "active_weeks": len({(d.isocalendar()[0], d.isocalendar()[1]) for d in dates}),
     }
 
 
@@ -696,6 +1114,172 @@ def _test_accuracy(tasks: dict) -> float | None:
         except (TypeError, ValueError):
             continue
     return solved / total if total else None
+
+
+def _is_clean_test(tasks: dict, raw_anti_cheat) -> bool:
+    """Тест прошёл без замечаний античита и с заполненными ответами."""
+    if not isinstance(tasks, dict) or len(tasks) < 3:
+        return False
+    answers = [
+        str(item.get("answer") or "")
+        for item in tasks.values()
+        if isinstance(item, dict)
+    ]
+    if len(answers) != len(tasks) or any(not answer.strip() for answer in answers):
+        return False
+    try:
+        report = json.loads(raw_anti_cheat or "{}")
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(report, dict) or not report:
+        return False
+    try:
+        if int(report.get("focus_lost_count") or 0) > 0:
+            return False
+    except (TypeError, ValueError):
+        return False
+    return not report.get("fast_answers") and not report.get("overtime")
+
+
+def _growth_events(accuracies: list[float]) -> int:
+    """Сколько раз точность выросла на 10 п.п. между соседними тестами."""
+    events = 0
+    previous: float | None = None
+    for accuracy in accuracies:
+        if previous is not None and accuracy - previous >= 0.1 - 1e-9:
+            events += 1
+        previous = accuracy
+    return events
+
+
+def _year_date_range(academic_year: str) -> tuple[str, str] | None:
+    """Границы учебного года для дат сообщений или ``None``."""
+    year = str(academic_year or "").strip()
+    if not year:
+        return None
+    try:
+        return settings_repo.academic_year_to_date_range(year)
+    except (ValueError, IndexError, AttributeError):
+        return None
+
+
+def _load_message_stats(
+    conn: sqlite3.Connection,
+    student_ids: list[int] | None,
+    academic_year: str = "",
+) -> dict[int, dict[str, int]]:
+    """Сообщения учеников: всего, ответы учителю и вопросы.
+
+    Считается одним запросом (или несколькими чанками) и не зависит от
+    того, прочитал ли учитель сообщение: достижение выдаётся за действие.
+    """
+    result: dict[int, dict[str, int]] = {}
+    ids = None if student_ids is None else [int(sid) for sid in student_ids]
+    if ids is not None and not ids:
+        return result
+
+    where = (
+        " WHERE m.sender_type = 'student'"
+        " AND (TRIM(COALESCE(m.message_text, '')) <> ''"
+        " OR COALESCE(m.task_image, '') <> '')"
+    )
+    year_range = _year_date_range(academic_year)
+    params: list = []
+    if year_range is not None:
+        where += " AND substr(m.timestamp, 1, 10) BETWEEN ? AND ?"
+        params.extend(year_range)
+
+    if ids is None:
+        parts: list[list[int] | None] = [None]
+    else:
+        parts = [ids[start : start + _ID_CHUNK] for start in range(0, len(ids), _ID_CHUNK)]
+
+    for part in parts:
+        chunk_where = where
+        chunk_params = list(params)
+        if part is not None:
+            placeholders = ",".join("?" for _ in part)
+            chunk_where += f" AND m.student_id IN ({placeholders})"
+            chunk_params.extend(part)
+        sql = (
+            "SELECT m.student_id AS student_id, COUNT(*) AS sent, "
+            "COALESCE(SUM(CASE WHEN p.sender_type = 'teacher' THEN 1 ELSE 0 END), 0) "
+            "AS replies, "
+            "COALESCE(SUM(CASE WHEN instr(COALESCE(m.message_text, ''), '?') > 0 "
+            "THEN 1 ELSE 0 END), 0) AS questions "
+            "FROM messages m "
+            "LEFT JOIN messages p ON p.message_id = m.reply_to_message_id"
+            f"{chunk_where} GROUP BY m.student_id"
+        )
+        try:
+            rows = conn.execute(sql, chunk_params).fetchall()
+        except sqlite3.Error:
+            # На старой базе ещё нет reply_to_message_id: считаем письма и
+            # вопросы, а ответы оставляем нулевыми.
+            fallback = (
+                "SELECT student_id AS student_id, COUNT(*) AS sent, 0 AS replies, "
+                "COALESCE(SUM(CASE WHEN instr(COALESCE(message_text, ''), '?') "
+                "> 0 THEN 1 ELSE 0 END), 0) AS questions "
+                "FROM messages m"
+                f"{chunk_where.replace('m.', '')} GROUP BY student_id"
+            )
+            try:
+                rows = conn.execute(fallback, chunk_params).fetchall()
+            except sqlite3.Error:
+                continue
+        for row in rows:
+            result[int(row["student_id"])] = {
+                "sent": int(row["sent"] or 0),
+                "replies": int(row["replies"] or 0),
+                "questions": int(row["questions"] or 0),
+            }
+    return result
+
+
+def _load_practice_counts(
+    conn: sqlite3.Connection,
+    student_ids: list[int] | None,
+    academic_year: str = "",
+) -> dict[int, int]:
+    """Сколько разминок и тренировок прошёл каждый ученик."""
+    result: dict[int, int] = {}
+    ids = None if student_ids is None else [int(sid) for sid in student_ids]
+    if ids is not None and not ids:
+        return result
+
+    where = " WHERE COALESCE(th.blocked, 0) = 1 AND COALESCE(th.tasks, '{}') <> '{}'"
+    params: list = []
+    if academic_year:
+        where += (
+            " AND COALESCE(NULLIF(th.academic_year, ''), s.academic_year, '') = ?"
+        )
+        params.append(academic_year)
+
+    if ids is None:
+        parts: list[list[int] | None] = [None]
+    else:
+        parts = [ids[start : start + _ID_CHUNK] for start in range(0, len(ids), _ID_CHUNK)]
+
+    for part in parts:
+        chunk_where = where
+        chunk_params = list(params)
+        if part is not None:
+            placeholders = ",".join("?" for _ in part)
+            chunk_where += f" AND th.student_id IN ({placeholders})"
+            chunk_params.extend(part)
+        sql = (
+            "SELECT th.student_id AS student_id, COUNT(*) AS practice_count "
+            "FROM test_history th "
+            "LEFT JOIN students s ON s.id = th.student_id"
+            f"{chunk_where} GROUP BY th.student_id"
+        )
+        try:
+            rows = conn.execute(sql, chunk_params).fetchall()
+        except sqlite3.Error:
+            continue
+        for row in rows:
+            result[int(row["student_id"])] = int(row["practice_count"] or 0)
+    return result
 
 
 def _growth_histories(
@@ -1000,26 +1584,6 @@ def _class_goal(
         hint=f"общая цель класса {name}",
         kind=metric,
     )
-
-
-def _manual_badges(prefs: dict, student_id: int) -> list[Badge]:
-    """Достижения, которые учитель выдал вручную."""
-    personal = cabinet_rewards.student_prefs(prefs, student_id)
-    result: list[Badge] = []
-    for key in personal["manual_badges"]:
-        meta = cabinet_rewards.MANUAL_BY_KEY.get(key)
-        if meta is None:
-            continue
-        result.append(
-            Badge(
-                key=f"manual:{key}",
-                title=meta.title,
-                description=meta.description,
-                icon=meta.icon,
-                earned=True,
-            )
-        )
-    return result
 
 
 def _unread_messages(conn: sqlite3.Connection, student_id: int) -> int:

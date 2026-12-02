@@ -1,8 +1,11 @@
 """Данные для разделов «Навыки ученика» и «Навыки класса».
 
 Повторяет выборку legacy-панелей ``app/skills/student_panel.py`` и
-``app/skills/class_panel.py``: прогресс микронавыков из JSON-поля
-``students.skills`` вместе с метаданными из таблицы ``skills``.
+``app/skills/class_panel.py``: прогресс микронавыков вместе с метаданными из
+таблицы ``skills``. Без учебного года значения берутся из JSON-поля
+``students.skills``; с годом навыки восстанавливаются из тестов этого года,
+потому что поле копится за все годы и после перевода в следующий класс
+показывает прошлогодние успехи.
 
 Пороги статусов как в ``SkillReports._get_report_data``:
 >= 0.85 — «Освоен», >= 0.4 — «В процессе», иначе «Не начат».
@@ -17,8 +20,14 @@ import sqlite3
 import sys
 from dataclasses import dataclass
 
+from app.core import ref_cache, test_history_repo
 from app.core.data_manager import read_students_from_db
 from app.core.db_pool import SCREEN_TIMEOUT, open_read_connection
+from app.core.student_profile_repo import (
+    _skills_from_mapping,
+    _solved_skill_items,
+    _task_skill_map,
+)
 
 STATUS_MASTERED = "Освоен"
 STATUS_IN_PROGRESS = "В процессе"
@@ -77,8 +86,87 @@ def read_classes(db_path: str, academic_year: str | None = None) -> dict:
     return classes
 
 
-def load_student_skills(db_path: str, student_id: int) -> StudentSkillsReport | None:
+def _year_skills(
+    db_path: str,
+    academic_year: str,
+    *,
+    klass: str | None = None,
+    student_id: int | None = None,
+) -> dict[int, dict[int, float]]:
+    """Навыки учеников по тестам одного учебного года: id → {skill_id: 0..1}.
+
+    Набор кэшируется по :mod:`app.core.ref_cache`; запись нового теста
+    сбрасывает кэш вместе с остальными справочниками.
+    """
+    if not academic_year or not os.path.isfile(db_path):
+        return {}
+    name = f"skills_year:{academic_year}:{klass or ''}:{student_id or ''}"
+    return ref_cache.get(
+        db_path,
+        name,
+        lambda: _read_year_skills(db_path, academic_year, klass, student_id),
+    )
+
+
+def _read_year_skills(
+    db_path: str,
+    academic_year: str,
+    klass: str | None,
+    student_id: int | None,
+) -> dict[int, dict[int, float]]:
+    """Считает навыки по решённым заданиям тестов указанного года."""
+    items_by_student: dict[int, list[tuple[str, bool]]] = {}
+    try:
+        for record in test_history_repo.iter_records(
+            db_path,
+            klass=klass,
+            academic_year=academic_year,
+            student_id=student_id,
+        ):
+            sid = int(record.get("student_id") or 0)
+            tasks = record.get("tasks")
+            if not sid or not isinstance(tasks, dict):
+                continue
+            items_by_student.setdefault(sid, []).extend(_solved_skill_items(tasks))
+    except Exception as exc:  # noqa: BLE001 — отчёт не должен ронять экран
+        print(
+            f"[skills] не удалось прочитать историю за {academic_year}: {exc}",
+            file=sys.stderr,
+        )
+        return {}
+    if not items_by_student:
+        return {}
+
+    conn = None
+    try:
+        conn = open_read_connection(db_path, timeout=SCREEN_TIMEOUT)
+        mapping = _task_skill_map(
+            conn,
+            [task_id for items in items_by_student.values() for task_id, _ in items],
+        )
+    except sqlite3.Error as exc:
+        print(
+            f"[skills] не удалось прочитать навыки заданий: {exc}",
+            file=sys.stderr,
+        )
+        return {}
+    finally:
+        if conn is not None:
+            conn.close()
+
+    return {
+        sid: _skills_from_mapping(items, mapping)
+        for sid, items in items_by_student.items()
+    }
+
+
+def load_student_skills(
+    db_path: str, student_id: int, academic_year: str | None = None
+) -> StudentSkillsReport | None:
     """Отчёт по навыкам ученика: его JSON + метаданные всех навыков.
+
+    ``academic_year`` ограничивает прогресс тестами этого года. Без года
+    используются накопленные значения ``students.skills``.
 
     Чтение идёт только на чтение и с таймаутом экрана: прямой
     ``sqlite3.connect`` на сетевой папке создавал пустую базу при
@@ -86,6 +174,7 @@ def load_student_skills(db_path: str, student_id: int) -> StudentSkillsReport | 
     """
     if not os.path.isfile(db_path):
         return None
+    year = str(academic_year or "").strip()
     conn = None
     try:
         conn = open_read_connection(db_path, timeout=SCREEN_TIMEOUT)
@@ -113,6 +202,11 @@ def load_student_skills(db_path: str, student_id: int) -> StudentSkillsReport | 
     finally:
         if conn is not None:
             conn.close()
+
+    if year:
+        raw_skills = _year_skills(db_path, year, student_id=student_id).get(
+            int(student_id), {}
+        )
 
     meta = {
         str(r[0]): {"skill_name": r[1], "task_type": r[2], "priority": r[3]}
@@ -186,17 +280,18 @@ def load_class_skills(
     """
     if not os.path.isfile(db_path):
         return []
+    year = str(academic_year or "").strip()
     conn = None
     try:
         conn = open_read_connection(db_path, timeout=SCREEN_TIMEOUT)
         sql = (
-            "SELECT lname, fname, skills, level, avg FROM students "
+            "SELECT id, lname, fname, skills, level, avg FROM students "
             "WHERE klass = ?"
         )
         params: list = [klass]
-        if academic_year:
+        if year:
             sql += " AND academic_year = ?"
-            params.append(academic_year)
+            params.append(year)
         sql += " ORDER BY lname, fname"
         rows = conn.execute(sql, params).fetchall()
     except sqlite3.Error as exc:
@@ -209,12 +304,19 @@ def load_class_skills(
         if conn is not None:
             conn.close()
 
+    year_skills = _year_skills(db_path, year, klass=klass) if year else {}
     result: list[ClassSkillsRow] = []
-    for lname, fname, skills_json, level, avg in rows:
-        try:
-            raw = json.loads(skills_json) if skills_json else {}
-        except (json.JSONDecodeError, TypeError):
-            raw = {}
+    for student_id, lname, fname, skills_json, level, avg in rows:
+        if year:
+            raw = {
+                str(skill_id): value
+                for skill_id, value in year_skills.get(int(student_id), {}).items()
+            }
+        else:
+            try:
+                raw = json.loads(skills_json) if skills_json else {}
+            except (json.JSONDecodeError, TypeError):
+                raw = {}
         active = {k: v for k, v in raw.items() if isinstance(v, (int, float)) and v > 0}
         if not active:
             continue
@@ -300,14 +402,15 @@ def load_class_skills_matrix(
     """
     if not os.path.isfile(db_path):
         return ClassSkillsMatrix((), ())
+    year = str(academic_year or "").strip()
     conn = None
     try:
         conn = open_read_connection(db_path, timeout=SCREEN_TIMEOUT)
-        sql = "SELECT lname, fname, skills FROM students WHERE klass = ?"
+        sql = "SELECT id, lname, fname, skills FROM students WHERE klass = ?"
         params: list = [klass]
-        if academic_year:
+        if year:
             sql += " AND academic_year = ?"
-            params.append(academic_year)
+            params.append(year)
         sql += " ORDER BY lname, fname"
         rows = conn.execute(sql, params).fetchall()
         catalog = conn.execute(
@@ -323,17 +426,24 @@ def load_class_skills_matrix(
         if conn is not None:
             conn.close()
 
+    year_skills = _year_skills(db_path, year, klass=klass) if year else {}
     students: list[str] = []
     per_student: list[dict[str, float]] = []
     active_ids: set[str] = set()
-    for lname, fname, skills_json in rows:
+    for student_id, lname, fname, skills_json in rows:
         fio = f"{str(lname or '').strip()} {str(fname or '').strip()}".strip()
         if not fio:
             continue
-        try:
-            raw = json.loads(skills_json) if skills_json else {}
-        except (json.JSONDecodeError, TypeError):
-            raw = {}
+        if year:
+            raw = {
+                str(skill_id): value
+                for skill_id, value in year_skills.get(int(student_id), {}).items()
+            }
+        else:
+            try:
+                raw = json.loads(skills_json) if skills_json else {}
+            except (json.JSONDecodeError, TypeError):
+                raw = {}
         values: dict[str, float] = {}
         if isinstance(raw, dict):
             for key, value in raw.items():

@@ -1,0 +1,156 @@
+[
+  {
+    "family": "fragments_email",
+    "blocks": [
+      [
+        "text",
+        "Почтовый ящик пользователя anna.belova находится на сервере class.edu.ru. Фрагменты адреса электронной почты закодированы буквами от А до Е. Запишите последовательность этих букв, кодирующую адрес указанного почтового ящика в сети Интернет."
+      ],
+      [
+        "list",
+        [
+          "А) .ru",
+          "Б) anna",
+          "В) class",
+          "Г) @",
+          "Д) .belova",
+          "Е) .edu"
+        ]
+      ]
+    ],
+    "answer": "БДГВЕА",
+    "skills": [
+      [
+        33,
+        0.85
+      ]
+    ],
+    "data": {
+      "kind": "fragments",
+      "fragments": {
+        "Б": "anna",
+        "Д": ".belova",
+        "Г": "@",
+        "В": "class",
+        "Е": ".edu",
+        "А": ".ru"
+      },
+      "target": "anna.belova@class.edu.ru"
+    },
+    "image": "tasks_process/generated/task7_email/task7_email_01.png"
+  },
+  {
+    "family": "fragments_email",
+    "blocks": [
+      [
+        "text",
+        "Почтовый ящик пользователя ivan.petrov находится на сервере org.net. Фрагменты адреса электронной почты закодированы буквами от А до Д. Запишите последовательность этих букв, кодирующую адрес указанного почтового ящика в сети Интернет."
+      ],
+      [
+        "list",
+        [
+          "А) .net",
+          "Б) ivan",
+          "В) @",
+          "Г) .petrov",
+          "Д) org"
+        ]
+      ]
+    ],
+    "answer": "БГВДА",
+    "skills": [
+      [
+        33,
+        0.85
+      ]
+    ],
+    "data": {
+      "kind": "fragments",
+      "fragments": {
+        "Б": "ivan",
+        "Г": ".petrov",
+        "В": "@",
+        "Д": "org",
+        "А": ".net"
+      },
+      "target": "ivan.petrov@org.net"
+    },
+    "image": "tasks_process/generated/task7_email/task7_email_02.png"
+  },
+  {
+    "family": "fragments_email",
+    "blocks": [
+      [
+        "text",
+        "Почтовый ящик пользователя olga.smirnova находится на сервере mail.ru. Фрагменты адреса электронной почты закодированы буквами от А до Д. Запишите последовательность этих букв, кодирующую адрес указанного почтового ящика в сети Интернет."
+      ],
+      [
+        "list",
+        [
+          "А) mail",
+          "Б) .ru",
+          "В) olga",
+          "Г) .smirnova",
+          "Д) @"
+        ]
+      ]
+    ],
+    "answer": "ВГДАБ",
+    "skills": [
+      [
+        33,
+        0.85
+      ]
+    ],
+    "data": {
+      "kind": "fragments",
+      "fragments": {
+        "В": "olga",
+        "Г": ".smirnova",
+        "Д": "@",
+        "А": "mail",
+        "Б": ".ru"
+      },
+      "target": "olga.smirnova@mail.ru"
+    },
+    "image": "tasks_process/generated/task7_email/task7_email_03.png"
+  },
+  {
+    "family": "fragments_email",
+    "blocks": [
+      [
+        "text",
+        "Почтовый ящик пользователя petr.orlov находится на сервере school.ru. Фрагменты адреса электронной почты закодированы буквами от А до Д. Запишите последовательность этих букв, кодирующую адрес указанного почтового ящика в сети Интернет."
+      ],
+      [
+        "list",
+        [
+          "А) .orlov",
+          "Б) school",
+          "В) petr",
+          "Г) @",
+          "Д) .ru"
+        ]
+      ]
+    ],
+    "answer": "ВАГБД",
+    "skills": [
+      [
+        33,
+        0.85
+      ]
+    ],
+    "data": {
+      "kind": "fragments",
+      "fragments": {
+        "В": "petr",
+        "А": ".orlov",
+        "Г": "@",
+        "Б": "school",
+        "Д": ".ru"
+      },
+      "target": "petr.orlov@school.ru"
+    },
+    "image": "tasks_process/generated/task7_email/task7_email_04.png"
+  }
+]

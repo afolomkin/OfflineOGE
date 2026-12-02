@@ -1,9 +1,9 @@
 """Карточка ученика для учителя.
 
 Показывает тот же прогресс, что и кабинет «Мой прогресс», но открывается
-из админки и добавляет учительские действия: письмо ученику, ручные достижения
-и общую цель класса. Все данные профиля считаются на чтении; настройки
-кабинета сохраняются в таблицу ``settings`` (ключ ``cabinet_prefs``).
+из админки и добавляет учительские действия: письмо ученику и общую цель
+класса. Все данные профиля считаются на чтении; настройки кабинета
+сохраняются в таблицу ``settings`` (ключ ``cabinet_prefs``).
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import os
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDialog,
     QFrame,
@@ -56,51 +55,6 @@ from app.ui_qt.student.cabinet import (
     build_growth_card,
 )
 from app.ui_qt.theme import Theme
-
-
-class ManualBadgesDialog(QDialog):
-    """Выбор ручных достижений ученика."""
-
-    def __init__(self, selected, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Достижения ученика")
-        remove_window_close_button(self)
-        self.resize(520, 460)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 14)
-        layout.setSpacing(10)
-        layout.addWidget(_title("Что отметить?", 17))
-        layout.addWidget(
-            _caption(
-                "Эти достижения не выдаются автоматически — их отмечает учитель."
-            )
-        )
-
-        self.checks: dict[str, QCheckBox] = {}
-        selected = set(selected or ())
-        for badge in cabinet_rewards.MANUAL_BADGES:
-            check = QCheckBox(f"{badge.title} — {badge.description}")
-            check.setChecked(badge.key in selected)
-            check.setStyleSheet(
-                f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_PRIMARY};"
-                "background: transparent; padding: 3px 0;"
-            )
-            self.checks[badge.key] = check
-            layout.addWidget(check)
-
-        layout.addStretch(1)
-        buttons = QHBoxLayout()
-        buttons.addStretch()
-        cancel = make_button("Отмена", "secondary")
-        cancel.clicked.connect(self.reject)
-        buttons.addWidget(cancel)
-        save = make_button("Сохранить", "primary", "fa5s.check")
-        save.clicked.connect(self.accept)
-        buttons.addWidget(save)
-        layout.addLayout(buttons)
-
-    def selected_keys(self) -> list[str]:
-        return [key for key, check in self.checks.items() if check.isChecked()]
 
 
 class ClassGoalDialog(QDialog):
@@ -292,10 +246,6 @@ class StudentCardDialog(QDialog):
         mail = make_button("Письмо", "secondary", "fa5s.envelope")
         mail.clicked.connect(self._send_message)
         header.layout().addWidget(mail)
-
-        badges = make_button("Достижения", "secondary", "fa5s.medal")
-        badges.clicked.connect(self._edit_badges)
-        header.layout().addWidget(badges)
 
         goal = make_button("Цель класса", "secondary", "fa5s.bullseye")
         goal.setToolTip("Задать общую цель для всего класса на неделю")
@@ -527,6 +477,11 @@ class StudentCardDialog(QDialog):
         for column in range(columns):
             grid.setColumnStretch(column, 1)
         card.body.addWidget(holder)
+        card.body.addWidget(
+            _caption(
+                "Наведи на достижение, чтобы узнать, за что оно выдано."
+            )
+        )
         return card
 
     def _build_recent(self, profile: StudentProfile) -> QWidget:
@@ -591,26 +546,6 @@ class StudentCardDialog(QDialog):
             "Отправлено",
             "Письмо отправлено. Ученик увидит его в кабинете «Мой прогресс».",
         )
-
-    def _edit_badges(self) -> None:
-        profile = self.profile
-        if profile is None:
-            return
-        prefs = cabinet_rewards.load_prefs(self.filepath)
-        current = cabinet_rewards.student_prefs(prefs, self.student_id)
-        dialog = ManualBadgesDialog(current["manual_badges"], self)
-        if dialog.exec() != QDialog.Accepted:
-            return
-        try:
-            cabinet_rewards.set_manual_badges(
-                self.filepath, self.student_id, dialog.selected_keys()
-            )
-        except Exception as ex:  # noqa: BLE001
-            QMessageBox.critical(
-                self, "Ошибка", f"Не удалось сохранить достижения:\n{ex}"
-            )
-            return
-        self.refresh()
 
     def _edit_class_goal(self) -> None:
         profile = self.profile

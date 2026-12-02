@@ -17,7 +17,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import sqlite3
@@ -311,7 +310,11 @@ def _load_catalog(db_path: str) -> dict[str, tuple[str, int]]:
 def _load_student_skills(
     db_path: str, year: str
 ) -> dict[str, list[dict[str, float]]]:
-    """Навыки учеников по классам: только начатые (значение > 0)."""
+    """Навыки учеников по классам: только начатые (значение > 0).
+
+    ``students.skills`` копится за все годы, поэтому для отчёта по учебному
+    году значения восстанавливаются из тестов этого года.
+    """
     grouped: dict[str, list[dict[str, float]]] = {}
     if not year or not os.path.exists(db_path):
         return grouped
@@ -319,7 +322,7 @@ def _load_student_skills(
         conn = sqlite3.connect(db_path, timeout=15)
         try:
             rows = conn.execute(
-                "SELECT COALESCE(klass, ''), skills FROM students "
+                "SELECT id, COALESCE(klass, '') FROM students "
                 "WHERE academic_year = ? AND COALESCE(klass, '') <> ''",
                 (year,),
             ).fetchall()
@@ -329,12 +332,12 @@ def _load_student_skills(
         print(f"[class_year_compare] student skills {year}: {exc}")
         return grouped
 
-    for klass, skills_json in rows:
+    from app.stats.data.skills import _year_skills
+
+    year_skills = _year_skills(db_path, year)
+    for student_id, klass in rows:
         values: dict[str, float] = {}
-        try:
-            raw = json.loads(skills_json) if skills_json else {}
-        except (TypeError, ValueError):
-            raw = {}
+        raw = year_skills.get(int(student_id), {})
         if isinstance(raw, dict):
             for key, value in raw.items():
                 try:

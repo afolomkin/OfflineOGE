@@ -45,6 +45,9 @@ from app.ui_qt.theme import Theme
 
 LEVEL_NAMES = {0: "лёгкий", 1: "средний", 2: "сложный"}
 
+# Сколько ответов на задание показывать в боковой панели (с запасом).
+_ANSWERS_LIMIT = 500
+
 
 def _format_level(level) -> str:
     try:
@@ -60,6 +63,12 @@ def _task_sort_key(row: dict):
     return (image_path.split("/")[0] if "/" in image_path else "", image_path)
 
 
+# Минимум попыток, чтобы вообще предлагать смену уровня: 1–2 ученика — это шум,
+# а не статистика. При 3 попытках повышение возможно только при 100% успехов
+# (3 из 3 = 100% > 85%), поэтому одна ошибка уже не поднимет уровень.
+MIN_ATTEMPTS_FOR_OFFER = 3
+
+
 class LevelRecalcPage(QWidget):
     """Корректировка уровней по тестам за период."""
 
@@ -69,6 +78,8 @@ class LevelRecalcPage(QWidget):
         self.db = db_path()
         self._rows: list[dict] = []
         self._changed_rows: list[dict] = []
+        self._table_rows: list[dict] = []
+        self._preview_window = None
         self._preview_period: tuple[str, str] | None = None
         self._build_ui()
         self._load_default_dates()
@@ -83,7 +94,10 @@ class LevelRecalcPage(QWidget):
             build_header(
                 "Корректировка уровней по тестам",
                 "Если в задании >85% неудач — предложение понизить уровень, "
-                ">85% успехов — повысить. Уровни: 0 лёгкий, 1 средний, 2 сложный.",
+                ">85% успехов — повысить. Считаются задания минимум с "
+                f"{MIN_ATTEMPTS_FOR_OFFER} попытками. Уровни: 0 лёгкий, "
+                "1 средний, 2 сложный. Двойной клик открывает задание: "
+                "можно решить самому, справа — ответы детей.",
                 "fa5s.level-up-alt",
             )
         )
@@ -135,6 +149,11 @@ class LevelRecalcPage(QWidget):
             ["Задание", "Успехов", "Всего", "% успеха", "Уровень", "Предложение"]
         )
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Interactive)
+        self.table.setToolTip(
+            "Двойной клик открывает условие задания на чистом поле: "
+            "можно решить самому. Справа — ответы, которые вводили дети."
+        )
+        self.table.doubleClicked.connect(lambda _index: self._open_selected_preview())
         layout.addWidget(self.table, 1)
 
         self.status_label = QLabel("Подготовка предварительного просмотра…")
@@ -227,6 +246,17 @@ class LevelRecalcPage(QWidget):
                 bucket = stats.setdefault(
                     path, {"task": task, "image_path": path, "solved": 0, "unsolved": 0}
                 )
+                # Ответы детей на это задание — для боковой панели просмотра.
+                answer_text = " ".join(str(slot.get("answer") or "").split())
+                if answer_text:
+                    answers = bucket.setdefault("answers", [])
+                    if len(answers) < _ANSWERS_LIMIT:
+                        answers.append(
+                            {
+                                "answer": answer_text,
+                                "date": str(record.get("test_date") or ""),
+                            }
+                        )
                 try:
                     is_solved = int(slot.get("is_solved", 0)) == 1
                 except (TypeError, ValueError):
@@ -246,9 +276,10 @@ class LevelRecalcPage(QWidget):
                 continue
             old_level = int(task.get("level", 0) or 0)
             new_level = old_level
-            if unsolved / total > 0.85 and old_level > 0:
+            enough_data = total >= MIN_ATTEMPTS_FOR_OFFER
+            if enough_data and unsolved / total > 0.85 and old_level > 0:
                 new_level = old_level - 1
-            elif solved / total > 0.85 and old_level < 2:
+            elif enough_data and solved / total > 0.85 and old_level < 2:
                 new_level = old_level + 1
             path = bucket["image_path"]
             number = path.split("/", 1)[0] if "/" in path else ""
@@ -260,6 +291,8 @@ class LevelRecalcPage(QWidget):
                 "percent": solved / total * 100,
                 "old_level": old_level,
                 "new_level": new_level,
+                "enough_data": enough_data,
+                "answers": bucket.get("answers") or [],
             }
             rows.append(row)
             if new_level != old_level:
@@ -269,6 +302,13 @@ class LevelRecalcPage(QWidget):
         changed.sort(key=_task_sort_key)
         self._rows = rows
         self._changed_rows = changed
+        skipped = sum(1 for row in rows if not row.get("enough_data", True))
+        skip_note = (
+            f" Заданий с 1–{MIN_ATTEMPTS_FOR_OFFER - 1} попытками: "
+            f"{skipped} — по ним предложений нет."
+            if skipped
+            else ""
+        )
         self._set_summary(len(records), len(changed), len(tasks))
         self._refresh_table()
         if not rows:
@@ -278,14 +318,21 @@ class LevelRecalcPage(QWidget):
         elif changed:
             self.apply_btn.setEnabled(True)
             self._set_status(
-                f"Отличий: {len(changed)} из {len(rows)} заданий с данными.", Theme.PRIMARY
+                f"Отличий: {len(changed)} из {len(rows)} заданий с данными."
+                f"{skip_note}",
+                Theme.PRIMARY,
             )
         else:
             self.apply_btn.setEnabled(False)
-            self._set_status("Изменений не требуется — все уровни сбалансированы.", Theme.SUCCESS)
+            self._set_status(
+                "Изменений не требуется — все уровни сбалансированы."
+                f"{skip_note}",
+                Theme.SUCCESS,
+            )
 
     def _refresh_table(self) -> None:
         rows = self._changed_rows if self.only_changes_check.isChecked() else self._rows
+        self._table_rows = rows
         self.table.setRowCount(len(rows))
         for row_idx, row in enumerate(rows):
             if row["new_level"] > row["old_level"]:
@@ -307,8 +354,78 @@ class LevelRecalcPage(QWidget):
                 item.setTextAlignment(Qt.AlignCenter if col else Qt.AlignLeft | Qt.AlignVCenter)
                 if col == 5:
                     item.setForeground(QColor(color))
+                    item.setToolTip(self._explain_offer(row))
                 self.table.setItem(row_idx, col, item)
         fit_table_columns(self.table, min_width=60, max_width=320, fill_column=0)
+
+    @staticmethod
+    def _explain_offer(row: dict) -> str:
+        """Почему программа предлагает изменить уровень."""
+        solved, total = int(row["solved"]), int(row["total"])
+        percent = row["percent"]
+        text = f"Успехов {solved} из {total} ({percent:.0f}%)."
+        if not row.get("enough_data", True):
+            return (
+                f"{text} Меньше {MIN_ATTEMPTS_FOR_OFFER} попыток — "
+                "предложение не строится."
+            )
+        if row["new_level"] > row["old_level"]:
+            return f"{text} Это больше 85% — предложение повысить уровень."
+        if row["new_level"] < row["old_level"]:
+            return f"{text} Неудач больше 85% — предложение понизить уровень."
+        if percent > 85:
+            return f"{text} Больше 85% успехов, но уровень уже максимальный."
+        if 100 - percent > 85:
+            return f"{text} Неудач больше 85%, но уровень уже минимальный."
+        return f"{text} Изменение не требуется: успехов и неудач меньше 85%."
+
+    def _open_selected_preview(self) -> None:
+        """Открывает условие задания, чтобы решить его самому."""
+        row_index = self.table.currentRow()
+        if not (0 <= row_index < len(self._table_rows)):
+            return
+        row = self._table_rows[row_index]
+        number = str(row.get("number") or "").strip()
+        subtitle = " · ".join(
+            part
+            for part in (
+                f"Задание {number} из банка" if number else "",
+                "ответы детей — справа",
+            )
+            if part
+        )
+        try:
+            from app.ui_qt.testing.task_solve import TaskSolveWindow
+
+            # Держим ссылку: окно без родителя иначе удаляется сборщиком мусора
+            # сразу после выхода из метода.
+            old = self._preview_window
+            if old is not None:
+                try:
+                    old.close()
+                except RuntimeError:
+                    pass
+            window = TaskSolveWindow(
+                None,
+                image_path=str(row.get("image_path") or ""),
+                title=f"Задание № {number}" if number else "Задание",
+                subtitle=subtitle,
+                answers=row.get("answers") or [],
+            )
+            window.destroyed.connect(self._on_preview_closed)
+            self._preview_window = window
+            window.showMaximized()
+            window.raise_()
+            window.activateWindow()
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                "Просмотр задания",
+                f"Не удалось открыть задание:\n{exc}",
+            )
+
+    def _on_preview_closed(self, *_args) -> None:
+        self._preview_window = None
 
     def _set_summary(self, tests: int, changed: int, tasks_count: int) -> None:
         self.chip_tests_val.setText(str(tests))

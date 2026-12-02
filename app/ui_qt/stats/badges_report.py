@@ -1,8 +1,8 @@
 """Раздел «Достижения учеников» центра статистики.
 
-Автоматические награды за прогресс и достижения, которые учитель выдал
-вручную через «Карточку ученика». Данные собираются из того же профиля,
-что и кабинет, поэтому отчёт всегда совпадает с тем, что видит ученик.
+Автоматические награды за действия в программе. Данные собираются из того
+же профиля, что и кабинет, поэтому отчёт всегда совпадает с тем, что видит
+ученик.
 """
 
 from __future__ import annotations
@@ -16,7 +16,6 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
-    QCheckBox,
     QComboBox,
     QHeaderView,
     QLabel,
@@ -54,12 +53,11 @@ from app.ui_qt.theme import Theme
 COLUMNS = (
     ("Класс", 70),
     ("Ученик", 250),
-    ("Достижения", 440),
-    ("Вручную", 230),
+    ("Достижения", 560),
     ("Всего", 70),
 )
 
-# Роль хранит достижения строки в виде кортежей (название, иконка, вручную).
+# Роль хранит достижения строки в виде кортежей (название, иконка).
 BADGES_ROLE = Qt.UserRole + 1
 CHIP_HEIGHT = 22
 CHIP_GAP = 5
@@ -97,7 +95,7 @@ class _BadgeChipsDelegate(QStyledItemDelegate):
         inner = option.rect.adjusted(8, 3, -8, -3)
         x = inner.left()
         y = inner.top()
-        for position, (title, icon, manual) in enumerate(badges):
+        for position, (title, icon) in enumerate(badges):
             width = 8 + 14 + 5 + metrics.horizontalAdvance(title) + 9
             if x + width > inner.right() + 1:
                 x = inner.left()
@@ -109,10 +107,10 @@ class _BadgeChipsDelegate(QStyledItemDelegate):
                     overflow_width = 8 + metrics.horizontalAdvance(overflow) + 9
                     if x + overflow_width <= inner.right() + 1:
                         self._draw_chip(
-                            painter, x, y, overflow, "", False, overflow_width
+                            painter, x, y, overflow, "", overflow_width
                         )
                     break
-            self._draw_chip(painter, x, y, title, icon, manual, width)
+            self._draw_chip(painter, x, y, title, icon, width)
             x += width + CHIP_GAP
         painter.restore()
 
@@ -123,13 +121,9 @@ class _BadgeChipsDelegate(QStyledItemDelegate):
         y: int,
         title: str,
         icon: str,
-        manual: bool,
         width: int,
     ) -> None:
-        if manual:
-            background, border, color = "#FEF3C7", "#F59E0B", "#B45309"
-        else:
-            background, border, color = Theme.PRIMARY_LIGHT, "#93C5FD", Theme.PRIMARY
+        background, border, color = Theme.PRIMARY_LIGHT, "#93C5FD", Theme.PRIMARY
         rect = QRect(x, y, width, CHIP_HEIGHT)
         painter.setPen(QPen(QColor(border), 1))
         painter.setBrush(QColor(background))
@@ -154,7 +148,7 @@ class _BadgeChipsDelegate(QStyledItemDelegate):
 class _StudentBadges:
     """Строка отчёта: ученик и его полученные достижения."""
 
-    __slots__ = ("student_id", "klass", "fio", "badges", "manual")
+    __slots__ = ("student_id", "klass", "fio", "badges")
 
     def __init__(
         self,
@@ -167,7 +161,6 @@ class _StudentBadges:
         self.klass = klass
         self.fio = fio
         self.badges = badges
-        self.manual = [badge for badge in badges if badge.key.startswith("manual:")]
 
     @property
     def badge_titles(self) -> str:
@@ -176,10 +169,12 @@ class _StudentBadges:
         return " · ".join(badge.title for badge in self.badges)
 
     @property
-    def manual_titles(self) -> str:
-        if not self.manual:
+    def badge_details(self) -> str:
+        if not self.badges:
             return "—"
-        return " · ".join(f"★ {badge.title}" for badge in self.manual)
+        return "\n".join(
+            f"{badge.title} — {badge.description}" for badge in self.badges
+        )
 
 
 class BadgesReportPage(QWidget):
@@ -204,19 +199,17 @@ class BadgesReportPage(QWidget):
 
         header = build_header(
             "Достижения учеников",
-            "Автоматические награды и достижения, выданные учителем вручную",
+            "Автоматические награды за действия в программе",
             "fa5s.medal",
         )
         h = header.layout()
         self.chip_students, self.chip_students_val = summary_chip("Учеников", "0")
         self.chip_awarded, self.chip_awarded_val = summary_chip("С достижениями", "0")
         self.chip_badges, self.chip_badges_val = summary_chip("Достижений", "0", "#F59E0B")
-        self.chip_manual, self.chip_manual_val = summary_chip("Вручную", "0", "#B45309")
         for chip in (
             self.chip_students,
             self.chip_awarded,
             self.chip_badges,
-            self.chip_manual,
         ):
             h.addWidget(chip)
         self.open_card_btn = make_button(
@@ -250,11 +243,6 @@ class BadgesReportPage(QWidget):
         self.badge_combo.setStyleSheet(combo_style())
         self.badge_combo.currentIndexChanged.connect(lambda _i: self._populate())
         frow.addWidget(self.badge_combo)
-
-        self.manual_check = QCheckBox("Только с ручными")
-        self.manual_check.setToolTip("Показать учеников, которым учитель выдал достижение")
-        self.manual_check.toggled.connect(lambda _v: self._populate())
-        frow.addWidget(self.manual_check)
 
         self.year_label = QLabel()
         self.year_label.setStyleSheet(
@@ -291,7 +279,6 @@ class BadgesReportPage(QWidget):
             self.table.setColumnWidth(column, width)
         self._badges_delegate = _BadgeChipsDelegate(self.table)
         self.table.setItemDelegateForColumn(2, self._badges_delegate)
-        self.table.setItemDelegateForColumn(3, self._badges_delegate)
         self.table.itemSelectionChanged.connect(self._update_selection)
         self.table.doubleClicked.connect(lambda _index: self._open_selected_card())
         self.table.horizontalHeader().sortIndicatorChanged.connect(
@@ -307,10 +294,9 @@ class BadgesReportPage(QWidget):
         self.empty_label.hide()
 
         hint = QLabel(
-            "Плашки показывают полученные достижения, оранжевые — выданы учителем "
-            "вручную. Наведите курсор на плашку или строку, чтобы увидеть "
-            "названия. Двойной клик открывает карточку ученика, где достижения "
-            "можно выдать или снять."
+            "Плашки показывают полученные достижения. Наведите курсор на плашку "
+            "или строку, чтобы увидеть названия и условия. Двойной клик "
+            "открывает карточку ученика с прогрессом и подсказками."
         )
         hint.setWordWrap(True)
         hint.setStyleSheet(
@@ -354,7 +340,12 @@ class BadgesReportPage(QWidget):
         student_ids = [sid for sid in student_ids if sid > 0]
         # Один батч на всех: раньше на каждого ученика открывалось своё
         # соединение и 8-10 запросов, то есть ~3000 запросов на страницу.
-        profiles = load_profiles_batch(self.db_path, self.filepath, student_ids)
+        profiles = load_profiles_batch(
+            self.db_path,
+            self.filepath,
+            student_ids,
+            academic_year=self.academic_year or None,
+        )
         self._rows = []
         for student in students:
             student_id = int(student.get("id") or 0)
@@ -377,10 +368,10 @@ class BadgesReportPage(QWidget):
         for row in self._rows:
             for badge in row.badges:
                 self._badge_options.setdefault(badge.key, badge.title)
-        # Сначала ручные награды и ученики с наибольшим числом достижений:
-        # отчёт открывается на самом интересном, а не на пустых строках.
+        # Сначала ученики с наибольшим числом достижений: отчёт открывается
+        # на самом интересном, а не на пустых строках.
         self._rows.sort(
-            key=lambda row: (-len(row.manual), -len(row.badges), row.klass, row.fio)
+            key=lambda row: (-len(row.badges), row.klass, row.fio)
         )
         self._rebuild_filters()
         self._populate()
@@ -411,20 +402,16 @@ class BadgesReportPage(QWidget):
         self.search_entry.clear()
         self.class_combo.setCurrentText("Все")
         self.badge_combo.setCurrentIndex(0)
-        self.manual_check.setChecked(False)
         self._populate()
 
     def _populate(self) -> None:
         query = self.search_entry.text().strip().lower()
         selected_class = self.class_combo.currentText().strip()
         selected_badge = str(self.badge_combo.currentData() or "")
-        only_manual = self.manual_check.isChecked()
 
         rows: list[_StudentBadges] = []
         for row in self._rows:
             if selected_class and selected_class != "Все" and row.klass != selected_class:
-                continue
-            if only_manual and not row.manual:
                 continue
             if selected_badge and not any(
                 badge.key == selected_badge for badge in row.badges
@@ -438,7 +425,6 @@ class BadgesReportPage(QWidget):
 
         self.table.setSortingEnabled(False)
         self.table.setRowCount(0)
-        manual_total = 0
         badge_total = 0
         awarded = 0
         for row in rows:
@@ -448,36 +434,22 @@ class BadgesReportPage(QWidget):
                 row.klass,
                 row.fio,
                 row.badge_titles,
-                row.manual_titles,
                 str(len(row.badges)),
             )
             badge_total += len(row.badges)
-            manual_total += len(row.manual)
             if row.badges:
                 awarded += 1
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
-                if column in (0, 4):
+                if column in (0, 3):
                     item.setTextAlignment(Qt.AlignCenter)
                 if column == 1:
                     item.setToolTip(row.fio)
                 elif column == 2:
-                    item.setToolTip(row.badge_titles)
+                    item.setToolTip(row.badge_details)
                     item.setData(
                         BADGES_ROLE,
-                        [
-                            (badge.title, badge.icon, badge.key.startswith("manual:"))
-                            for badge in row.badges
-                        ],
-                    )
-                elif column == 3:
-                    item.setToolTip(row.manual_titles)
-                    item.setData(
-                        BADGES_ROLE,
-                        [
-                            (badge.title, badge.icon, True)
-                            for badge in row.manual
-                        ],
+                        [(badge.title, badge.icon) for badge in row.badges],
                     )
                 item.setData(Qt.UserRole, row.student_id)
                 self.table.setItem(table_row, column, item)
@@ -490,7 +462,6 @@ class BadgesReportPage(QWidget):
         self.chip_students_val.setText(str(len(self._rows)))
         self.chip_awarded_val.setText(str(awarded))
         self.chip_badges_val.setText(str(badge_total))
-        self.chip_manual_val.setText(str(manual_total))
         self.empty_label.setVisible(not rows)
         self.table.setVisible(bool(rows))
         self._update_selection()
