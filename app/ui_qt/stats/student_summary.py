@@ -17,7 +17,9 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QScrollArea,
     QSplitter,
+    QTabWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -44,10 +46,13 @@ from app.ui_qt.stats.common import (
     make_figure,
     stats_table,
 )
+from app.ui_qt.stats.heatmaps import heatmap_canvas
 from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
 
 DANGER_SOFT = "#FEF2F2"
+WARNING_SOFT = "#FFFBEB"
+
 
 def _table_headers(num_tasks: int) -> list[str]:
     return (
@@ -55,6 +60,15 @@ def _table_headers(num_tasks: int) -> list[str]:
         + [f"Зад.{index}" for index in range(1, num_tasks + 1)]
         + ["Сумма", "Теория"]
     )
+
+
+def _row_background(grade: int) -> QColor | None:
+    """Подсветка только плохих оценок, а не любой ошибки в варианте."""
+    if 1 <= grade <= 2:
+        return QColor(DANGER_SOFT)
+    if grade == 3:
+        return QColor(WARNING_SOFT)
+    return None
 
 
 class StudentSummaryPage(QWidget):
@@ -176,19 +190,50 @@ class StudentSummaryPage(QWidget):
         splitter.addWidget(table_card)
 
         chart_card = ChartCard(
-            "Верно и ошибки по заданиям", "fa5s.chart-bar", "Периоды 1 и 2"
+            "Анализ по заданиям", "fa5s.chart-bar", "Периоды 1 и 2"
         )
+        self.chart_tabs = QTabWidget()
+        self.chart_tabs.setDocumentMode(True)
+        self.chart_tabs.setStyleSheet("QTabWidget { background: transparent; }")
+
         self.chart_holder = QWidget()
         self.chart_holder.setStyleSheet("background: transparent;")
         self.chart_layout = QVBoxLayout(self.chart_holder)
         self.chart_layout.setContentsMargins(10, 8, 10, 8)
         self.chart_layout.setSpacing(0)
-        chart_card.addWidget(self.chart_holder)
+
+        heat_page, self.heatmap_layout = self._build_heatmap_page()
+        self.chart_tabs.addTab(self.chart_holder, "Верно и ошибки")
+        self.chart_tabs.addTab(heat_page, "Карта ошибок")
+        chart_card.addWidget(self.chart_tabs)
         splitter.addWidget(chart_card)
 
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
         outer.addWidget(splitter, 1)
+
+    def _build_heatmap_page(self) -> tuple[QWidget, QVBoxLayout]:
+        """Вкладка с тепловой картой: высокая карта прокручивается."""
+        page = QWidget()
+        page.setStyleSheet("background: transparent;")
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(6, 6, 6, 6)
+        outer.setSpacing(0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+        )
+        inner = QWidget()
+        inner.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(inner)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(8)
+        scroll.setWidget(inner)
+        outer.addWidget(scroll)
+        return page, layout
 
     def _apply_table_layout(self) -> None:
         table = self.table
@@ -388,6 +433,7 @@ class StudentSummaryPage(QWidget):
         self._apply_table_layout()
         self._fill_table()
         self._draw_histogram()
+        self._draw_heatmap()
 
     def _fill_table(self) -> None:
         table = self.table
@@ -425,7 +471,7 @@ class StudentSummaryPage(QWidget):
             cells.append(str(record.total))
             cells.append(str(record.theory_total))
 
-            background = QColor(DANGER_SOFT) if record.has_zero else None
+            background = _row_background(record.grade)
             for column, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 if background is not None:
@@ -539,6 +585,75 @@ class StudentSummaryPage(QWidget):
         canvas.setFixedHeight(300)
         self.chart_layout.addWidget(canvas)
         self.chart_layout.addStretch()
+
+    # ------------------------------------------------------------- heatmap
+    def _draw_heatmap(self) -> None:
+        """Карта ошибок: попытки одного ученика или дни всего класса."""
+        self._clear_layout(self.heatmap_layout)
+        records = sorted(
+            self._data.combined,
+            key=lambda record: (record.record_date, record.test_id),
+        )
+        num_tasks = max((len(record.scores) for record in records), default=0)
+        if not records or num_tasks <= 0:
+            self.heatmap_layout.addWidget(
+                empty_state("Нет данных для тепловой карты")
+            )
+            self.heatmap_layout.addStretch()
+            return
+
+        def solved(record, index: int) -> int:
+            return record.scores[index] if index < len(record.scores) else 0
+
+        labels: list[str] = []
+        if len({record.fio for record in records}) <= 1:
+            # Один ученик: каждая строка — отдельная попытка.
+            rows = [
+                [1 - solved(record, index) for index in range(num_tasks)]
+                for record in records
+            ]
+            # Одинаковые даты различаем номером попытки, иначе строки сливаются.
+            seen: dict = {}
+            for record in records:
+                count = seen.get(record.record_date, 0) + 1
+                seen[record.record_date] = count
+                label = record.record_date.strftime("%d.%m")
+                labels.append(label if count == 1 else f"{label} ({count})")
+        else:
+            # Ученик не выбран: усредняем класс по дням — иначе строк будут
+            # сотни, и карта превратится в нечитаемую простыню.
+            daily: dict = {}
+            for record in records:
+                daily.setdefault(record.record_date, []).append(record)
+            dates = sorted(daily)
+            rows = [
+                [
+                    1
+                    - sum(solved(record, index) for record in daily[day])
+                    / len(daily[day])
+                    for index in range(num_tasks)
+                ]
+                for day in dates
+            ]
+            labels = [day.strftime("%d.%m") for day in dates]
+
+        matrix = np.array(rows, dtype=float)
+
+        _fig, canvas, height = heatmap_canvas(
+            matrix,
+            xticklabels=[f"№{index}" for index in range(1, num_tasks + 1)],
+            yticklabels=labels,
+        )
+        canvas.setFixedHeight(height)
+        self.heatmap_layout.addWidget(canvas, 0, Qt.AlignTop)
+        self.heatmap_layout.addStretch()
+
+    def _clear_layout(self, layout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
 
 
 __all__ = ["StudentSummaryPage"]
