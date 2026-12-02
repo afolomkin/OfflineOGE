@@ -282,6 +282,7 @@ def delete_drafts_for_test(filepath: str, test_id: int | str) -> int:
     if not os.path.exists(db_path):
         return 0
 
+    conn = None
     try:
         conn = sqlite3.connect(db_path, timeout=15)
         cur = conn.cursor()
@@ -301,12 +302,19 @@ def delete_drafts_for_test(filepath: str, test_id: int | str) -> int:
 
         deleted = cur.rowcount
         conn.commit()
-        conn.close()
         return deleted
     except Exception as e:
         _forget_schema(db_path)
         print(f"[drafts_repo] Error deleting drafts for test {test_id}: {e}")
         return 0
+    finally:
+        # close() откатывает незавершённую транзакцию: без него ошибка
+        # оставила бы drafts.db заблокированной до конца работы программы.
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def delete_drafts_for_tests(filepath: str, test_ids: Any) -> int:
@@ -318,6 +326,7 @@ def delete_drafts_for_tests(filepath: str, test_ids: Any) -> int:
     if not os.path.exists(db_path):
         return 0
 
+    conn = None
     try:
         conn = sqlite3.connect(db_path, timeout=15)
         cur = conn.cursor()
@@ -349,12 +358,17 @@ def delete_drafts_for_tests(filepath: str, test_ids: Any) -> int:
             total_deleted += cur.rowcount
 
         conn.commit()
-        conn.close()
         return total_deleted
     except Exception as e:
         _forget_schema(db_path)
         print(f"[drafts_repo] Error deleting drafts for tests: {e}")
         return 0
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def cleanup_orphan_drafts(filepath: str) -> int:
@@ -370,6 +384,8 @@ def cleanup_orphan_drafts(filepath: str) -> int:
     if not os.path.exists(main_db_path):
         return 0
 
+    main_conn = None
+    drafts_conn = None
     try:
         main_conn = sqlite3.connect(main_db_path, timeout=15)
         main_cur = main_conn.cursor()
@@ -377,12 +393,12 @@ def cleanup_orphan_drafts(filepath: str) -> int:
             "SELECT name FROM sqlite_master WHERE type='table' AND name='test_history'"
         )
         if not main_cur.fetchone():
-            main_conn.close()
             return 0
 
         main_cur.execute("SELECT id FROM test_history WHERE id IS NOT NULL")
         existing_ids = {int(row[0]) for row in main_cur.fetchall()}
         main_conn.close()
+        main_conn = None
 
         drafts_conn = sqlite3.connect(drafts_path, timeout=15)
         drafts_cur = drafts_conn.cursor()
@@ -390,7 +406,6 @@ def cleanup_orphan_drafts(filepath: str) -> int:
             "SELECT name FROM sqlite_master WHERE type='table' AND name='test_drafts'"
         )
         if not drafts_cur.fetchone():
-            drafts_conn.close()
             return 0
 
         drafts_cur.execute("SELECT id, test_id, variant_num FROM test_drafts")
@@ -428,12 +443,20 @@ def cleanup_orphan_drafts(filepath: str) -> int:
                 deleted_count += drafts_cur.rowcount
             drafts_conn.commit()
 
-        drafts_conn.close()
         return deleted_count
     except Exception as e:
         _forget_schema(drafts_path)
         print(f"[drafts_repo] Error in cleanup_orphan_drafts: {e}")
         return 0
+    finally:
+        # Оба соединения закрываются при любом исходе: на ошибке close()
+        # откатывает транзакцию и снимает блокировку.
+        for conn in (main_conn, drafts_conn):
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
 
 def drafts_db_size(base_path: str) -> int:

@@ -12,6 +12,7 @@ import os
 import sqlite3
 from dataclasses import dataclass
 
+from app.core import db_guard
 from app.core.backup import check_integrity
 from app.core.db_pool import sqlite_uri
 
@@ -277,12 +278,15 @@ def delete_orphan_tests(base_path: str) -> int:
         return 0
     conn = sqlite3.connect(path, timeout=3)
     try:
-        cur = conn.execute(
-            "DELETE FROM test_history "
-            "WHERE student_id NOT IN (SELECT id FROM students)"
-        )
-        conn.commit()
-        return cur.rowcount or 0
+        # Удаление может быть массовым и законно долгим на большой базе:
+        # сторож не должен принять это за зависание.
+        with db_guard.long_operation("удаление записей без ученика"):
+            cur = conn.execute(
+                "DELETE FROM test_history "
+                "WHERE student_id NOT IN (SELECT id FROM students)"
+            )
+            conn.commit()
+            return cur.rowcount or 0
     finally:
         conn.close()
 

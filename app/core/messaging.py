@@ -33,6 +33,14 @@ def _fetch_dict(cursor) -> dict | None:
     return dict(zip(columns, row)) if row is not None else None
 
 
+def _rollback(conn) -> None:
+    """Откатывает незавершённую транзакцию, не скрывая исходную ошибку."""
+    try:
+        conn.rollback()
+    except Exception:  # noqa: BLE001 — исходная ошибка важнее
+        pass
+
+
 class MessageManager:
     """Класс для работы с системой сообщений между учителем и учениками."""
 
@@ -78,19 +86,24 @@ class MessageManager:
 
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+        try:
+            if not self._reply_column_exists(cursor):
+                cursor.execute("ALTER TABLE messages ADD COLUMN reply_to_message_id INTEGER")
+                conn.commit()
+                self._has_reply_column = True
 
-        if not self._reply_column_exists(cursor):
-            cursor.execute("ALTER TABLE messages ADD COLUMN reply_to_message_id INTEGER")
+            cursor.execute("""
+                INSERT INTO messages (sender_type, sender_id, student_id, message_text, timestamp, is_read, task_image, reply_to_message_id)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+            """, (sender_type, sender_id, student_id, message_text, timestamp, task_image, reply_to_message_id))
+
+            message_id = cursor.lastrowid
             conn.commit()
-            self._has_reply_column = True
-
-        cursor.execute("""
-            INSERT INTO messages (sender_type, sender_id, student_id, message_text, timestamp, is_read, task_image, reply_to_message_id)
-            VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-        """, (sender_type, sender_id, student_id, message_text, timestamp, task_image, reply_to_message_id))
-
-        conn.commit()
-        message_id = cursor.lastrowid
+        except Exception:
+            # Без отката соединение из пула осталось бы с открытой
+            # транзакцией и держало бы замок записи для всех копий.
+            _rollback(conn)
+            raise
 
         return message_id
 
@@ -223,13 +236,17 @@ class MessageManager:
         conn = self.get_connection()
         cursor = conn.cursor()
 
-        cursor.execute("""
-            UPDATE messages
-            SET is_read = 1
-            WHERE message_id = ?
-        """, (message_id,))
+        try:
+            cursor.execute("""
+                UPDATE messages
+                SET is_read = 1
+                WHERE message_id = ?
+            """, (message_id,))
 
-        conn.commit()
+            conn.commit()
+        except Exception:
+            _rollback(conn)
+            raise
 
     def mark_all_as_read(self, student_id, reader_type='student'):
         """
@@ -243,22 +260,26 @@ class MessageManager:
         conn = self.get_connection()
         cursor = conn.cursor()
 
-        if reader_type == 'student':
+        try:
+            if reader_type == 'student':
 
-            cursor.execute("""
-                UPDATE messages
-                SET is_read = 1
-                WHERE student_id = ? AND sender_type = 'teacher' AND is_read = 0
-            """, (student_id,))
-        else:
+                cursor.execute("""
+                    UPDATE messages
+                    SET is_read = 1
+                    WHERE student_id = ? AND sender_type = 'teacher' AND is_read = 0
+                """, (student_id,))
+            else:
 
-            cursor.execute("""
-                UPDATE messages
-                SET is_read = 1
-                WHERE student_id = ? AND sender_type = 'student' AND is_read = 0
-            """, (student_id,))
+                cursor.execute("""
+                    UPDATE messages
+                    SET is_read = 1
+                    WHERE student_id = ? AND sender_type = 'student' AND is_read = 0
+                """, (student_id,))
 
-        conn.commit()
+            conn.commit()
+        except Exception:
+            _rollback(conn)
+            raise
 
     def get_all_student_ids_with_messages(self):
         """
@@ -369,10 +390,14 @@ class MessageManager:
         conn = self.get_connection()
         cursor = conn.cursor()
 
-        cursor.execute("""
-            DELETE FROM messages
-            WHERE message_id = ?
-        """, (message_id,))
+        try:
+            cursor.execute("""
+                DELETE FROM messages
+                WHERE message_id = ?
+            """, (message_id,))
 
-        conn.commit()
+            conn.commit()
+        except Exception:
+            _rollback(conn)
+            raise
 

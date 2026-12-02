@@ -473,13 +473,29 @@ class SettingsPage(QWidget):
             # Новая база должна начинаться без чужих результатов: чистим
             # тесты, журналы и черновики. Задания, микронавыки и ученики
             # остаются — список класса для новой школы загружается отдельно.
-            cleared = clear_imported_results(folder)
+            # Схема и очистка идут в фоне: на сетевой папке это долго, а окно
+            # не должно замирать.
+            def _prepare_import() -> dict[str, int]:
+                open_existing_workspace(folder)
+                return clear_imported_results(folder)
+
+            ok, result = run_db_write(
+                self,
+                "Подготовка импортированной базы…",
+                _prepare_import,
+                base_path=folder,
+                title="Импорт базы данных",
+            )
+            if not ok:
+                raise result
+            cleared = result
             write_set_txt(folder)
         except Exception as exc:
             QMessageBox.critical(
                 self,
                 "Импорт базы данных",
-                f"Не удалось подключить базу:\n{exc}",
+                "Не удалось подключить базу:\n"
+                f"{db_write.explain(exc, folder)}",
             )
             return
         self._pending_data_path = folder

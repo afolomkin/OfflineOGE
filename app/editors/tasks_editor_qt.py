@@ -19,7 +19,6 @@ from app import _state
 from app.core import db_write, ref_cache
 from app.core.action_log import log_action
 from app.core.app_paths import read_set_txt
-from app.core.db_pool import DEFAULT_TIMEOUT, get_connection
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import (
@@ -1904,25 +1903,46 @@ class TasksEditorQt(QMainWindow):
                     errors.append(f"{filename}: {exc}")
             if updates:
                 db_file = self.db_path or os.path.join(base_dir, "database.db")
-                # Перемещение (UPDATE/DELETE): ждём освобождения базы.
-                conn = get_connection(db_file, timeout=DEFAULT_TIMEOUT)
-                c = conn.cursor()
-                for old_path, new_path in updates:
-                    dup = c.execute(
-                        "SELECT id FROM tasks WHERE image_path = ? AND image_path != ?",
-                        (new_path, old_path),
-                    ).fetchone()
-                    if dup:
-                        c.execute("DELETE FROM tasks WHERE id = ?", (dup[0],))
-                c.executemany(
-                    "UPDATE tasks SET image_path = ? WHERE image_path = ?",
-                    [(new, old) for old, new in updates],
+                data_dir = db_write.data_dir_of(db_file)
+
+                def _move_in_db() -> None:
+                    # Одна транзакция на все пары: commit или откат, без
+                    # полупереехавших путей и без блокировки после ошибки.
+                    with db_write.transaction(db_file) as conn:
+                        for old_path, new_path in updates:
+                            dup = conn.execute(
+                                "SELECT id FROM tasks"
+                                " WHERE image_path = ? AND image_path != ?",
+                                (new_path, old_path),
+                            ).fetchone()
+                            if dup:
+                                conn.execute(
+                                    "DELETE FROM tasks WHERE id = ?", (dup[0],)
+                                )
+                        conn.executemany(
+                            "UPDATE tasks SET image_path = ? WHERE image_path = ?",
+                            [(new, old) for old, new in updates],
+                        )
+                        conn.executemany(
+                            "UPDATE task_skills SET task_id = ? WHERE task_id = ?",
+                            [(new, old) for old, new in updates],
+                        )
+
+                ok, result = run_db_write(
+                    self,
+                    "Обновление путей заданий…",
+                    _move_in_db,
+                    base_path=data_dir,
+                    title="Перемещение заданий",
                 )
-                c.executemany(
-                    "UPDATE task_skills SET task_id = ? WHERE task_id = ?",
-                    [(new, old) for old, new in updates],
-                )
-                conn.commit()
+                if not ok:
+                    self._load_tasks()
+                    self._show_toast(
+                        "Ошибка перемещения: "
+                        f"{db_write.explain(result, data_dir)}",
+                        error=True,
+                    )
+                    return
                 # Связи заданий переехали на новые пути — снимок набора устарел.
                 ref_cache.invalidate(db_file)
         except Exception as exc:  # noqa: BLE001 — база занята или недоступна
@@ -2603,16 +2623,42 @@ class TasksEditorQt(QMainWindow):
 
             # Обновляем базу данных
             db_file = self.db_path or os.path.join(base_dir, "database.db")
-            # Перемещение задания (UPDATE/DELETE): ждём освобождения базы.
-            conn = get_connection(db_file, timeout=DEFAULT_TIMEOUT)
-            c = conn.cursor()
-            # Удаляем дубликат по новому пути, если он уже есть (кроме текущего)
-            dup = c.execute("SELECT id FROM tasks WHERE image_path = ? AND image_path != ?", (new_path, old_path)).fetchone()
-            if dup:
-                c.execute("DELETE FROM tasks WHERE id = ?", (dup[0],))
-            c.execute("UPDATE tasks SET image_path = ? WHERE image_path = ?", (new_path, old_path))
-            c.execute("UPDATE task_skills SET task_id = ? WHERE task_id = ?", (new_path, old_path))
-            conn.commit()
+            data_dir = db_write.data_dir_of(db_file)
+
+            def _move_in_db() -> None:
+                # Путь задания, его связи и возможный дубликат меняются
+                # одной транзакцией: commit или откат целиком.
+                with db_write.transaction(db_file) as conn:
+                    dup = conn.execute(
+                        "SELECT id FROM tasks"
+                        " WHERE image_path = ? AND image_path != ?",
+                        (new_path, old_path),
+                    ).fetchone()
+                    if dup:
+                        conn.execute("DELETE FROM tasks WHERE id = ?", (dup[0],))
+                    conn.execute(
+                        "UPDATE tasks SET image_path = ? WHERE image_path = ?",
+                        (new_path, old_path),
+                    )
+                    conn.execute(
+                        "UPDATE task_skills SET task_id = ? WHERE task_id = ?",
+                        (new_path, old_path),
+                    )
+
+            ok, result = run_db_write(
+                self,
+                "Обновление пути задания…",
+                _move_in_db,
+                base_path=data_dir,
+                title="Перемещение задания",
+            )
+            if not ok:
+                self._load_tasks(selected_path=old_path)
+                self._show_toast(
+                    f"Ошибка перемещения: {db_write.explain(result, data_dir)}",
+                    error=True,
+                )
+                return
             # Связи задания переехали на новый путь — снимок набора устарел.
             ref_cache.invalidate(db_file)
 

@@ -8,7 +8,7 @@ import sqlite3
 import sys
 from datetime import date, datetime
 
-from app.core import drafts_repo, program_sync, settings_repo
+from app.core import db_guard, drafts_repo, program_sync, settings_repo
 from app.core.app_paths import app_base_dir, validate_data_folder
 from app.core.backup import create_backup
 from app.core.db_pool import sqlite_uri
@@ -410,24 +410,27 @@ def clear_imported_results(base_path: str) -> dict[str, int]:
     counts: dict[str, int] = {}
     conn = sqlite3.connect(db_path, timeout=30)
     try:
-        conn.execute("BEGIN IMMEDIATE")
-        for table in CLEARED_TABLES:
-            if not _column_names(conn, table):
-                counts[table] = 0
-                continue
-            counts[table] = int(
-                conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
-            )
-            conn.execute(f'DELETE FROM "{table}"')
-        if _column_names(conn, "students"):
-            rows = conn.execute(
-                "SELECT COUNT(*) FROM students "
-                "WHERE COALESCE(avg, 0) <> 0 OR COALESCE(level, 0) <> 0 "
-                "OR COALESCE(skills, '{}') NOT IN ('', '{}')"
-            ).fetchone()[0]
-            counts["students_reset"] = int(rows)
-            conn.execute("UPDATE students SET avg = 0, level = 0, skills = '{}'")
-        conn.commit()
+        # Массовая очистка может идти минутами: под long_operation сторож
+        # не принимает её за зависание и не прерывает запись.
+        with db_guard.long_operation("очистка импортированной базы"):
+            conn.execute("BEGIN IMMEDIATE")
+            for table in CLEARED_TABLES:
+                if not _column_names(conn, table):
+                    counts[table] = 0
+                    continue
+                counts[table] = int(
+                    conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+                )
+                conn.execute(f'DELETE FROM "{table}"')
+            if _column_names(conn, "students"):
+                rows = conn.execute(
+                    "SELECT COUNT(*) FROM students "
+                    "WHERE COALESCE(avg, 0) <> 0 OR COALESCE(level, 0) <> 0 "
+                    "OR COALESCE(skills, '{}') NOT IN ('', '{}')"
+                ).fetchone()[0]
+                counts["students_reset"] = int(rows)
+                conn.execute("UPDATE students SET avg = 0, level = 0, skills = '{}'")
+            conn.commit()
     except Exception:
         conn.rollback()
         raise
