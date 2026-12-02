@@ -10,10 +10,9 @@ from __future__ import annotations
 import importlib
 import traceback
 
-import qtawesome as qta
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -24,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import settings_repo, workspace
+from app.core import settings_repo
 from app.ui_qt.design.shell import ShellWindow, Sidebar
 from app.ui_qt.design.widgets import make_button, remove_window_close_button
 from app.ui_qt.theme import Theme
@@ -81,21 +80,29 @@ PAGE_MODULES = {
 # строковыми именами статический анализатор не видит, поэтому в exe эти
 # модули не попадали и каждый раздел открывался заглушкой. Список должен
 # совпадать с PAGE_MODULES и WINDOW_SECTIONS.
-import app.editors.tasks_editor_qt as _hi_tasks_editor  # noqa: F401
-import app.skills.skills_editor_qt as _hi_skills_editor  # noqa: F401
-import app.ui_qt.admin.drafts as _hi_drafts  # noqa: F401
-import app.ui_qt.admin.health as _hi_health  # noqa: F401
-import app.ui_qt.admin.level_recalc as _hi_level_recalc  # noqa: F401
-import app.ui_qt.admin.level_reset as _hi_level_reset  # noqa: F401
-import app.ui_qt.admin.logs as _hi_logs  # noqa: F401
-import app.ui_qt.admin.messages as _hi_messages  # noqa: F401
-import app.ui_qt.admin.priority as _hi_priority  # noqa: F401
-import app.ui_qt.admin.presence as _hi_presence  # noqa: F401
-import app.ui_qt.admin.queue as _hi_queue  # noqa: F401
-import app.ui_qt.admin.remote_view as _hi_remote_view  # noqa: F401
-import app.ui_qt.admin.records as _hi_records  # noqa: F401
-import app.ui_qt.admin.settings_page as _hi_settings_page  # noqa: F401
-import app.ui_qt.admin.students as _hi_students  # noqa: F401
+#
+# Импорты нарочно спрятаны в функцию: на уровне модуля они выполнялись
+# при первом открытии админки, и окно ввода пароля ждало загрузку всех
+# страниц (openpyxl, qtawesome, полтора десятка модулей) — на медленном
+# диске это несколько секунд. PyInstaller видит импорты и внутри функции,
+# поэтому в сборку страницы по-прежнему попадают.
+def _preload_pages_for_build() -> None:
+    """Статические импорты страниц админки (нужны только упаковщику)."""
+    import app.editors.tasks_editor_qt  # noqa: F401
+    import app.skills.skills_editor_qt  # noqa: F401
+    import app.ui_qt.admin.drafts  # noqa: F401
+    import app.ui_qt.admin.health  # noqa: F401
+    import app.ui_qt.admin.level_recalc  # noqa: F401
+    import app.ui_qt.admin.level_reset  # noqa: F401
+    import app.ui_qt.admin.logs  # noqa: F401
+    import app.ui_qt.admin.messages  # noqa: F401
+    import app.ui_qt.admin.priority  # noqa: F401
+    import app.ui_qt.admin.presence  # noqa: F401
+    import app.ui_qt.admin.queue  # noqa: F401
+    import app.ui_qt.admin.remote_view  # noqa: F401
+    import app.ui_qt.admin.records  # noqa: F401
+    import app.ui_qt.admin.settings_page  # noqa: F401
+    import app.ui_qt.admin.students  # noqa: F401
 
 
 def _try_import_page(section: str) -> QWidget | None:
@@ -219,6 +226,8 @@ class StubPage(QWidget):
     ) -> None:
         super().__init__(parent)
         color = color or Theme.TEXT_TERTIARY
+        import qtawesome as qta  # noqa: PLC0415 — нужен только заглушке
+
         layout = QVBoxLayout(self)
         layout.setAlignment(Qt.AlignCenter)
         layout.setSpacing(14)
@@ -268,6 +277,8 @@ class AdminWindow(ShellWindow):
         self._last_section = initial_section
         self._editor_windows: dict[str, QWidget] = {}
 
+        from app.core import workspace  # noqa: PLC0415 — только для логотипа
+
         logo_path = workspace.logo_path_for(_state.filepath)
         sidebar = Sidebar(
             NAV_ITEMS,
@@ -299,7 +310,13 @@ class AdminWindow(ShellWindow):
             self._open_window_section(section)
             self.sidebar.set_current(self._last_section)
             return
-        page = self.select(section)
+        # Первое открытие раздела импортирует его модули (на сетевой папке
+        # это заметно). Курсор ожидания показывает, что клик принят.
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            page = self.select(section)
+        finally:
+            QApplication.restoreOverrideCursor()
         if page is None:
             return
         self._last_section = section
@@ -320,8 +337,12 @@ class AdminWindow(ShellWindow):
             except RuntimeError:
                 self._editor_windows.pop(section, None)
         try:
-            cls = getattr(importlib.import_module(module), class_name)
-            window = cls()
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                cls = getattr(importlib.import_module(module), class_name)
+                window = cls()
+            finally:
+                QApplication.restoreOverrideCursor()
             window.setAttribute(Qt.WA_DeleteOnClose, True)
             window.destroyed.connect(
                 lambda *_args, key=section: self._editor_windows.pop(key, None)
@@ -363,6 +384,8 @@ def open_admin_window(parent: QWidget | None = None) -> AdminWindow | None:
     dialog = PasswordDialog(parent)
     if dialog.exec() != QDialog.Accepted:
         return None
+    # Страницы разделов грузятся лениво, при первом открытии пункта меню:
+    # так окно админки появляется сразу, а не после импорта всех модулей.
     return AdminWindow(parent)
 
 
