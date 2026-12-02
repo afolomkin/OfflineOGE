@@ -29,12 +29,13 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import db_guard, ref_cache, settings_repo
+from app.core import db_guard, db_write, ref_cache, settings_repo
 from app.core.action_log import log_action
 from app.core.data_manager import read_students_from_db
 from app.core.db_pool import DEFAULT_TIMEOUT, get_connection
 from app.editors.student_import import ImportStudent, bulk_insert, parse_file
 from app.ui_qt.common import ask_yes_no
+from app.ui_qt.db_write_progress import run_db_write
 from app.ui_qt.design.widgets import (
     Card,
     filter_label,
@@ -544,22 +545,35 @@ class StudentsPage(QWidget):
         students = self._selected_students()
         if not students:
             return
-        try:
-            # Запись в students: ждём освобождения базы.
-            conn = get_connection(
-                os.path.join(self.filepath, "database.db"), timeout=DEFAULT_TIMEOUT
+        db_file = os.path.join(self.filepath, "database.db")
+        data_dir = db_write.data_dir_of(db_file)
+        ids = [int(s["id"]) for s in students]
+
+        def _action() -> None:
+            with db_write.transaction(db_file) as conn:
+                conn.executemany(
+                    "UPDATE students SET is_exam=? WHERE id=?",
+                    [(new_val, sid) for sid in ids],
+                )
+
+        ok, result = run_db_write(
+            self,
+            "Сохранение статуса «Сдаёт ОГЭ»…",
+            _action,
+            base_path=data_dir,
+            title="Статус «Сдаёт ОГЭ»",
+        )
+        if not ok:
+            QMessageBox.critical(
+                self,
+                "Ошибка",
+                f"Не удалось обновить статус: {db_write.explain(result, data_dir)}",
             )
-            cur = conn.cursor()
-            for s in students:
-                sid = int(s["id"])
-                s["is_exam"] = new_val
-                cur.execute("UPDATE students SET is_exam=? WHERE id=?", (new_val, sid))
-            conn.commit()
-            # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
-            ref_cache.invalidate(os.path.join(self.filepath, "database.db"))
-        except Exception as exc:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось обновить статус: {exc}")
             return
+        # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
+        ref_cache.invalidate(db_file)
+        for s in students:
+            s["is_exam"] = new_val
         names = [
             f"{s.get('lname', '')} {s.get('fname', '')}".strip()
             for s in students[:20]
@@ -581,6 +595,7 @@ class StudentsPage(QWidget):
 
     def _save_data(self) -> None:
         """Синхронизирует self.students (с правками таблицы) с базой."""
+        conn = None
         try:
             # Весь цикл записи вместе с commit():
             # на сетевой папке он законно длится минуты.
@@ -598,6 +613,10 @@ class StudentsPage(QWidget):
                     cur.execute("ALTER TABLE students ADD COLUMN school TEXT NOT NULL DEFAULT ''")
                 if "is_exam" not in existing_cols:
                     cur.execute("ALTER TABLE students ADD COLUMN is_exam INTEGER NOT NULL DEFAULT 0")
+                # Добавление колонок фиксируем сразу: иначе окно
+                # подтверждения удаления ниже висело бы поверх блокировки
+                # записи, и другие копии не смогли бы сохранить данные.
+                conn.commit()
 
                 existing_ids = {int(r[0]) for r in cur.execute("SELECT id FROM students").fetchall()}
                 old_rows = cur.execute(
@@ -721,6 +740,13 @@ class StudentsPage(QWidget):
                 # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
                 ref_cache.invalidate(os.path.join(self.filepath, "database.db"))
         except Exception as exc:
+            if conn is not None:
+                # Без отката пул вернул бы соединение с открытой
+                # транзакцией, а она держит замок записи для всех копий.
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
             QMessageBox.critical(self, "Ошибка сохранения", str(exc))
             return
         parts = []
@@ -758,22 +784,31 @@ class StudentsPage(QWidget):
             yes_text="Удалить",
         ):
             return
-        try:
-            # Запись в students: ждём освобождения базы.
-            conn = get_connection(
-                os.path.join(self.filepath, "database.db"), timeout=DEFAULT_TIMEOUT
-            )
-            cur = conn.cursor()
-            ids = [int(s["id"]) for s in students if str(s.get("id", "")).strip()]
-            if ids:
-                placeholders = ",".join("?" * len(ids))
-                cur.execute(f"DELETE FROM students WHERE id IN ({placeholders})", ids)
-            conn.commit()
-            # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
-            ref_cache.invalidate(os.path.join(self.filepath, "database.db"))
-        except Exception as exc:
-            QMessageBox.critical(self, "Ошибка", str(exc))
+        db_file = os.path.join(self.filepath, "database.db")
+        data_dir = db_write.data_dir_of(db_file)
+        ids = [int(s["id"]) for s in students if str(s.get("id", "")).strip()]
+
+        def _action() -> None:
+            if not ids:
+                return
+            placeholders = ",".join("?" * len(ids))
+            with db_write.transaction(db_file) as conn:
+                conn.execute(
+                    f"DELETE FROM students WHERE id IN ({placeholders})", ids
+                )
+
+        ok, result = run_db_write(
+            self,
+            "Удаление учеников…",
+            _action,
+            base_path=data_dir,
+            title="Удаление учеников",
+        )
+        if not ok:
+            QMessageBox.critical(self, "Ошибка", db_write.explain(result, data_dir))
             return
+        # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
+        ref_cache.invalidate(db_file)
         log_action(
             f"Удалены ученики ({len(names)}): " + ", ".join(names[:20])
             + ("" if len(names) <= 20 else f" и ещё {len(names) - 20}")

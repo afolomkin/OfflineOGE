@@ -556,28 +556,40 @@ class AddSkillDialog(QDialog):
         dlg = SkillFormDialog(self, title="Новый навык", initial_priority="средний")
         if dlg.exec():
             name, priority = dlg.get_data()
-            try:
+            data_dir = db_write.data_dir_of(self.db_file)
+
+            def _action() -> None:
                 with db_guard.long_operation("добавление микронавыка"):
-                    conn = sqlite3.connect(self.db_file)
-                    c = conn.cursor()
-                    c.execute(
-                        "INSERT INTO skills (task_type, skill_name, priority, reference_priority) VALUES (?, ?, ?, ?)",
-                        (self.task_type, name, priority, priority),
-                    )
-                    conn.commit()
-                    conn.close()
-                # Набор task_skills собирается с join по skills — правка
-                # справочника меняет и его, поэтому сброс сразу после записи.
-                ref_cache.invalidate(self.db_file)
-                log_action(
-                    f"Добавлен микронавык «{name}» (задание №{self.task_type}, "
-                    f"приоритет {priority})"
+                    with db_write.transaction(self.db_file) as conn:
+                        conn.execute(
+                            "INSERT INTO skills (task_type, skill_name, priority,"
+                            " reference_priority) VALUES (?, ?, ?, ?)",
+                            (self.task_type, name, priority, priority),
+                        )
+
+            ok, result = run_db_write(
+                self,
+                "Добавление микронавыка…",
+                _action,
+                base_path=data_dir,
+                title="Добавление микронавыка",
+            )
+            if not ok:
+                text = db_write.explain(result, data_dir)
+                if "UNIQUE" in str(result) or "уникаль" in str(result).lower():
+                    text = "Навык с таким названием уже существует!"
+                QMessageBox.critical(
+                    self, "Ошибка", f"Не удалось сохранить навык: {text}"
                 )
-                self._load_skills()
-            except sqlite3.IntegrityError:
-                QMessageBox.critical(self, "Ошибка", "Навык с таким названием уже существует!")
-            except Exception as ex:
-                QMessageBox.critical(self, "Ошибка", f"Не удалось сохранить навык: {ex}")
+                return
+            # Набор task_skills собирается с join по skills — правка
+            # справочника меняет и его, поэтому сброс сразу после записи.
+            ref_cache.invalidate(self.db_file)
+            log_action(
+                f"Добавлен микронавык «{name}» (задание №{self.task_type}, "
+                f"приоритет {priority})"
+            )
+            self._load_skills()
 
     def _on_table_cell_clicked(self, row: int, col: int):
         if col != 3:
@@ -1978,8 +1990,9 @@ class SkillsEditorQt(QMainWindow):
         try:
             with db_guard.long_operation("подготовка таблиц микронавыков"):
                 conn = sqlite3.connect(self.db_file)
-                c = conn.cursor()
-                c.execute("""
+                try:
+                    c = conn.cursor()
+                    c.execute("""
                 CREATE TABLE IF NOT EXISTS skills (
                     skill_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     task_type INTEGER NOT NULL,
@@ -1987,7 +2000,7 @@ class SkillsEditorQt(QMainWindow):
                     priority TEXT DEFAULT 'средний'
                 )
             """)
-                c.execute("""
+                    c.execute("""
                 CREATE TABLE IF NOT EXISTS task_skills (
                     task_id TEXT NOT NULL,
                     skill_id INTEGER NOT NULL,
@@ -1996,16 +2009,18 @@ class SkillsEditorQt(QMainWindow):
                     FOREIGN KEY (skill_id) REFERENCES skills(skill_id)
                 )
             """)
-                conn.commit()
-
-                # Ensure reference_priority column
-                existing = {row[1] for row in c.execute("PRAGMA table_info(skills)").fetchall()}
-                if "reference_priority" not in existing:
-                    c.execute("ALTER TABLE skills ADD COLUMN reference_priority TEXT DEFAULT 'средний'")
-                    c.execute("UPDATE skills SET reference_priority = priority WHERE reference_priority IS NULL")
                     conn.commit()
 
-                conn.close()
+                    # Ensure reference_priority column
+                    existing = {row[1] for row in c.execute("PRAGMA table_info(skills)").fetchall()}
+                    if "reference_priority" not in existing:
+                        c.execute("ALTER TABLE skills ADD COLUMN reference_priority TEXT DEFAULT 'средний'")
+                        c.execute("UPDATE skills SET reference_priority = priority WHERE reference_priority IS NULL")
+                        conn.commit()
+                finally:
+                    # close() откатывает незавершённую транзакцию: иначе
+                    # сбой подготовки таблиц оставил бы блокировку базы.
+                    conn.close()
         except Exception as ex:
             print(f"Database init error: {ex}")
 
@@ -2865,46 +2880,64 @@ class SkillsEditorQt(QMainWindow):
 
     def _save_current(self, quiet=False):
         if not self.current_file:
-            return
+            return False
 
         task_id = f"{self.current_task_type}/{self.current_file}"
-        try:
-            with db_guard.long_operation("сохранение микронавыков задания"):
-                conn = sqlite3.connect(self.db_file)
-                c = conn.cursor()
-                c.execute("DELETE FROM task_skills WHERE task_id = ?", (task_id,))
+        # Виджеты читаются здесь, в потоке интерфейса: в рабочий поток
+        # уходит только готовый список (skill_id, weight).
+        rows = []
+        for row in range(self.skills_table.rowCount()):
+            id_item = self.skills_table.item(row, 0)
+            prio_item = self.skills_table.item(row, 2)
+            if id_item and prio_item:
+                skill_id = int(id_item.text())
+                cat = prio_item.data(Qt.UserRole) or prio_item.text().lower()
+                rows.append((skill_id, category_to_weight(cat)))
 
-                for row in range(self.skills_table.rowCount()):
-                    id_item = self.skills_table.item(row, 0)
-                    prio_item = self.skills_table.item(row, 2)
-                    if id_item and prio_item:
-                        skill_id = int(id_item.text())
-                        cat = prio_item.data(Qt.UserRole) or prio_item.text().lower()
-                        weight = category_to_weight(cat)
-                        c.execute(
-                            "INSERT INTO task_skills (task_id, skill_id, weight) VALUES (?, ?, ?)",
+        data_dir = db_write.data_dir_of(self.db_file)
+
+        def _action() -> None:
+            with db_guard.long_operation("сохранение микронавыков задания"):
+                with db_write.transaction(self.db_file) as conn:
+                    conn.execute(
+                        "DELETE FROM task_skills WHERE task_id = ?", (task_id,)
+                    )
+                    for skill_id, weight in rows:
+                        conn.execute(
+                            "INSERT INTO task_skills (task_id, skill_id, weight)"
+                            " VALUES (?, ?, ?)",
                             (task_id, skill_id, weight),
                         )
 
-                conn.commit()
-            conn.close()
-            # Связи задания переписаны — снимок набора task_skills устарел.
-            ref_cache.invalidate(self.db_file)
+        ok, result = run_db_write(
+            self,
+            "Сохранение микронавыков…",
+            _action,
+            base_path=data_dir,
+            title="Сохранение микронавыков",
+        )
+        if not ok:
+            self._show_toast(
+                f"Ошибка сохранения: {db_write.explain(result, data_dir)}",
+                is_error=True,
+            )
+            return False
 
-            self.unsaved_changes = False
-            self._update_status()
+        # Связи задания переписаны — снимок набора task_skills устарел.
+        ref_cache.invalidate(self.db_file)
 
-            if not quiet:
-                log_action(
-                    f"Сохранены микронавыки задания {task_id}: "
-                    f"{self.skills_table.rowCount()} шт."
-                )
-                self._show_toast("Навыки успешно сохранены!")
+        self.unsaved_changes = False
+        self._update_status()
 
-            app_bridge.skills_editor_saved.emit()
+        if not quiet:
+            log_action(
+                f"Сохранены микронавыки задания {task_id}: "
+                f"{self.skills_table.rowCount()} шт."
+            )
+            self._show_toast("Навыки успешно сохранены!")
 
-        except Exception as ex:
-            self._show_toast(f"Ошибка сохранения: {ex}", is_error=True)
+        app_bridge.skills_editor_saved.emit()
+        return True
 
     def _add_skill_dialog(self):
         if not self.current_file:

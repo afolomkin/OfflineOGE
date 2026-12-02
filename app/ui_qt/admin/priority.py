@@ -29,9 +29,10 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import ref_cache
+from app.core import db_guard, db_write, ref_cache
 from app.core.db_pragma import apply_open_pragmas
 from app.ui_qt.common import apply_card, ask_yes_no
+from app.ui_qt.db_write_progress import run_db_write
 from app.ui_qt.design.widgets import (
     PageHeader,
     fit_table_columns,
@@ -109,13 +110,13 @@ def load_skills(conn: sqlite3.Connection) -> list[dict]:
 class PriorityEditDialog(QDialog):
     """Правка текущего и эталонного приоритета навыка."""
 
-    def __init__(self, skill: dict, conn: sqlite3.Connection, parent: QWidget) -> None:
+    def __init__(self, skill: dict, db_file: str, parent: QWidget) -> None:
         super().__init__(parent)
         self.setWindowTitle("Настройка приоритетов микронавыка")
         remove_window_close_button(self)
         self.setFixedWidth(520)
         self._skill = skill
-        self._conn = conn
+        self._db_file = db_file
         # Словари кнопок нужны уже в _prio_row(): раньше они создавались
         # после первого вызова, и диалог падал с AttributeError — кнопка
         # «Изменить приоритеты» выглядела нерабочей.
@@ -213,22 +214,32 @@ class PriorityEditDialog(QDialog):
             button.setChecked(prio == value)
 
     def _save(self) -> None:
-        try:
-            conn = self._conn
-            conn.execute(
-                "UPDATE skills SET priority=? WHERE skill_id=?",
-                (self.current_value, self._skill["skill_id"]),
-            )
-            conn.execute(
-                "UPDATE skills SET reference_priority=? WHERE skill_id=?",
-                (self.ref_value, self._skill["skill_id"]),
-            )
-            conn.commit()
-            # Приоритеты записаны — кэш справочника иначе отдаст старое.
-            ref_cache.invalidate(get_db_path())
-            self.accept()
-        except Exception as exc:
-            QMessageBox.critical(self, "Ошибка", str(exc))
+        def _action() -> None:
+            with db_guard.long_operation("настройка приоритетов микронавыка"):
+                with db_write.transaction(self._db_file) as conn:
+                    conn.execute(
+                        "UPDATE skills SET priority=? WHERE skill_id=?",
+                        (self.current_value, self._skill["skill_id"]),
+                    )
+                    conn.execute(
+                        "UPDATE skills SET reference_priority=? WHERE skill_id=?",
+                        (self.ref_value, self._skill["skill_id"]),
+                    )
+
+        data_dir = db_write.data_dir_of(self._db_file)
+        ok, result = run_db_write(
+            self,
+            "Сохранение приоритетов…",
+            _action,
+            base_path=data_dir,
+            title="Настройка приоритетов",
+        )
+        if not ok:
+            QMessageBox.critical(self, "Ошибка", db_write.explain(result, data_dir))
+            return
+        # Приоритеты записаны — кэш справочника иначе отдаст старое.
+        ref_cache.invalidate(self._db_file)
+        self.accept()
 
 
 class PriorityPage(QWidget):
@@ -347,16 +358,44 @@ class PriorityPage(QWidget):
 
     # ------------------------------------------------------------- данные
     def _connect_and_load(self) -> None:
+        conn = None
         try:
-            # Соединение живёт весь сеанс раздела и переиспользуется
-            # диалогом правки, поэтому в пул его не отдаём: настройки
-            # открытия (кэш, mmap, нормализация WAL) применяем сами.
-            self._conn = sqlite3.connect(get_db_path())
-            apply_open_pragmas(self._conn, get_db_path())
-            ensure_reference_priority_column(self._conn)
+            # Отдельное соединение нужно только для чтения списка: записи
+            # идут через db_write.transaction(), чтобы незавершённая
+            # транзакция не осталась на этом долгоживущем соединении.
+            conn = sqlite3.connect(get_db_path())
+            apply_open_pragmas(conn, get_db_path())
+            ensure_reference_priority_column(conn)
+            self._conn = conn
             self._load_data()
         except Exception as exc:
+            if conn is not None:
+                try:
+                    conn.rollback()
+                except sqlite3.Error:
+                    pass
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+            self._conn = None
             QMessageBox.critical(self, "Ошибка", f"Не удалось подключиться к базе данных:\n{exc}")
+
+    def closeEvent(self, event) -> None:  # noqa: N802 — имя из Qt
+        # Долгоживущее соединение закрываем сами: open_existing_pragmas мог
+        # оставить его, а незавершённая транзакция держала бы базу.
+        conn = self._conn
+        self._conn = None
+        if conn is not None:
+            try:
+                conn.rollback()
+            except sqlite3.Error:
+                pass
+            try:
+                conn.close()
+            except sqlite3.Error:
+                pass
+        super().closeEvent(event)
 
     def refresh(self) -> None:
         self._load_data()
@@ -494,7 +533,7 @@ class PriorityPage(QWidget):
             )
             return
         try:
-            dialog = PriorityEditDialog(skill, self._conn, self)
+            dialog = PriorityEditDialog(skill, get_db_path(), self)
         except Exception as exc:  # noqa: BLE001 — не оставлять «мёртвую» кнопку
             QMessageBox.critical(
                 self, "Ошибка", f"Не удалось открыть настройку приоритетов:\n{exc}"
@@ -507,17 +546,31 @@ class PriorityPage(QWidget):
         skill = self._selected_skill()
         if skill is None or not skill["changed"]:
             return
-        try:
-            self._conn.execute(
-                "UPDATE skills SET priority=reference_priority WHERE skill_id=?",
-                (skill["skill_id"],),
-            )
-            self._conn.commit()
-            # Откат — тоже запись в skills: сброс кэша до перечитывания.
-            ref_cache.invalidate(get_db_path())
-            self._load_data()
-        except Exception as exc:
-            QMessageBox.critical(self, "Ошибка", str(exc))
+        db_file = get_db_path()
+        data_dir = db_write.data_dir_of(db_file)
+
+        def _action() -> None:
+            with db_guard.long_operation("откат приоритета микронавыка"):
+                with db_write.transaction(db_file) as conn:
+                    conn.execute(
+                        "UPDATE skills SET priority=reference_priority"
+                        " WHERE skill_id=?",
+                        (skill["skill_id"],),
+                    )
+
+        ok, result = run_db_write(
+            self,
+            "Откат приоритета…",
+            _action,
+            base_path=data_dir,
+            title="Откат приоритета",
+        )
+        if not ok:
+            QMessageBox.critical(self, "Ошибка", db_write.explain(result, data_dir))
+            return
+        # Откат — тоже запись в skills: сброс кэша до перечитывания.
+        ref_cache.invalidate(db_file)
+        self._load_data()
 
     def _reset_all(self) -> None:
         changed = sum(1 for s in self._skills if s["changed"])
@@ -529,20 +582,34 @@ class PriorityPage(QWidget):
             yes_text="Откатить",
         ):
             return
-        try:
-            cur = self._conn.execute(
-                "UPDATE skills SET priority=reference_priority"
-                " WHERE priority != reference_priority"
-            )
-            self._conn.commit()
-            # Массовый откат меняет приоритеты всех навыков — кэш сбрасываем.
-            ref_cache.invalidate(get_db_path())
-            QMessageBox.information(
-                self, "Готово", f"Откатано навыков: {cur.rowcount or 0}"
-            )
-            self._load_data()
-        except Exception as exc:
-            QMessageBox.critical(self, "Ошибка", str(exc))
+        db_file = get_db_path()
+        data_dir = db_write.data_dir_of(db_file)
+
+        def _action() -> int:
+            with db_guard.long_operation("массовый откат приоритетов"):
+                with db_write.transaction(db_file) as conn:
+                    cur = conn.execute(
+                        "UPDATE skills SET priority=reference_priority"
+                        " WHERE priority != reference_priority"
+                    )
+                    return cur.rowcount or 0
+
+        ok, result = run_db_write(
+            self,
+            "Массовый откат приоритетов…",
+            _action,
+            base_path=data_dir,
+            title="Массовый откат",
+        )
+        if not ok:
+            QMessageBox.critical(self, "Ошибка", db_write.explain(result, data_dir))
+            return
+        # Массовый откат меняет приоритеты всех навыков — кэш сбрасываем.
+        ref_cache.invalidate(db_file)
+        QMessageBox.information(
+            self, "Готово", f"Откатано навыков: {int(result or 0)}"
+        )
+        self._load_data()
 
 
 def _QColor(color: str):

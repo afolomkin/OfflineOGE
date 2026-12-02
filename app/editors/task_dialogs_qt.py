@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core.action_log import log_action
-from app.core.db_pool import DEFAULT_TIMEOUT, SCREEN_TIMEOUT, get_connection
+from app.core.db_pool import SCREEN_TIMEOUT, get_connection
 from app.core import db_write, log_repo, ref_cache, test_history_repo
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
@@ -369,38 +369,50 @@ class _AddTaskDialog(QDialog):
             return
         task_num = int(self.task_num_combo.currentText())
         priority = self.priority_combo.currentText().strip() or "средний"
-        try:
-            # Запись в справочник: ждём освобождения базы.
-            conn = get_connection(self._db_path, timeout=DEFAULT_TIMEOUT)
-            c = conn.cursor()
-            c.execute(
-                "INSERT INTO skills (task_type, skill_name, priority, reference_priority) "
-                "VALUES (?, ?, ?, ?)",
-                (task_num, name, priority, priority),
-            )
-            new_id = c.lastrowid
-            conn.commit()
-            # Набор task_skills собирается join'ом по skills — сбрасываем кэш.
-            ref_cache.invalidate(self._db_path)
-        except sqlite3.IntegrityError:
-            existing = self._find_skill_by_name(name)
-            if existing is not None and int(existing[2]) != task_num:
-                _warn(
-                    self,
-                    "Навык уже существует",
-                    f"Микронавык «{name}» уже есть у задания №{existing[2]}: "
-                    "названия навыков уникальны для всех заданий.",
+        data_dir = db_write.data_dir_of(self._db_path)
+
+        def _action() -> int:
+            with db_write.transaction(self._db_path) as conn:
+                cur = conn.execute(
+                    "INSERT INTO skills (task_type, skill_name, priority, reference_priority) "
+                    "VALUES (?, ?, ?, ?)",
+                    (task_num, name, priority, priority),
                 )
+                return int(cur.lastrowid or 0)
+
+        ok, result = run_db_write(
+            self,
+            "Добавление микронавыка…",
+            _action,
+            base_path=data_dir,
+            title="Новый микронавык",
+        )
+        if not ok:
+            if isinstance(result, sqlite3.IntegrityError):
+                existing = self._find_skill_by_name(name)
+                if existing is not None and int(existing[2]) != task_num:
+                    _warn(
+                        self,
+                        "Навык уже существует",
+                        f"Микронавык «{name}» уже есть у задания №{existing[2]}: "
+                        "названия навыков уникальны для всех заданий.",
+                    )
+                else:
+                    _warn(
+                        self,
+                        "Навык уже существует",
+                        f"Микронавык «{name}» уже есть в справочнике.",
+                    )
             else:
                 _warn(
                     self,
-                    "Навык уже существует",
-                    f"Микронавык «{name}» уже есть в справочнике.",
+                    "Не удалось создать микронавык",
+                    db_write.explain(result, data_dir),
                 )
             return
-        except Exception as e:
-            _warn(self, "Не удалось создать микронавык", str(e))
-            return
+        new_id = int(result or 0)
+        # Набор task_skills собирается join'ом по skills — сбрасываем кэш.
+        ref_cache.invalidate(self._db_path)
 
         log_action(
             f"Добавлен микронавык «{name}» (задание №{task_num}, "
@@ -436,26 +448,38 @@ class _AddTaskDialog(QDialog):
         new_name, new_prio = dialog.get_data()
         if new_name == old_name and new_prio == old_prio:
             return
-        try:
-            conn = get_connection(self._db_path, timeout=DEFAULT_TIMEOUT)
-            c = conn.cursor()
-            c.execute(
-                "UPDATE skills SET skill_name = ?, priority = ? WHERE skill_id = ?",
-                (new_name, new_prio, skill_id),
-            )
-            conn.commit()
-            ref_cache.invalidate(self._db_path)
-        except sqlite3.IntegrityError:
-            _warn(
-                self,
-                "Навык уже существует",
-                f"Микронавык «{new_name}» уже есть в справочнике.",
-            )
-            return
-        except Exception as e:
-            _warn(self, "Не удалось изменить микронавык", str(e))
+        data_dir = db_write.data_dir_of(self._db_path)
+
+        def _action() -> None:
+            with db_write.transaction(self._db_path) as conn:
+                conn.execute(
+                    "UPDATE skills SET skill_name = ?, priority = ? WHERE skill_id = ?",
+                    (new_name, new_prio, skill_id),
+                )
+
+        ok, result = run_db_write(
+            self,
+            "Изменение микронавыка…",
+            _action,
+            base_path=data_dir,
+            title="Изменение микронавыка",
+        )
+        if not ok:
+            if isinstance(result, sqlite3.IntegrityError):
+                _warn(
+                    self,
+                    "Навык уже существует",
+                    f"Микронавык «{new_name}» уже есть в справочнике.",
+                )
+            else:
+                _warn(
+                    self,
+                    "Не удалось изменить микронавык",
+                    db_write.explain(result, data_dir),
+                )
             return
 
+        ref_cache.invalidate(self._db_path)
         log_action(
             f"Изменён микронавык «{old_name}» → «{new_name}» "
             f"(ID {skill_id}, приоритет {old_prio} → {new_prio})"
@@ -632,19 +656,18 @@ class _AddTaskDialog(QDialog):
             upsert_task(_state.filepath, f"{task_num}/{task_filename}", answer, difficulty, difficulty)
             if self._selected_skills:
                 try:
-                    # Запись связей задания и навыков: ждём освобождения базы.
-                    conn = get_connection(self._db_path, timeout=DEFAULT_TIMEOUT)
-                    c = conn.cursor()
+                    # Связи задания и навыков пишутся одной транзакцией:
+                    # ошибка не должна оставить открытую блокировку базы.
                     weight_map = {"низкий": 0.3, "средний": 0.6, "высокий": 0.9}
                     db_task_id = f"{task_num}/{task_filename}"
-                    for skill_id, _name, prio in self._selected_skills:
-                        weight = weight_map.get(prio, 0.6)
-                        c.execute(
-                            "INSERT OR IGNORE INTO task_skills (task_id, skill_id, weight) "
-                            "VALUES (?, ?, ?)",
-                            (db_task_id, skill_id, weight),
-                        )
-                    conn.commit()
+                    with db_write.transaction(self._db_path) as conn:
+                        for skill_id, _name, prio in self._selected_skills:
+                            weight = weight_map.get(prio, 0.6)
+                            conn.execute(
+                                "INSERT OR IGNORE INTO task_skills (task_id, skill_id, weight) "
+                                "VALUES (?, ?, ?)",
+                                (db_task_id, skill_id, weight),
+                            )
                     # Новые связи задания — снимок набора task_skills устарел.
                     ref_cache.invalidate(self._db_path)
                 except Exception as db_error:

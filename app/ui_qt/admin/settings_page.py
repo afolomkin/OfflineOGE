@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import ref_cache, settings_repo
+from app.core import db_guard, db_write, ref_cache, settings_repo
 from app.core.action_log import log_action
 from app.core.app_paths import (
     data_folder_conflict,
@@ -45,7 +45,6 @@ from app.core.app_paths import (
     validate_data_folder,
     write_set_txt,
 )
-from app.core.db_pool import DEFAULT_TIMEOUT, get_connection
 from app.core.subject_profile import (
     current_profile,
     default_grade_thresholds,
@@ -53,6 +52,7 @@ from app.core.subject_profile import (
     save_subject_profile,
 )
 from app.core.task_storage import TaskStorage, detect_layout
+from app.ui_qt.db_write_progress import run_db_write
 from app.ui_qt.design.shell import NavItem
 from app.ui_qt.design.widgets import (
     Card,
@@ -1229,38 +1229,20 @@ class SettingsPage(QWidget):
                     raise Exception("Новый пароль и его подтверждение не совпадают!")
                 new_admin_password = new_password
 
-            # Пять ключей пишутся одной транзакцией: на сетевой базе каждое
-            # отдельное соединение с commit стоит дороже самого INSERT.
-            settings_repo.set_settings(
-                self.filepath,
-                {
-                    "organization_name": org_name,
-                    "graph_start_date": start_date,
-                    "graph_end_date": end_date,
-                    "theory_perm_level": theory_level,
-                    "internet_control": internet_control,
-                },
-            )
-            _state.GRAPH_START_DATE = start_date
-            _state.GRAPH_END_DATE = end_date
-
+            # Сначала проверяем и собираем все значения, затем пишем их
+            # одной транзакцией в фоне. Раньше каждый ключ сохранялся
+            # отдельным соединением: сбой посередине оставлял настройки
+            # применёнными частично, а окно ждало сетевую папку до 15 с
+            # на каждый ключ.
             ay = self.year_combo.currentText().strip()
-            settings_repo.set_current_academic_year(self.filepath, ay)
-            _state.current_academic_year = ay
             school = self.school_entry.text().strip()
-            settings_repo.set_current_school(self.filepath, school)
-            _state.current_school = school
-
-            subject_name = self.subject_entry.text().strip() or settings_repo.DEFAULT_SUBJECT_NAME
-            settings_repo.set_subject_name(self.filepath, subject_name)
-            _state.subject_name = subject_name
-            _state.oge_title = f"ОГЭ по {subject_name}"
-
+            subject_name = (
+                self.subject_entry.text().strip()
+                or settings_repo.DEFAULT_SUBJECT_NAME
+            )
             task_count = self.task_count_spin.value()
             if task_count < 4 or task_count > 100:
                 raise Exception("Количество вопросов должно быть от 4 до 100!")
-            settings_repo.set_task_count(self.filepath, task_count)
-            _state.max_tasks = task_count
 
             g2 = self.grade_spins["grade_2_min"].value()
             g3 = self.grade_spins["grade_3_min"].value()
@@ -1274,11 +1256,48 @@ class SettingsPage(QWidget):
                 raise Exception(
                     f"Порог для оценки «5» не может превышать число заданий ({task_count})!"
                 )
-            settings_repo.set_grade_thresholds(self.filepath, g3, g4, g5, g2)
             thresholds = {
                 "grade_2_min": g2, "grade_3_min": g3,
                 "grade_4_min": g4, "grade_5_min": g5,
             }
+
+            batch: dict[str, object] = {
+                "organization_name": org_name,
+                "graph_start_date": start_date,
+                "graph_end_date": end_date,
+                "theory_perm_level": theory_level,
+                "internet_control": internet_control,
+                "current_academic_year": ay,
+                "current_school": school,
+                "subject_name": subject_name,
+                "task_count": task_count,
+                **thresholds,
+            }
+            if new_admin_password is not None:
+                batch["admin_password"] = new_admin_password
+
+            def _write_settings() -> None:
+                with db_guard.long_operation("сохранение настроек"):
+                    settings_repo.set_settings(self.filepath, batch)
+
+            ok, result = run_db_write(
+                self,
+                "Сохранение настроек…",
+                _write_settings,
+                base_path=self.filepath,
+                title="Сохранение настроек",
+            )
+            if not ok:
+                raise result
+
+            # В память переносим только то, что действительно записалось.
+            _state.GRAPH_START_DATE = start_date
+            _state.GRAPH_END_DATE = end_date
+            _state.current_academic_year = ay
+            _state.current_school = school
+            _state.subject_name = subject_name
+            _state.oge_title = f"ОГЭ по {subject_name}"
+            _state.max_tasks = task_count
             _state.grade_thresholds = thresholds
 
             layout = detect_layout(self.filepath)
@@ -1301,7 +1320,6 @@ class SettingsPage(QWidget):
                 storage.ensure_task_dir(number)
 
             if new_admin_password is not None:
-                settings_repo.set_admin_password(self.filepath, new_admin_password)
                 _state.admin_password = new_admin_password
                 self.password_current.clear()
                 self.password_new.clear()
@@ -1368,7 +1386,10 @@ class SettingsPage(QWidget):
             )
         except Exception as exc:
             QMessageBox.critical(
-                self, "Ошибка сохранения", f"Не удалось сохранить настройки:\n{exc}"
+                self,
+                "Ошибка сохранения",
+                "Не удалось сохранить настройки:\n"
+                f"{db_write.explain(exc, self.filepath)}",
             )
 
     def _save_data_path(self, path: str) -> str:
@@ -1440,31 +1461,50 @@ class SettingsPage(QWidget):
                 raise Exception("Нет данных для импорта")
 
             db_path = os.path.join(self.filepath, "database.db")
-            # Импорт учеников (записи в students): ждём освобождения базы.
-            conn = get_connection(db_path, timeout=DEFAULT_TIMEOUT)
-            cur = conn.cursor()
-            imported = 0
-            for s in students:
-                cur.execute(
-                    "SELECT id FROM students WHERE lname=? AND fname=? AND COALESCE(och,'')=?",
-                    (s["lname"], s["fname"], s["och"]),
+            data_dir = db_write.data_dir_of(db_path)
+
+            def _action() -> int:
+                imported = 0
+                with db_write.transaction(db_path) as conn:
+                    for s in students:
+                        cur = conn.execute(
+                            "SELECT id FROM students WHERE lname=? AND fname=?"
+                            " AND COALESCE(och,'')=?",
+                            (s["lname"], s["fname"], s["och"]),
+                        )
+                        row = cur.fetchone()
+                        if row:
+                            conn.execute(
+                                "UPDATE students SET klass=?, avg=?, level=?,"
+                                " academic_year=?, school=? WHERE id=?",
+                                (s["klass"], s["avg"], s["level"], ay, school, row[0]),
+                            )
+                        else:
+                            conn.execute(
+                                "INSERT INTO students (klass, lname, fname, och, avg, level,"
+                                " academic_year, school, skills) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}')",
+                                (s["klass"], s["lname"], s["fname"], s["och"],
+                                 s["avg"], s["level"], ay, school),
+                            )
+                        imported += 1
+                return imported
+
+            ok, result = run_db_write(
+                self,
+                "Импорт учеников…",
+                _action,
+                base_path=data_dir,
+                title="Импорт учеников",
+            )
+            if not ok:
+                QMessageBox.critical(
+                    self,
+                    "Ошибка импорта",
+                    "Не удалось импортировать учеников:\n"
+                    f"{db_write.explain(result, data_dir)}",
                 )
-                row = cur.fetchone()
-                if row:
-                    cur.execute(
-                        "UPDATE students SET klass=?, avg=?, level=?,"
-                        " academic_year=?, school=? WHERE id=?",
-                        (s["klass"], s["avg"], s["level"], ay, school, row[0]),
-                    )
-                else:
-                    cur.execute(
-                        "INSERT INTO students (klass, lname, fname, och, avg, level,"
-                        " academic_year, school, skills) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}')",
-                        (s["klass"], s["lname"], s["fname"], s["och"],
-                         s["avg"], s["level"], ay, school),
-                    )
-                imported += 1
-            conn.commit()
+                return
+            imported = int(result or 0)
             # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.
             ref_cache.invalidate(db_path)
             QMessageBox.information(
