@@ -12,7 +12,7 @@ from app.core import ref_cache
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import (
-    get_task_filenames_by_level_and_active,
+    get_task_filenames_by_levels_and_active,
 )
 
 
@@ -23,6 +23,13 @@ PRIORITY_COEFFICIENTS = {
 }
 
 MASTERED_THRESHOLD = 0.85
+#: Не больше какой доли варианта можно отдать заданиям ниже уровня ученика
+#: (делитель, но не больше ``BELOW_LEVEL_MAX`` позиций).
+BELOW_LEVEL_SHARE_DIVISOR = 4
+BELOW_LEVEL_MAX = 3
+#: Множители веса задания за шаг вниз от уровня ученика: спуск допустим, но
+#: задание своего уровня при прочих равных выигрывает.
+BELOW_LEVEL_FACTORS = {1: 0.8, 2: 0.6}
 MIN_TASK_WEIGHT = 0.1
 MAX_SCORE_SHARE = 0.65
 AVG_SCORE_SHARE = 0.35
@@ -47,6 +54,8 @@ class _Candidate:
     filename: str
     base_score: float
     weak_skills: tuple[tuple[int, float], ...]
+    #: Уровень задания: не совпадает с уровнем ученика у «ступеньки вниз».
+    task_level: int = 0
 
 
 def _as_float(value, default: float = 0.0) -> float:
@@ -210,6 +219,39 @@ def _score_task(
     return max(MIN_TASK_WEIGHT, mixed_score), tuple(weak_skills)
 
 
+def _present_skill_keys(student_skills: dict) -> set[str]:
+    """Ключи навыков, которые уже есть в профиле ученика (встречались)."""
+    return {str(key) for key in student_skills or ()}
+
+
+def _below_level_relevant(
+    task_skills, student_skills: dict, present_skills: set[str]
+) -> bool:
+    """Стоит ли брать задание ниже уровня ради его микронавыка.
+
+    Подходят только встреченные навыки (есть в профиле), приоритет не ниже
+    среднего и сформированность ниже порога. Низкий приоритет не повод
+    снижать сложность, а невстреченный навык — это новая тема, а не пробел.
+    """
+    for skill_id, skill_weight, priority in task_skills:
+        if str(skill_id) not in present_skills:
+            continue
+        if _priority_coefficient(priority) < 1.0:
+            continue
+        if _as_float(skill_weight, 0.0) <= 0:
+            continue
+        if _skill_value(student_skills, skill_id) < MASTERED_THRESHOLD:
+            return True
+    return False
+
+
+def _below_level_limit(task_count: int) -> int:
+    """Сколько позиций варианта можно отдать заданиям ниже уровня."""
+    if task_count <= 1:
+        return 0
+    return min(BELOW_LEVEL_MAX, max(1, task_count // BELOW_LEVEL_SHARE_DIVISOR))
+
+
 def _load_positions(
     base_path: str,
     level: int,
@@ -218,23 +260,40 @@ def _load_positions(
     task_count: int,
     connection=None,
     recent: set[str] = frozenset(),
+    extra_levels: tuple[int, ...] = (),
 ) -> dict[int, tuple[str, list[_Candidate], list[str]]]:
     """Готовит кандидатов по каждой позиции варианта.
+
+    ``level`` — уровень ученика. ``extra_levels`` — уровни ниже него: их
+    задания допускаются, только если закрывают несформированный микронавык,
+    и получают пониженный вес (``BELOW_LEVEL_FACTORS``), чтобы не вытеснять
+    задания своего уровня.
 
     ``recent`` — имена файлов из последних попыток ученика: кандидаты с
     такими именами исключаются. Фильтр мягкий: если у позиции после него не
     осталось кандидатов, остаётся исходный список — позиция не выпадает.
     """
-    recent_keys = _recent_keys(recent)
-    raw_positions: list[tuple[int, str, list[str], list[str], dict[str, str]]] = []
-    task_ids: list[str] = []
-    storage = TaskStorage(base_path, task_numbers=range(1, task_count + 1))
-    # Одно чтение ``tasks`` на обе выборки: задания по уровню для отбора и
-    # активные имена для резервного выбора из папки (оно идёт мимо уровня,
-    # поэтому выключенные задания приходится отсеивать отдельно).
-    level_files_by_number, active_names = get_task_filenames_by_level_and_active(
-        base_path, level, connection=connection
+    student_level = int(level)
+    extra = tuple(
+        int(value) for value in extra_levels if int(value) < student_level
     )
+    recent_keys = _recent_keys(recent)
+    present_skills = _present_skill_keys(student_skills)
+    # Одно чтение ``tasks`` на все выборки: свой уровень для отбора, нижние
+    # уровни для добивания микронавыков и активные имена для резервного
+    # выбора из папки (оно идёт мимо уровня, поэтому выключенные задания
+    # приходится отсеивать отдельно).
+    grouped, active_names = get_task_filenames_by_levels_and_active(
+        base_path, (student_level, *extra), connection=connection
+    )
+    own_files = grouped.get(student_level, {})
+    below_files = {value: grouped.get(value, {}) for value in extra}
+
+    storage = TaskStorage(base_path, task_numbers=range(1, task_count + 1))
+    raw_positions: list[
+        tuple[int, str, list[str], dict[int, list[str]], list[str], dict[str, str]]
+    ] = []
+    task_ids: list[str] = []
 
     for task_num in range(1, task_count + 1):
         entries = storage.task_files(task_num)
@@ -245,25 +304,57 @@ def _load_positions(
         all_files = [name for name, _full in entries]
         files_by_name = {name: full for name, full in entries}
         all_files_set = set(all_files)
-        level_files = level_files_by_number.get(task_num, [])
-        filenames = [name for name in level_files if name in all_files_set]
+
+        own_names = [
+            name for name in own_files.get(task_num, []) if name in all_files_set
+        ]
+        below_names: dict[int, list[str]] = {}
+        for file_level, by_number in below_files.items():
+            names = [
+                name for name in by_number.get(task_num, []) if name in all_files_set
+            ]
+            if names:
+                below_names[file_level] = names
+                task_ids.extend(f"{task_num}/{name}" for name in names)
+        task_ids.extend(f"{task_num}/{name}" for name in own_names)
+
         raw_positions.append(
             (
                 task_num,
                 storage.existing_task_dir(task_num),
-                filenames,
+                own_names,
+                below_names,
                 all_files,
                 files_by_name,
             )
         )
-        task_ids.extend(f"{task_num}/{name}" for name in filenames)
 
     skills_by_task = load_task_skills(db_path, task_ids, connection=connection)
+
+    # Навыки, у которых есть задания на ближайшем нижнем уровне: спуск ещё
+    # на уровень ниже для них не нужен — сначала пробуем ступеньку поменьше.
+    immediate_level = student_level - 1
+    skills_at_immediate: set[int] = set()
+    if immediate_level in below_files:
+        for task_num, _directory, _own, below_names, _all, _by_name in raw_positions:
+            for filename in below_names.get(immediate_level, ()):
+                for skill_id, _weight, _priority in skills_by_task.get(
+                    f"{task_num}/{filename}", []
+                ):
+                    skills_at_immediate.add(skill_id)
+
     positions: dict[int, tuple[str, list[_Candidate], list[str]]] = {}
 
-    for task_num, directory, filenames, all_files, files_by_name in raw_positions:
+    for (
+        task_num,
+        directory,
+        own_names,
+        below_names,
+        all_files,
+        files_by_name,
+    ) in raw_positions:
         candidates: list[_Candidate] = []
-        for filename in filenames:
+        for filename in own_names:
             task_id = f"{task_num}/{filename}"
             base_score, weak_skills = _score_task(
                 skills_by_task.get(task_id, []), student_skills
@@ -275,8 +366,41 @@ def _load_positions(
                     filename=filename,
                     base_score=base_score,
                     weak_skills=weak_skills,
+                    task_level=student_level,
                 )
             )
+
+        for file_level, names in below_names.items():
+            step = student_level - file_level
+            factor = BELOW_LEVEL_FACTORS.get(step, 0.5)
+            for filename in names:
+                task_id = f"{task_num}/{filename}"
+                task_skills = skills_by_task.get(task_id, [])
+                relevant = task_skills
+                if step > 1 and skills_at_immediate:
+                    # Спуск через ступень оправдан, только если навык не
+                    # закрывается заданием ближайшего нижнего уровня.
+                    relevant = [
+                        entry
+                        for entry in task_skills
+                        if entry[0] not in skills_at_immediate
+                    ]
+                if not _below_level_relevant(
+                    relevant, student_skills, present_skills
+                ):
+                    continue
+                base_score, weak_skills = _score_task(task_skills, student_skills)
+                candidates.append(
+                    _Candidate(
+                        task_num=task_num,
+                        filepath=files_by_name[filename],
+                        filename=filename,
+                        base_score=base_score * factor,
+                        weak_skills=weak_skills,
+                        task_level=file_level,
+                    )
+                )
+
         if recent_keys:
             filtered = _drop_recent(
                 candidates, recent_keys, key=lambda item: recent_key(item.filename)
@@ -335,11 +459,16 @@ def _pick_for_target(
     positions: dict[int, tuple[str, list[_Candidate], list[str]]],
     selected: dict[int, _Candidate],
     covered: set[int],
+    *,
+    level: int,
+    below_left: int,
 ) -> _Candidate | None:
     """Выбирает задание под конкретный ещё не покрытый навык.
 
     Среди близких по весу кандидатов сохраняется случайность, чтобы один и
     тот же ученик не получал одинаковый вариант при каждом запуске.
+    ``below_left`` — сколько ещё заданий ниже уровня ученика можно взять:
+    когда лимит исчерпан, ступенька вниз не рассматривается.
     """
     scored: list[tuple[float, _Candidate]] = []
 
@@ -347,6 +476,8 @@ def _pick_for_target(
         if task_num in selected:
             continue
         for candidate in positions[task_num][1]:
+            if candidate.task_level != level and below_left <= 0:
+                continue
             if not any(
                 skill_id == target_skill for skill_id, _ in candidate.weak_skills
             ):
@@ -417,25 +548,37 @@ def build_adaptive_variant(
     нужного уровня, используется прежний резервный выбор из активных файлов
     позиции.
 
+    Несформированный микронавык важнее ярлыка сложности: если под него есть
+    задание на уровень ниже, оно тоже участвует в отборе — но не больше
+    ``_below_level_limit`` позиций на вариант и с пониженным весом, чтобы не
+    превратить вариант в набор лёгких заданий.
+
     ``recent`` — имена файлов из последних попыток ученика: они исключаются
     из кандидатов позиции, но только мягко. Если после фильтра у позиции не
     осталось кандидатов, используется исходный список — позиция не выпадает.
     """
     if task_count is None:
         task_count = current_profile().task_count
+    task_count = int(task_count)
     if task_count <= 0:
         return []
+
+    student_level = int(level)
+    # Уровни ниже — по одному шагу: L2 видит L1 и L0, L1 видит L0.
+    extra_levels = tuple(range(student_level - 1, -1, -1))
+    below_left = _below_level_limit(task_count) if extra_levels else 0
 
     db_path = db_path or os.path.join(base_path, "database.db")
     storage = TaskStorage(base_path, task_numbers=range(1, task_count + 1))
     positions = _load_positions(
         base_path,
-        level,
+        student_level,
         db_path,
         student_skills,
         task_count,
         connection=connection,
         recent=recent,
+        extra_levels=extra_levels,
     )
 
     selected: dict[int, _Candidate] = {}
@@ -446,11 +589,20 @@ def build_adaptive_variant(
             break
         if target_skill in covered:
             continue
-        candidate = _pick_for_target(target_skill, positions, selected, covered)
+        candidate = _pick_for_target(
+            target_skill,
+            positions,
+            selected,
+            covered,
+            level=student_level,
+            below_left=below_left,
+        )
         if candidate is None:
             continue
         selected[candidate.task_num] = candidate
         covered.update(skill_id for skill_id, _ in candidate.weak_skills)
+        if candidate.task_level != student_level:
+            below_left -= 1
 
     for task_num in range(1, task_count + 1):
         if task_num in selected:
@@ -458,10 +610,17 @@ def build_adaptive_variant(
 
         directory, candidates, all_files = positions[task_num]
         if candidates:
-            candidate = _pick_weighted(candidates, covered)
+            pool = [
+                candidate
+                for candidate in candidates
+                if candidate.task_level == student_level or below_left > 0
+            ]
+            candidate = _pick_weighted(pool, covered)
             if candidate is not None:
                 selected[task_num] = candidate
                 covered.update(skill_id for skill_id, _ in candidate.weak_skills)
+                if candidate.task_level != student_level:
+                    below_left -= 1
                 continue
 
         if all_files:
@@ -475,6 +634,7 @@ def build_adaptive_variant(
                 filename=filename,
                 base_score=MIN_TASK_WEIGHT,
                 weak_skills=(),
+                task_level=student_level,
             )
 
     return [
