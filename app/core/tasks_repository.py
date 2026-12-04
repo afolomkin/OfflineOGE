@@ -831,22 +831,23 @@ def get_task_filenames_by_level(base_path, level, *, connection=None):
     return grouped
 
 
-def get_task_filenames_by_level_and_active(base_path, level, *, connection=None):
-    """Задания одного уровня и активные имена из одного чтения ``tasks``.
+def get_task_filenames_by_levels_and_active(base_path, levels, *, connection=None):
+    """Задания нескольких уровней и активные имена из одного чтения ``tasks``.
 
-    Сборке варианта нужны обе выборки: задания по уровню для отбора и полный
-    набор активных имён для резервного выбора прямо из папки. Раньше это были
-    два чтения одной таблицы, каждое со своей пробой схемы — здесь оба
-    результата строятся в одном проходе по одному результату запроса.
+    Нужна сборке варианта: кроме своего уровня ей могут понадобиться задания
+    ниже — для несформированных микронавыков. Один проход по таблице дешевле
+    отдельного запроса на каждый уровень, особенно на сетевой папке.
 
-    Возвращает ``(grouped, active_names)``: ``grouped`` — как у
-    :func:`get_task_filenames_by_level`, ``active_names`` — как у
-    :func:`active_task_filenames` (``None``, если таблица пуста или
-    недоступна: тогда фильтр по активности не применяется, иначе пустое
-    множество запретило бы все задания).
+    Возвращает ``(grouped, active_names)``. ``grouped`` — словарь
+    ``уровень -> {номер задания: [имена файлов]}``; ключ есть для каждого
+    запрошенного уровня, даже если заданий этого уровня нет. ``active_names``
+    — как у :func:`get_task_filenames_by_level_and_active`.
+
+    ``connection`` — готовое соединение вызывающего (только чтение): тогда
+    второе подключение к файлу базы не открывается.
     """
-    task_level = int(level)
-    grouped: dict[int, list[str]] = {}
+    wanted = {int(value) for value in levels}
+    grouped: dict[int, dict[int, list[str]]] = {value: {} for value in wanted}
     active_names: set[str] = set()
     has_rows = False
     if connection is not None:
@@ -867,13 +868,33 @@ def get_task_filenames_by_level_and_active(base_path, level, *, connection=None)
         if not active_value:
             continue
         active_names.add(os.path.basename(image_path))
-        if level_value != task_level:
+        if level_value not in wanted:
             continue
         entry = _level_group_key(image_path)
         if entry is None:
             continue
-        grouped.setdefault(entry[0], []).append(entry[1])
+        grouped[level_value].setdefault(entry[0], []).append(entry[1])
     return grouped, (active_names if has_rows else None)
+
+
+def get_task_filenames_by_level_and_active(base_path, level, *, connection=None):
+    """Задания одного уровня и активные имена из одного чтения ``tasks``.
+
+    Сборке варианта нужны обе выборки: задания по уровню для отбора и полный
+    набор активных имён для резервного выбора прямо из папки. Раньше это были
+    два чтения одной таблицы, каждое со своей пробой схемы — здесь оба
+    результата строятся в одном проходе по одному результату запроса.
+
+    Возвращает ``(grouped, active_names)``: ``grouped`` — как у
+    :func:`get_task_filenames_by_level`, ``active_names`` — как у
+    :func:`active_task_filenames` (``None``, если таблица пуста или
+    недоступна: тогда фильтр по активности не применяется, иначе пустое
+    множество запретило бы все задания).
+    """
+    grouped, active_names = get_task_filenames_by_levels_and_active(
+        base_path, (level,), connection=connection
+    )
+    return grouped.get(int(level), {}), active_names
 
 
 def get_task_filenames_by_level_and_task_number(base_path, level, task_number):

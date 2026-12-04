@@ -11,6 +11,8 @@ import datetime
 from dataclasses import dataclass
 from functools import partial
 
+import numpy as np
+
 from PySide6.QtCore import Signal, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
@@ -27,6 +29,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSpinBox,
     QSplitter,
+    QTabWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -62,11 +65,13 @@ from app.ui_qt.stats.common import (
     make_figure,
     stats_table,
 )
+from app.ui_qt.stats.heatmaps import heatmap_canvas, short_fio
 from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.stats.single_flight import SingleFlightLoader
 from app.ui_qt.theme import Theme
 
 DANGER_SOFT = "#FEF2F2"
+WARNING_SOFT = "#FFFBEB"
 
 
 @dataclass(frozen=True)
@@ -104,6 +109,19 @@ def _table_headers(num_tasks: int) -> list[str]:
         + [f"Зад.{index}" for index in range(1, num_tasks + 1)]
         + ["Сумма", "Теория"]
     )
+
+
+def _row_background(grade: int) -> QColor | None:
+    """Подсветка только плохих оценок, а не любой ошибки в варианте.
+
+    Раньше строка краснела при наличии хотя бы одного нуля. В ОГЭ такой
+    нуль есть почти всегда, поэтому красным становился весь класс.
+    """
+    if 1 <= grade <= 2:
+        return QColor(DANGER_SOFT)
+    if grade == 3:
+        return QColor(WARNING_SOFT)
+    return None
 
 
 class ClassSummaryPage(QWidget):
@@ -250,7 +268,13 @@ class ClassSummaryPage(QWidget):
         table_layout.addWidget(self.table)
         splitter.addWidget(table_card)
 
-        chart_card = ChartCard("Сумма баллов", "fa5s.chart-bar", "По заданиям")
+        chart_card = ChartCard(
+            "Анализ класса", "fa5s.chart-bar", "Сумма баллов и карта ошибок"
+        )
+        self.chart_tabs = QTabWidget()
+        self.chart_tabs.setDocumentMode(True)
+        self.chart_tabs.setStyleSheet("QTabWidget { background: transparent; }")
+
         self.chart_holder = QWidget()
         self.chart_holder.setStyleSheet("background: transparent;")
         self.chart_layout = QVBoxLayout(self.chart_holder)
@@ -259,15 +283,43 @@ class ClassSummaryPage(QWidget):
         self._chart_empty = empty_state("Нет данных за выбранный период")
         self.chart_layout.addWidget(self._chart_empty)
         self.chart_layout.addStretch()
-        chart_card.addWidget(self.chart_holder)
+
+        heat_page, self.heatmap_layout = self._build_heatmap_page()
+        self.chart_tabs.addTab(self.chart_holder, "Сумма баллов")
+        self.chart_tabs.addTab(heat_page, "Карта ошибок")
+        chart_card.addWidget(self.chart_tabs)
         # График — компактная полоса внизу: фиксированная высота, чтобы
-        # всё оставшееся место досталось таблице.
-        chart_card.setFixedHeight(230)
+        # всё оставшееся место досталось таблице. Карта ошибок при большом
+        # классе прокручивается внутри вкладки.
+        chart_card.setFixedHeight(380)
         splitter.addWidget(chart_card)
 
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 0)
         outer.addWidget(splitter, 1)
+
+    def _build_heatmap_page(self) -> tuple[QWidget, QVBoxLayout]:
+        """Вкладка с тепловой картой: при большом классе прокручивается."""
+        page = QWidget()
+        page.setStyleSheet("background: transparent;")
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(6, 6, 6, 6)
+        outer.setSpacing(0)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+        )
+        inner = QWidget()
+        inner.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(inner)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(8)
+        scroll.setWidget(inner)
+        outer.addWidget(scroll)
+        return page, layout
 
     # -------------------------------------------------------------- filters
     def _load_classes(self) -> None:
@@ -364,6 +416,7 @@ class ClassSummaryPage(QWidget):
         self._apply_table_layout()
         self._fill_table()
         self._draw_chart()
+        self._draw_heatmap()
 
     def _on_summary_error(self, query: _SummaryQuery, exc: Exception) -> None:
         if self._closed or query != self._active_query:
@@ -376,6 +429,7 @@ class ClassSummaryPage(QWidget):
         self._records = []
         self.table.setRowCount(0)
         self._set_chart_empty(text)
+        self._set_heatmap_empty(text)
         self.count_label.setText("Учеников: 0")
 
     def _set_chart_empty(self, text: str) -> None:
@@ -383,6 +437,11 @@ class ClassSummaryPage(QWidget):
             self._chart_canvas.hide()
         self._chart_empty.setText(text)
         self._chart_empty.show()
+
+    def _set_heatmap_empty(self, text: str) -> None:
+        self._clear_layout(self.heatmap_layout)
+        self.heatmap_layout.addWidget(empty_state(text))
+        self.heatmap_layout.addStretch()
 
     # ---------------------------------------------------------------- table
     def _apply_table_layout(self) -> None:
@@ -419,7 +478,7 @@ class ClassSummaryPage(QWidget):
                     str(record.total),
                     str(record.theory_total),
                 )
-                row_background = QColor(DANGER_SOFT) if record.has_zero else None
+                row_background = _row_background(record.grade)
                 for column, text in enumerate(values):
                     item = QTableWidgetItem(text)
                     if row_background is not None:
@@ -498,6 +557,56 @@ class ClassSummaryPage(QWidget):
             left=0.05, right=0.995, top=0.95, bottom=0.14
         )
         self._chart_canvas.draw_idle()
+
+    # -------------------------------------------------------------- heatmap
+    def _draw_heatmap(self) -> None:
+        """Карта ошибок класса: строки — ученики, столбцы — задания."""
+        self._clear_layout(self.heatmap_layout)
+        if not self._records or self._num_tasks <= 0:
+            self.heatmap_layout.addWidget(
+                empty_state("Нет данных за выбранный период")
+            )
+            self.heatmap_layout.addStretch()
+            return
+
+        num_tasks = self._num_tasks
+        totals: dict[str, np.ndarray] = {}
+        counts: dict[str, np.ndarray] = {}
+        for record in self._records:
+            total = totals.setdefault(record.fio, np.zeros(num_tasks))
+            count = counts.setdefault(record.fio, np.zeros(num_tasks))
+            for index in range(min(num_tasks, len(record.scores))):
+                try:
+                    solved = int(record.scores[index])
+                except (TypeError, ValueError):
+                    solved = 0
+                total[index] += 1 - solved
+                count[index] += 1
+
+        # Строки — по алфавиту: так карта не «прыгает» между обновлениями.
+        students = sorted(totals)
+        matrix = np.full((len(students), num_tasks), np.nan)
+        for row, fio in enumerate(students):
+            present = counts[fio] > 0
+            matrix[row, present] = totals[fio][present] / counts[fio][present]
+
+        _fig, canvas, height = heatmap_canvas(
+            matrix,
+            xticklabels=[f"№{index}" for index in range(1, num_tasks + 1)],
+            yticklabels=[short_fio(fio) for fio in students],
+            colorbar_label="Доля ошибок",
+            smooth=True,
+        )
+        canvas.setFixedHeight(height)
+        self.heatmap_layout.addWidget(canvas, 0, Qt.AlignTop)
+        self.heatmap_layout.addStretch()
+
+    def _clear_layout(self, layout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
 
     # -------------------------------------------------------------- exports
     def _export_csv(self) -> None:
