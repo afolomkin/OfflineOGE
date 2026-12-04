@@ -41,7 +41,8 @@ from PIL import Image
 
 from app import _state
 from app.core import anti_cheat, drafts_repo
-from app.core import db_write
+from app.core import computer_names
+from app.core import db_retry, db_write
 from app.core import test_history_repo
 from app.core.action_log import log_action
 from app.core.db_pool import SCREEN_TIMEOUT, get_connection
@@ -357,6 +358,17 @@ class CascadeDialog(QDialog):
         layout.addLayout(buttons)
 
 
+def _cached_computer_names(base_path: str) -> dict[str, str]:
+    """Копия имён компьютеров; пусто, если модуль ещё старого образца.
+
+    Нужна на время разработки: программа может быть запущена до обновления
+    ``computer_names``, и новый экран получит старый модуль без
+    ``cached_names``. Тогда показываем настоящие имена, но не падаем.
+    """
+    getter = getattr(computer_names, "cached_names", None)
+    return getter(base_path) if callable(getter) else {}
+
+
 class RecordsPage(QWidget):
     """Записи тестирований: попытки учеников, задания, ответы, черновики."""
 
@@ -389,6 +401,7 @@ class RecordsPage(QWidget):
         # Пороги оценок читаются один раз на загрузку, а не на каждую строку.
         self._grade_thresholds: dict[str, int] = {}
         self._computer_colors: dict[str, str] = {}
+        self._computer_names: dict[str, str] = {}
         self.current_record_index = -1
         self.edited = False
         self._pending_actions: list[str] = []
@@ -940,6 +953,17 @@ class RecordsPage(QWidget):
     def refresh(self) -> None:
         self._load_records()
 
+    @staticmethod
+    def _history_error_text(exc: Exception) -> str:
+        """Понятное сообщение, если история так и не прочиталась."""
+        if db_retry.is_locked_error(exc):
+            return (
+                "База занята другой копией программы: она сохраняет "
+                "результаты. Данные целы — подождите несколько секунд и "
+                "откройте раздел снова."
+            )
+        return f"Не удалось загрузить test_history: {exc}"
+
     def _load_records(self) -> None:
         """Справочные данные фильтров и первая страница списка.
 
@@ -959,16 +983,20 @@ class RecordsPage(QWidget):
         self._task_answer_map = None
         self._grade_thresholds = self._read_grade_thresholds()
         try:
-            self._total_all = test_history_repo.count_records(
-                self.db_path, include_blocked=True
+            self._total_all = db_retry.read_with_retry(
+                lambda: test_history_repo.count_records(
+                    self.db_path, include_blocked=True
+                )
             )
             self._all_years = self._load_years()
             self._computer_colors = self._build_computer_colors()
+            self._computer_names = _cached_computer_names(self.filepath)
         except Exception as exc:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить test_history: {exc}")
+            QMessageBox.critical(self, "Ошибка", self._history_error_text(exc))
             self._total_all = 0
             self._all_years = []
             self._computer_colors = {}
+            self._computer_names = {}
         self._refresh_filter_options()
         self._page = 0
         self._reload_page()
@@ -1136,18 +1164,20 @@ class RecordsPage(QWidget):
             self._reload_page_full(klass, year, only_problem, show_practice, query)
             return
         try:
-            rows, total, avg, problems = test_history_repo.iter_records_page(
-                self.db_path,
-                limit=PAGE_SIZE,
-                offset=self._page * PAGE_SIZE,
-                klass=klass,
-                academic_year=year,
-                include_blocked=True,
-                exclude_practice=not show_practice,
-                only_problem=only_problem,
+            rows, total, avg, problems = db_retry.read_with_retry(
+                lambda: test_history_repo.iter_records_page(
+                    self.db_path,
+                    limit=PAGE_SIZE,
+                    offset=self._page * PAGE_SIZE,
+                    klass=klass,
+                    academic_year=year,
+                    include_blocked=True,
+                    exclude_practice=not show_practice,
+                    only_problem=only_problem,
+                )
             )
         except Exception as exc:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить test_history: {exc}")
+            QMessageBox.critical(self, "Ошибка", self._history_error_text(exc))
             rows, total, avg, problems = [], 0, 0.0, 0
         self._total_filtered = total
         self._stat_avg = avg
@@ -1187,11 +1217,15 @@ class RecordsPage(QWidget):
         обычно его сужает класс или учебный год.
         """
         try:
-            source = list(
-                test_history_repo.iter_editor_rows(self.db_path, include_blocked=True)
+            source = db_retry.read_with_retry(
+                lambda: list(
+                    test_history_repo.iter_editor_rows(
+                        self.db_path, include_blocked=True
+                    )
+                )
             )
         except Exception as exc:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить test_history: {exc}")
+            QMessageBox.critical(self, "Ошибка", self._history_error_text(exc))
             source = []
         filtered: list[tuple[list[str], str]] = []
         for fields, fin in source:
@@ -1635,12 +1669,18 @@ class RecordsPage(QWidget):
             f"{record[6] if len(record) > 6 else ''}"
         ).strip() or "Без имени"
         self.detail_name_label.setText(fio)
-        self.detail_meta_label.setText(
-            f"{class_name} класс · "
-            f"{record[2] if len(record) > 2 else ''} "
-            f"{record[1] if len(record) > 1 else ''} · "
-            f"Вариант №{variant or '—'}"
+        computer = record[49].strip() if len(record) > 49 else ""
+        shown_computer = (
+            computer_names.lookup(self._computer_names, computer) if computer else ""
         )
+        meta_parts = [
+            f"Компьютер: {shown_computer}" if shown_computer else "",
+            f"{class_name} класс",
+            f"{record[2] if len(record) > 2 else ''} "
+            f"{record[1] if len(record) > 1 else ''}".strip(),
+            f"Вариант №{variant or '—'}",
+        ]
+        self.detail_meta_label.setText(" · ".join(p for p in meta_parts if p))
         total = self._record_total(record)
         grade = self._record_grade(record, self._grade_thresholds)
         self.detail_score_label.setText(f"{total} б.")

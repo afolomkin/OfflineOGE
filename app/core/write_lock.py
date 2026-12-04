@@ -71,6 +71,15 @@ PROBE_PREFIX = ".now."
 #: только после настоящей потери связи, а не после одной медленной записи.
 LEASE_TTL_SECONDS = 45.0
 
+#: Предельный возраст замка независимо от heartbeat.
+#:
+#: Heartbeat обновляет отдельный поток. Если сам поток «залип» (например,
+#: завис на сетевом вызове) или процесс убит так, что файл успели
+#: обновить в последний момент, замок может выглядеть живым бесконечно.
+#: Школьная запись длится секунды, поэтому замок старше пяти минут —
+#: заведомо зависший, и его можно считать просроченным.
+MAX_LEASE_SECONDS = 300.0
+
 #: Сколько ждать замок, прежде чем вернуть ``False`` (уйти в очередь).
 ACQUIRE_BUDGET_SECONDS = 1.0
 
@@ -132,6 +141,8 @@ class GateStatus:
     stale: bool
     held_by_me: bool
     error: str = ""
+    #: Сколько секунд существует сам замок (не зависит от heartbeat).
+    lease_age: float = 0.0
 
 
 # --------------------------------------------------------------------------- #
@@ -414,21 +425,28 @@ def _stale_confirmed(holder: Holder | None) -> bool:
     за смерть владельца. Живой писатель, у которого просто затянулся commit,
     не должен терять замок — иначе две копии одновременно полезут в SQLite.
     """
-    if holder is None:
-        age = max(0.0, _server_now() - _mtime(_lock_path()))
-    else:
-        age = _holder_age(holder)
-    if age <= LEASE_TTL_SECONDS:
+    if not _expired(holder):
         return False
 
     time.sleep(STEAL_CONFIRM_SECONDS)
-
     current = _read_holder_file()
-    if current is None:
-        age = max(0.0, _server_now() - _mtime(_lock_path()))
-    else:
-        age = _holder_age(current)
-    return age > LEASE_TTL_SECONDS
+    return _expired(current)
+
+
+def _expired(holder: Holder | None) -> bool:
+    """Просрочен ли замок: молчит дольше TTL или существует дольше предела."""
+    if holder is not None and _holder_age(holder) > LEASE_TTL_SECONDS:
+        return True
+    created = _mtime(_lock_path())
+    if created <= 0:
+        return True
+    age = _server_now() - created
+    if holder is None:
+        # Файл есть, но владельца прочитать нельзя (полузапись): хватает TTL.
+        return age > LEASE_TTL_SECONDS
+    # Время создания замка ставит сервер, поэтому его можно сравнивать с
+    # серверными часами даже на другой копии.
+    return age > MAX_LEASE_SECONDS
 
 
 def _attempt(label: str, budget: float) -> bool:
@@ -708,16 +726,49 @@ def status(base_path: str | None = None) -> GateStatus:
         # локальное время может отличаться на годы.
         now = _server_now_in(directory, _token or "status")
         age = max(0.0, now - max(lease_m, beat_m))
+        lease_age = max(0.0, now - lease_m)
     except OSError:
         age = 0.0
+        lease_age = 0.0
     return GateStatus(
         True,
         True,
         holder,
         age,
-        age > LEASE_TTL_SECONDS,
+        age > LEASE_TTL_SECONDS or lease_age > MAX_LEASE_SECONDS,
         holder.token == _token,
+        "",
+        lease_age,
     )
+
+
+def clear_stale(base_path: str, holder: Holder | None = None) -> bool:
+    """Снимает файл-замок, который уже не защищает базу.
+
+    Вызывается только после успешной пробы ``BEGIN IMMEDIATE``: если
+    SQLite принимает запись, значит живого писателя нет, а файл-замок
+    остался от убитой копии или от smbd на сервере. Без этого клиенты
+    стоят в безопасном режиме, хотя база свободна.
+
+    Токен сверяется перед удалением: свежий замок, появившийся между
+    проверкой и удалением, не снимается.
+    """
+    directory = locks_dir(base_path)
+    path = os.path.join(directory, LOCK_FILENAME)
+    current = _read_holder_file(path)
+    token = current.token if current is not None else ""
+    if holder is not None and token != holder.token:
+        return False
+    try:
+        os.remove(path)
+    except OSError:
+        return False
+    if token:
+        try:
+            os.remove(os.path.join(directory, f"{HEARTBEAT_PREFIX}{token}"))
+        except OSError:
+            pass
+    return True
 
 
 def describe_holder(status_value: GateStatus | None = None) -> str:
@@ -770,10 +821,12 @@ def _atexit_cleanup() -> None:
 __all__ = [
     "ACQUIRE_BUDGET_SECONDS",
     "LEASE_TTL_SECONDS",
+    "MAX_LEASE_SECONDS",
     "GateStatus",
     "Holder",
     "acquire",
     "cleanup_old",
+    "clear_stale",
     "configure",
     "describe_holder",
     "held_by_me",

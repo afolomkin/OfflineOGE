@@ -16,13 +16,13 @@
 
 1. **Сторож записи.** Все соединения ``sqlite3`` оборачиваются так, чтобы
    запоминать начало записи в базу. Фоновый поток следит за ними: долгая
-   запись попадает в локальный журнал сторожа, в журнал ошибок приложения
-   и сообщается пользователю. Процесс при этом никогда не завершается:
-   вместо завершения сторож делает мягкую попытку ``interrupt()`` и
-   продолжает ждать, повторяя её не чаще, чем раз в
-   :data:`INTERRUPT_RETRY_SECONDS`. Это важно потому, что массовый импорт
-   учеников или сохранение списка в сетевой папке легко длятся дольше
-   минуты и зависанием не являются.
+   запись попадает в журнал сторожа, в журнал ошибок приложения и
+   сообщается пользователю. Сначала сторож мягко вызывает ``interrupt()``
+   и продолжает ждать. Если инструкция или ``commit`` стоят в сетевом
+   вызове дольше :data:`COMMIT_HANG_EXIT_SECONDS`, процесс завершается:
+   иначе дескриптор держит базу и никто не может писать. Журнал ведётся
+   локально и копируется в ``<папка данных>/locks/watchdog_<ПК>.log``,
+   чтобы причину зависания было видно с другого компьютера.
 
 2. **Диагностика.** :func:`probe_lock` за короткое время проверяет, можно
    ли взять блокировку записи, и возвращает сведения о файлах базы. Это
@@ -50,6 +50,8 @@
 from __future__ import annotations
 
 import os
+import queue
+import socket
 import sqlite3
 import tempfile
 import threading
@@ -160,6 +162,17 @@ _long_connections: dict[int, int] = {}
 #: Куда показывать сообщение пользователю: ``callback(title, message)``.
 _notifier: Callable[[str, str], None] | None = None
 
+#: Папка данных для общего журнала сторожа. Появляется после
+#: :func:`set_lease_base`; до этого сторож пишет только локально.
+_shared_log_base = ""
+
+#: Очередь копии журнала на шаре. Запись в SMB может зависнуть надолго —
+#: именно в той ситуации, которую сторож и расследует, поэтому сетевой
+#: ввод-вывод выполняет отдельный daemon-поток, а не сам сторож.
+_shared_log_queue: "queue.Queue[str]" = queue.Queue(maxsize=200)
+_shared_log_thread: threading.Thread | None = None
+_shared_log_thread_lock = threading.Lock()
+
 
 @dataclass(frozen=True)
 class LockStatus:
@@ -176,11 +189,68 @@ class LockStatus:
 
 
 # --------------------------------------------------------------------------- #
-# Журнал сторожа (локальный файл, не сетевая папка)
+# Журнал сторожа (локальный файл + копия на общей шаре)
 # --------------------------------------------------------------------------- #
 def log_path() -> str:
     """Путь к локальному журналу сторожа."""
     return os.path.join(tempfile.gettempdir(), _LOG_FILENAME)
+
+
+def _shared_log_path() -> str:
+    """Журнал на общей шаре: свой файл у каждого ПК, чтобы не мешали."""
+    if not _shared_log_base:
+        return ""
+    directory = write_lock.locks_dir(_shared_log_base)
+    host = socket.gethostname() or "pc"
+    safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in host)[:32]
+    return os.path.join(directory, f"watchdog_{safe}.log")
+
+
+def _shared_log_worker() -> None:
+    """Пишет строки на шару, не задерживая сторож при зависшем SMB."""
+    while True:
+        line = _shared_log_queue.get()
+        try:
+            shared = _shared_log_path()
+            if not shared:
+                continue
+            # Файла ещё может не быть: журнал заводится при первом событии.
+            try:
+                size = os.path.getsize(shared)
+            except OSError:
+                size = 0
+            if size >= 1_000_000:
+                continue
+            os.makedirs(os.path.dirname(shared), exist_ok=True)
+            with open(shared, "a", encoding="utf-8") as stream:
+                stream.write(line)
+        except OSError:
+            pass
+        finally:
+            _shared_log_queue.task_done()
+
+
+def _queue_shared_log(line: str) -> None:
+    """Ставит строку в очередь общей копии журнала."""
+    global _shared_log_thread
+    if not _shared_log_base:
+        return
+    with _shared_log_thread_lock:
+        thread = _shared_log_thread
+        if thread is None or not thread.is_alive():
+            thread = threading.Thread(
+                target=_shared_log_worker,
+                name="db-watchdog-shared-log",
+                daemon=True,
+            )
+            _shared_log_thread = thread
+            thread.start()
+    try:
+        _shared_log_queue.put_nowait(line)
+    except queue.Full:
+        # Сеть зависла и очередь переполнилась: важнее не блокировать
+        # сторож, чем сохранить каждую строку. Локальный журнал остаётся.
+        pass
 
 
 def _log(message: str) -> None:
@@ -193,6 +263,9 @@ def _log(message: str) -> None:
             stream.write(line)
     except OSError:
         pass
+    # Копия на шаре: если ПК завис, администратор увидит причину с другого
+    # компьютера, а не только в %TEMP% зависшей машины.
+    _queue_shared_log(line)
     try:
         print(f"[db_watchdog] {message}")
     except Exception:
@@ -447,6 +520,8 @@ def set_lease_base(base_path: str, *, version: str = "") -> None:
     Вызывается после чтения ``set.txt``: сторож ставится ещё до него и
     папки данных в этот момент не знает.
     """
+    global _shared_log_base
+    _shared_log_base = str(base_path or "")
     try:
         write_lease.configure(base_path, version=version)
         write_lock.configure(base_path, version=version)
@@ -779,139 +854,158 @@ def _guarded_connect(*args, **kwargs):
 def _watchdog_loop(
     stuck_seconds: float, warn_seconds: float, intervene: bool
 ) -> None:
+    """Сторож не должен умирать: сбой итерации — запись и продолжение."""
     while True:
-        time.sleep(1.0)
-        now = time.monotonic()
-        warnings: list[tuple[_WriteMark, float]] = []
-        stuck: list[tuple[_WriteMark, float]] = []
-        clinches: list[tuple[_WriteMark, float]] = []
-        long_notes: list[tuple[_WriteMark, float]] = []
-        interrupts: list[tuple[_WriteMark, float]] = []
-        exits: list[tuple[_WriteMark, float]] = []
-        with _marks_lock:
-            for key, mark in list(_marks.items()):
-                age = now - mark.started
-                if age < 2.0:
-                    # Отметка только что поставлена: транзакция могла ещё
-                    # не успеть начаться, не считаем её завершённой.
-                    continue
-                if mark.active <= 0 and not _in_transaction(mark.connection):
-                    # Ни инструкция, ни транзакция не выполняются —
-                    # отметка устарела и не должна ничего блокировать.
-                    if _marks.get(key) is mark:
-                        del _marks[key]
-                    continue
-                if _suppressed_locked(mark.connection):
-                    # Идёт long_operation: работу не прерываем и не
-                    # предупреждаем. Совсем долгая пауза всё же оставит
-                    # тихий след в журнале сторожа.
-                    if (
-                        age >= LONG_OPERATION_NOTE_SECONDS
-                        and not mark.long_logged
-                    ):
-                        mark.long_logged = True
-                        long_notes.append((mark, age))
-                    continue
-                idle = now - mark.last_active
-                busy = mark.active > 0
-                if busy and idle >= COMMIT_HANG_EXIT_SECONDS:
-                    # Инструкция или commit выполняются, но на соединении
-                    # давно ничего не менялось: поток стоит в сетевом
-                    # вызове, база захвачена эксклюзивно и никого не
-                    # пускает. Прервать такой вызов нельзя — остаётся
-                    # завершить процесс и отпустить дескриптор.
-                    exits.append((mark, idle))
-                    continue
-                if age >= warn_seconds and not mark.warned:
-                    mark.warned = True
-                    warnings.append((mark, age))
-                if age >= stuck_seconds and not mark.reported:
-                    mark.reported = True
-                    stuck.append((mark, age))
-                if idle >= CLINCH_SECONDS and not mark.clinch_logged:
-                    mark.clinch_logged = True
-                    clinches.append((mark, age))
-                # Мягкое вмешательство — только когда на соединении давно
-                # ничего не выполняется: активный долгий запрос не трогаем,
-                # а зависший commit (active == 0) видно по растущей паузе.
+        try:
+            _watchdog_tick(stuck_seconds, warn_seconds, intervene)
+        except Exception as exc:  # noqa: BLE001 — работа важнее диагностики
+            _log(f"сбой сторожа: {exc!r} — продолжаю работу")
+            time.sleep(1.0)
+
+
+def _watchdog_tick(
+    stuck_seconds: float, warn_seconds: float, intervene: bool
+) -> None:
+    time.sleep(1.0)
+    now = time.monotonic()
+    warnings: list[tuple[_WriteMark, float]] = []
+    stuck: list[tuple[_WriteMark, float]] = []
+    clinches: list[tuple[_WriteMark, float]] = []
+    long_notes: list[tuple[_WriteMark, float]] = []
+    interrupts: list[tuple[_WriteMark, float]] = []
+    exits: list[tuple[_WriteMark, float]] = []
+    with _marks_lock:
+        for key, mark in list(_marks.items()):
+            age = now - mark.started
+            if age < 2.0:
+                # Отметка только что поставлена: транзакция могла ещё
+                # не успеть начаться, не считаем её завершённой.
+                continue
+            if mark.active <= 0 and not _in_transaction(mark.connection):
+                # Ни инструкция, ни транзакция не выполняются —
+                # отметка устарела и не должна ничего блокировать.
+                if _marks.get(key) is mark:
+                    del _marks[key]
+                continue
+            if _suppressed_locked(mark.connection):
+                # Идёт long_operation: работу не прерываем и не
+                # предупреждаем. Совсем долгая пауза всё же оставит
+                # тихий след в журнале сторожа.
                 if (
-                    not busy
-                    and idle >= warn_seconds
-                    and age >= stuck_seconds
-                    and now - mark.last_interrupt >= INTERRUPT_RETRY_SECONDS
+                    age >= LONG_OPERATION_NOTE_SECONDS
+                    and not mark.long_logged
                 ):
-                    mark.last_interrupt = now
-                    interrupts.append((mark, age))
-        if exits and intervene:
-            # Последняя мера. Сначала снимаем заявки, чтобы другие копии
-            # не ждали TTL, затем завершаем процесс: ОС закроет дескриптор
-            # базы, и сервер отпустит её блокировку.
-            for mark, idle_seconds in exits:
-                _log(
-                    f"запись не двигается {idle_seconds:.0f} с — завершаю "
-                    f"программу, чтобы отпустить базу: {mark.label}"
-                )
-            try:
-                write_lock.sync_depth(0)
-            except Exception:  # noqa: BLE001 — завершаемся в любом случае
-                pass
-            try:
-                write_lease.sync_depth(0)
-            except Exception:  # noqa: BLE001 — завершаемся в любом случае
-                pass
-            try:
-                print("[db_watchdog] аварийное завершение из-за зависшей записи")
-            except Exception:  # noqa: BLE001
-                pass
-            os._exit(HUNG_WRITE_EXIT_CODE)
-        # Отметки могли исчезнуть (завершённые или устаревшие): держим
-        # заявку «кто пишет» в согласии с их фактическим числом.
-        _lease_sync()
-        # Журнал, сообщения и interrupt — вне блокировки, чтобы не
-        # задерживать завершающие commit/rollback из рабочих потоков.
-        for mark, age in warnings:
-            _log(f"запись длится {age:.0f} с: {mark.label}")
-        for mark, age in long_notes:
-            _log(f"длительная операция всё ещё идёт {age:.0f} с: {mark.label}")
-        for mark, age in stuck:
+                    mark.long_logged = True
+                    long_notes.append((mark, age))
+                continue
+            idle = now - mark.last_active
+            busy = mark.active > 0
+            if busy and idle >= COMMIT_HANG_EXIT_SECONDS:
+                # Инструкция или commit выполняются, но на соединении
+                # давно ничего не менялось: поток стоит в сетевом
+                # вызове, база захвачена эксклюзивно и никого не
+                # пускает. Прервать такой вызов нельзя — остаётся
+                # завершить процесс и отпустить дескриптор.
+                exits.append((mark, idle))
+                continue
+            if not busy and idle >= COMMIT_HANG_EXIT_SECONDS:
+                # Инструкция уже не выполняется, но отметка записи не
+                # снята 180 с: поток висит в commit()/rollback() или в
+                # сетевом вызове вокруг них. ``interrupt()`` такой вызов
+                # не будит, а открытая транзакция держит базу. Это тот же
+                # клинч, что и выше, поэтому завершаемся так же.
+                exits.append((mark, idle))
+                continue
+            if age >= warn_seconds and not mark.warned:
+                mark.warned = True
+                warnings.append((mark, age))
+            if age >= stuck_seconds and not mark.reported:
+                mark.reported = True
+                stuck.append((mark, age))
+            if idle >= CLINCH_SECONDS and not mark.clinch_logged:
+                mark.clinch_logged = True
+                clinches.append((mark, age))
+            # Мягкое вмешательство — только когда на соединении давно
+            # ничего не выполняется: активный долгий запрос не трогаем,
+            # а зависший commit (active == 0) видно по растущей паузе.
+            if (
+                not busy
+                and idle >= warn_seconds
+                and age >= stuck_seconds
+                and now - mark.last_interrupt >= INTERRUPT_RETRY_SECONDS
+            ):
+                mark.last_interrupt = now
+                interrupts.append((mark, age))
+    if exits and intervene:
+        # Последняя мера. Сначала снимаем заявки, чтобы другие копии
+        # не ждали TTL, затем завершаем процесс: ОС закроет дескриптор
+        # базы, и сервер отпустит её блокировку.
+        for mark, idle_seconds in exits:
             _log(
-                f"ЗАВИСЛА запись {age:.0f} с: {mark.label}. "
-                f"Если она не очнётся за {COMMIT_HANG_EXIT_SECONDS:.0f} с, "
-                "программа завершится, чтобы отпустить базу."
+                f"запись не двигается {idle_seconds:.0f} с — завершаю "
+                f"программу, чтобы отпустить базу: {mark.label}"
             )
-        for mark, age in clinches:
-            _log(f"клинч: письменная транзакция молчит {age:.0f} с: {mark.label}")
-        if not intervene:
-            # Режим «только журнал»: интерфейс не беспокоим и запрос не рвём.
-            continue
-        for mark, age in warnings:
-            _notify_user(
-                "Долгая запись в базу",
-                f"Операция «{mark.label}» выполняется {age:.0f} с. "
-                "Программа продолжает ждать.",
-            )
-        for mark, age in stuck:
-            _notify_user(
-                "Запись в базу зависла",
-                f"Операция «{mark.label}» не завершается {age:.0f} с. "
-                "Если базу удерживает другая копия программы, закройте её "
-                "или перезагрузите тот компьютер. Если не отпустит — через "
-                f"{COMMIT_HANG_EXIT_SECONDS:.0f} с программа закроется сама, "
-                "чтобы не блокировать базу.",
-            )
-        for mark, age in clinches:
-            _notify_user(
-                "База, похоже, удерживается",
-                f"Письменная транзакция не двигается {age:.0f} с: "
-                f"«{mark.label}». Сохраните работу и проверьте «Здоровье "
-                "базы»: если запись не очнётся, программа закроется сама.",
-            )
-        for mark, age in interrupts:
-            try:
-                mark.connection.interrupt()
-            except sqlite3.Error:
-                pass
-            _log(f"мягко прерываю запись {age:.0f} с: {mark.label}")
+        try:
+            write_lock.sync_depth(0)
+        except Exception:  # noqa: BLE001 — завершаемся в любом случае
+            pass
+        try:
+            write_lease.sync_depth(0)
+        except Exception:  # noqa: BLE001 — завершаемся в любом случае
+            pass
+        try:
+            print("[db_watchdog] аварийное завершение из-за зависшей записи")
+        except Exception:  # noqa: BLE001
+            pass
+        os._exit(HUNG_WRITE_EXIT_CODE)
+    # Отметки могли исчезнуть (завершённые или устаревшие): держим
+    # заявку «кто пишет» в согласии с их фактическим числом.
+    _lease_sync()
+    # Журнал, сообщения и interrupt — вне блокировки, чтобы не
+    # задерживать завершающие commit/rollback из рабочих потоков.
+    for mark, age in warnings:
+        _log(f"запись длится {age:.0f} с: {mark.label}")
+    for mark, age in long_notes:
+        _log(f"длительная операция всё ещё идёт {age:.0f} с: {mark.label}")
+    for mark, age in stuck:
+        _log(
+            f"ЗАВИСЛА запись {age:.0f} с: {mark.label}. "
+            f"Если она не очнётся за {COMMIT_HANG_EXIT_SECONDS:.0f} с, "
+            "программа завершится, чтобы отпустить базу."
+        )
+    for mark, age in clinches:
+        _log(f"клинч: письменная транзакция молчит {age:.0f} с: {mark.label}")
+    if not intervene:
+        # Режим «только журнал»: интерфейс не беспокоим и запрос не рвём.
+        return
+    for mark, age in warnings:
+        _notify_user(
+            "Долгая запись в базу",
+            f"Операция «{mark.label}» выполняется {age:.0f} с. "
+            "Программа продолжает ждать.",
+        )
+    for mark, age in stuck:
+        _notify_user(
+            "Запись в базу зависла",
+            f"Операция «{mark.label}» не завершается {age:.0f} с. "
+            "Если базу удерживает другая копия программы, закройте её "
+            "или перезагрузите тот компьютер. Если не отпустит — через "
+            f"{COMMIT_HANG_EXIT_SECONDS:.0f} с программа закроется сама, "
+            "чтобы не блокировать базу.",
+        )
+    for mark, age in clinches:
+        _notify_user(
+            "База, похоже, удерживается",
+            f"Письменная транзакция не двигается {age:.0f} с: "
+            f"«{mark.label}». Сохраните работу и проверьте «Здоровье "
+            "базы»: если запись не очнётся, программа закроется сама.",
+        )
+    for mark, age in interrupts:
+        try:
+            mark.connection.interrupt()
+        except sqlite3.Error:
+            pass
+        _log(f"мягко прерываю запись {age:.0f} с: {mark.label}")
 
 
 def install(
@@ -992,6 +1086,31 @@ def _file_info(path: str) -> tuple[float, int]:
         return 0.0, 0
 
 
+def _probe_write(database: str, *, timeout: float) -> tuple[bool, str]:
+    """Одна короткая попытка записи. ``(True, "")`` — база свободна.
+
+    Нужна, когда файл-замок ``write.lock`` занят: сам по себе он ничего не
+    доказывает. Если ``BEGIN IMMEDIATE`` проходит, живого писателя нет, а
+    замок остался от убитой копии или от smbd на сервере.
+    """
+    connection = None
+    wait = max(0.05, float(timeout))
+    try:
+        connection = _real_connect(database, timeout=wait)
+        connection.execute("PRAGMA busy_timeout = %d" % int(wait * 1000))
+        connection.execute("BEGIN IMMEDIATE")
+        connection.rollback()
+        return True, ""
+    except sqlite3.Error as exc:
+        return False, str(exc)
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
+
+
 def probe_lock(
     base_path: str, *, timeout: float = 1.5, write: bool = True
 ) -> LockStatus:
@@ -1039,28 +1158,44 @@ def probe_lock(
         gate = write_lock.status(base_path)
     except Exception:  # noqa: BLE001 — диагностика не должна падать
         gate = None
-    if gate is not None and gate.locked and not gate.stale:
-        lock_path = os.path.join(
-            write_lock.locks_dir(base_path), write_lock.LOCK_FILENAME
-        )
-        while time.monotonic() < deadline:
-            if not os.path.exists(lock_path):
-                break
-            time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
-        try:
-            gate = write_lock.status(base_path)
-        except Exception:  # noqa: BLE001 — диагностика не должна падать
-            gate = None
-        if gate is not None and gate.locked and not gate.stale:
-            return LockStatus(
-                locked=True,
-                waited=time.monotonic() - started,
-                error=f"пишет {write_lock.describe_holder(gate)}",
-                database_modified=modified,
-                journal_exists=os.path.exists(journal),
-                journal_modified=journal_modified,
-                database_size=size,
+    if gate is not None and gate.locked:
+        if not gate.stale:
+            lock_path = os.path.join(
+                write_lock.locks_dir(base_path), write_lock.LOCK_FILENAME
             )
+            while time.monotonic() < deadline:
+                if not os.path.exists(lock_path):
+                    break
+                time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+            try:
+                gate = write_lock.status(base_path)
+            except Exception:  # noqa: BLE001 — диагностика не должна падать
+                gate = None
+        if gate is not None and gate.locked:
+            # Файл-замок мог остаться от убитой копии или от smbd на
+            # сервере: в этом случае он держит всех в безопасном режиме,
+            # хотя база свободна. Проверяем саму базу, а не только файл.
+            writable, message = _probe_write(
+                database,
+                timeout=max(0.1, min(0.5, deadline - time.monotonic())),
+            )
+            if writable:
+                write_lock.clear_stale(base_path, gate.holder)
+            else:
+                holder_text = write_lock.describe_holder(gate)
+                return LockStatus(
+                    locked=True,
+                    waited=time.monotonic() - started,
+                    error=(
+                        f"пишет {holder_text}"
+                        if holder_text
+                        else (message or "база занята записью")
+                    ),
+                    database_modified=modified,
+                    journal_exists=os.path.exists(journal),
+                    journal_modified=journal_modified,
+                    database_size=size,
+                )
 
     remaining = max(0.1, deadline - time.monotonic())
     connection = None

@@ -32,7 +32,7 @@ import sys
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app import _state
 from app.core import (
@@ -61,6 +61,12 @@ RETRY_SECONDS = 15.0
 
 #: Не чаще этого пишем в журнал про неудачную досылку (иначе он распухнет).
 FAIL_LOG_SECONDS = 300.0
+
+#: Как часто писатель проверяет записи истории без ученика. Старые копии
+#: программы продолжают сохранять их с ``student_id = 0``, поэтому починка
+#: идёт не только на старте, но и во время работы.
+REPAIR_INTERVAL_SECONDS = 300.0
+_last_repair = 0.0
 
 #: Захваченный файл, который никто не отпустил дольше этого, считаем брошенным.
 #: Применение одной записи — короткая операция; минуты достаточно, чтобы
@@ -104,6 +110,11 @@ class QueueEntry:
     error: str
     size: int
     quarantined: bool = False
+    #: id ученика из записи. Нужен только для восстановления ФИО в старых
+    #: файлах очереди, где имя ещё не сохранялось.
+    student_id: int = 0
+    #: Настоящее имя компьютера, на котором сдавали работу.
+    computer_name: str = ""
 
 
 
@@ -177,6 +188,9 @@ def make_job(data_dir: str) -> dict:
         "skills": {},
         "plant": {},
         "log": "",
+        # Кто сдал работу. Заполняется всегда, даже если черновиков нет:
+        # иначе запись в очереди после сбоя показывалась бы «без имени».
+        "student": {},
         "drafts": {},
         "drafts_meta": {},
     }
@@ -409,6 +423,44 @@ def save_job_drafts(
     return ""
 
 
+def _student_id_for_job(job: dict, conn: sqlite3.Connection) -> int:
+    """id ученика для записи: из ``record`` или по ФИО из метаданных.
+
+    Ученик мог не найтись в момент начала теста (база была занята), и тогда
+    в записи остаётся ``student_id = 0``. Без восстановления id запись
+    истории потом показывается без ФИО: имя берётся по JOIN с ``students``.
+    """
+    record = dict(job.get("record") or {})
+    student_id = int(record.get("student_id") or 0)
+    if student_id:
+        return student_id
+    meta = dict(job.get("student") or job.get("drafts_meta") or {})
+    klass = str(meta.get("klass") or "")
+    lname = str(meta.get("lname") or "")
+    fname = str(meta.get("fname") or "")
+    och = str(meta.get("och") or "")
+    if not lname and not fname:
+        # Старые записи очереди хранят только ФИО одной строкой.
+        parts = str(meta.get("student_name") or "").split()
+        if not parts:
+            return 0
+        lname = parts[0]
+        fname = parts[1] if len(parts) > 1 else ""
+        och = " ".join(parts[2:])
+    if not lname and not fname:
+        return 0
+    try:
+        row = conn.execute(
+            "SELECT id FROM students "
+            "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
+            "AND COALESCE(och, '') = ? LIMIT 1",
+            (klass, lname, fname, och),
+        ).fetchone()
+    except sqlite3.Error:
+        return 0
+    return int(row[0]) if row else 0
+
+
 def apply_job(
     db_path: str,
     job: dict,
@@ -427,12 +479,25 @@ def apply_job(
     """
     record = dict(job.get("record") or {})
     data_dir = str(job.get("data_dir") or "")
+    utils = Utils(data_dir) if data_dir else None
     conn = db_pool.get_connection(db_path, timeout=timeout)
     test_id = 0
     plant_stage: int | None = None
     try:
         if conn.in_transaction:
             conn.rollback()
+        # Если ученик не был найден при старте теста (база была занята),
+        # восстанавливаем id по ФИО: иначе запись истории останется без имени,
+        # а навыки, ошибки и растение не попадут в его карточку.
+        resolved_id = _student_id_for_job(job, conn)
+        if resolved_id:
+            record["student_id"] = resolved_id
+            job["record"] = record
+            for section in ("skills", "plant"):
+                data = dict(job.get(section) or {})
+                if data and not int(data.get("student_id") or 0):
+                    data["student_id"] = resolved_id
+                    job[section] = data
         # Навыки применяются один раз на тест: сбрасываем общий флаг, иначе
         # после неудачной попытки они не обновятся ни здесь, ни в очереди.
         _state.skills_updated_flag = False
@@ -498,14 +563,7 @@ def apply_job(
             )
 
             mistakes = list(record.get("mistakes") or [])
-            if data_dir:
-                utils = Utils(data_dir)
-                if mistakes:
-                    _best_effort(
-                        conn,
-                        "ошибки",
-                        lambda: utils.oshibki_many(mistakes, connection=conn),
-                    )
+            if utils is not None:
                 student_id = int(record.get("student_id") or 0)
                 _best_effort(
                     conn,
@@ -536,13 +594,6 @@ def apply_job(
                 _best_effort(conn, "стадия растения", _do_plant)
 
             text = str(job.get("log") or "")
-            if text and data_dir:
-                utils = Utils(data_dir)
-                _best_effort(
-                    conn,
-                    "журнал",
-                    lambda: utils.filelog(text, connection=conn),
-                )
             conn.commit()
             # Собственная фиксация не видна кэшу до чужой: сдача меняет
             # skills/avg/level/plant_stage ученика — набор сбрасываем сразу.
@@ -554,6 +605,21 @@ def apply_job(
             pass
         _state.skills_updated_flag = False
         raise
+
+    # Журнал и ошибки пишутся в отдельную logs.db своей транзакцией: сбой
+    # журнала не отменяет уже сохранённый результат и не держит основную
+    # базу, пока идёт запись служебных строк.
+    if utils is not None:
+        if mistakes:
+            try:
+                utils.oshibki_many(mistakes)
+            except Exception as exc:  # noqa: BLE001 — журнал не обязателен
+                print(f"[result_queue] ошибки: {exc}")
+        if text:
+            try:
+                utils.filelog(text)
+            except Exception as exc:  # noqa: BLE001 — журнал не обязателен
+                print(f"[result_queue] журнал: {exc}")
 
     # Черновики — отдельной транзакцией и в своей базе: их потеря не должна
     # отменять уже сохранённый результат.
@@ -763,7 +829,10 @@ def _as_int(value: object) -> int:
 
 def _entry_from_job(job: dict, path: str, *, quarantined: bool) -> QueueEntry:
     """Разбирает запись очереди в строку для страницы админки."""
-    meta = dict(job.get("drafts_meta") or {})
+    # В старых записях очереди сведения об ученике лежали только в
+    # drafts_meta (и только при наличии черновиков) — читаем их как запасной
+    # вариант, чтобы уже созданные файлы не показывались без ФИО.
+    meta = dict(job.get("student") or job.get("drafts_meta") or {})
     record = dict(job.get("record") or {})
     error = str(job.get("last_error") or "")
     if quarantined:
@@ -780,12 +849,56 @@ def _entry_from_job(job: dict, path: str, *, quarantined: bool) -> QueueEntry:
         attempts=_as_int(job.get("attempts")),
         student_name=str(meta.get("student_name") or ""),
         klass=str(meta.get("klass") or ""),
-        variant=str(meta.get("variant_num") or ""),
+        variant=str(meta.get("variant_num") or record.get("explicit_id") or ""),
         test_date=str(meta.get("test_date") or record.get("test_date") or ""),
         error=error,
         size=_file_size(path),
         quarantined=quarantined,
+        student_id=int(meta.get("student_id") or record.get("student_id") or 0),
+        computer_name=str(record.get("computer_name") or ""),
     )
+
+
+def _fill_student_names(entries: list[QueueEntry], root: str) -> list[QueueEntry]:
+    """Дополняет старые записи очереди ФИО и классом из базы.
+
+    До появления поля ``student`` сведения об ученике попадали в файл только
+    вместе с черновиками. Если база сейчас доступна, имя можно взять по
+    сохранённому ``student_id``. Занятость базы ничего не ломает: строка
+    просто останется без имени, как и раньше.
+    """
+    missing = {
+        entry.student_id
+        for entry in entries
+        if entry.student_id and not entry.student_name
+    }
+    db_path = os.path.join(root, "database.db") if root else ""
+    if not missing or not db_path or not os.path.exists(db_path):
+        return entries
+    try:
+        conn = db_pool.get_connection(db_path, timeout=0.5)
+        placeholders = ",".join("?" for _ in missing)
+        rows = conn.execute(
+            "SELECT id, lname, fname, och, COALESCE(klass, '') FROM students "
+            f"WHERE id IN ({placeholders})",
+            tuple(missing),
+        ).fetchall()
+    except sqlite3.Error:
+        return entries
+    found = {
+        int(row[0]): (f"{row[1]} {row[2]} {row[3]}".strip(), str(row[4] or ""))
+        for row in rows
+    }
+    return [
+        replace(
+            entry,
+            student_name=found[entry.student_id][0],
+            klass=entry.klass or found[entry.student_id][1],
+        )
+        if not entry.student_name and entry.student_id in found
+        else entry
+        for entry in entries
+    ]
 
 
 def list_queue(data_dir: str | None = None) -> list[QueueEntry]:
@@ -840,7 +953,7 @@ def list_queue(data_dir: str | None = None) -> list[QueueEntry]:
                 continue
             result.append(_entry_from_job(job, path, quarantined=quarantined))
     result.sort(key=lambda item: item.created)
-    return result
+    return _fill_student_names(result, root)
 
 
 def send_now(
@@ -1003,6 +1116,28 @@ def notify() -> None:
         worker["event"].set()
 
 
+def _repair_missing_students(data_dir: str) -> None:
+    """Периодически возвращает ФИО записям, сохранённым старыми копиями.
+
+    Старые копии на компьютерах учеников нельзя обновить мгновенно: они
+    продолжают писать ``student_id = 0``, когда база занята. Писатель —
+    единственный, кто может безопасно исправить такие строки.
+    """
+    global _last_repair
+    now = time.monotonic()
+    if now - _last_repair < REPAIR_INTERVAL_SECONDS:
+        return
+    _last_repair = now
+    try:
+        from app.core import history_repair
+
+        repaired = history_repair.repair_missing_students(data_dir, timeout=2.0)
+        if repaired:
+            _log(f"восстановлено записей без ФИО: {len(repaired)}")
+    except Exception as exc:  # noqa: BLE001 — фон не должен падать
+        _log(f"починка записей без ФИО: {exc}")
+
+
 def _loop() -> None:
     while True:
         worker = _worker
@@ -1014,6 +1149,7 @@ def _loop() -> None:
             if writer_lease.is_writer():
                 flush_inbox(data_dir, db_path)
                 flush(data_dir, db_path)
+                _repair_missing_students(data_dir)
             else:
                 # Пока мы не писатель, результаты остаются в общей очереди,
                 # а локальные записи переносим туда: их применит владелец.

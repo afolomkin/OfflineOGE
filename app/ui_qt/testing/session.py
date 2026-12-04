@@ -1024,15 +1024,23 @@ class TestSession:
             "total": self.total_tasks,
         }
         job["log"] = self._finish_log_text(total_score, grade)
+        # Сведения об ученике нужны самой очереди: без них запись после
+        # сбоя сохранения показывалась бы без ФИО. Заполняются всегда,
+        # даже когда черновиков нет.
+        student_meta = {
+            "student_id": self.student_id or 0,
+            "student_name": self.student_fio,
+            "klass": self.klass,
+            "lname": self.lname,
+            "fname": self.fname,
+            "och": self.och,
+            "variant_num": str(self.variant),
+            "test_date": str(self.test_date).strip(),
+        }
+        job["student"] = student_meta
         if drafts:
             job["drafts"] = {str(k): v for k, v in drafts.items()}
-            job["drafts_meta"] = {
-                "student_id": self.student_id or 0,
-                "student_name": self.student_fio,
-                "klass": self.klass,
-                "variant_num": str(self.variant),
-                "test_date": str(self.test_date).strip(),
-            }
+            job["drafts_meta"] = dict(student_meta)
         return job
 
     def _save_result(self, job: dict) -> int | None:

@@ -184,6 +184,16 @@ def load_names(base_path: str) -> dict[str, str]:
     return names
 
 
+def cached_names(base_path: str) -> dict[str, str]:
+    """Сохранённые имена компьютеров без обращения к базе.
+
+    Нужна экранам, которые должны оставаться отзывчивыми при занятой базе:
+    ``computer_names.json`` лежит рядом с ней и обновляется при каждом
+    чтении имён.
+    """
+    return _read_cache(base_path)
+
+
 def lookup(names: dict[str, str], computer_name: str) -> str:
     """Имя для показа по готовой карте переименований."""
     real = str(computer_name or "").strip()
@@ -290,6 +300,7 @@ __all__ = [
     "MAX_DISPLAY_NAME",
     "TABLE_SQL",
     "cache_path",
+    "cached_names",
     "clear_name",
     "display_name",
     "get_database_path",

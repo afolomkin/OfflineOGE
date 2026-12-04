@@ -8,7 +8,7 @@ import sqlite3
 import sys
 from datetime import date, datetime
 
-from app.core import db_guard, drafts_repo, program_sync, settings_repo
+from app.core import db_guard, drafts_repo, log_repo, program_sync, settings_repo
 from app.core.app_paths import app_base_dir, validate_data_folder
 from app.core.backup import create_backup
 from app.core.db_pool import sqlite_uri
@@ -139,8 +139,9 @@ def seed_workspace_defaults(
 CONTENT_TABLES = ("skills", "tasks", "task_skills")
 
 #: Таблицы, которые очищаются в импортированной (новой) базе: выполненные
-#: тесты и журналы. Задания, микронавыки, ученики и настройки не трогаются.
-CLEARED_TABLES = ("test_history", "app_log", "task_mistakes")
+#: тесты. Журнал теперь в отдельной ``logs.db`` и очищается там же, задания,
+#: микронавыки, ученики и настройки не трогаются.
+CLEARED_TABLES = ("test_history",)
 
 #: Метка копии базы, откладываемой перед очисткой при импорте.
 BEFORE_IMPORT_TAG = ".before-import_"
@@ -275,6 +276,7 @@ def create_subject_workspace(
 
     ensure_full_schema(base_path)
     drafts_repo.init_drafts_db(base_path)
+    log_repo.init_logs_db(base_path)
 
     settings_repo.set_subject_name(base_path, profile.name)
     settings_repo.set_task_count(base_path, profile.task_count)
@@ -342,6 +344,7 @@ def open_existing_workspace(base_path: str) -> str:
     _maintain_before_migration(base_path)
     ensure_full_schema(base_path)
     drafts_repo.init_drafts_db(base_path)
+    log_repo.init_logs_db(base_path)
     try:
         profile = load_subject_profile(base_path)
     except Exception as exc:
@@ -376,7 +379,7 @@ def _invalidate_after_import(base_path: str) -> None:
         from app.core import db_pool, ref_cache
     except Exception:
         return
-    for name in ("database.db", "drafts.db"):
+    for name in ("database.db", "drafts.db", "logs.db"):
         path = os.path.join(base_path, name)
         try:
             db_pool.close_connection(path)
@@ -391,21 +394,23 @@ def _invalidate_after_import(base_path: str) -> None:
 def clear_imported_results(base_path: str) -> dict[str, int]:
     """Готовит импортированную базу к работе: убирает чужие результаты.
 
-    Очищаются выполненные тесты (``test_history``), журналы (``app_log``,
-    ``task_mistakes``) и все черновики из ``drafts.db``. Производные от
+    Очищаются выполненные тесты (``test_history``), журнал и ошибки в
+    ``logs.db`` и все черновики из ``drafts.db``. Производные от
     тестов поля учеников (``avg``, ``level``, ``skills``) обнуляются, иначе
     отчёты показывали бы баллы удалённых работ. Сами ученики, задания,
     микронавыки и настройки остаются: при импорте список класса для новой
     школы загружается заново.
 
-    Перед очисткой рядом кладётся копия
-    ``database.db.before-import_<штамп>``. Возвращает число удалённых строк
-    по таблицам плюс ``drafts``.
+    Перед очисткой рядом кладутся копии
+    ``database.db.before-import_<штамп>`` (и ``logs.db``, если он есть).
+    Возвращает число удалённых строк по таблицам плюс ``drafts``.
     """
     db_path = os.path.join(base_path, "database.db")
     if not os.path.isfile(db_path):
         raise FileNotFoundError(f"нет database.db: {base_path}")
     _save_before_import(db_path)
+    logs_path = log_repo.get_logs_db_path(base_path)
+    logs_existed = os.path.isfile(logs_path)
 
     counts: dict[str, int] = {}
     conn = sqlite3.connect(db_path, timeout=30)
@@ -421,6 +426,17 @@ def clear_imported_results(base_path: str) -> dict[str, int]:
                 counts[table] = int(
                     conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
                 )
+                conn.execute(f'DELETE FROM "{table}"')
+            # Старые базы держали журнал и ошибки в основной: при импорте
+            # они тоже не нужны, иначе первый запуск перенесёт их в logs.db.
+            for table in ("app_log", "task_mistakes"):
+                if not _column_names(conn, table):
+                    continue
+                if not logs_existed:
+                    # logs.db ещё нет — эти строки и есть весь журнал.
+                    counts[table] = counts.get(table, 0) + int(
+                        conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0]
+                    )
                 conn.execute(f'DELETE FROM "{table}"')
             if _column_names(conn, "students"):
                 rows = conn.execute(
@@ -438,5 +454,13 @@ def clear_imported_results(base_path: str) -> dict[str, int]:
         conn.close()
 
     counts["drafts"] = drafts_repo.clear_all_drafts(base_path)
+    # Журнал и ошибки — в отдельной logs.db: чистим там, не трогая основную.
+    try:
+        if logs_existed:
+            _save_before_import(logs_path)
+        for key, value in log_repo.clear_all_logs(base_path).items():
+            counts[key] = counts.get(key, 0) + value
+    except Exception as exc:  # noqa: BLE001 — очистка журнала необязательна
+        print(f"[workspace] журнал не очищен: {exc}")
     _invalidate_after_import(base_path)
     return counts

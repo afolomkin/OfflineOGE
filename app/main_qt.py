@@ -10,6 +10,7 @@ if PACKAGE_DIR not in sys.path:
 from app import _state
 from app.core import db_guard, db_pool
 from app.core import settings_repo, tasks_repository, test_history_repo  # noqa: F401 — triggers _deps before Qt
+from app.core import settings_snapshot
 from app.core import single_instance
 from app.core import gui_metrics
 from app.core.app_paths import read_set_txt, resource_path
@@ -165,6 +166,62 @@ def _probe_busy(filepath: str) -> bool:
         return False
 
 
+def _safe_mode_settings(filepath: str) -> None:
+    """Настройки для безопасного режима, когда базу не прочитать.
+
+    Сначала берём локальный снимок последнего успешного запуска, иначе
+    вычисляем учебный год по календарю (граница — 1 сентября). Пустой год
+    раньше приводил к тому, что все разделы показывали данные всех лет.
+    """
+    snapshot = settings_snapshot.load_for(filepath)
+    year = str(snapshot.get("current_academic_year") or "").strip()
+    if not year:
+        year = settings_repo.academic_year_for_date()
+    _state.current_academic_year = year
+
+    start = str(snapshot.get("graph_start_date") or "").strip()
+    end = str(snapshot.get("graph_end_date") or "").strip()
+    if not start or not end:
+        try:
+            start, end = settings_repo.academic_year_to_date_range(year)
+        except (TypeError, ValueError):
+            start, end = "2022-09-01", "2026-12-31"
+    _state.GRAPH_START_DATE, _state.GRAPH_END_DATE = start, end
+
+    for attr, key in (
+        ("current_school", "current_school"),
+        ("subject_name", "subject_name"),
+    ):
+        value = str(snapshot.get(key) or "").strip()
+        if value and not str(getattr(_state, attr, "") or "").strip():
+            setattr(_state, attr, value)
+
+    try:
+        task_count = int(snapshot.get("max_tasks") or 0)
+    except (TypeError, ValueError):
+        task_count = 0
+    if task_count > 0:
+        _state.max_tasks = task_count
+
+
+def _remember_settings(filepath: str) -> None:
+    """Сохраняет снимок настроек для следующего безопасного режима."""
+    try:
+        settings_snapshot.save_for(
+            filepath,
+            {
+                "current_academic_year": getattr(_state, "current_academic_year", ""),
+                "graph_start_date": getattr(_state, "GRAPH_START_DATE", ""),
+                "graph_end_date": getattr(_state, "GRAPH_END_DATE", ""),
+                "current_school": getattr(_state, "current_school", ""),
+                "subject_name": getattr(_state, "subject_name", ""),
+                "max_tasks": getattr(_state, "max_tasks", 0),
+            },
+        )
+    except Exception:  # noqa: BLE001 — снимок не важнее запуска
+        pass
+
+
 def _bootstrap_state(*, probe_busy: bool = True):
     fp = read_set_txt()
     _state.filepath = os.path.normpath(fp) if fp else ""
@@ -183,9 +240,8 @@ def _bootstrap_state(*, probe_busy: bool = True):
     _state.db_busy_checked = time.monotonic()
     db_pool.set_degraded(busy)
     if busy:
-        print("[Qt] база занята: безопасный режим, настройки по умолчанию")
-        _state.GRAPH_START_DATE = "2022-09-01"
-        _state.GRAPH_END_DATE = "2026-12-31"
+        print("[Qt] база занята: безопасный режим, год и период из снимка")
+        _safe_mode_settings(_state.filepath)
         try:
             _state.utils = Utils(_state.filepath)
         except Exception as exc:  # noqa: BLE001 — без Utils окно всё равно нужно
@@ -199,11 +255,25 @@ def _bootstrap_state(*, probe_busy: bool = True):
     except Exception as exc:
         print(f"[Qt] настройки не предзагружены: {exc}")
 
+    # Год нужен и графику, и спискам учеников. Пустой год означает «все
+    # годы» во всех фильтрах, поэтому запасной вариант — по календарю.
+    try:
+        year = settings_repo.get_current_academic_year(_state.filepath)
+    except Exception as exc:
+        print(f"[Qt] учебный год не прочитан: {exc}")
+        year = ""
+    year = str(year or "").strip() or settings_repo.academic_year_for_date()
+    _state.current_academic_year = year
+    try:
+        default_start, default_end = settings_repo.academic_year_to_date_range(year)
+    except (TypeError, ValueError):
+        default_start, default_end = "2022-09-01", "2026-12-31"
+
     try:
         sd = settings_repo.get_date_range(
             _state.filepath,
-            default_start="2022-09-01",
-            default_end="2026-12-31",
+            default_start=default_start,
+            default_end=default_end,
         )
         if sd:
             _state.GRAPH_START_DATE, _state.GRAPH_END_DATE = sd
@@ -224,15 +294,40 @@ def _bootstrap_state(*, probe_busy: bool = True):
     except Exception as e:
         print(f"[schema] {e}")
 
+    # Журнал живёт в отдельной logs.db. При первом запуске новой версии
+    # старые app_log/task_mistakes один раз копируются туда; основная база
+    # остаётся нетронутой.
+    if _state.filepath and not getattr(_state, "db_busy", False):
+        try:
+            from app.core import log_repo
+
+            log_repo.init_logs_db(_state.filepath)
+        except Exception as exc:  # noqa: BLE001 — журнал не важнее запуска
+            print(f"[logs] {exc}")
+
+    # Записи, сохранённые старыми копиями без student_id, остаются «Без
+    # имени». Чиним их на старте: если база занята, следующий запуск или фон
+    # писателя попробует снова.
+    try:
+        if _state.filepath and not getattr(_state, "db_busy", False):
+            from app.core import history_repair
+
+            repaired = history_repair.repair_missing_students(
+                _state.filepath, timeout=2.0
+            )
+            if repaired:
+                print(f"[history] восстановлено записей без ФИО: {len(repaired)}")
+    except Exception as exc:
+        print(f"[history] {exc}")
+
     try:
         _state.utils = Utils(_state.filepath)
     except Exception as exc:
         print(f"[Qt] Utils не создан: {exc}")
 
     try:
-        _state.current_academic_year = settings_repo.get_current_academic_year(
-            _state.filepath
-        )
+        # current_academic_year уже прочитан выше (с запасным вариантом по
+        # дате), здесь только остальные настройки.
         _state.current_school = settings_repo.get_current_school(_state.filepath)
         _state.grade_thresholds = settings_repo.get_grade_thresholds(_state.filepath)
         _state.subject_name = settings_repo.get_subject_name(_state.filepath)
@@ -247,6 +342,9 @@ def _bootstrap_state(*, probe_busy: bool = True):
     except Exception as e:
         print(f"[subject_profile] {e}")
 
+    # Снимок для следующего запуска при занятой базе. Сохраняется после
+    # успешного чтения, чтобы в безопасном режиме был именно текущий год.
+    _remember_settings(_state.filepath)
     print(f"[Qt] Filepath: {_state.filepath}")
 
 
@@ -501,32 +599,6 @@ def _compute_scale():
         _state.SCALE_FACTOR = 1.0
 
 
-def _confirm_close_all(instances: list[single_instance.InstanceInfo]) -> bool:
-    """Диалог второго запуска: закрыть все копии или только это окно."""
-    box = QMessageBox()
-    box.setIcon(QMessageBox.Icon.Warning)
-    box.setWindowTitle("OfflineOGE уже запущена")
-    box.setText("Программа уже запущена на этом компьютере.")
-    details = single_instance.describe_instances(instances)
-    info = f"Найдено копий: {len(instances)}."
-    if details:
-        info += "\n" + details
-    info += (
-        "\n\nЗакрыть все копии и запустить эту?\n"
-        "Копии, которые висят в памяти без окна, тоже будут закрыты."
-    )
-    box.setInformativeText(info)
-    close_btn = box.addButton(
-        "Закрыть все копии", QMessageBox.ButtonRole.AcceptRole
-    )
-    exit_btn = box.addButton(
-        "Закрыть это окно", QMessageBox.ButtonRole.RejectRole
-    )
-    box.setDefaultButton(exit_btn)
-    box.exec()
-    return box.clickedButton() is close_btn
-
-
 def _notify_single_instance(title: str, text: str) -> None:
     QMessageBox.warning(None, title, text)
 
@@ -568,7 +640,6 @@ def main(ver=""):
         print(f"[update] отметка запуска: {exc}")
     if not single_instance.ensure_single_instance(
         ver or APP_VERSION,
-        confirm=_confirm_close_all,
         notify=_notify_single_instance,
     ):
         return

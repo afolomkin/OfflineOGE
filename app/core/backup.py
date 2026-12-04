@@ -15,20 +15,22 @@
 которая реально меняет базу. Ошибки никогда не пробрасываются наружу —
 приложение должно запускаться даже при занятом или недоступном файле.
 
-Хранение неодинаково для двух баз. ``database.db`` — это данные, которые
+Хранение неодинаково для трёх баз. ``database.db`` — это данные, которые
 нельзя нарисовать заново, поэтому держатся последние :data:`KEEP_BACKUPS`
 копий. ``drafts.db`` — промежуточные черновики (рисунки и рукописные
 решения текущей работы): полная копия каждого снимка бессмысленно раздувает
 папку, поэтому хранятся последние :data:`KEEP_DRAFTS` копий, а база больше
-:data:`DRAFTS_MAX_BACKUP_BYTES` не копируется целиком.
+:data:`DRAFTS_MAX_BACKUP_BYTES` не копируется целиком. ``logs.db`` — журнал
+действий и ошибки учеников: он небольшой, но и не критичен, поэтому
+хранятся последние :data:`KEEP_LOGS` копий.
 
 Восстановление выбирается в «Админка → Здоровье базы»:
-:func:`restore_from_backup` подменяет ``database.db`` (и ``drafts.db``, если
-копия с тем же штампом есть) после ``quick_check``; текущий файл остаётся
-рядом как ``.before-restore_<штамп>``, а провалившаяся проверка возвращает
-прежний файл. После восстановления приложение нужно перезапустить: помимо
-пула соединений существуют «сырые» ``sqlite3.connect`` в других модулях,
-закрыть которые эта функция не может.
+:func:`restore_from_backup` подменяет ``database.db`` (и ``drafts.db`` с
+``logs.db``, если копии с тем же штампом есть) после ``quick_check``;
+текущий файл остаётся рядом как ``.before-restore_<штамп>``, а провалившаяся
+проверка возвращает прежний файл. После восстановления приложение нужно
+перезапустить: помимо пула соединений существуют «сырые» ``sqlite3.connect``
+в других модулях, закрыть которые эта функция не может.
 """
 
 from __future__ import annotations
@@ -82,8 +84,12 @@ DRAFTS_MAX_BACKUP_BYTES = 200 * 1024 * 1024
 #: Не чаще одной автоматической копии в сутки (в часах).
 MIN_INTERVAL_HOURS = 20.0
 
-#: Файлы, которые имеет смысл сохранять: основная база и черновики.
-DATABASES = ("database.db", "drafts.db")
+#: Сколько последних копий ``logs.db`` хранить. Журнал нужен для разбора
+#: недавних сдач; глубокая история хранится в самой базе.
+KEEP_LOGS = 4
+
+#: Файлы, которые имеет смысл сохранять: основная база, черновики и журнал.
+DATABASES = ("database.db", "drafts.db", "logs.db")
 
 
 @dataclass(frozen=True)
@@ -488,7 +494,12 @@ def create_backup(
                     error=detail,
                 )
             created.append(target)
-            file_keep = KEEP_DRAFTS if name == "drafts.db" else keep
+            if name == "drafts.db":
+                file_keep = KEEP_DRAFTS
+            elif name == "logs.db":
+                file_keep = KEEP_LOGS
+            else:
+                file_keep = keep
             removed.extend(_prune(directory, stem, file_keep))
 
         if not created:
@@ -687,11 +698,13 @@ def restore_from_backup(
     # битая копия не должна оставить базу в половинчатом состоянии.
     pairs: list[tuple[str, str]] = [(source, _base_name_of_copy(source))]
     if restore_drafts and pairs[0][1] == "database.db":
-        draft_copy = os.path.join(
-            directory, f"drafts_{_stamp_of_copy(source)}{BACKUP_EXT}"
-        )
+        stamp = _stamp_of_copy(source)
+        draft_copy = os.path.join(directory, f"drafts_{stamp}{BACKUP_EXT}")
         if os.path.isfile(draft_copy):
             pairs.append((draft_copy, "drafts.db"))
+        logs_copy = os.path.join(directory, f"logs_{stamp}{BACKUP_EXT}")
+        if os.path.isfile(logs_copy):
+            pairs.append((logs_copy, "logs.db"))
 
     for src, _name in pairs:
         ok, message = verify_backup(src)

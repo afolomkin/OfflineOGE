@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""Снять зависший замок общей базы OfflineOGE на файловом сервере.
+
+Зачем это нужно
+---------------
+Когда Windows-клиент падает или теряет сеть в момент записи, SQLite-лок
+может остаться у сессии ``smbd`` на сервере. Клиент его уже не отпустит:
+перезагрузка компьютера и закрытие программы не помогают, а все остальные
+копии уходят в безопасный режим. Лечится перезапуском Samba.
+
+Что делает скрипт
+-----------------
+1. Проверяет, принимает ли ``database.db`` запись: открывает соединение и
+   делает ``BEGIN IMMEDIATE`` + ``ROLLBACK`` (данные не меняются).
+2. Если база свободна — ничего не делает и выходит с кодом 0.
+3. Если запись не проходит — проверяет ``--locks``: свежий heartbeat
+   текущего владельца ``write.lock`` означает живого писателя, и тогда
+   перезапуска нет. Но если сам замок старше ``--max-lock-age`` (5 минут),
+   клиент считается зависшим: heartbeat у него обновляет отдельный поток,
+   а запись в базу стоит.
+4. Зависший замок heartbeat не обновляет, поэтому для него работает
+   ``--grace N``: база должна быть занята непрерывно N секунд, и только
+   потом перезапускается ``smbd`` (через sudo, если запущен не от root).
+   После перезапуска скрипт проверяет запись ещё раз.
+5. Чтобы не устраивать шторм перезапусков, после одной попытки
+   выдерживает паузу ``--cooldown`` секунд.
+
+Запуск
+------
+    offlineoge-dblock-fix --check    # 0 — свободна, 1 — занята, 2 — нет файла
+    offlineoge-dblock-fix --now      # проверить и при необходимости перезапустить
+    offlineoge-dblock-fix --force    # перезапустить, не проверяя
+
+Скрипт рассчитан на Python 3.6+ (Ubuntu 18.04): без синтаксиса новее.
+
+Установка и пример таймера systemd — в docs/smb_restart.md.
+"""
+
+import argparse
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+from typing import List, Optional, Tuple
+
+# Вывод уходит в journald/SSH-канал. Явный UTF-8 не зависит от локали
+# сервера: иначе русские сообщения могли уронить скрипт на ASCII-локали.
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except (AttributeError, OSError):
+    pass
+
+DEFAULT_DB = os.environ.get(
+    "OFFLINEOGE_DB", "/srv/offlineoge/base/database.db"
+)
+DEFAULT_SERVICE = os.environ.get("OFFLINEOGE_SMB_SERVICE", "smbd")
+DEFAULT_STAMP = os.environ.get(
+    "OFFLINEOGE_DBLOCK_STAMP", "/run/offlineoge-dblock-fix.stamp"
+)
+DEFAULT_COOLDOWN = 120.0
+DEFAULT_BUSY_STAMP = os.environ.get(
+    "OFFLINEOGE_DBLOCK_BUSY_STAMP", "/run/offlineoge-dblock-busy.stamp"
+)
+#: Каталог замков ``<данные>/locks``. По свежим ``hb.*`` видно живого
+#: писателя: тогда перезапуск оборвал бы его транзакцию.
+DEFAULT_LOCKS = os.environ.get("OFFLINEOGE_LOCKS", "")
+#: Heartbeat моложе этого окна считается признаком живой записи, секунд.
+DEFAULT_LIVE_WINDOW = 20.0
+#: Имя файла-замка в каталоге ``locks``.
+LOCK_NAME = "write.lock"
+#: Замок старше этого возраста считается зависшим, даже если heartbeat
+#: продолжает обновляться. Так выглядит клиент, застрявший в commit():
+#: его фоновый поток ещё пишет heartbeat, а запись в базу не движется.
+DEFAULT_MAX_LOCK_AGE = 300.0
+
+
+def log(message: str) -> None:
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    print(f"{stamp} offlineoge-dblock-fix: {message}", flush=True)
+
+
+def result(kind: str) -> None:
+    """Машиночитаемая строка для кнопки в админ-панели.
+
+    Человеческие сообщения остаются в журнале, а ``RESULT=`` позволяет
+    интерфейсу отличить «перезапустили» от «база и так была свободна».
+    """
+    print(f"RESULT={kind}", flush=True)
+
+
+def probe_write(database: str, timeout: float) -> Tuple[bool, str]:
+    """Пробует взять блокировку записи. Данные не меняются."""
+    if not os.path.isfile(database):
+        return False, f"файл не найден: {database}"
+    connection = None
+    try:
+        connection = sqlite3.connect(database, timeout=timeout)
+        connection.execute("PRAGMA busy_timeout = %d" % int(timeout * 1000))
+        connection.execute("BEGIN IMMEDIATE")
+        connection.rollback()
+        return True, ""
+    except sqlite3.Error as exc:
+        return False, str(exc)
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
+
+
+def read_lock_token(locks: str) -> str:
+    """Токен владельца из ``write.lock`` (пустая строка, если файла нет)."""
+    try:
+        with open(
+            os.path.join(locks, LOCK_NAME), "r", encoding="utf-8-sig"
+        ) as stream:
+            data = json.load(stream)
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    return str(data.get("token") or "")
+
+
+def write_lock_age(locks: str) -> float:
+    """Возраст ``write.lock`` по часам сервера, секунд (0 — файла нет)."""
+    try:
+        age = time.time() - os.path.getmtime(os.path.join(locks, LOCK_NAME))
+    except OSError:
+        return 0.0
+    return max(0.0, age)
+
+
+def find_live_writer(locks: str, window: float) -> Tuple[str, float]:
+    """Ищет свежий heartbeat владельца: ``(токен, возраст)``.
+
+    Клиент обновляет ``hb.<token>`` каждые несколько секунд, пока держит
+    замок записи. Свежий файл означает живую запись: перезапуск Samba
+    оборвал бы транзакцию ученика, поэтому такой случай не трогаем.
+
+    Проверяется heartbeat именно текущего владельца ``write.lock``:
+    старые ``hb.*`` от прошлых запусков не должны выглядеть живыми.
+    """
+    token = read_lock_token(locks)
+    if not token:
+        # Без write.lock живого писателя нет; старые hb.* не в счёт.
+        return "", 0.0
+    try:
+        age = time.time() - os.path.getmtime(
+            os.path.join(locks, "hb." + token)
+        )
+    except OSError:
+        return "", 0.0
+    if age > window:
+        return "", 0.0
+    return token, max(0.0, age)
+
+
+def read_stamp(path: str) -> float:
+    try:
+        with open(path, "r", encoding="ascii") as stream:
+            return float(stream.read().strip() or 0)
+    except (OSError, ValueError):
+        return 0.0
+
+
+def write_stamp(path: str, moment: float) -> None:
+    try:
+        with open(path, "w", encoding="ascii") as stream:
+            stream.write(f"{moment:.0f}")
+    except OSError as exc:
+        log(f"не удалось записать отметку {path}: {exc}")
+
+
+def clear_stamp(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def restart_smb(service: str) -> bool:
+    command = ["systemctl", "restart", service]
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        command = ["sudo", "-n", *command]
+    log("перезапускаю службу: " + " ".join(command))
+    try:
+        result = subprocess.run(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            universal_newlines=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log(f"ошибка запуска systemctl: {exc}")
+        return False
+    output = (result.stdout or "").strip()
+    error = (result.stderr or "").strip()
+    if result.returncode != 0:
+        log(f"systemctl вернул код {result.returncode}: {error or output}")
+        return False
+    if error:
+        log(f"systemctl: {error}")
+    return True
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Снять зависший замок базы OfflineOGE на сервере."
+    )
+    parser.add_argument("--path", default=DEFAULT_DB, help="путь к database.db")
+    parser.add_argument(
+        "--service", default=DEFAULT_SERVICE, help="имя службы Samba"
+    )
+    parser.add_argument(
+        "--timeout", type=float, default=2.0, help="таймаут пробы, секунд"
+    )
+    parser.add_argument(
+        "--cooldown",
+        type=float,
+        default=DEFAULT_COOLDOWN,
+        help="пауза между перезапусками, секунд",
+    )
+    parser.add_argument(
+        "--stamp", default=DEFAULT_STAMP, help="файл отметки последнего перезапуска"
+    )
+    parser.add_argument(
+        "--grace",
+        type=float,
+        default=0.0,
+        help=(
+            "сколько секунд база должна оставаться занятой, прежде чем "
+            "перезапускать (для таймера; 0 — сразу)"
+        ),
+    )
+    parser.add_argument(
+        "--busy-stamp",
+        default=DEFAULT_BUSY_STAMP,
+        help="файл отметки «база занята с …» для --grace",
+    )
+    parser.add_argument(
+        "--locks",
+        default=DEFAULT_LOCKS,
+        help=(
+            "каталог <данные>/locks: не перезапускать, пока в нём свежий "
+            "heartbeat живого писателя"
+        ),
+    )
+    parser.add_argument(
+        "--live",
+        type=float,
+        default=DEFAULT_LIVE_WINDOW,
+        help="сколько секунд heartbeat считается свежим",
+    )
+    parser.add_argument(
+        "--max-lock-age",
+        type=float,
+        default=DEFAULT_MAX_LOCK_AGE,
+        help=(
+            "замок старше этого возраста считается зависшим даже при "
+            "свежем heartbeat, секунд (0 — не проверять)"
+        ),
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--check", action="store_true", help="только проверить (0/1)"
+    )
+    mode.add_argument(
+        "--now", action="store_true", help="перезапустить, если база занята"
+    )
+    mode.add_argument(
+        "--force", action="store_true", help="перезапустить без проверки"
+    )
+    args = parser.parse_args(argv)
+
+    if not args.now and not args.check:
+        # Таймер и кнопка используют --now; без режима ведём себя так же.
+        args.now = True
+
+    if not os.path.isfile(args.path):
+        # Неверный путь не должен превращаться в «база занята» и
+        # перезапуск Samba на каждом тике таймера.
+        log(f"файл базы не найден: {args.path} (проверьте --path)")
+        result("missing")
+        return 2
+
+    writable, message = probe_write(args.path, args.timeout)
+    if writable:
+        clear_stamp(args.busy_stamp)
+        if args.check:
+            log(f"база свободна: {args.path}")
+            result("check_free")
+        elif args.force:
+            log("база свободна; --force всё равно перезапускает службу")
+            if not restart_smb(args.service):
+                result("failed")
+                return 1
+            result("forced")
+        else:
+            log(f"база свободна, перезапуск не нужен: {args.path}")
+            result("free")
+        return 0
+
+    if args.check:
+        log(f"БАЗА ЗАНЯТА: {message}")
+        result("check_busy")
+        return 1
+
+    log(f"запись в базу не проходит: {message}")
+
+    # Живой писатель держит замок сам и обновляет heartbeat. Перезапуск
+    # сейчас оборвал бы его транзакцию (импорт, массовое сохранение).
+    # Зависший замок, наоборот, heartbeat не обновляет — его снимаем.
+    # Отдельная страховка: клиент, застрявший в commit()/сетевом вызове,
+    # heartbeat продолжает обновлять, хотя запись не двигается. Поэтому
+    # замок старше --max-lock-age тоже считается зависшим.
+    if args.locks and not args.force:
+        writer, writer_age = find_live_writer(args.locks, args.live)
+        if writer:
+            lock_age = write_lock_age(args.locks)
+            if args.max_lock_age > 0 and lock_age > args.max_lock_age:
+                log(
+                    f"heartbeat {writer} свежий ({(writer_age):.0f} с), но "
+                    f"замок висит {lock_age:.0f} с (предел "
+                    f"{args.max_lock_age:.0f}) — клиент завис, "
+                    "перезапускаю"
+                )
+            else:
+                log(
+                    f"база занята, но её пишет живой клиент {writer} "
+                    f"(heartbeat {writer_age:.0f} с) — не перезапускаю"
+                )
+                result("waiting")
+                return 0
+
+    # Явный --force не ждёт: администратор уже решил перезапускать.
+    if args.grace > 0 and not args.force:
+        # Долгая, но живая запись (импорт, массовое сохранение) тоже не
+        # пускает BEGIN IMMEDIATE. Перезапускать Samba из-за неё нельзя:
+        # ждём, пока база будет занята непрерывно всё время grace.
+        first = read_stamp(args.busy_stamp)
+        now = time.time()
+        if not first:
+            write_stamp(args.busy_stamp, now)
+            log(f"база занята; жду {args.grace:.0f} с перед перезапуском")
+            result("waiting")
+            return 0
+        elapsed = max(0.0, now - first)
+        if elapsed < args.grace:
+            log(
+                f"база занята {elapsed:.0f} с из {args.grace:.0f} — жду, "
+                "возможно идёт долгая запись"
+            )
+            result("waiting")
+            return 0
+        log(f"база занята непрерывно {elapsed:.0f} с — пора перезапускать")
+
+    if not args.force:
+        last = read_stamp(args.stamp)
+        if last and time.time() - last < args.cooldown:
+            log(
+                "перезапуск уже был "
+                f"{time.time() - last:.0f} с назад — жду кулдаун"
+            )
+            result("cooldown")
+            return 0
+
+    if not restart_smb(args.service):
+        # Неудачная попытка тоже запускает кулдаун: иначе таймер будет
+        # дёргать systemctl каждые 20 секунд.
+        write_stamp(args.stamp, time.time())
+        result("failed")
+        return 1
+    write_stamp(args.stamp, time.time())
+    clear_stamp(args.busy_stamp)
+
+    # Даём Samba закрыть старые сессии и проверяем ещё раз.
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        time.sleep(1.0)
+        writable, message = probe_write(args.path, args.timeout)
+        if writable:
+            log("после перезапуска база снова принимает запись")
+            result("restarted")
+            return 0
+    log(f"после перезапуска база всё ещё занята: {message}")
+    result("failed")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

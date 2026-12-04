@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import atexit
-import os
 import threading
 import time
 
@@ -67,11 +66,12 @@ def _write(batch: list[str]) -> None:
         filepath = getattr(_state, "filepath", "")
         if not filepath:
             return
+        from app.core import log_repo
         from app.core.db_pool import get_connection
         from app.core.utils import Utils
 
         utils = getattr(_state, "utils", None) or Utils(filepath)
-        db_path = os.path.join(filepath, "database.db")
+        db_path = log_repo.get_logs_db_path(filepath)
         conn = get_connection(db_path)
         for text in batch:
             utils.filelog(text, connection=conn)

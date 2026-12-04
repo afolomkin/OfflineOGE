@@ -97,24 +97,6 @@ _MAIN_SCHEMA = (
     )
     """,
     """
-    CREATE TABLE IF NOT EXISTS app_log (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        created_at TEXT NOT NULL,
-        action TEXT NOT NULL,
-        computer_name TEXT,
-        hostname TEXT,
-        ip_address TEXT,
-        username TEXT
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS task_mistakes (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        created_at TEXT NOT NULL,
-        task_path TEXT NOT NULL
-    )
-    """,
-    """
     CREATE TABLE IF NOT EXISTS computer_names (
         computer_name TEXT PRIMARY KEY,
         display_name  TEXT NOT NULL,
@@ -150,8 +132,6 @@ _INDEXES = (
     # Для поиска достаточно обычного индекса.
     "CREATE INDEX IF NOT EXISTS idx_tasks_image_path ON tasks(image_path)",
     "CREATE INDEX IF NOT EXISTS idx_tasks_active ON tasks(active)",
-    "CREATE INDEX IF NOT EXISTS idx_task_mistakes_task_path "
-    "ON task_mistakes(task_path)",
     "CREATE INDEX IF NOT EXISTS idx_test_history_student ON test_history(student_id)",
     "CREATE INDEX IF NOT EXISTS idx_test_history_date ON test_history(test_date)",
     # Поиск ученика идёт как COALESCE(klass,'')/COALESCE(och,'')=? — SQLite
@@ -164,8 +144,6 @@ _INDEXES = (
     # покрывает только (task_id, skill_id).
     "CREATE INDEX IF NOT EXISTS idx_task_skills_skill_id "
     "ON task_skills(skill_id)",
-    # Журнал фильтруется по периоду created_at >= ? и считает MIN/MAX.
-    "CREATE INDEX IF NOT EXISTS idx_app_log_created_at ON app_log(created_at)",
     # Последние работы ученика сортируются по выражениям
     # COALESCE(finished_at,'')/COALESCE(test_date,''): индекс по выражениям
     # отдаёт порядок сразу и убирает temp b-tree из сортировки.
@@ -290,26 +268,20 @@ def _add_columns(
     return added
 
 
-def _backfill_finished_at(conn: sqlite3.Connection) -> None:
+def _backfill_finished_at(conn: sqlite3.Connection, base_path: str) -> None:
     """Проставляет момент сдачи старым записям по журналу действий.
 
     В ``app_log`` каждая сдача оставила строку «Тест завершён: … вариант
     №<id>» со временем. Журнал короче истории тестов, поэтому у старых
-    записей время остаётся пустым — они встают по дате.
+    записей время остаётся пустым — они встают по дате. Журнал теперь в
+    отдельной ``logs.db``, но у старых папок читается из ``database.db``.
     """
+    from app.core import log_repo
+
     try:
-        rows = conn.execute(
-            "SELECT created_at, action FROM app_log "
-            "WHERE action LIKE 'Тест завершён%' ORDER BY created_at"
-        ).fetchall()
-    except sqlite3.Error:
+        stamps = log_repo.finished_at_stamps(base_path)
+    except Exception:
         return
-    stamps: dict[int, str] = {}
-    for created_at, action in rows:
-        match = re.search(r"вариант\s*№\s*(\d+)", action or "")
-        if not match or not created_at:
-            continue
-        stamps[int(match.group(1))] = str(created_at)
     for variant_id, stamp in stamps.items():
         try:
             conn.execute(
@@ -410,7 +382,7 @@ def ensure_full_schema(base_path: str, *, timeout: float = 15.0) -> str:
 
         history_added = _add_columns(conn, "test_history", _TEST_HISTORY_COLUMNS)
         if "finished_at" in history_added:
-            _backfill_finished_at(conn)
+            _backfill_finished_at(conn, base_path)
         if "academic_year" in history_added:
             conn.execute(
                 """

@@ -53,6 +53,7 @@ class DuplicateGroup:
 class HealthReport:
     database_size: int = 0
     drafts_size: int = 0
+    logs_size: int = 0
     counts: tuple[CountItem, ...] = ()
     orphan_count: int = 0
     orphan_examples: tuple[OrphanTest, ...] = ()
@@ -129,12 +130,45 @@ def count_items(conn: sqlite3.Connection) -> tuple[CountItem, ...]:
         items.append(CountItem("Навыки", "skills", _count(conn, "skills")))
     if _table_exists(conn, "messages"):
         items.append(CountItem("Сообщения", "messages", _count(conn, "messages")))
-    if _table_exists(conn, "app_log"):
-        items.append(CountItem("Записи журнала", "app_log", _count(conn, "app_log")))
-    if _table_exists(conn, "task_mistakes"):
-        items.append(
-            CountItem("Ошибки учеников", "task_mistakes", _count(conn, "task_mistakes"))
-        )
+    return tuple(items)
+
+
+def log_counts(base_path: str, fallback: sqlite3.Connection | None = None) -> tuple[CountItem, ...]:
+    """Счётчики журнала и ошибок — из ``logs.db``, иначе из старой базы.
+
+    ``fallback`` — открытое соединение с ``database.db``: до переноса журнал
+    лежал там, и страница «Здоровье базы» должна показывать его и в старой
+    папке.
+    """
+    from app.core import log_repo
+
+    conn = None
+    path = log_repo.get_logs_db_path(base_path)
+    if os.path.isfile(path):
+        try:
+            conn = sqlite3.connect(sqlite_uri(path, mode="ro"), uri=True, timeout=0.5)
+        except sqlite3.Error:
+            conn = None
+    owned = conn is not None
+    if conn is None:
+        conn = fallback
+    if conn is None:
+        return ()
+    items: list[CountItem] = []
+    try:
+        if _table_exists(conn, "app_log"):
+            items.append(CountItem("Записи журнала", "app_log", _count(conn, "app_log")))
+        if _table_exists(conn, "task_mistakes"):
+            items.append(
+                CountItem(
+                    "Ошибки учеников",
+                    "task_mistakes",
+                    _count(conn, "task_mistakes"),
+                )
+            )
+    finally:
+        if owned:
+            conn.close()
     return tuple(items)
 
 
@@ -216,6 +250,7 @@ def build_report(base_path: str, *, orphan_limit: int = 200) -> HealthReport:
     """Полный снимок состояния базы. Никогда не бросает исключений."""
     database = _database_path(base_path)
     drafts = os.path.join(base_path, "drafts.db")
+    logs = os.path.join(base_path, "logs.db")
     if not base_path or not os.path.isfile(database):
         return HealthReport(
             integrity_ok=False,
@@ -240,12 +275,13 @@ def build_report(base_path: str, *, orphan_limit: int = 200) -> HealthReport:
         return HealthReport(
             database_size=_file_size(database),
             drafts_size=_file_size(drafts),
+            logs_size=_file_size(logs),
             integrity_ok=False,
             integrity_message=f"база не читается: {exc}",
             error=f"база не читается: {exc}",
         )
     try:
-        counts = count_items(conn)
+        counts = count_items(conn) + log_counts(base_path, conn)
         orphans = orphan_count(conn)
         examples = orphan_tests(conn, limit=orphan_limit)
         duplicates = duplicate_students(conn)
@@ -257,6 +293,7 @@ def build_report(base_path: str, *, orphan_limit: int = 200) -> HealthReport:
     return HealthReport(
         database_size=_file_size(database),
         drafts_size=_file_size(drafts),
+        logs_size=_file_size(logs),
         counts=counts,
         orphan_count=orphans,
         orphan_examples=examples,

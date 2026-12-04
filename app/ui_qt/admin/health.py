@@ -294,8 +294,9 @@ class HealthPage(QWidget):
             _hint(
                 f"Автоматически — раз в сутки при запуске программы "
                 f"(и обязательно перед обновлением схемы). Хранится "
-                f"{backup.KEEP_BACKUPS} копий database.db и "
-                f"{backup.KEEP_DRAFTS} копии drafts.db: черновики — "
+                f"{backup.KEEP_BACKUPS} копий database.db, "
+                f"{backup.KEEP_DRAFTS} копии drafts.db и "
+                f"{backup.KEEP_LOGS} копии logs.db: черновики — "
                 f"промежуточные данные, а база крупнее "
                 f"{human_size(backup.DRAFTS_MAX_BACKUP_BYTES)} не "
                 f"копируется. Выберите копию: «Проверить» читает её, "
@@ -386,7 +387,8 @@ class HealthPage(QWidget):
             detail = (
                 f"quick_check: ok · схема v{report.schema_version} · "
                 f"база {human_size(report.database_size)}, "
-                f"черновики {human_size(report.drafts_size)}"
+                f"черновики {human_size(report.drafts_size)}, "
+                f"журнал {human_size(report.logs_size)}"
             )
         else:
             first_line = report.integrity_message.splitlines()[0] if report.integrity_message else ""
@@ -615,7 +617,15 @@ class HealthPage(QWidget):
         if gate.held_by_me:
             state = "эта копия программы"
         elif gate.stale:
-            state = "не отвечает, будет перехвачен"
+            reasons = []
+            if gate.age > write_lock.LEASE_TTL_SECONDS:
+                reasons.append("heartbeat молчит")
+            if gate.lease_age > write_lock.MAX_LEASE_SECONDS:
+                reasons.append("замок старше предела")
+            state = "не отвечает"
+            if reasons:
+                state += f": {', '.join(reasons)}"
+            state += "; проба снимет его, если база свободна"
         else:
             state = "работает"
         age_text = "меньше секунды" if gate.age < 1.0 else f"{gate.age:.0f} с"
@@ -750,39 +760,10 @@ class HealthPage(QWidget):
             )
 
     def _show_lock_help(self) -> None:
-        state = "включён" if db_guard.is_installed() else "выключен"
         QMessageBox.information(
             self,
             "Если база заблокирована",
-            "1. Нажмите «Проверить блокировку» и посмотрите строку «Кто "
-            "пишет в базу». Если время заявки давно не обновлялось, этот "
-            "компьютер и держит блокировку: закройте на нём программу "
-            "(диспетчер задач → OfflineOGE) или перезагрузите его.\n"
-            "2. Если заявок нет, блокировку держит старая версия программы, "
-            "копирование файла, антивирус или служба файлового сервера.\n"
-            "3. Где лежит папка данных:\n"
-            "   • Windows-сервер или обычный ПК — перезапустите службу "
-            "«Сервер» (LanmanServer) либо компьютер;\n"
-            "   • Linux/Samba (например, SCHOOL-SERVER) — на сервере: "
-            "«sudo smbstatus --locks», затем «sudo systemctl restart smbd» "
-            "(или «sudo kill -9 <pid>» только для зависшей сессии);\n"
-            "   • NAS — перезапустите службу SMB в веб-панели.\n"
-            "4. Чтобы зависшие сессии отпускали блокировку сами, на Samba "
-            "добавьте «deadtime = 10» в раздел [global] файла "
-            "/etc/samba/smb.conf и выполните «sudo systemctl reload smbd».\n"
-            "5. Питание сервера не выключайте: оборванная запись оставляет "
-            "журнал, и база восстанавливается при следующем открытии.\n\n"
-            f"Сторож базы: {state}, порог {db_guard.stuck_seconds():.0f} с. "
-            "Когда незавершённая запись задерживается дольше порога, сторож "
-            "пишет предупреждение в журнал ошибок и в журнал сторожа, "
-            "продолжает ждать и повторяет мягкое прерывание запроса не чаще, "
-            f"чем раз в {db_guard.INTERRUPT_RETRY_SECONDS:.0f} с. Программу "
-            "он не закрывает: чтобы освободить базу, закройте копию, которая "
-            "её держит, или перезагрузите тот компьютер.\n"
-            "Длительные операции (импорт учеников, массовое сохранение) "
-            "вмешательство подавляют: пока такая операция идёт, сторож запрос "
-            "не прерывает и предупреждений не показывает.\n\n"
-            f"Журнал сторожа: {db_guard.log_path()}",
+            "sudo systemctl restart smbd",
         )
 
     def _open_watchdog_log(self) -> None:

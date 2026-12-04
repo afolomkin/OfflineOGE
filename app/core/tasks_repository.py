@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import sqlite3
 
-from app.core import ref_cache, schema_probe
+from app.core import log_repo, ref_cache, schema_probe
 from app.core.db_pool import (
     DEFAULT_TIMEOUT,
     SCREEN_TIMEOUT,
@@ -30,6 +30,14 @@ CREATE TABLE IF NOT EXISTS tasks (
 def get_database_path(base_path):
     """Возвращает путь к database.db."""
     return os.path.join(base_path, "database.db")
+
+
+def _drop_mistakes(base_path, paths) -> None:
+    """Убирает ошибки удалённых заданий из ``logs.db`` (необязательный шаг)."""
+    try:
+        log_repo.delete_mistakes_by_paths(base_path, [str(p) for p in paths])
+    except Exception as exc:  # noqa: BLE001 — журнал не должен мешать удалению
+        print(f"[tasks] ошибки удалённых заданий не убраны: {exc}")
 
 
 _TASK_COLUMNS = {
@@ -252,11 +260,6 @@ def delete_tasks_without_files(base_path):
                 "DELETE FROM task_skills WHERE task_id = ?",
                 [(path,) for path in path_variants],
             )
-        if "task_mistakes" in tables:
-            conn.executemany(
-                "DELETE FROM task_mistakes WHERE task_path = ?",
-                [(path,) for path in path_variants],
-            )
         conn.executemany(
             "DELETE FROM tasks WHERE id = ?",
             [(task_id,) for task_id in ids],
@@ -267,6 +270,9 @@ def delete_tasks_without_files(base_path):
     except sqlite3.Error:
         _reset_connection(db_path)
         raise
+    # Ошибки учеников теперь в logs.db: их удаление в основную транзакцию
+    # не входит, чтобы сбой журнала не отменял удаление заданий.
+    _drop_mistakes(base_path, path_variants)
     return paths
 
 
@@ -505,11 +511,6 @@ def delete_tasks_by_ids(base_path, task_ids):
                 "DELETE FROM task_skills WHERE task_id = ?",
                 [(path,) for path in sorted(path_variants)],
             )
-        if "task_mistakes" in tables:
-            conn.executemany(
-                "DELETE FROM task_mistakes WHERE task_path = ?",
-                [(path,) for path in sorted(path_variants)],
-            )
         conn.executemany(
             "DELETE FROM tasks WHERE id = ?",
             [(task_id,) for task_id in ids],
@@ -520,6 +521,8 @@ def delete_tasks_by_ids(base_path, task_ids):
     except sqlite3.Error:
         _reset_connection(db_path)
         raise
+    # Ошибки учеников живут в logs.db — отдельной транзакцией.
+    _drop_mistakes(base_path, path_variants)
     return paths
 
 

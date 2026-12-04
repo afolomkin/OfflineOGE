@@ -108,7 +108,14 @@ class StudentSelector(QWidget):
             # результат всегда свежий после записи в базу.
             academic_year = _state.current_academic_year or None
             students = read_students_from_db(db_path, academic_year=academic_year)
-            if not students and academic_year:
+            # Запасной «все годы» — только в обычном режиме. В безопасном
+            # режиме список должен оставаться за текущий учебный год, иначе
+            # ученики всех лет снова смешиваются.
+            if (
+                not students
+                and academic_year
+                and not getattr(_state, "db_busy", False)
+            ):
                 students = read_students_from_db(db_path)
         except Exception as ex:  # noqa: BLE001
             log_ui_error("Не удалось прочитать список учеников из базы", ex)

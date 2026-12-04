@@ -98,19 +98,8 @@ class TheoryDialog(QDialog):
         remove_window_close_button(self)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.setMinimumSize(360, 280)
-
-        screen = QApplication.primaryScreen()
-        if screen is not None:
-            available = screen.availableGeometry()
-            width = max(360, min(1000, available.width() - 40))
-            height = max(280, min(800, available.height() - 40))
-            self.resize(width, height)
-            self.move(
-                available.center().x() - width // 2,
-                available.center().y() - height // 2,
-            )
-        else:
-            self.resize(1000, 800)
+        self.resize(1000, 800)
+        self.setWindowState(self.windowState() | Qt.WindowMaximized)
         page_background(self)
 
         layout = QVBoxLayout(self)

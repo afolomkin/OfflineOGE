@@ -29,6 +29,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
+from datetime import date, datetime
 
 from app.core.db_pool import (
     DEGRADED_TIMEOUT,
@@ -462,10 +463,35 @@ def format_academic_year_dates(year: str) -> str:
     ``'2026-2027'`` → ``'с 01.09.2026 по 31.08.2027'``.
     """
     start, end = academic_year_to_date_range(year)
-    from datetime import datetime
     s = datetime.strptime(start, "%Y-%m-%d").strftime("%d.%m.%Y")
     e = datetime.strptime(end, "%Y-%m-%d").strftime("%d.%m.%Y")
     return f"с {s} по {e}"
+
+
+def academic_year_for_date(when=None) -> str:
+    """Учебный год по календарной дате: граница — 1 сентября.
+
+    Нужен как запасной вариант, когда база занята и настройку прочитать
+    нельзя. ``2026-12-03`` → ``'2026-2027'``.
+    """
+    if when is None:
+        day = date.today()
+    elif isinstance(when, datetime):
+        day = when.date()
+    else:
+        day = when
+    start = day.year if day.month >= 9 else day.year - 1
+    return f"{start}-{start + 1}"
+
+
+def get_effective_academic_year(base_path: str) -> str:
+    """Текущий учебный год из базы, а если он не задан — по дате."""
+    year = ""
+    try:
+        year = get_current_academic_year(base_path)
+    except Exception:  # noqa: BLE001 — безопасный режим важнее точности
+        year = ""
+    return year.strip() or academic_year_for_date()
 
 
 def get_current_school(base_path: str) -> str:

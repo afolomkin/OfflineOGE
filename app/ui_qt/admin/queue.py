@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core.action_log import log_action
 from app.core import pending_sessions, program_sync, result_queue
+from app.core import computer_names
 from app.ui_qt.common import ask_yes_no
 from app.ui_qt.design.widgets import Card, fit_table_columns, make_button
 from app.ui_qt.stats.common import (
@@ -96,6 +97,12 @@ def _entry_key(entry: result_queue.QueueEntry) -> str:
     return entry.uid or entry.path
 
 
+def _cached_computer_names(base_path: str) -> dict[str, str]:
+    """Копия имён компьютеров; пусто, если модуль ещё старого образца."""
+    getter = getattr(computer_names, "cached_names", None)
+    return getter(base_path) if callable(getter) else {}
+
+
 def _scan_data_junk(base_path: str) -> list[tuple[str, int, str]]:
     """Лишние файлы в папке данных: имя, размер, тип.
 
@@ -135,6 +142,8 @@ class QueuePage(QWidget):
         self._rows: list[result_queue.QueueEntry] = []
         self._display_rows: list[result_queue.QueueEntry] = []
         self._sent: dict[str, result_queue.QueueEntry] = {}
+        #: Сохранённые понятные имена компьютеров (без запроса к базе).
+        self._computer_names: dict[str, str] = {}
         self._build_ui()
         self.refresh()
 
@@ -190,6 +199,7 @@ class QueuePage(QWidget):
 
         self.table = stats_table(
             [
+                "Компьютер",
                 "Ученик",
                 "Класс",
                 "Вариант",
@@ -278,8 +288,17 @@ class QueuePage(QWidget):
         """Перечитывает очередь и папку данных, сбрасывает отметки отправки."""
         self._sent.clear()
         self._rows = result_queue.list_queue()
+        self._computer_names = (
+            _cached_computer_names(self.filepath) if self.filepath else {}
+        )
         self._load_junk()
         self._populate()
+
+    def _shown_computer(self, entry: result_queue.QueueEntry) -> str:
+        """Понятное имя компьютера: из копии имён, иначе настоящее."""
+        return computer_names.lookup(
+            self._computer_names, entry.computer_name
+        ) or "—"
 
     def _key(self, entry: result_queue.QueueEntry) -> str:
         return _entry_key(entry)
@@ -303,6 +322,7 @@ class QueuePage(QWidget):
             error_text = (entry.error or "").strip()
             error_cell = error_text.splitlines()[0][:120] if error_text else "—"
             values = (
+                self._shown_computer(entry),
                 entry.student_name or "—",
                 entry.klass or "—",
                 entry.variant or "—",
@@ -313,9 +333,9 @@ class QueuePage(QWidget):
             )
             for col, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
-                if col != 6:
+                if col != 7:
                     item.setTextAlignment(Qt.AlignCenter)
-                if col == 5:
+                if col == 6:
                     color = status_color.get(
                         STATUS_SENT if sent else entry.status, Theme.TEXT_SECONDARY
                     )
@@ -333,8 +353,8 @@ class QueuePage(QWidget):
         )
 
         if rows:
-            fit_table_columns(self.table, min_width=70, max_width=260, fill_column=6)
-            self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
+            fit_table_columns(self.table, min_width=70, max_width=260, fill_column=7)
+            self.table.horizontalHeader().setSectionResizeMode(7, QHeaderView.Stretch)
         self._update_details()
 
     def _update_details(self) -> None:
@@ -345,6 +365,7 @@ class QueuePage(QWidget):
             )
             return
         lines = [
+            f"Компьютер: {self._shown_computer(entry)}",
             f"Файл: {entry.path}",
             f"Размер: {_human_size(entry.size)} · попыток: {entry.attempts}"
             f" · создано: {_format_time(entry.created)}",
@@ -372,7 +393,11 @@ class QueuePage(QWidget):
     # ------------------------------------------------------------- действия
     def _entry_label(self, entry: result_queue.QueueEntry) -> str:
         name = entry.student_name or "без имени"
-        return f"{name} · вариант {entry.variant or '—'}"
+        parts = [name, f"вариант {entry.variant or '—'}"]
+        computer = self._shown_computer(entry)
+        if computer != "—":
+            parts.insert(0, computer)
+        return " · ".join(parts)
 
     def _send_selected(self) -> None:
         entries = self._selected_entries()

@@ -1,8 +1,15 @@
 """Одна запущенная копия OfflineOGE на компьютер.
 
-Второй запуск не открывает второе главное окно, а предлагает закрыть все
-уже работающие копии (в том числе зависшие в памяти без видимого окна)
-или закрыть только новое окно.
+Второй запуск не открывает второе главное окно и ничего не спрашивает:
+
+* если уже работает копия с окном — окно разворачивается и поднимается,
+  а новый процесс молча выходит;
+* если копия висит в памяти без окна или не отвечает — она закрывается,
+  и запуск продолжается.
+
+Так ученик не может случайно закрыть работающую программу во время теста
+или открыть два перекрывающихся окна. При автообновлении старая копия
+закрывается принудительно, чтобы новая версия точно стартовала.
 
 Запущенные копии отмечаются маленькими JSON-файлами в общей для компьютера
 папке ``%PUBLIC%\\OfflineOGE\\instances``. В файле хранится PID и время
@@ -35,6 +42,13 @@ _CREATED_TOLERANCE = 10.0
 _STARTUP_MUTEX_WAIT_MS = 15_000
 #: Сколько ждать освобождения мьютекса при проверке перед обновлением.
 _UPDATE_MUTEX_WAIT_MS = 2_000
+#: Возраст копии, которую ещё можно считать «стартующей»: её окно может
+#: появиться через несколько секунд после регистрации.
+_STARTING_GRACE_SECONDS = 60.0
+#: Сколько ждать появления окна у только что запущенной копии.
+_STARTING_WINDOW_WAIT = 20.0
+#: Сколько ждать ответа окна при проверке, не завис ли процесс.
+_WINDOW_PING_TIMEOUT_MS = 400
 
 _claim: "InstanceClaim | None" = None
 _instances_cache: "str | None" = None
@@ -144,6 +158,28 @@ if _IS_WINDOWS:
         wintypes.LPARAM,
     ]
     _user32.PostMessageW.restype = wintypes.BOOL
+    _user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    _user32.IsWindowVisible.restype = wintypes.BOOL
+    _user32.IsIconic.argtypes = [wintypes.HWND]
+    _user32.IsIconic.restype = wintypes.BOOL
+    _user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    _user32.GetWindowTextLengthW.restype = ctypes.c_int
+    _user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    _user32.ShowWindow.restype = wintypes.BOOL
+    _user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+    _user32.SetForegroundWindow.restype = wintypes.BOOL
+    _user32.BringWindowToTop.argtypes = [wintypes.HWND]
+    _user32.BringWindowToTop.restype = wintypes.BOOL
+    _user32.SendMessageTimeoutW.argtypes = [
+        wintypes.HWND,
+        wintypes.UINT,
+        wintypes.WPARAM,
+        wintypes.LPARAM,
+        wintypes.UINT,
+        wintypes.UINT,
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    _user32.SendMessageTimeoutW.restype = ctypes.c_size_t
 
 _MUTEX_NAME = "Global\\OfflineOGE.SingleInstance.Startup"
 _LOCAL_MUTEX_NAME = "Local\\OfflineOGE.SingleInstance.Startup"
@@ -155,10 +191,12 @@ _WAIT_ABANDONED = 0x80
 _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 _TH32CS_SNAPPROCESS = 0x2
 _WM_CLOSE = 0x0010
-_MB_YESNO = 0x00000004
+_WM_NULL = 0x0000
+_SMTO_BLOCK = 0x0001
+_SMTO_ABORTIFHUNG = 0x0002
+_SW_SHOW = 5
+_SW_RESTORE = 9
 _MB_ICONWARNING = 0x00000030
-_MB_DEFBUTTON2 = 0x00000100
-_IDYES = 6
 
 
 @dataclass
@@ -622,6 +660,98 @@ def _post_close(pid: int) -> None:
     _user32.EnumWindows(_WNDENUMPROC(callback), 0)
 
 
+def _visible_windows(pid: int) -> list[int]:
+    """Видимые окна процесса с заголовком — главное окно копии."""
+    if not _IS_WINDOWS or pid <= 0:
+        return []
+    found: list[int] = []
+
+    def callback(hwnd, _lparam):
+        window_pid = wintypes.DWORD()
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(window_pid))
+        if window_pid.value != pid:
+            return True
+        if not _user32.IsWindowVisible(hwnd):
+            return True
+        if _user32.GetWindowTextLengthW(hwnd) <= 0:
+            return True
+        found.append(hwnd)
+        return True
+
+    _user32.EnumWindows(_WNDENUMPROC(callback), 0)
+    return found
+
+
+def _window_responds(hwnd: int) -> bool:
+    """Отвечает ли окно на сообщение (не завис ли его процесс)."""
+    if not _IS_WINDOWS:
+        return False
+    result = ctypes.c_size_t()
+    try:
+        return bool(
+            _user32.SendMessageTimeoutW(
+                hwnd,
+                _WM_NULL,
+                0,
+                0,
+                _SMTO_BLOCK | _SMTO_ABORTIFHUNG,
+                _WINDOW_PING_TIMEOUT_MS,
+                ctypes.byref(result),
+            )
+        )
+    except Exception:  # noqa: BLE001 — проверка не должна мешать запуску
+        return False
+
+
+def _bring_to_front(hwnd: int) -> None:
+    """Разворачивает и поднимает окно уже работающей копии."""
+    if not _IS_WINDOWS:
+        return
+    try:
+        if _user32.IsIconic(hwnd):
+            _user32.ShowWindow(hwnd, _SW_RESTORE)
+        else:
+            _user32.ShowWindow(hwnd, _SW_SHOW)
+        _user32.BringWindowToTop(hwnd)
+        _user32.SetForegroundWindow(hwnd)
+    except Exception:  # noqa: BLE001 — фокус не важнее запуска
+        pass
+
+
+def _focus_running(instances: list[InstanceInfo]) -> bool:
+    """Поднимает живую копию с отвечающим окном.
+
+    ``False`` — ни у одной копии нет окна (или все окна зависли), значит
+    это остатки в памяти, которые нужно закрыть.
+    """
+    for info in instances:
+        for pid in info.pids:
+            for hwnd in _visible_windows(pid):
+                if _window_responds(hwnd):
+                    _bring_to_front(hwnd)
+                    return True
+    return False
+
+
+def _wait_for_window(instances: list[InstanceInfo], timeout: float) -> bool:
+    """Ждёт, пока стартующая копия покажет окно и ответит на него."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        if _focus_running(instances):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.25)
+
+
+def _started_recently(
+    info: InstanceInfo,
+    limit: float = _STARTING_GRACE_SECONDS,
+) -> bool:
+    """Копия могла запуститься только что и ещё не показать окно."""
+    return bool(info.started_at) and (time.time() - info.started_at) < limit
+
+
 def _terminate_process(pid: int) -> bool:
     if pid <= 0:
         return False
@@ -706,32 +836,6 @@ def _notify_native(title: str, text: str) -> None:
     print(f"[single_instance] {title}: {text}")
 
 
-def _ask_native(instances: list[InstanceInfo]) -> bool:
-    details = describe_instances(instances)
-    text = (
-        "Программа OfflineOGE уже запущена на этом компьютере.\n\n"
-        f"Найдено копий: {len(instances)}."
-    )
-    if details:
-        text += "\n" + details
-    text += (
-        "\n\nДа — закрыть все копии и запустить эту.\n"
-        "Нет — закрыть это окно.\n\n"
-        "Копии, которые висят в памяти без окна, тоже будут закрыты."
-    )
-    if _IS_WINDOWS:
-        result = _user32.MessageBoxW(
-            None,
-            text,
-            "OfflineOGE",
-            _MB_YESNO | _MB_ICONWARNING | _MB_DEFBUTTON2,
-        )
-        return result == _IDYES
-    # Спросить некого — печатаем вопрос и не закрываем уже работающие копии.
-    print(text)
-    return False
-
-
 def _notify(
     callback: Callable[[str, str], None] | None,
     title: str,
@@ -779,8 +883,14 @@ def ensure_single_instance(
 ) -> bool:
     """Проверяет и занимает единственный слот запуска.
 
-    ``False`` — пользователь выбрал закрыть это окно либо закрыть старые
-    копии не удалось. ``True`` — можно продолжать запуск.
+    Обычный второй запуск ничего не спрашивает:
+
+    * работает копия с окном — оно поднимается, а этот процесс выходит;
+    * копия висит без окна или не отвечает — она закрывается, запуск идёт
+      дальше.
+
+    ``confirm`` оставлен для явного диалога (диагностика, отладка).
+    ``False`` — запуск нужно прекратить. ``True`` — можно продолжать.
     """
     global _claim
     if _claim is not None:
@@ -805,48 +915,50 @@ def ensure_single_instance(
         else _acquire_startup_mutex(_STARTUP_MUTEX_WAIT_MS)
     )
     if mutex is None:
-        _notify(
-            notify,
-            "OfflineOGE уже запускается",
-            "Программа уже запускается. Подождите пару секунд и попробуйте снова.",
-        )
+        # Первая копия как раз регистрируется: новое окно не нужно, а
+        # диалог только мешает. Выходим молча — рабочий экземпляр появится.
+        print("[single_instance] запуск уже идёт — этот процесс закрывается")
         return False
 
     try:
+        restart = os.environ.get("OFFLINEOGE_UPDATE_RESTART") == "1"
         instances = _live_instances(directory, cleanup=True)
-        if (
-            instances
-            and os.environ.get("OFFLINEOGE_UPDATE_RESTART") == "1"
-        ):
+        if instances and restart:
             # Автообновление запускает новый exe, пока старый ещё завершается.
             if _wait_until_dead(instances, _UPDATE_RESTART_WAIT):
                 instances = _live_instances(directory, cleanup=True)
 
         if instances:
-            close_all = (
-                confirm(instances)
-                if confirm is not None
-                else _ask_native(instances)
-            )
-            if not close_all:
+            if confirm is not None:
+                # Явный диалог — только если вызывающий его передал.
+                if not confirm(instances):
+                    return False
+                if not _close_instances(instances):
+                    return _cannot_close(notify)
+            elif restart:
+                # Новая версия должна стартовать: старую копию закрываем.
+                if not _close_instances(instances):
+                    return _cannot_close(notify)
+            elif not _IS_WINDOWS:
+                # Без Win32 не умеем ни поднять чужое окно, ни отличить
+                # зависшую копию от живой — молча выходим, не убивая её.
+                print("[single_instance] программа уже запущена")
                 return False
-            if not _close_instances(instances):
-                _notify(
-                    notify,
-                    "Не удалось закрыть все копии",
-                    "Часть запущенных копий не закрылась. Закройте их через "
-                    "Диспетчер задач и попробуйте снова.",
-                )
-                return False
+            else:
+                # Живая копия с окном — поднимаем её, второй экземпляр не нужен.
+                if _focus_running(instances):
+                    return False
+                # Копия могла только что запуститься и ещё не показать окно.
+                if any(_started_recently(info) for info in instances):
+                    if _wait_for_window(instances, _STARTING_WINDOW_WAIT):
+                        return False
+                # Окна так и нет — это зависшая копия: закрываем и стартуем.
+                if not _close_instances(instances):
+                    return _cannot_close(notify)
+
             instances = _live_instances(directory, cleanup=True)
             if instances:
-                _notify(
-                    notify,
-                    "Не удалось закрыть все копии",
-                    "Программа всё ещё работает в другом окне. "
-                    "Закройте её и попробуйте снова.",
-                )
-                return False
+                return _cannot_close(notify)
 
         try:
             _claim = _register_self(directory, version)
@@ -861,6 +973,17 @@ def ensure_single_instance(
             _release_startup_guard()
         else:
             _release_startup_mutex(mutex)
+
+
+def _cannot_close(notify: Callable[[str, str], None] | None) -> bool:
+    """Сообщает, что старая копия не закрылась, и запрещает запуск."""
+    _notify(
+        notify,
+        "Не удалось закрыть старую копию",
+        "Программа уже запущена и не отвечает. Закройте её через "
+        "Диспетчер задач и попробуйте снова.",
+    )
+    return False
 
 
 def _release_claim() -> None:

@@ -171,7 +171,8 @@ class ClassSummaryPage(QWidget):
         csv_btn.clicked.connect(self._export_csv)
         variant_btn = make_button("Разбор проблемных заданий", "warning", "fa5s.play-circle", height=32)
         variant_btn.setToolTip(
-            "Открыть вариант по проблемным заданиям в окне теста (без сохранения)"
+            "Открыть задания 0 уровня по проблемным номерам в окне теста "
+            "(без сохранения)"
         )
         variant_btn.clicked.connect(self._open_problem_review)
         full_btn = make_button("Все задания", "secondary", "fa5s.list-ol", height=32)
@@ -685,11 +686,19 @@ class ClassSummaryPage(QWidget):
         return sorted(weak)
 
     def _problem_review_images(self) -> list[str]:
-        """По одному заданию на каждый проблемный номер (полные пути)."""
+        """По одному заданию 0 уровня на каждый проблемный номер (полные пути).
+
+        0 уровень — самые простые задания номера: разбор начинается с них.
+        Если заданий 0 уровня для номера нет, остаётся прежний выбор из
+        заданий класса или папки задания.
+        """
         import os
         import random
 
-        from app.core.tasks_repository import active_task_filenames
+        from app.core.tasks_repository import (
+            active_task_filenames,
+            get_task_filenames_by_level,
+        )
 
         storage = TaskStorage(_state.filepath)
         extensions = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp")
@@ -697,23 +706,36 @@ class ClassSummaryPage(QWidget):
             active_names: set[str] | None = active_task_filenames(_state.filepath)
         except Exception:
             active_names = None
+        try:
+            level_zero = get_task_filenames_by_level(_state.filepath, 0)
+        except Exception:
+            level_zero = {}
         images: list[str] = []
         for index in self._weak_task_indexes():
             number = index + 1
-            names = {
-                (record.tasks.get(str(number)) or {}).get("image", "")
-                for record in self._records
-            }
-            names.discard("")
-            candidates = sorted(names)
-            random.shuffle(candidates)
-
             found = ""
-            for name in candidates:
+            # Сначала задания 0 уровня этого номера.
+            zero_names = list(level_zero.get(number) or [])
+            random.shuffle(zero_names)
+            for name in zero_names:
                 full = storage.resolve_abs(f"{number}/{name}")
                 if full and os.path.isfile(full):
                     found = full
                     break
+
+            if not found:
+                names = {
+                    (record.tasks.get(str(number)) or {}).get("image", "")
+                    for record in self._records
+                }
+                names.discard("")
+                candidates = sorted(names)
+                random.shuffle(candidates)
+                for name in candidates:
+                    full = storage.resolve_abs(f"{number}/{name}")
+                    if full and os.path.isfile(full):
+                        found = full
+                        break
             if not found:
                 files = [
                     path

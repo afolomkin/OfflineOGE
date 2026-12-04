@@ -19,6 +19,13 @@
 | Windows Server | PowerShell-сторож + Планировщик заданий | Да, `tools/server_db_watchdog.ps1` |
 | Linux/Samba, если `deadtime` не хватает | Bash-сторож + systemd | Да, `tools/server_db_watchdog.sh` |
 
+Если после зависания `database.db` не отпускается даже после перезагрузки
+ученического ПК, держит уже сам `smbd`. Для этого случая есть скрипт
+`tools/server/offlineoge-dblock-fix` и таймер systemd — см.
+[`smb_restart.md`](smb_restart.md).
+Он проверяет `BEGIN IMMEDIATE` и перезапускает службу только тогда, когда
+запись действительно не проходит.
+
 Сторож **не чинит схему базы** и не заменяет обновление до 4.1.26. Он лечит
 только осиротевшую блокировку SMB-сессии. Сама очередь результатов
 описана в [`writer_queue.md`](writer_queue.md).

@@ -41,7 +41,6 @@ from __future__ import annotations
 import json
 import os
 import random
-import re
 import sqlite3
 from datetime import datetime
 from typing import Iterable, Iterator
@@ -119,27 +118,23 @@ def _reset_connection(db_path: str) -> None:
     _schema_checked.forget(db_path)
 
 
-def _backfill_finished_at(c: sqlite3.Cursor) -> None:
+def _backfill_finished_at(c: sqlite3.Cursor, db_path: str = "") -> None:
     """Заливает момент сдачи старым записям по журналу действий.
 
     Повторяет одноимённый шаг ``app.core.schema``: в ``app_log`` каждая сдача
     оставила строку «Тест завершён: … вариант №<id>» со временем. Журнал
     короче истории, поэтому у самых старых записей время остаётся пустым — они
-    встают по дате (это уже умеет сортировка записей).
+    встают по дате (это уже умеет сортировка записей). Журнал живёт в
+    ``logs.db``, но у старых папок читается из ``database.db``.
     """
-    try:
-        rows = c.execute(
-            "SELECT created_at, action FROM app_log "
-            "WHERE action LIKE 'Тест завершён%' ORDER BY created_at"
-        ).fetchall()
-    except sqlite3.Error:
+    if not db_path:
         return
-    stamps: dict[int, str] = {}
-    for created_at, action in rows:
-        match = re.search(r"вариант\s*№\s*(\d+)", action or "")
-        if not match or not created_at:
-            continue
-        stamps[int(match.group(1))] = str(created_at)
+    try:
+        from app.core import log_repo
+
+        stamps = log_repo.finished_at_stamps(os.path.dirname(db_path))
+    except Exception:
+        return
     for variant_id, stamp in stamps.items():
         try:
             c.execute(
@@ -209,7 +204,7 @@ def _table_exists(conn: sqlite3.Connection, db_path: str | None = None) -> bool:
                 c.execute(
                     "ALTER TABLE test_history ADD COLUMN finished_at TEXT NOT NULL DEFAULT ''"
                 )
-                _backfill_finished_at(c)
+                _backfill_finished_at(c, db_path)
                 changed = True
             if changed:
                 conn.commit()
