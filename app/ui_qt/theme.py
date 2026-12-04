@@ -1,4 +1,4 @@
-"""Цветовые токены интерфейса: светлая и тёмная палитры.
+"""Цветовые токены интерфейса: светлая, тёмная и розовая палитры.
 
 Тема применяется до создания первого окна (:func:`apply`) и может
 переключаться на лету. Почти все окна подставляют цвета в свои
@@ -130,7 +130,7 @@ class Theme:
     TOAST_TEXT = "#FFFFFF"
     TOAST_ERROR_BG = "#BE123C"
 
-    #: Действующая тема: ``"light"`` или ``"dark"``.
+    #: Действующая тема: ``"light"``, ``"dark"`` или ``"pink"``.
     mode = "light"
 
     #: Отличия тёмной темы. Остальные токены (шрифты, отступы, радиусы)
@@ -209,19 +209,97 @@ class Theme:
         "TOAST_ERROR_BG": "#9F1239",
     }
 
+    #: Отличия розовой темы. Это светлая тема с розовыми акцентами и
+    #: сливовым сайдбаром. Включается только из админ-панели.
+    PINK = {
+        "PRIMARY": "#DB2777",
+        "PRIMARY_HOVER": "#BE185D",
+        "PRIMARY_LIGHT": "#FCE7F3",
+        "SUCCESS": "#16A34A",
+        "DANGER": "#E11D48",
+        "WARNING": "#EA580C",
+        "INFO": "#C026D3",
+        "SIDEBAR": "#4A0E2E",
+        "SIDEBAR_HOVER": "#61153C",
+        "SIDEBAR_PRESSED": "#9D174D",
+        "SIDEBAR_TEXT": "#FFFFFF",
+        "SIDEBAR_TEXT_MUTED": "#FBCFE8",
+        "SIDEBAR_INDICATOR": "#F9A8D4",
+        "SIDEBAR_DIVIDER": "#5F1B3D",
+        "BG_BASE": "#FDF2F8",
+        "BG_PANEL": "#FFFFFF",
+        "BG_PANEL_SOFT": "#FCE7F3",
+        "BG_CARD": "#FCE7F3",
+        "TEXT_PRIMARY": "#3B0A2A",
+        "TEXT_SECONDARY": "#6B2148",
+        "TEXT_TERTIARY": "#8A4B66",
+        "TEXT_MUTED": "#A87A91",
+        "TEXT_ON_PRIMARY": "#FFFFFF",
+        "BORDER": "#F3D0E0",
+        "DIVIDER": "#F5D9E7",
+        "CHART_PERIOD_LEFT": "#E11D48",
+        "CHART_PERIOD_RIGHT": "#7C3AED",
+        "CHART_LINE_CLASS_AVG": "#BE185D",
+        "CHART_LINE_CLASS_TESTS": "#15803D",
+        "CHART_LINE_DYN_TESTS": "#059669",
+        "CHART_LINE_DYN_THEORY": "#DB2777",
+        "CHART_SKILLS": ["#9D174D", "#DB2777", "#EC4899", "#F472B6", "#C026D3", "#A21CAF", "#BE185D", "#E11D48"],
+        "CHART_LEADERS": ["#F472B6", "#A78BFA", "#FB7185", "#FBBF24", "#C084FC"],
+        "CHART_AVG_COLORS": ["#F472B6", "#C084FC", "#FB923C", "#DB2777", "#A78BFA"],
+        "CHART_PALETTE": (
+            "#DB2777",
+            "#EC4899",
+            "#C026D3",
+            "#A855F7",
+            "#F472B6",
+            "#FB7185",
+            "#F59E0B",
+            "#10B981",
+            "#64748B",
+            "#8B5CF6",
+        ),
+        "CARD_BORDER": "rgba(157,23,77,0.10)",
+        "CARD_SHADOW_COLOR": "#1A9D174D",
+        "HOVER": "#FCE7F3",
+        "PRESSED": "#FBCFE8",
+        "FOCUS": "#F9A8D4",
+        "SUCCESS_LIGHT": "#DCFCE7",
+        "SUCCESS_DARK": "#059669",
+        "WARNING_LIGHT": "#FFEDD5",
+        "DANGER_LIGHT": "#FFE4E6",
+        "DANGER_DARK": "#BE123C",
+        "INFO_LIGHT": "#FAE8FF",
+        "SIDEBAR_LIGHT": "#FCE7F3",
+        "SIDEBAR_LIGHT_HOVER": "#FBCFE8",
+        "SIDEBAR_LIGHT_ACTIVE": "#F9A8D4",
+        "SIDEBAR_LIGHT_TEXT": "#3B0A2A",
+        "SIDEBAR_LIGHT_TEXT_ACTIVE": "#9D174D",
+        "SIDEBAR_LIGHT_MUTED": "#8A5A73",
+        "SIDEBAR_LIGHT_BORDER": "#F3D0E0",
+        "TOOLTIP_BG": "#3B0A2A",
+        "TOOLTIP_TEXT": "#FFFFFF",
+        "TOAST_BG": "#3B0A2A",
+        "TOAST_TEXT": "#FFFFFF",
+        "TOAST_ERROR_BG": "#9F1239",
+    }
+
     @classmethod
     def normalize_mode(cls, mode: str | None) -> str:
-        """Приводит значение из настроек к ``light``/``dark``."""
+        """Приводит значение из настроек к ``light``/``dark``/``pink``."""
         value = str(mode or "").strip().lower()
-        return "dark" if value in {"dark", "тёмная", "темная", "night"} else "light"
+        if value in {"dark", "тёмная", "темная", "night"}:
+            return "dark"
+        if value in {"pink", "розовая", "розовый", "rose"}:
+            return "pink"
+        return "light"
 
     @classmethod
     def apply(cls, mode: str | None = None) -> str:
         """Переключает палитру. Вызывать до создания окон."""
         name = cls.normalize_mode(mode)
+        palette = cls.DARK if name == "dark" else cls.PINK if name == "pink" else cls._LIGHT
         for key in cls.DARK:
-            value = cls.DARK[key] if name == "dark" else cls._LIGHT[key]
-            setattr(cls, key, value)
+            setattr(cls, key, palette[key])
         cls.mode = name
         return name
 

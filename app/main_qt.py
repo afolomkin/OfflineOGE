@@ -349,17 +349,19 @@ def _bootstrap_state(*, probe_busy: bool = True):
 
 
 def _apply_theme(app) -> str:
-    """Применяет сохранённую тему к приложению.
+    """Применяет тему этого компьютера к приложению.
 
-    Вызывается после :func:`_bootstrap_state` (нужна папка данных с
-    настройкой ``ui_theme``) и строго до создания главного окна: окна
-    подставляют цвета в свои стили в момент создания. На лету тему
-    переключает :mod:`app.ui_qt.theme_switch`.
+    Вызывается после :func:`_bootstrap_state` и строго до создания главного
+    окна: окна подставляют цвета в свои стили в момент создания. Тема
+    берётся из локального профиля Windows, поверх него учитывается
+    назначение администратора для этого компьютера или для всех.
     """
     mode = "light"
-    if _state.filepath and not getattr(_state, "db_busy", False):
+    if _state.filepath:
         try:
-            mode = settings_repo.get_setting(_state.filepath, "ui_theme", "light")
+            from app.core import theme_state
+
+            mode = theme_state.effective(_state.filepath).mode
         except Exception as exc:  # noqa: BLE001 — тема не важнее запуска
             print(f"[Qt] тема не прочитана: {exc}")
 

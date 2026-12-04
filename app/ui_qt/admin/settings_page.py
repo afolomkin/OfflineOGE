@@ -11,15 +11,18 @@ from __future__ import annotations
 import datetime
 import os
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, Qt, QTimer
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QButtonGroup,
+    QCheckBox,
     QComboBox,
     QDateEdit,
     QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -28,12 +31,22 @@ from PySide6.QtWidgets import (
     QSlider,
     QSpinBox,
     QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from app import _state
-from app.core import db_guard, db_write, ref_cache, settings_repo
+from app.core import (
+    computer_names,
+    db_guard,
+    db_write,
+    presence,
+    ref_cache,
+    settings_repo,
+    theme_state,
+)
 from app.core.action_log import log_action
 from app.core.app_paths import (
     data_folder_conflict,
@@ -57,6 +70,7 @@ from app.ui_qt.design.shell import NavItem
 from app.ui_qt.design.widgets import (
     Card,
     PageHeader,
+    apply_table_style,
     make_button,
     page_background,
 )
@@ -119,6 +133,7 @@ class SettingsPage(QWidget):
 
     SECTIONS = (
         ("org", "Организация", "fa5s.building"),
+        ("theme", "Оформление", "fa5s.palette"),
         ("path", "Данные и импорт", "fa5s.folder-open"),
         ("theory", "Теория", "fa5s.book"),
         ("internet", "Интернет", "fa5s.globe"),
@@ -190,6 +205,7 @@ class SettingsPage(QWidget):
         # меняют один-два параметра, а не все восемь сразу.
         self._page_builders = {
             "org": self._build_org_page,
+            "theme": self._build_theme_page,
             "path": self._build_path_page,
             "theory": self._build_theory_page,
             "internet": self._build_internet_page,
@@ -248,6 +264,395 @@ class SettingsPage(QWidget):
         layout.addWidget(self.org_entry)
         layout.addStretch()
         return self._page_scroll(page)
+
+    def _build_theme_page(self) -> QWidget:
+        page, layout = _section("Оформление")
+
+        caption = QLabel("Тема оформления программы:")
+        caption.setStyleSheet(caption_qss())
+        layout.addWidget(caption)
+
+        layout.addWidget(_info_box(
+            "Тема хранится отдельно на каждом компьютере: переключение на "
+            "главной странице больше не меняет оформление у всех в сети. "
+            "Администратор может назначить тему только этому компьютеру, "
+            "выбранному компьютеру или сразу всем, а также запретить "
+            "пользователям её менять."
+        ))
+
+        state = (
+            theme_state.effective(self.filepath)
+            if self.filepath
+            else theme_state.EffectiveTheme()
+        )
+        self.theme_status = QLabel()
+        self.theme_status.setWordWrap(True)
+        self.theme_status.setMaximumWidth(720)
+        layout.addWidget(self.theme_status)
+
+        self.theme_group = QButtonGroup(self)
+        self.theme_light = QRadioButton("Светлая")
+        self.theme_dark = QRadioButton("Тёмная")
+        self.theme_pink = QRadioButton("Розовая")
+        for button in (self.theme_light, self.theme_dark, self.theme_pink):
+            self.theme_group.addButton(button)
+            layout.addWidget(button, 0, Qt.AlignLeft)
+        self._set_theme_radio(state.mode)
+
+        target_caption = QLabel("Куда назначить тему:")
+        target_caption.setStyleSheet(caption_qss())
+        layout.addSpacing(6)
+        layout.addWidget(target_caption)
+        self.theme_target = QComboBox()
+        self.theme_target.setMinimumWidth(360)
+        self.theme_target.currentIndexChanged.connect(
+            lambda _index: self._on_theme_target_changed()
+        )
+        layout.addWidget(self.theme_target)
+
+        self.theme_lock = QCheckBox(
+            "Запретить пользователям менять тему на выбранном компьютере"
+        )
+        layout.addWidget(self.theme_lock)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        apply_btn = make_button(
+            "Применить", "primary", icon="fa5s.check", height=34
+        )
+        apply_btn.clicked.connect(self._apply_theme_settings)
+        buttons.addWidget(apply_btn)
+        clear_btn = make_button(
+            "Убрать ограничение", "secondary", icon="fa5s.undo", height=34
+        )
+        clear_btn.clicked.connect(self._clear_theme_override)
+        buttons.addWidget(clear_btn)
+        refresh_btn = make_button(
+            "Обновить список", "secondary", icon="fa5s.sync-alt", height=34
+        )
+        refresh_btn.clicked.connect(self._refresh_theme_page)
+        buttons.addWidget(refresh_btn)
+        buttons.addStretch()
+        layout.addLayout(buttons)
+
+        self.theme_table = QTableWidget(0, 4)
+        self.theme_table.setHorizontalHeaderLabels(
+            ["Компьютер", "Тема", "Запрет", "Назначено"]
+        )
+        self.theme_table.setMinimumHeight(150)
+        self.theme_table.setMaximumHeight(260)
+        self.theme_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.theme_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.theme_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.theme_table.cellClicked.connect(self._on_theme_table_clicked)
+        apply_table_style(self.theme_table)
+        layout.addWidget(self.theme_table)
+
+        note = QLabel(
+            "Кнопка «Сохранить» вверху меняет тему только этого компьютера. "
+            "Для других компьютеров выберите их в списке и нажмите "
+            "«Применить». «Убрать ограничение» удаляет назначение — "
+            "компьютер вернётся к своей локальной теме."
+        )
+        note.setWordWrap(True)
+        note.setStyleSheet(note_qss())
+        note.setMaximumWidth(620)
+        layout.addWidget(note)
+
+        self._refresh_theme_page()
+        layout.addStretch()
+        return self._page_scroll(page)
+
+    def _set_theme_radio(self, mode: str) -> None:
+        mode = theme_state.normalize_mode(mode)
+        {
+            "dark": self.theme_dark,
+            "pink": self.theme_pink,
+        }.get(mode, self.theme_light).setChecked(True)
+
+    def _theme_value(self) -> str:
+        if getattr(self, "theme_pink", None) is not None and self.theme_pink.isChecked():
+            return "pink"
+        if getattr(self, "theme_dark", None) is not None and self.theme_dark.isChecked():
+            return "dark"
+        return "light"
+
+    @staticmethod
+    def _theme_target_key(target) -> str:
+        value = str(target or "")
+        if value == "__local__":
+            return theme_state.current_computer()
+        return value
+
+    def _theme_display_target(self, target: str) -> str:
+        if target == theme_state.ALL_TARGET:
+            return "Все компьютеры сети"
+        if target and target == theme_state.current_computer():
+            return "Этот компьютер"
+        names = computer_names.cached_names(self.filepath) if self.filepath else {}
+        shown = computer_names.lookup(names, target)
+        return shown or target or "—"
+
+    def _fill_theme_targets(self) -> None:
+        if not hasattr(self, "theme_target"):
+            return
+        combo = self.theme_target
+        previous = combo.currentData()
+        names = computer_names.cached_names(self.filepath) if self.filepath else {}
+        current = theme_state.current_computer()
+        combo.blockSignals(True)
+        try:
+            combo.clear()
+            combo.addItem("Только этот компьютер", "__local__")
+            combo.addItem("Все компьютеры сети", theme_state.ALL_TARGET)
+            for raw in theme_state.known_computers(self.filepath):
+                if raw.casefold() == current.casefold():
+                    continue
+                shown = computer_names.lookup(names, raw) or raw
+                label = shown if shown == raw else f"{shown} ({raw})"
+                combo.addItem(label, raw)
+            index = combo.findData(previous)
+            if index >= 0:
+                combo.setCurrentIndex(index)
+        finally:
+            combo.blockSignals(False)
+
+    def _on_theme_target_changed(self) -> None:
+        if not self.filepath or not hasattr(self, "theme_target"):
+            return
+        target = self._theme_target_key(self.theme_target.currentData())
+        if not target:
+            return
+        override = theme_state.load_override(self.filepath, target)
+        if override is not None:
+            self._set_theme_radio(override["mode"])
+            self.theme_lock.setChecked(bool(override["locked"]))
+            return
+        self.theme_lock.setChecked(False)
+        if target == theme_state.current_computer():
+            self._set_theme_radio(theme_state.effective(self.filepath).mode)
+
+    def _fill_theme_table(self) -> None:
+        if not hasattr(self, "theme_table"):
+            return
+        overrides = (
+            theme_state.list_overrides(self.filepath) if self.filepath else {}
+        )
+        table = self.theme_table
+        table.setRowCount(0)
+        for target in sorted(
+            overrides,
+            key=lambda key: (key != theme_state.ALL_TARGET, key.casefold()),
+        ):
+            data = overrides[target]
+            row = table.rowCount()
+            table.insertRow(row)
+            values = (
+                self._theme_display_target(target),
+                theme_state.mode_label(data["mode"]),
+                "Да" if data["locked"] else "Нет",
+                str(data["updated_at"] or "").replace("T", " ")[:19],
+            )
+            for column, text in enumerate(values):
+                item = QTableWidgetItem(str(text))
+                if column == 0:
+                    item.setData(Qt.UserRole, target)
+                table.setItem(row, column, item)
+        table.resizeColumnsToContents()
+        header = table.horizontalHeader()
+        for column in range(table.columnCount()):
+            header.setSectionResizeMode(column, QHeaderView.Interactive)
+        if table.columnCount():
+            header.setSectionResizeMode(0, QHeaderView.Stretch)
+
+    def _on_theme_table_clicked(self, row: int, _column: int) -> None:
+        if not hasattr(self, "theme_target"):
+            return
+        item = self.theme_table.item(row, 0)
+        if item is None:
+            return
+        target = str(item.data(Qt.UserRole) or "")
+        if not target:
+            return
+        value = (
+            "__local__"
+            if target == theme_state.current_computer()
+            else target
+        )
+        index = self.theme_target.findData(value)
+        if index >= 0:
+            self.theme_target.setCurrentIndex(index)
+
+    def _refresh_theme_page(self) -> None:
+        if not hasattr(self, "theme_status"):
+            return
+        self._fill_theme_targets()
+        state = (
+            theme_state.effective(self.filepath)
+            if self.filepath
+            else theme_state.EffectiveTheme()
+        )
+        text = (
+            "Сейчас на этом компьютере: "
+            f"{theme_state.mode_label(state.mode)}"
+        )
+        if state.locked:
+            text += " — смена запрещена администратором"
+        elif state.source == "admin":
+            text += " — назначено администратором"
+        self.theme_status.setText(text)
+        if state.locked:
+            self.theme_status.setStyleSheet(
+                f"background-color: {Theme.DANGER_LIGHT};"
+                f" border: 1px solid {Theme.DANGER};"
+                f"border-radius: {Theme.RADIUS_SM}px; padding: 10px;"
+                f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
+                f" color: {Theme.TEXT_SECONDARY};"
+            )
+        else:
+            self.theme_status.setStyleSheet(
+                f"background-color: {Theme.PRIMARY_LIGHT};"
+                f" border: 1px solid {Theme.PRIMARY};"
+                f"border-radius: {Theme.RADIUS_SM}px; padding: 10px;"
+                f"font-size: {Theme.FONT_SIZE_CAPTION}px;"
+                f" color: {Theme.TEXT_SECONDARY};"
+            )
+        self._fill_theme_table()
+        self._on_theme_target_changed()
+
+    def _apply_theme_settings(self) -> None:
+        if not self.filepath:
+            QMessageBox.warning(
+                self,
+                "Оформление",
+                "Папка данных не задана — назначить тему некуда.",
+            )
+            return
+        target = self._theme_target_key(self.theme_target.currentData())
+        if not target:
+            QMessageBox.warning(
+                self,
+                "Оформление",
+                "Не удалось определить компьютер для назначения темы.",
+            )
+            return
+        mode = self._theme_value()
+        locked = self.theme_lock.isChecked()
+
+        def _action() -> str:
+            with db_guard.long_operation("сохранение темы"):
+                return theme_state.set_override(
+                    self.filepath, target, mode, locked
+                )
+
+        ok, result = run_db_write(
+            self,
+            "Сохранение темы…",
+            _action,
+            base_path=self.filepath,
+            title="Оформление",
+        )
+        if not ok:
+            QMessageBox.critical(
+                self,
+                "Оформление",
+                "Не удалось сохранить тему:\n"
+                f"{db_write.explain(result, self.filepath)}",
+            )
+            return
+
+        where = (
+            "всем компьютерам сети"
+            if target == theme_state.ALL_TARGET
+            else "этому компьютеру"
+            if target == theme_state.current_computer()
+            else f"компьютеру «{self._theme_display_target(target)}»"
+        )
+        log_action(
+            f"Назначена тема {theme_state.mode_label(mode).lower()} {where}"
+            + (" (смена запрещена)" if locked else "")
+        )
+        self._refresh_theme_page()
+        self._apply_theme_to_main_window_if_needed(target)
+        QMessageBox.information(
+            self,
+            "Оформление",
+            f"Тема «{theme_state.mode_label(mode)}» назначена {where}."
+            + (
+                "\nПользователи не смогут её изменить."
+                if locked
+                else ""
+            ),
+        )
+
+    def _clear_theme_override(self) -> None:
+        if not self.filepath:
+            QMessageBox.warning(
+                self,
+                "Оформление",
+                "Папка данных не задана — снимать назначение неоткуда.",
+            )
+            return
+        target = self._theme_target_key(self.theme_target.currentData())
+        if not target:
+            return
+
+        def _action() -> bool:
+            with db_guard.long_operation("снятие назначения темы"):
+                return theme_state.clear_override(self.filepath, target)
+
+        ok, result = run_db_write(
+            self,
+            "Снятие назначения темы…",
+            _action,
+            base_path=self.filepath,
+            title="Оформление",
+        )
+        if not ok:
+            QMessageBox.critical(
+                self,
+                "Оформление",
+                "Не удалось снять назначение темы:\n"
+                f"{db_write.explain(result, self.filepath)}",
+            )
+            return
+        log_action(
+            "Снято назначение темы для "
+            + (
+                "всех компьютеров сети"
+                if target == theme_state.ALL_TARGET
+                else "этого компьютера"
+                if target == theme_state.current_computer()
+                else f"компьютера «{self._theme_display_target(target)}»"
+            )
+        )
+        self._refresh_theme_page()
+        self._apply_theme_to_main_window_if_needed(target)
+        QMessageBox.information(
+            self,
+            "Оформление",
+            "Назначение снято. Компьютер вернётся к своей локальной теме.",
+        )
+
+    def _apply_theme_to_main_window_if_needed(self, target: str) -> None:
+        if target not in (
+            theme_state.ALL_TARGET,
+            theme_state.current_computer(),
+        ):
+            return
+        try:
+            mode = theme_state.effective(self.filepath).mode
+        except Exception:  # noqa: BLE001 — окно не важнее сохранения
+            return
+        main_window = self.window().parentWidget()
+        if main_window is not None and hasattr(
+            main_window, "_apply_theme_now"
+        ):
+            QTimer.singleShot(
+                0,
+                main_window,
+                lambda: main_window._apply_theme_now(mode),
+            )
 
     def _build_path_page(self) -> QWidget:
         page, layout = _section("Данные и импорт")
@@ -1144,6 +1549,8 @@ class SettingsPage(QWidget):
     # ------------------------------------------------------------ методы
     def _select(self, key: str) -> None:
         self._ensure_page(key)
+        if key == "theme":
+            self._refresh_theme_page()
         self.stack.setCurrentIndex(self._page_index[key])
         button = self._buttons[key]
         if not button.isChecked():
@@ -1198,12 +1605,18 @@ class SettingsPage(QWidget):
             old_task_count = settings_repo.get_task_count(self.filepath)
             old_thresholds = settings_repo.get_grade_thresholds(self.filepath)
             old_profile = load_subject_profile(self.filepath)
+            old_theme = theme_state.local_mode(self.filepath)
             org_name = self.org_entry.text()
             path = self.path_entry.text().strip().strip('"').strip("'").strip()
             start_date = self.start_date.date().toString("yyyy-MM-dd")
             end_date = self.end_date.date().toString("yyyy-MM-dd")
             theory_level = self.theory_slider.value()
             internet_control = 1 if self.internet_on.isChecked() else 0
+            theme = (
+                "pink" if self.theme_pink.isChecked()
+                else "dark" if self.theme_dark.isChecked()
+                else "light"
+            )
 
             if not path:
                 raise Exception("Путь к данным не может быть пустым!")
@@ -1359,6 +1772,20 @@ class SettingsPage(QWidget):
                 pass
 
             changes: list[str] = []
+            theme_changed = False
+            theme_blocked = False
+            if self.filepath and theme != old_theme:
+                state = theme_state.effective(self.filepath)
+                if state.locked:
+                    # Пока тема заблокирована, локальный выбор не трогаем:
+                    # иначе после снятия ограничения компьютер получил бы
+                    # тему, которую пользователь не выбирал.
+                    theme_blocked = theme != state.mode
+                else:
+                    # Незаблокированное назначение администратора считаем
+                    # увиденным: локальный выбор должен остаться в силе.
+                    ack = state.updated_at or ""
+                    theme_changed = theme_state.set_local_mode(theme, ack=ack)
             if org_name != old_org:
                 changes.append(f"организация «{org_name}»")
             if (start_date, end_date) != (old_start, old_end):
@@ -1369,6 +1796,14 @@ class SettingsPage(QWidget):
                 changes.append(
                     "контроль интернета "
                     + ("включён" if internet_control else "выключен")
+                )
+            if theme_changed:
+                changes.append(
+                    "тема " + theme_state.mode_label(theme).lower()
+                )
+            elif theme_blocked:
+                changes.append(
+                    "тема не изменена: смена запрещена администратором"
                 )
             if ay and ay != old_year:
                 changes.append(f"учебный год {old_year or '—'} → {ay}")
@@ -1400,6 +1835,18 @@ class SettingsPage(QWidget):
             QMessageBox.information(
                 self, "Сохранено", "Настройки успешно сохранены!" + data_path_message
             )
+            if theme_changed:
+                # Пересборку главного окна откладываем: удалять окно
+                # настроек из-под собственного обработчика нельзя.
+                main_window = self.window().parentWidget()
+                if main_window is not None and hasattr(
+                    main_window, "_apply_theme_now"
+                ):
+                    QTimer.singleShot(
+                        0,
+                        main_window,
+                        lambda: main_window._apply_theme_now(theme),
+                    )
         except Exception as exc:
             QMessageBox.critical(
                 self,

@@ -22,6 +22,7 @@ from app.core import (
     presence,
     settings_repo,
     test_history_repo,
+    theme_state,
     workspace,
     write_lease,
     write_lock,
@@ -797,12 +798,12 @@ class MainWindow(QMainWindow):
             return
 
     def _toggle_theme(self) -> None:
-        """Переключает светлую и тёмную тему сразу, без перезапуска.
+        """Переключает светлую и тёмную тему этого компьютера.
 
-        Виджеты запоминают цвета в момент создания, поэтому новая палитра
-        применяется к пересобранному главному окну
-        (:mod:`app.ui_qt.theme_switch`). Выбор сохраняется в настройках, так
-        что следующий запуск начнётся с той же темы.
+        Тема хранится локально в профиле Windows, поэтому переключение
+        больше не меняет оформление на других компьютерах сети. Если
+        администратор назначил тему и запретил её менять, кнопка только
+        объясняет причину. Розовая тема остаётся администраторской.
         """
         if not _state.filepath:
             QMessageBox.warning(
@@ -811,14 +812,53 @@ class MainWindow(QMainWindow):
                 "Папка данных не задана — сохранить выбор темы некуда.",
             )
             return
-        target = "light" if Theme.mode == "dark" else "dark"
         try:
-            settings_repo.set_setting(_state.filepath, "ui_theme", target)
+            state = theme_state.effective(_state.filepath)
         except Exception as exc:  # noqa: BLE001 — база может быть занята
             QMessageBox.warning(
                 self,
+                "Тема не прочитана",
+                f"Не удалось прочитать настройку темы:\n{exc}",
+            )
+            return
+        if state.locked:
+            QMessageBox.information(
+                self,
+                "Тема заблокирована",
+                "Администратор запретил изменение темы на этом компьютере.\n"
+                f"Текущая тема: {theme_state.mode_label(state.mode)}.",
+            )
+            return
+        if state.mode == "pink":
+            # Розовую тему включает и выключает только администратор.
+            if Theme.mode != "pink":
+                QTimer.singleShot(
+                    0, self, lambda: self._apply_theme_now("pink")
+                )
+            else:
+                QMessageBox.information(
+                    self,
+                    "Розовая тема",
+                    "Розовую тему может изменить только администратор:\n"
+                    "«Администратор» → «Настройка» → «Оформление».",
+                )
+            return
+        if Theme.mode != state.mode:
+            # Окно ещё не знает о назначении администратора — догоняем.
+            QTimer.singleShot(
+                0, self, lambda: self._apply_theme_now(state.mode)
+            )
+            return
+        target = "light" if Theme.mode == "dark" else "dark"
+        # Если действует незаблокированное назначение, помечаем его как
+        # увиденное: иначе при следующем старте тема администратора снова
+        # перекрыла бы выбор пользователя.
+        ack = state.updated_at if state.updated_at and not state.locked else ""
+        if not theme_state.set_local_mode(target, ack=ack):
+            QMessageBox.warning(
+                self,
                 "Тема не сохранена",
-                f"Не удалось записать настройку темы:\n{exc}",
+                "Не удалось сохранить выбор темы в профиле Windows.",
             )
             return
         # Окно пересобирается целиком: из обработчика кнопки этого делать
@@ -830,7 +870,7 @@ class MainWindow(QMainWindow):
         from app.ui_qt.theme_switch import switch_theme
 
         switch_theme(self, target)
-        name = "Тёмная" if target == "dark" else "Светлая"
+        name = {"dark": "Тёмная", "pink": "Розовая"}.get(target, "Светлая")
         self.show_toast(f"Тема: {name.lower()}", 3000)
 
     def _open_admin_window(self):
