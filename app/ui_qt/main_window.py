@@ -568,6 +568,7 @@ class MainWindow(QMainWindow):
 
         from app.ui_qt.bridge import app_bridge
         app_bridge.charts_refresh.connect(self._on_charts_refresh)
+        app_bridge.effects_changed.connect(self._on_effects_changed)
         app_bridge.open_draft_review.connect(
             self._on_open_draft_review, Qt.QueuedConnection
         )
@@ -602,6 +603,7 @@ class MainWindow(QMainWindow):
 
         for signal, slot in (
             (app_bridge.charts_refresh, self._on_charts_refresh),
+            (app_bridge.effects_changed, self._on_effects_changed),
             (app_bridge.open_draft_review, self._on_open_draft_review),
         ):
             try:
@@ -740,6 +742,13 @@ class MainWindow(QMainWindow):
                 self.cabinet_panel.refresh()
             except Exception:
                 pass
+
+    def _on_effects_changed(self):
+        """Администратор сменил эффект — обновляем открытый дашборд сразу."""
+        panel = getattr(self, "chart_panel", None)
+        reload_effect = getattr(panel, "reload_effect", None)
+        if callable(reload_effect):
+            reload_effect()
 
     def _build_sidebar(self):
         logo_path = workspace.logo_path_for(_state.filepath)

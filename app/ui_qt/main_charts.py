@@ -39,6 +39,7 @@ from app.ui_qt.design.charts import (
 )
 from app.ui_qt.design.flow import ResponsiveGrid
 from app.ui_qt.design.widgets import SummaryStrip, page_background
+from app.ui_qt.effects import EffectOverlay, load_effect
 from app.ui_qt.theme import Theme
 
 from app.stats.data.main_charts import load_chart_records
@@ -878,10 +879,25 @@ class ChartPanel(QWidget):
         if self._build_pending and self._card_builders:
             self._build_pending = False
             QTimer.singleShot(0, self._build_next_card)
+        overlay = getattr(self, "_effect_overlay", None)
+        if overlay is not None:
+            overlay.setGeometry(self.rect())
+            overlay.start()
+            overlay.raise_()
         self._schedule_redraw()
+
+    def hideEvent(self, event):  # noqa: N802
+        overlay = getattr(self, "_effect_overlay", None)
+        if overlay is not None:
+            overlay.stop()
+        super().hideEvent(event)
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
+        overlay = getattr(self, "_effect_overlay", None)
+        if overlay is not None:
+            overlay.setGeometry(self.rect())
+            overlay.raise_()
         self._schedule_redraw()
 
     def _schedule_redraw(self) -> None:
@@ -953,6 +969,27 @@ class ChartPanel(QWidget):
         else:
             self._rebuild_cards()
 
+        # Прозрачный слой поверх карточек: снег, бабочки, солнышко или «барби».
+        # Мышь он не перехватывает, поэтому кнопки и графики остаются рабочими.
+        self._effect_overlay = EffectOverlay(
+            self, load_effect(getattr(_state, "filepath", ""))
+        )
+        self._effect_overlay.setGeometry(self.rect())
+        self._effect_overlay.raise_()
+        if self.isVisible():
+            self._effect_overlay.start()
+
+    def set_effect(self, effect: str) -> None:
+        """Меняет эффект на уже открытом дашборде."""
+        overlay = getattr(self, "_effect_overlay", None)
+        if overlay is not None:
+            overlay.set_effect(effect)
+            overlay.raise_()
+
+    def reload_effect(self) -> None:
+        """Перечитывает эффект из общей базы и применяет его сразу."""
+        self.set_effect(load_effect(getattr(_state, "filepath", "")))
+
     @gui_metrics.measure("charts.rebuild")
     def _rebuild_cards(self):
         self._begin_build()
@@ -968,6 +1005,10 @@ class ChartPanel(QWidget):
                 self.grid.addWidget(card)
         finally:
             self._end_build()
+        # Новые карточки могли подняться выше слоя — возвращаем эффект наверх.
+        overlay = getattr(self, "_effect_overlay", None)
+        if overlay is not None:
+            overlay.raise_()
 
     def _begin_build(self) -> None:
         """Собираем карточки без промежуточных отрисовок.
@@ -1056,6 +1097,9 @@ class ChartPanel(QWidget):
             card = self._error_card(message)
         if card is not None:
             self.grid.addWidget(card)
+            overlay = getattr(self, "_effect_overlay", None)
+            if overlay is not None:
+                overlay.raise_()
         QTimer.singleShot(0, self._build_next_card)
 
     def _error_card(self, text: str):

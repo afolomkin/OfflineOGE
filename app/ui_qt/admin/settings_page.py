@@ -65,6 +65,7 @@ from app.core.subject_profile import (
     save_subject_profile,
 )
 from app.core.task_storage import TaskStorage, detect_layout
+from app.ui_qt import effects as ui_effects
 from app.ui_qt.db_write_progress import run_db_write
 from app.ui_qt.design.shell import NavItem
 from app.ui_qt.design.widgets import (
@@ -359,6 +360,37 @@ class SettingsPage(QWidget):
         note.setMaximumWidth(620)
         layout.addWidget(note)
 
+        layout.addSpacing(14)
+        effect_caption = QLabel("Эффект на главной странице:")
+        effect_caption.setStyleSheet(caption_qss())
+        layout.addWidget(effect_caption)
+
+        effect_hint = QLabel(
+            "Лёгкая анимация поверх карточек: снег, бабочки, солнышко или "
+            "«барби». Настройка общая для всех компьютеров сети. Пункт "
+            "«Нет» полностью отключает эффект."
+        )
+        effect_hint.setWordWrap(True)
+        effect_hint.setMaximumWidth(720)
+        effect_hint.setStyleSheet(note_qss())
+        layout.addWidget(effect_hint)
+
+        self.effect_combo = QComboBox()
+        self.effect_combo.setMinimumWidth(360)
+        for key, label in ui_effects.EFFECT_LABELS.items():
+            self.effect_combo.addItem(label, key)
+        layout.addWidget(self.effect_combo)
+
+        effect_buttons = QHBoxLayout()
+        effect_buttons.setSpacing(8)
+        effect_apply = make_button(
+            "Применить эффект", "primary", icon="fa5s.check", height=34
+        )
+        effect_apply.clicked.connect(self._apply_effect_setting)
+        effect_buttons.addWidget(effect_apply)
+        effect_buttons.addStretch()
+        layout.addLayout(effect_buttons)
+
         self._refresh_theme_page()
         layout.addStretch()
         return self._page_scroll(page)
@@ -519,6 +551,15 @@ class SettingsPage(QWidget):
             )
         self._fill_theme_table()
         self._on_theme_target_changed()
+        if hasattr(self, "effect_combo"):
+            current_effect = (
+                ui_effects.load_effect(self.filepath)
+                if self.filepath
+                else ui_effects.DEFAULT_EFFECT
+            )
+            index = self.effect_combo.findData(current_effect)
+            if index >= 0:
+                self.effect_combo.setCurrentIndex(index)
 
     def _apply_theme_settings(self) -> None:
         if not self.filepath:
@@ -633,6 +674,59 @@ class SettingsPage(QWidget):
             "Оформление",
             "Назначение снято. Компьютер вернётся к своей локальной теме.",
         )
+
+    def _apply_effect_setting(self) -> None:
+        """Сохраняет эффект главной страницы для всей сети."""
+        if not self.filepath:
+            QMessageBox.warning(
+                self,
+                "Оформление",
+                "Папка данных не задана — сохранить эффект некуда.",
+            )
+            return
+        effect = ui_effects.normalize_effect(
+            self.effect_combo.currentData()
+            if hasattr(self, "effect_combo")
+            else None
+        )
+
+        def _action() -> str:
+            with db_guard.long_operation("сохранение эффекта главной страницы"):
+                return ui_effects.save_effect(self.filepath, effect)
+
+        ok, result = run_db_write(
+            self,
+            "Сохранение эффекта…",
+            _action,
+            base_path=self.filepath,
+            title="Оформление",
+        )
+        if not ok:
+            QMessageBox.critical(
+                self,
+                "Оформление",
+                "Не удалось сохранить эффект:\n"
+                f"{db_write.explain(result, self.filepath)}",
+            )
+            return
+        log_action(
+            "Эффект главной страницы: "
+            + ui_effects.effect_label(effect).lower()
+        )
+        try:
+            from app.ui_qt.bridge import app_bridge
+
+            app_bridge.effects_changed.emit()
+        except Exception:  # noqa: BLE001 — сигнал не важнее сохранения
+            pass
+        if effect == ui_effects.EFFECT_NONE:
+            message = "Анимация на главной странице отключена для всех компьютеров."
+        else:
+            message = (
+                f"Эффект «{ui_effects.effect_label(effect)}» включён "
+                "для всех компьютеров сети."
+            )
+        QMessageBox.information(self, "Оформление", message)
 
     def _apply_theme_to_main_window_if_needed(self, target: str) -> None:
         if target not in (
@@ -1606,6 +1700,11 @@ class SettingsPage(QWidget):
             old_thresholds = settings_repo.get_grade_thresholds(self.filepath)
             old_profile = load_subject_profile(self.filepath)
             old_theme = theme_state.local_mode(self.filepath)
+            old_effect = (
+                ui_effects.load_effect(self.filepath)
+                if self.filepath
+                else ui_effects.DEFAULT_EFFECT
+            )
             org_name = self.org_entry.text()
             path = self.path_entry.text().strip().strip('"').strip("'").strip()
             start_date = self.start_date.date().toString("yyyy-MM-dd")
@@ -1616,6 +1715,11 @@ class SettingsPage(QWidget):
                 "pink" if self.theme_pink.isChecked()
                 else "dark" if self.theme_dark.isChecked()
                 else "light"
+            )
+            effect = ui_effects.normalize_effect(
+                self.effect_combo.currentData()
+                if hasattr(self, "effect_combo")
+                else ui_effects.DEFAULT_EFFECT
             )
 
             if not path:
@@ -1700,6 +1804,7 @@ class SettingsPage(QWidget):
                 "current_school": school,
                 "subject_name": subject_name,
                 "task_count": task_count,
+                "ui_effect": effect,
                 **thresholds,
             }
             if new_admin_password is not None:
@@ -1765,9 +1870,12 @@ class SettingsPage(QWidget):
                     "Он начнёт использоваться после перезапуска программы."
                 )
 
+            effect_changed = effect != old_effect
             try:
                 from app.ui_qt.bridge import app_bridge
                 app_bridge.charts_refresh.emit()
+                if effect_changed:
+                    app_bridge.effects_changed.emit()
             except Exception:
                 pass
 
@@ -1804,6 +1912,11 @@ class SettingsPage(QWidget):
             elif theme_blocked:
                 changes.append(
                     "тема не изменена: смена запрещена администратором"
+                )
+            if effect_changed:
+                changes.append(
+                    "эффект главной: "
+                    + ui_effects.effect_label(effect).lower()
                 )
             if ay and ay != old_year:
                 changes.append(f"учебный год {old_year or '—'} → {ay}")
