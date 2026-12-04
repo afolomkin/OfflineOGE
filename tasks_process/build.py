@@ -356,16 +356,30 @@ def resolve_category(raw: str | None) -> str:
     return "города"
 
 
+def unique_length_words(sentence: str) -> list[str]:
+    """Слова, длина которых в предложении встречается ровно один раз.
+
+    Только по такому слову ответ восстанавливается из разницы размеров
+    однозначно: если одинаковую длину имеют два слова, подходят оба.
+    """
+    words = [w.strip(".,—!?«»").lower() for w in sentence.split()]
+    words = [w for w in words if w and w.isalpha()]
+    lengths = [len(word) for word in words]
+    return [word for word in words if lengths.count(len(word)) == 1]
+
+
 def pick_six(rng: random.Random, category: str):
     """Шесть слов, у одного длина не повторяется — ответ однозначен."""
     pool = list(CATEGORIES[category]["words"])
-    rng.shuffle(pool)
-    words = pool[:6]
-    lengths = [len(word) for word in words]
-    target = next(
-        (word for word in words if lengths.count(len(word)) == 1), words[2]
+    for _ in range(200):
+        rng.shuffle(pool)
+        words = pool[:6]
+        unique = unique_length_words(", ".join(words))
+        if unique:
+            return words, rng.choice(unique)
+    raise ValueError(
+        f"в категории {category!r} нет набора из шести слов с уникальной длиной"
     )
-    return words, target
 
 
 def pick_added(rng: random.Random, category: str):
@@ -516,13 +530,11 @@ def build_insertion(src: dict, rng: random.Random) -> dict:
     category = resolve_category(src.get("category"))
     meta = CATEGORIES[category]
     words, added = pick_added(rng, category)
-    text = str(src.get("statement") or "")
-    if "длину добавленного" in text:
-        mode = "length"
-    elif "на сколько" in text or "количество байт" in text:
-        mode = "delta"
-    else:
-        mode = "word"
+    # Условие сообщает только величину изменения размера, а само добавленное
+    # слово в тексте не показано. Однозначно восстановить можно лишь его
+    # длину: вопрос «напишите слово» имеет много верных ответов, а вопрос
+    # «на сколько увеличился размер» просто повторяет число из условия.
+    mode = "length"
     listing = ", ".join(words)
     listing = listing[0].upper() + listing[1:]
     name, verb = pick_name(rng)
@@ -548,37 +560,14 @@ def build_insertion(src: dict, rng: random.Random) -> dict:
         "unit": unit,
         "encoding": label,
     }
-    if mode == "delta":
-        delta_bits = (len(added) + 2) * bits
-        if delta_bits % 8 == 0:
-            answer = str(delta_bits // 8)
-            data["answer_unit"] = "bytes"
-            phrase = delta_phrase(delta_bits // 8, "bytes")
-        else:
-            answer = str(delta_bits)
-            data["answer_unit"] = "bits"
-            phrase = delta_phrase(delta_bits, "bits")
-        blocks.append(("text", "При этом размер нового предложения в данной "
-                               f"кодировке увеличился на {phrase}. Напишите в "
-                               "ответе величину увеличения."))
-    elif mode == "length":
-        delta, unit = delta_text(bits, len(added) + 2, unit)
-        data["delta"] = delta
-        blocks.append(("text", "При этом размер нового предложения в данной "
-                               f"кодировке оказался на {delta_phrase(delta, unit)}"
-                               " больше, чем размер исходного предложения. "
-                               "Напишите в ответе длину добавленного названия в "
-                               "символах."))
-        answer = str(len(added))
-    else:
-        delta, unit = delta_text(bits, len(added) + 2, unit)
-        data["delta"] = delta
-        blocks.append(("text", "При этом размер нового предложения в данной "
-                               f"кодировке оказался на {delta_phrase(delta, unit)}"
-                               " больше, чем размер исходного предложения. "
-                               f"Напишите в ответе добавленное название "
-                               f"{meta['genitive']}."))
-        answer = added.lower()
+    delta, unit = delta_text(bits, len(added) + 2, unit)
+    data["delta"] = delta
+    blocks.append(("text", "При этом размер нового предложения в данной "
+                           f"кодировке оказался на {delta_phrase(delta, unit)}"
+                           " больше, чем размер исходного предложения. "
+                           "Напишите в ответе длину добавленного названия в "
+                           "символах."))
+    answer = str(len(added))
     return {
         "family": "insertion",
         "kind": "insertion",
@@ -591,10 +580,9 @@ def build_insertion(src: dict, rng: random.Random) -> dict:
 def build_text_word_removal(src: dict, rng: random.Random) -> dict:
     bits = int(src.get("bits_per_char") or 16)
     unit = src.get("delta_unit") or ("bytes" if bits % 8 == 0 else "bits")
-    sentence = rng.choice(SENTENCES)
-    words = [w.strip(".,—!?«»").lower() for w in sentence.split()]
-    words = [w for w in words if w and w.isalpha()]
-    target = rng.choice(words)
+    sentences = [s for s in SENTENCES if unique_length_words(s)]
+    sentence = rng.choice(sentences)
+    target = rng.choice(unique_length_words(sentence))
     delta, unit = delta_text(bits, len(target) + 1, unit)
     name, verb = pick_name(rng)
     label = src.get("encoding") or ENCODING_LABEL.get(bits, "")
@@ -629,10 +617,9 @@ def build_text_word_removal(src: dict, rng: random.Random) -> dict:
 
 def build_duplication(src: dict, rng: random.Random) -> dict:
     bits = int(src.get("bits_per_char") or 16)
-    sentence = rng.choice(SENTENCES)
-    words = [w.strip(".,—!?«»") for w in sentence.split()]
-    words = [w for w in words if w and w.isalpha()]
-    target = rng.choice(words)
+    sentences = [s for s in SENTENCES if unique_length_words(s)]
+    sentence = rng.choice(sentences)
+    target = rng.choice(unique_length_words(sentence))
     delta, unit = delta_text(bits, len(target) + 1, "bytes")
     name, verb = pick_name(rng)
     wanted = "хотела" if verb.endswith("а") else "хотел"

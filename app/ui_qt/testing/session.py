@@ -34,6 +34,17 @@ from app.testing.compliments import pick_compliment
 from app.testing.recommendations import generate_recommendations
 
 
+def _normalize_answer(value: object) -> str:
+    """Приводит ответ к сравнимому виду.
+
+    Регистр и лишние пробелы не важны, а ``ё`` и ``е`` считаются одной буквой:
+    в заданиях встречаются оба написания, и ученик не должен страдать из-за
+    того, что набрал слово без точек.
+    """
+    text = str(value).replace("ё", "е").replace("Ё", "Е")
+    return " ".join(text.split()).lower()
+
+
 class _ComboShim:
     """Минимальная замена Tk-комбобоксу, которую читают легаси-функции."""
 
@@ -763,10 +774,10 @@ class TestSession:
         task_results: list[tuple[int, str, bool]] = []
         self.scores = []
         for i in range(self.total_tasks):
-            user_ans = self.answers[i].strip().lower()
+            user_ans = _normalize_answer(self.answers[i])
             img_name = image_names[i]
             right_ans = correct_answers.get(img_name)
-            is_solved = bool(right_ans) and user_ans == str(right_ans).lower()
+            is_solved = bool(right_ans) and user_ans == _normalize_answer(right_ans)
             self.scores.append(1 if is_solved else 0)
             task_results.append(
                 (self._task_number_for_image(i, self.images[i]), img_name, is_solved)
