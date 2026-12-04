@@ -4,6 +4,10 @@
 солнышко или «барби». Рисуется отдельным прозрачным слоем, который не
 перехватывает мышь, поэтому карточки и кнопки остаются рабочими.
 
+Снег не исчезает на лету: снежинки ложатся сугробами вдоль нижнего края.
+Раз в минуту по экрану проходит снеговик с лопатой и сгребает сугробы,
+после чего всё начинается заново.
+
 Выбор эффекта общий для всех компьютеров и хранится в таблице ``settings``
 общей базы под ключом ``ui_effect``. Администратор меняет его в разделе
 «Оформление»; значение ``none`` полностью отключает анимацию.
@@ -15,7 +19,7 @@ import math
 import random
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QPainter,
@@ -31,6 +35,16 @@ from app.ui_qt.theme import Theme
 EFFECT_NONE = "none"
 DEFAULT_EFFECT = "snow"
 SETTING_KEY = "ui_effect"
+
+#: Снег ложится сугробами: экран по ширине делится на столбики, в каждом
+#: копится своя высота снега (доля от высоты окна).
+SNOW_COLUMNS = 56
+SNOW_PILE_CAP = 0.090
+SNOW_PILE_CHUNK = 0.011
+#: Сколько секунд копится снег, прежде чем выйдет снеговик.
+SNOW_SWEEP_INTERVAL = 60.0
+#: За сколько секунд снеговик проходит экран и сгребает сугробы.
+SNOW_WALK_DURATION = 13.0
 
 #: Порядок пунктов в админке. «Нет» стоит первым, чтобы его было легко найти.
 EFFECT_LABELS = {
@@ -141,6 +155,12 @@ class EffectOverlay(QWidget):
         self._effect = normalize_effect(effect)
         self._elapsed = 0.0
         self._particles: list = []
+        # Сугробы и снеговик живут только у эффекта «снег».
+        self._snow_piles: list[float] = []
+        self._snow_cycle = 0.0
+        self._snowman_active = False
+        self._snowman_x = -0.12
+        self._snowman_phase = 0.0
         self._timer = QTimer(self)
         self._timer.setInterval(self.FRAME_MS)
         self._timer.timeout.connect(self._advance)
@@ -182,18 +202,25 @@ class EffectOverlay(QWidget):
     def _seed(self) -> None:
         rng = random.Random()
         effect = self._effect
+        # Снеговик и сугробы не должны переезжать в другие эффекты.
+        self._snow_piles = []
+        self._snow_cycle = 0.0
+        self._snowman_active = False
+        self._snowman_x = -0.12
+        self._snowman_phase = 0.0
         if effect == "snow":
+            self._snow_piles = [0.0] * SNOW_COLUMNS
             self._particles = [
                 _Flake(
                     x=rng.random(),
                     y=rng.random(),
                     radius=rng.uniform(0.9, 2.4),
-                    speed=rng.uniform(0.035, 0.085),
+                    speed=rng.uniform(0.050, 0.110),
                     sway=rng.uniform(0.004, 0.016),
                     phase=rng.uniform(0.0, math.tau),
                     alpha=rng.randint(90, 180),
                 )
-                for _ in range(55)
+                for _ in range(70)
             ]
         elif effect == "butterflies":
             palette = [
@@ -246,11 +273,7 @@ class EffectOverlay(QWidget):
         dt = self.FRAME_MS / 1000.0
         self._elapsed += dt
         if self._effect == "snow":
-            for flake in self._particles:
-                flake.y += flake.speed * dt
-                if flake.y > 1.05:
-                    flake.y = -0.05
-                    flake.x = random.random()
+            self._advance_snow(dt)
         elif self._effect == "barbie":
             for heart in self._particles:
                 heart.y -= heart.speed * dt
@@ -258,6 +281,57 @@ class EffectOverlay(QWidget):
                     heart.y = 1.05
                     heart.x = random.random()
         self.update()
+
+    def _advance_snow(self, dt: float) -> None:
+        """Движение снежинок, накопление сугробов и выход снеговика."""
+        piles = self._snow_piles
+        if not piles:
+            self._snow_piles = piles = [0.0] * SNOW_COLUMNS
+
+        for flake in self._particles:
+            flake.y += flake.speed * dt
+            x = (flake.x + math.sin(self._elapsed * 0.9 + flake.phase)
+                 * flake.sway) % 1.0
+            column = min(SNOW_COLUMNS - 1, max(0, int(x * SNOW_COLUMNS)))
+            ground = 1.0 - piles[column]
+            if flake.y < ground:
+                continue
+            # Снежинка долетела до сугроба: добавляем к нему снег и
+            # возвращаем снежинку наверх. Немного проваливаемся в соседние
+            # столбики, чтобы горки получались плавными.
+            if piles[column] < SNOW_PILE_CAP:
+                chunk = SNOW_PILE_CHUNK * random.uniform(0.6, 1.5)
+                piles[column] = min(SNOW_PILE_CAP, piles[column] + chunk)
+                for neighbour in (column - 1, column + 1):
+                    if 0 <= neighbour < SNOW_COLUMNS:
+                        piles[neighbour] = min(
+                            SNOW_PILE_CAP, piles[neighbour] + chunk * 0.25
+                        )
+            flake.y = -0.02 - random.random() * 0.05
+            flake.x = random.random()
+
+        if self._snowman_active:
+            self._snowman_phase += dt
+            # Идёт слева направо; как только проходит столбик, сугроб тает.
+            self._snowman_x += dt / SNOW_WALK_DURATION * 1.24
+            passed = self._snowman_x
+            for index in range(SNOW_COLUMNS):
+                centre = (index + 0.5) / SNOW_COLUMNS
+                if centre > passed:
+                    continue
+                piles[index] = max(0.0, piles[index] - dt * 0.9)
+            if self._snowman_x > 1.12:
+                # Ушёл за правый край — начинаем копить снег заново.
+                self._snowman_active = False
+                self._snowman_phase = 0.0
+                self._snow_cycle = 0.0
+                self._snow_piles = [0.0] * SNOW_COLUMNS
+        else:
+            self._snow_cycle += dt
+            if self._snow_cycle >= SNOW_SWEEP_INTERVAL:
+                self._snowman_active = True
+                self._snowman_phase = 0.0
+                self._snowman_x = -0.12
 
     def paintEvent(self, event):  # noqa: N802
         if self._effect == EFFECT_NONE or not self._particles:
@@ -283,6 +357,8 @@ class EffectOverlay(QWidget):
 
     def _paint_snow(self, painter: QPainter, width: int, height: int,
                     scale: float) -> None:
+        if self._snow_piles and any(pile > 0.0 for pile in self._snow_piles):
+            self._paint_snow_piles(painter, width, height)
         base = QColor(255, 255, 255) if Theme.is_dark() else QColor(96, 150, 210)
         painter.setPen(Qt.NoPen)
         for flake in self._particles:
@@ -293,6 +369,154 @@ class EffectOverlay(QWidget):
             radius = max(0.8, flake.radius * scale)
             painter.drawEllipse(QPointF(x * width, flake.y * height),
                                 radius, radius)
+        if self._snowman_active:
+            self._paint_snowman(painter, width, height, scale)
+
+    def _paint_snow_piles(self, painter: QPainter, width: int, height: int) -> None:
+        """Рисует сугробы вдоль нижнего края окна плавной волной."""
+        piles = self._snow_piles
+        count = len(piles)
+        if count < 2:
+            return
+        points = [
+            (index / (count - 1) * width, height - piles[index] * height)
+            for index in range(count)
+        ]
+        path = QPainterPath()
+        path.moveTo(points[0][0], height)
+        path.lineTo(points[0][0], points[0][1])
+        for index in range(1, count - 1):
+            x, y = points[index]
+            next_x, next_y = points[index + 1]
+            path.quadTo(x, y, (x + next_x) / 2.0, (y + next_y) / 2.0)
+        path.lineTo(points[-1][0], points[-1][1])
+        path.lineTo(width, height)
+        path.closeSubpath()
+
+        dark = Theme.is_dark()
+        fill = QColor(255, 255, 255, 235) if dark else QColor(250, 252, 255, 245)
+        edge = QColor(208, 228, 255, 130) if dark else QColor(150, 190, 235, 190)
+        painter.setPen(QPen(edge, 1.2))
+        painter.setBrush(fill)
+        painter.drawPath(path)
+        painter.setPen(Qt.NoPen)
+
+    def _paint_snowman(self, painter: QPainter, width: int, height: int,
+                       scale: float) -> None:
+        """Снеговик с лопатой, который идёт по низу и сгребает сугробы."""
+        cx = self._snowman_x * width
+        ground = height - 4.0
+        r = max(16.0, min(width, height) * 0.05)
+        bob = abs(math.sin(self._elapsed * 7.0)) * 0.12 * r
+        body_white = QColor(255, 255, 255)
+        outline = QColor(165, 195, 225) if Theme.is_dark() else QColor(145, 180, 215)
+        coal = QColor(55, 58, 68)
+
+        painter.save()
+        # Тень на снегу.
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(40, 70, 110, 45))
+        painter.drawEllipse(QPointF(cx, ground + 2.0), r * 1.15, r * 0.26)
+
+        painter.translate(0.0, -bob)
+        painter.setPen(QPen(outline, max(1.0, r * 0.045)))
+        painter.setBrush(body_white)
+        painter.drawEllipse(QPointF(cx, ground - r), r, r)
+        mid_r = r * 0.68
+        mid_c = QPointF(cx, ground - 1.90 * r)
+        painter.drawEllipse(mid_c, mid_r, mid_r)
+        head_r = r * 0.50
+        head_c = QPointF(cx, ground - 2.95 * r)
+        painter.drawEllipse(head_c, head_r, head_r)
+
+        # Пуговицы на среднем коме.
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(coal)
+        for offset in (-0.34, 0.02, 0.38):
+            painter.drawEllipse(
+                QPointF(cx, mid_c.y() + offset * mid_r),
+                r * 0.055, r * 0.055,
+            )
+
+        # Глаза, морковка и улыбка.
+        painter.setBrush(coal)
+        eye_r = max(1.0, head_r * 0.11)
+        painter.drawEllipse(
+            QPointF(head_c.x() - head_r * 0.34, head_c.y() - head_r * 0.10),
+            eye_r, eye_r,
+        )
+        painter.drawEllipse(
+            QPointF(head_c.x() + head_r * 0.34, head_c.y() - head_r * 0.10),
+            eye_r, eye_r,
+        )
+        painter.setBrush(QColor(243, 146, 55))
+        nose = QPainterPath()
+        nose.moveTo(head_c.x() + head_r * 0.10, head_c.y() + head_r * 0.02)
+        nose.lineTo(head_c.x() + head_r * 0.10, head_c.y() + head_r * 0.24)
+        nose.lineTo(head_c.x() + head_r * 0.92, head_c.y() + head_r * 0.13)
+        nose.closeSubpath()
+        painter.drawPath(nose)
+        painter.setPen(QPen(coal, max(1.0, r * 0.03)))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawArc(
+            QRectF(head_c.x() - head_r * 0.42, head_c.y() + head_r * 0.16,
+                   head_r * 0.84, head_r * 0.52),
+            200 * 16, 140 * 16,
+        )
+
+        # Красная шапка.
+        hat_dark = QColor(150, 40, 40)
+        hat_fill = QColor(219, 68, 68)
+        painter.setPen(QPen(hat_dark, max(1.0, r * 0.035)))
+        painter.setBrush(hat_fill)
+        painter.drawRoundedRect(
+            QRectF(head_c.x() - head_r * 0.62, head_c.y() - head_r * 1.52,
+                   head_r * 1.24, head_r * 0.78),
+            head_r * 0.14, head_r * 0.14,
+        )
+        painter.drawEllipse(
+            QRectF(head_c.x() - head_r * 0.98, head_c.y() - head_r * 1.02,
+                   head_r * 1.96, head_r * 0.34)
+        )
+
+        # Руки-веточки: левая поднята, правая держит лопату.
+        arm = QColor(120, 82, 52)
+        painter.setPen(QPen(arm, max(1.2, r * 0.05)))
+        painter.drawLine(
+            QPointF(cx - mid_r * 0.85, mid_c.y() - mid_r * 0.05),
+            QPointF(cx - r * 1.20, mid_c.y() - r * 0.62),
+        )
+        painter.drawLine(
+            QPointF(cx - r * 1.20, mid_c.y() - r * 0.62),
+            QPointF(cx - r * 1.55, mid_c.y() - r * 0.42),
+        )
+        hand = QPointF(cx + r * 1.12, mid_c.y() + r * 0.18)
+        painter.drawLine(
+            QPointF(cx + mid_r * 0.85, mid_c.y()),
+            hand,
+        )
+
+        # Лопата: черенок и металлический совок, чуть покачивается.
+        sweep = math.sin(self._elapsed * 5.0 + self._snowman_phase) * 0.30
+        painter.save()
+        painter.translate(hand)
+        painter.rotate(math.degrees(sweep))
+        handle_len = r * 1.55
+        painter.setPen(QPen(QColor(133, 92, 60), max(1.6, r * 0.075)))
+        painter.drawLine(QPointF(0.0, 0.0), QPointF(0.0, handle_len))
+        painter.setPen(QPen(QColor(120, 132, 142), max(1.0, r * 0.04)))
+        painter.setBrush(QColor(180, 194, 205))
+        blade = QPainterPath()
+        blade_x = -r * 0.34
+        blade.moveTo(blade_x, handle_len)
+        blade.lineTo(blade_x + r * 0.72, handle_len)
+        blade.lineTo(blade_x + r * 0.58, handle_len + r * 0.48)
+        blade.lineTo(blade_x + r * 0.14, handle_len + r * 0.48)
+        blade.closeSubpath()
+        painter.drawPath(blade)
+        painter.restore()
+
+        painter.restore()
 
     def _paint_butterflies(self, painter: QPainter, width: int, height: int,
                            scale: float) -> None:
