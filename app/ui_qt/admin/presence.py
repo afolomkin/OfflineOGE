@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
@@ -221,7 +222,18 @@ class PresencePage(QWidget):
             print(f"[presence] не удалось прочитать активные записи: {exc}")
             entries = []
 
-        names = computer_names.load_names(filepath) if filepath else {}
+        # Копия имён рядом с базой читается с диска, а не запросом к базе:
+        # список обновляется каждые 5 секунд, и SELECT в database.db на каждом
+        # шаге — лишняя нагрузка на общую базу. Копию обновляет set_name,
+        # поэтому переименование с другого ПК видно сразу. В базу идём только
+        # если копии ещё нет (первый запуск/её удалили) — load_names заодно
+        # её и создаст.
+        names: dict[str, str] = {}
+        if filepath:
+            if os.path.exists(computer_names.cache_path(filepath)):
+                names = computer_names.cached_names(filepath)
+            else:
+                names = computer_names.load_names(filepath)
         self._entries = list(entries)
         self.table.blockSignals(True)
         self.table.setRowCount(0)

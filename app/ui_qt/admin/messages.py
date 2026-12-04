@@ -153,6 +153,7 @@ class MessagesPage(QWidget):
         self.selected_student_id: int | None = None
         self.loaded_message_ids: set[int] = set()
         self._last_message_id = 0
+        self._last_seen_message_id: int | None = None
         self.selected_task_image: str | None = None
 
         self._load_student_cache()
@@ -806,7 +807,26 @@ class MessagesPage(QWidget):
 
     # -------------------------------------------------------- обновление
     def _refresh_all(self) -> None:
-        self._load_chat_list()
+        # MAX(message_id) — одно чтение по первичному ключу. Пока новых
+        # сообщений нет, полные сводки чатов не пересчитываются: на сетевой
+        # базе автообновление раз в 5 секунд иначе читало всю таблицу
+        # messages даже на пустом экране.
+        try:
+            latest = self.msg_manager.latest_message_id()
+        except Exception:
+            latest = None
+        if latest is None or latest != self._last_seen_message_id:
+            try:
+                self._load_chat_list()
+            except Exception as exc:  # noqa: BLE001 — автообновление не критично
+                print(f"[messages] не удалось обновить список чатов: {exc}")
+            else:
+                # Запоминаем только после успешного чтения: сбой из-за
+                # занятой базы не должен «заморозить» список до следующего
+                # нового сообщения.
+                self._last_seen_message_id = latest
+        # Лента выбранного чата читается после последнего id (индекс), это
+        # дёшево и должно обновляться каждые 5 секунд.
         if self.selected_student_id:
             self._add_new_messages()
 

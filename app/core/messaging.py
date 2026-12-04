@@ -350,6 +350,18 @@ class MessageManager:
             'total_messages': total
         }
 
+    def latest_message_id(self):
+        """Идентификатор последнего сообщения или 0, если сообщений нет.
+
+        Нужен экранам с автообновлением: ``MAX(message_id)`` по первичному
+        ключу SQLite берёт из индекса, не читая строки. Сравнение с прошлым
+        значением позволяет не пересчитывать сводки чатов каждые 5 секунд,
+        пока новых сообщений нет.
+        """
+        conn = self.get_connection()
+        row = conn.execute("SELECT MAX(message_id) FROM messages").fetchone()
+        return int(row[0]) if row and row[0] is not None else 0
+
     def get_chat_summaries(self):
         """Возвращает сводки по всем чатам одним запросом.
 
