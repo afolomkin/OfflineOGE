@@ -4,9 +4,10 @@
 солнышко или «барби». Рисуется отдельным прозрачным слоем, который не
 перехватывает мышь, поэтому карточки и кнопки остаются рабочими.
 
-Снег не исчезает на лету: снежинки ложатся сугробами вдоль нижнего края.
-Раз в минуту по экрану проходит снеговик с лопатой и сгребает сугробы,
-после чего всё начинается заново.
+Снег не исчезает на лету: снежинки ложатся сугробами вдоль нижнего края,
+основание сугроба серее, а верх белый. Раз в сорок секунд по экрану
+проходит снеговик с лопатой и сгребает сугробы, после чего всё начинается
+заново.
 
 Выбор эффекта общий для всех компьютеров и хранится в таблице ``settings``
 общей базы под ключом ``ui_effect``. Администратор меняет его в разделе
@@ -22,6 +23,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
@@ -39,12 +41,12 @@ SETTING_KEY = "ui_effect"
 #: Снег ложится сугробами: экран по ширине делится на столбики, в каждом
 #: копится своя высота снега (доля от высоты окна).
 SNOW_COLUMNS = 56
-SNOW_PILE_CAP = 0.090
+SNOW_PILE_CAP = 0.060
 SNOW_PILE_CHUNK = 0.011
 #: Сколько секунд копится снег, прежде чем выйдет снеговик.
-SNOW_SWEEP_INTERVAL = 60.0
+SNOW_SWEEP_INTERVAL = 40.0
 #: За сколько секунд снеговик проходит экран и сгребает сугробы.
-SNOW_WALK_DURATION = 13.0
+SNOW_WALK_DURATION = 11.0
 
 #: Порядок пунктов в админке. «Нет» стоит первым, чтобы его было легко найти.
 EFFECT_LABELS = {
@@ -394,10 +396,39 @@ class EffectOverlay(QWidget):
         path.closeSubpath()
 
         dark = Theme.is_dark()
-        fill = QColor(255, 255, 255, 235) if dark else QColor(250, 252, 255, 245)
-        edge = QColor(208, 228, 255, 130) if dark else QColor(150, 190, 235, 190)
-        painter.setPen(QPen(edge, 1.2))
-        painter.setBrush(fill)
+        max_pile = max(piles)
+        top_y = height - max_pile * height
+        if top_y >= height - 0.5:
+            return
+        ratio = min(1.0, max_pile / SNOW_PILE_CAP)
+        # Основание сугроба серее и темнее, верх — белый. Чем больше снега
+        # накопилось, тем заметнее серый оттенок у нижнего края.
+        if dark:
+            bottom = QColor(
+                int(228 - 80 * ratio),
+                int(235 - 74 * ratio),
+                int(246 - 66 * ratio),
+            )
+        else:
+            bottom = QColor(
+                int(220 - 74 * ratio),
+                int(232 - 68 * ratio),
+                int(245 - 62 * ratio),
+            )
+        gradient = QLinearGradient(0.0, height, 0.0, top_y)
+        gradient.setColorAt(0.0, bottom)
+        gradient.setColorAt(
+            0.5,
+            QColor(
+                (bottom.red() + 255) // 2,
+                (bottom.green() + 255) // 2,
+                (bottom.blue() + 255) // 2,
+            ),
+        )
+        gradient.setColorAt(1.0, QColor(255, 255, 255))
+        edge = QColor(150, 180, 215, 120) if dark else QColor(140, 175, 215, 170)
+        painter.setPen(QPen(edge, 1.1))
+        painter.setBrush(gradient)
         painter.drawPath(path)
         painter.setPen(Qt.NoPen)
 
