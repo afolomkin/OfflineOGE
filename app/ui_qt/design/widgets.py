@@ -620,7 +620,9 @@ class SummaryStrip(QFrame):
     FULL_MIN_WIDTH = 1120
     SHORT_MIN_WIDTH = 650
 
-    def __init__(self, version: str = "", parent: QWidget | None = None) -> None:
+    def __init__(
+        self, version: str = "", parent: QWidget | None = None, *, computer_name: str = ""
+    ) -> None:
         super().__init__(parent)
         self.setObjectName("summary-strip")
         self.setMinimumHeight(58)
@@ -642,6 +644,8 @@ class SummaryStrip(QFrame):
         self._caption_labels: list[tuple[QLabel, str, str]] = []
         self._action_buttons: list[tuple[QPushButton, str]] = []
         self._version_label: QLabel | None = None
+        self._computer_label: QLabel | None = None
+        self._computer_text = ""
         self._mode: str | None = None
 
         self.tasks_value = QLabel()
@@ -672,6 +676,15 @@ class SummaryStrip(QFrame):
             0,
         )
         layout.addStretch()
+
+        # Имя текущего компьютера — рядом с версией, справа сверху. Так
+        # видно, с какого места сдаётся работа, не открывая админку.
+        computer_label = QLabel()
+        computer_label.setTextFormat(Qt.RichText)
+        computer_label.setStyleSheet("background: transparent;")
+        self._computer_label = computer_label
+        layout.addWidget(computer_label)
+        self.set_computer_name(computer_name)
 
         if version:
             version_label = QLabel(version)
@@ -712,6 +725,10 @@ class SummaryStrip(QFrame):
             label.setText(self._caption_html(short if mode == "short" else full))
         if self._version_label is not None:
             self._version_label.setVisible(not compact)
+        if self._computer_label is not None:
+            self._computer_label.setVisible(
+                bool(self._computer_text) and mode != "hidden"
+            )
         for button, full_text in self._action_buttons:
             # В компактном режиме кнопка остаётся иконкой с подсказкой —
             # текст «Мой прогресс» съедает ширину на узких экранах.
@@ -727,6 +744,30 @@ class SummaryStrip(QFrame):
             f'<span style="color:{color}; font-size:11px;">'
             f"{html.escape(text)}:</span>"
         )
+
+    def set_computer_name(self, name: str) -> None:
+        """Показывает имя этого компьютера справа в сводке.
+
+        Пустое имя (папка данных ещё не задана) просто скрывает подпись.
+        """
+        shown = " ".join(str(name or "").split())
+        self._computer_text = shown
+        label = self._computer_label
+        if label is None:
+            return
+        if not shown:
+            label.setText("")
+            label.setToolTip("")
+            label.setVisible(False)
+            return
+        label.setText(
+            f'<span style="color:{Theme.TEXT_MUTED}; font-size:11px;">'
+            'Компьютер:</span> '
+            f'<span style="color:{Theme.TEXT_SECONDARY}; font-size:12px;'
+            f' font-weight:600;">{html.escape(shown)}</span>'
+        )
+        label.setToolTip(f"Этот компьютер: {shown}")
+        label.setVisible(self._mode != "hidden")
 
     def add_action(self, text: str, icon: str | None = None, kind: str = "primary"):
         """Добавляет кнопку в правую часть сводки."""

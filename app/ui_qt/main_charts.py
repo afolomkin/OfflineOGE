@@ -1,5 +1,6 @@
 import os
 import json
+import socket
 import hashlib
 import sqlite3
 import tempfile
@@ -786,6 +787,28 @@ class ChartPanel(QWidget):
             Theme.mode,
         )
 
+    @staticmethod
+    def _current_computer_name() -> str:
+        """Понятное имя этого компьютера для верхней сводки.
+
+        Берётся только копия имён ``computer_names.json``: главная страница
+        не должна ждать базу, которую в этот момент может держать другой
+        компьютер. Если переименования нет, показывается системное имя.
+        """
+        base = getattr(_state, "filepath", "") or ""
+        if not base:
+            return ""
+        try:
+            from app.core import computer_names
+
+            real = os.environ.get("COMPUTERNAME") or socket.gethostname()
+            if not real:
+                return ""
+            names = computer_names.cached_names(base)
+            return computer_names.lookup(names, real) or real
+        except Exception:
+            return ""
+
     def refresh(self):
         signature = self._signature()
         if hasattr(self, "grid") and signature == self._data_signature:
@@ -837,6 +860,7 @@ class ChartPanel(QWidget):
             created = True
         else:
             self.summary_strip.update_data(self.data)
+            self.summary_strip.set_computer_name(self._current_computer_name())
             created = False
         if error:
             self.grid.clear()
@@ -892,6 +916,7 @@ class ChartPanel(QWidget):
 
         self.summary_strip = SummaryStrip(_state.vers or "")
         self.summary_strip.update_data(self.data)
+        self.summary_strip.set_computer_name(self._current_computer_name())
         self.profile_btn = self.summary_strip.add_action(
             "Мой прогресс", "fa5s.user-graduate"
         )
