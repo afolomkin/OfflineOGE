@@ -49,7 +49,6 @@ from app.core import (
 )
 from app.core.action_log import log_action
 from app.core.app_paths import (
-    data_folder_conflict,
     has_database,
     normalize_folder,
     read_set_txt,
@@ -66,6 +65,7 @@ from app.core.subject_profile import (
 )
 from app.core.task_storage import TaskStorage, detect_layout
 from app.ui_qt import effects as ui_effects
+from app.ui_qt import new_year as ui_new_year
 from app.ui_qt.db_write_progress import run_db_write
 from app.ui_qt.design.shell import NavItem
 from app.ui_qt.design.widgets import (
@@ -381,10 +381,44 @@ class SettingsPage(QWidget):
             self.effect_combo.addItem(label, key)
         layout.addWidget(self.effect_combo)
 
+        layout.addSpacing(10)
+        self.snowman_check = QCheckBox("Снеговик на главной странице")
+        layout.addWidget(self.snowman_check)
+
+        snowman_hint = QLabel(
+            "Снеговик выходит раз в сорок секунд при эффекте «Мелкий снег» и "
+            "сгребает сугробы. Если его выключить, снег продолжит идти и "
+            "копить сугробы, но снеговик появляться не будет. Настройка "
+            "общая для всех компьютеров сети."
+        )
+        snowman_hint.setWordWrap(True)
+        snowman_hint.setMaximumWidth(720)
+        snowman_hint.setStyleSheet(note_qss())
+        layout.addWidget(snowman_hint)
+
+        layout.addSpacing(10)
+        self.newyear_check = QCheckBox(
+            "Дед Мороз в окне тестирования (новогоднее настроение)"
+        )
+        layout.addWidget(self.newyear_check)
+
+        newyear_hint = QLabel(
+            "По низу окна тестирования ходит, ползёт и ставит лестницу "
+            "маленький Дед Мороз. Он не мешает отвечать: слой прозрачен для "
+            "мыши. Настройка общая для всех компьютеров сети."
+        )
+        newyear_hint.setWordWrap(True)
+        newyear_hint.setMaximumWidth(720)
+        newyear_hint.setStyleSheet(note_qss())
+        layout.addWidget(newyear_hint)
+
         effect_buttons = QHBoxLayout()
         effect_buttons.setSpacing(8)
         effect_apply = make_button(
-            "Применить эффект", "primary", icon="fa5s.check", height=34
+            "Применить оформление", "primary", icon="fa5s.check", height=34
+        )
+        effect_apply.setToolTip(
+            "Сохранить эффект главной, снеговика и режим Деда Мороза"
         )
         effect_apply.clicked.connect(self._apply_effect_setting)
         effect_buttons.addWidget(effect_apply)
@@ -560,6 +594,19 @@ class SettingsPage(QWidget):
             index = self.effect_combo.findData(current_effect)
             if index >= 0:
                 self.effect_combo.setCurrentIndex(index)
+        if hasattr(self, "snowman_check"):
+            self.snowman_check.setChecked(
+                ui_effects.load_snowman(self.filepath)
+                if self.filepath
+                else ui_effects.DEFAULT_SNOWMAN
+            )
+        if hasattr(self, "newyear_check"):
+            enabled = (
+                ui_new_year.load_enabled(self.filepath)
+                if self.filepath
+                else ui_new_year.DEFAULT_ENABLED
+            )
+            self.newyear_check.setChecked(enabled)
 
     def _apply_theme_settings(self) -> None:
         if not self.filepath:
@@ -676,12 +723,12 @@ class SettingsPage(QWidget):
         )
 
     def _apply_effect_setting(self) -> None:
-        """Сохраняет эффект главной страницы для всей сети."""
+        """Сохраняет эффект главной, снеговика и режим Деда Мороза."""
         if not self.filepath:
             QMessageBox.warning(
                 self,
                 "Оформление",
-                "Папка данных не задана — сохранить эффект некуда.",
+                "Папка данных не задана — сохранить оформление некуда.",
             )
             return
         effect = ui_effects.normalize_effect(
@@ -689,14 +736,27 @@ class SettingsPage(QWidget):
             if hasattr(self, "effect_combo")
             else None
         )
+        newyear = (
+            bool(self.newyear_check.isChecked())
+            if hasattr(self, "newyear_check")
+            else ui_new_year.DEFAULT_ENABLED
+        )
+        snowman = (
+            bool(self.snowman_check.isChecked())
+            if hasattr(self, "snowman_check")
+            else ui_effects.DEFAULT_SNOWMAN
+        )
 
         def _action() -> str:
-            with db_guard.long_operation("сохранение эффекта главной страницы"):
-                return ui_effects.save_effect(self.filepath, effect)
+            with db_guard.long_operation("сохранение оформления"):
+                ui_effects.save_effect(self.filepath, effect)
+                ui_effects.save_snowman(self.filepath, snowman)
+                ui_new_year.save_enabled(self.filepath, newyear)
+                return effect
 
         ok, result = run_db_write(
             self,
-            "Сохранение эффекта…",
+            "Сохранение оформления…",
             _action,
             base_path=self.filepath,
             title="Оформление",
@@ -705,13 +765,17 @@ class SettingsPage(QWidget):
             QMessageBox.critical(
                 self,
                 "Оформление",
-                "Не удалось сохранить эффект:\n"
+                "Не удалось сохранить оформление:\n"
                 f"{db_write.explain(result, self.filepath)}",
             )
             return
         log_action(
-            "Эффект главной страницы: "
+            "Оформление: эффект главной — "
             + ui_effects.effect_label(effect).lower()
+            + "; снеговик — "
+            + ("включён" if snowman else "выключен")
+            + "; Дед Мороз в тестировании — "
+            + ("включён" if newyear else "выключен")
         )
         try:
             from app.ui_qt.bridge import app_bridge
@@ -726,6 +790,14 @@ class SettingsPage(QWidget):
                 f"Эффект «{ui_effects.effect_label(effect)}» включён "
                 "для всех компьютеров сети."
             )
+        message += (
+            "\n\nСнеговик на главной: "
+            + ("включён." if snowman else "выключен.")
+        )
+        message += (
+            "\n\nДед Мороз в окне тестирования: "
+            + ("включён." if newyear else "выключен.")
+        )
         QMessageBox.information(self, "Оформление", message)
 
     def _apply_theme_to_main_window_if_needed(self, target: str) -> None:
@@ -1705,6 +1777,16 @@ class SettingsPage(QWidget):
                 if self.filepath
                 else ui_effects.DEFAULT_EFFECT
             )
+            old_snowman = (
+                ui_effects.load_snowman(self.filepath)
+                if self.filepath
+                else ui_effects.DEFAULT_SNOWMAN
+            )
+            old_newyear = (
+                ui_new_year.load_enabled(self.filepath)
+                if self.filepath
+                else ui_new_year.DEFAULT_ENABLED
+            )
             org_name = self.org_entry.text()
             path = self.path_entry.text().strip().strip('"').strip("'").strip()
             start_date = self.start_date.date().toString("yyyy-MM-dd")
@@ -1721,6 +1803,16 @@ class SettingsPage(QWidget):
                 if hasattr(self, "effect_combo")
                 else ui_effects.DEFAULT_EFFECT
             )
+            newyear = (
+                bool(self.newyear_check.isChecked())
+                if hasattr(self, "newyear_check")
+                else old_newyear
+            )
+            snowman = (
+                bool(self.snowman_check.isChecked())
+                if hasattr(self, "snowman_check")
+                else old_snowman
+            )
 
             if not path:
                 raise Exception("Путь к данным не может быть пустым!")
@@ -1730,9 +1822,6 @@ class SettingsPage(QWidget):
             nested = school_data_folder(normalized_data_path)
             if not has_database(normalized_data_path) and has_database(nested):
                 normalized_data_path = nested
-            conflict = data_folder_conflict(normalized_data_path)
-            if conflict:
-                raise Exception(conflict)
             current_data_path = self._pending_data_path or (
                 os.path.normpath(os.path.abspath(self.filepath)) if self.filepath else ""
             )
@@ -1805,6 +1894,8 @@ class SettingsPage(QWidget):
                 "subject_name": subject_name,
                 "task_count": task_count,
                 "ui_effect": effect,
+                "ui_snowman": "1" if snowman else "0",
+                "ui_test_newyear": "1" if newyear else "0",
                 **thresholds,
             }
             if new_admin_password is not None:
@@ -1871,10 +1962,12 @@ class SettingsPage(QWidget):
                 )
 
             effect_changed = effect != old_effect
+            snowman_changed = snowman != old_snowman
+            newyear_changed = newyear != old_newyear
             try:
                 from app.ui_qt.bridge import app_bridge
                 app_bridge.charts_refresh.emit()
-                if effect_changed:
+                if effect_changed or snowman_changed or newyear_changed:
                     app_bridge.effects_changed.emit()
             except Exception:
                 pass
@@ -1917,6 +2010,16 @@ class SettingsPage(QWidget):
                 changes.append(
                     "эффект главной: "
                     + ui_effects.effect_label(effect).lower()
+                )
+            if snowman_changed:
+                changes.append(
+                    "снеговик на главной "
+                    + ("включён" if snowman else "выключен")
+                )
+            if newyear_changed:
+                changes.append(
+                    "Дед Мороз в тестировании "
+                    + ("включён" if newyear else "выключен")
                 )
             if ay and ay != old_year:
                 changes.append(f"учебный год {old_year or '—'} → {ay}")
@@ -1973,9 +2076,6 @@ class SettingsPage(QWidget):
         if not value:
             raise Exception("Путь к данным не может быть пустым!")
         value = normalize_folder(value)
-        conflict = data_folder_conflict(value)
-        if conflict:
-            raise Exception(conflict)
         try:
             write_set_txt(value)
         except Exception as exc:

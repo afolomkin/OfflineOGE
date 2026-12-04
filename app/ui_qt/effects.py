@@ -5,9 +5,12 @@
 перехватывает мышь, поэтому карточки и кнопки остаются рабочими.
 
 Снег не исчезает на лету: снежинки ложатся сугробами вдоль нижнего края,
-основание сугроба серее, а верх белый. Раз в сорок секунд по экрану
-проходит снеговик с лопатой и сгребает сугробы, после чего всё начинается
-заново.
+основание сугроба светлое, а верх белый. Высота сугробов сглаживается:
+снежинки добавляют снег небольшими порциями, а рисуется плавно
+подтянутая высота, поэтому горка не дёргается. Раз в сорок секунд по
+экрану проходит снеговик с лопатой и сгребает сугробы, после чего всё
+начинается заново. Снеговика можно отключить отдельно — снег при этом
+остаётся (ключ ``ui_snowman``).
 
 Выбор эффекта общий для всех компьютеров и хранится в таблице ``settings``
 общей базы под ключом ``ui_effect``. Администратор меняет его в разделе
@@ -37,6 +40,9 @@ from app.ui_qt.theme import Theme
 EFFECT_NONE = "none"
 DEFAULT_EFFECT = "snow"
 SETTING_KEY = "ui_effect"
+#: Снеговик — отдельная настройка: его можно выключить, оставив снег.
+SNOWMAN_SETTING_KEY = "ui_snowman"
+DEFAULT_SNOWMAN = True
 
 #: Снег ложится сугробами: экран по ширине делится на столбики, в каждом
 #: копится своя высота снега (доля от высоты окна).
@@ -82,6 +88,32 @@ def save_effect(base_path: str, value: object) -> str:
     effect = normalize_effect(value)
     settings_repo.set_setting(base_path, SETTING_KEY, effect)
     return effect
+
+
+def _as_enabled(value: object, default: bool = True) -> bool:
+    """Читает булево значение из настроек (пустое — значение по умолчанию)."""
+    text = str(value or "").strip().lower()
+    if not text:
+        return default
+    return text not in ("0", "false", "off", "no", "нет", "выкл")
+
+
+def load_snowman(base_path: str) -> bool:
+    """Показывать ли снеговика на главной; при ошибке — включён."""
+    try:
+        raw = settings_repo.get_setting(base_path, SNOWMAN_SETTING_KEY, None)
+    except Exception:  # noqa: BLE001 — оформление не важнее запуска
+        return DEFAULT_SNOWMAN
+    return _as_enabled(raw, DEFAULT_SNOWMAN)
+
+
+def save_snowman(base_path: str, enabled: bool) -> bool:
+    """Сохраняет режим снеговика в общей базе."""
+    value = bool(enabled)
+    settings_repo.set_setting(
+        base_path, SNOWMAN_SETTING_KEY, "1" if value else "0"
+    )
+    return value
 
 
 @dataclass
@@ -148,17 +180,26 @@ class EffectOverlay(QWidget):
 
     FRAME_MS = 40
 
-    def __init__(self, parent: QWidget | None = None, effect: str = DEFAULT_EFFECT):
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        effect: str = DEFAULT_EFFECT,
+        snowman: bool = DEFAULT_SNOWMAN,
+    ):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setFocusPolicy(Qt.NoFocus)
         self._effect = normalize_effect(effect)
+        self._snowman = bool(snowman)
         self._elapsed = 0.0
         self._particles: list = []
         # Сугробы и снеговик живут только у эффекта «снег».
         self._snow_piles: list[float] = []
+        # Показываемая высота сугробов плавно догоняет настоящую: иначе
+        # каждая упавшая снежинка дёргала бы горку вверх.
+        self._snow_shown: list[float] = []
         self._snow_cycle = 0.0
         self._snowman_active = False
         self._snowman_x = -0.12
@@ -172,6 +213,24 @@ class EffectOverlay(QWidget):
 
     def effect(self) -> str:
         return self._effect
+
+    def snowman_enabled(self) -> bool:
+        return self._snowman
+
+    def set_snowman(self, enabled: bool) -> None:
+        """Включает или выключает снеговика, не трогая сам снег."""
+        enabled = bool(enabled)
+        if enabled == self._snowman:
+            return
+        self._snowman = enabled
+        if not enabled:
+            # Если снеговик уже шёл, убираем его сразу; сугробы остаются.
+            self._snowman_active = False
+            self._snowman_phase = 0.0
+        else:
+            # После включения даём снегу накопиться заново.
+            self._snow_cycle = 0.0
+        self.update()
 
     def set_effect(self, effect: str) -> None:
         effect = normalize_effect(effect)
@@ -206,12 +265,14 @@ class EffectOverlay(QWidget):
         effect = self._effect
         # Снеговик и сугробы не должны переезжать в другие эффекты.
         self._snow_piles = []
+        self._snow_shown = []
         self._snow_cycle = 0.0
         self._snowman_active = False
         self._snowman_x = -0.12
         self._snowman_phase = 0.0
         if effect == "snow":
             self._snow_piles = [0.0] * SNOW_COLUMNS
+            self._snow_shown = [0.0] * SNOW_COLUMNS
             self._particles = [
                 _Flake(
                     x=rng.random(),
@@ -289,13 +350,19 @@ class EffectOverlay(QWidget):
         piles = self._snow_piles
         if not piles:
             self._snow_piles = piles = [0.0] * SNOW_COLUMNS
+            self._snow_shown = [0.0] * SNOW_COLUMNS
+        shown = self._snow_shown
+        if len(shown) != SNOW_COLUMNS:
+            shown = self._snow_shown = [0.0] * SNOW_COLUMNS
 
         for flake in self._particles:
             flake.y += flake.speed * dt
             x = (flake.x + math.sin(self._elapsed * 0.9 + flake.phase)
                  * flake.sway) % 1.0
             column = min(SNOW_COLUMNS - 1, max(0, int(x * SNOW_COLUMNS)))
-            ground = 1.0 - piles[column]
+            # Снежинка садится на видимую горку, а не на «настоящую»:
+            # так она не проваливается сквозь плавно растущий сугроб.
+            ground = 1.0 - shown[column]
             if flake.y < ground:
                 continue
             # Снежинка долетела до сугроба: добавляем к нему снег и
@@ -312,7 +379,10 @@ class EffectOverlay(QWidget):
             flake.y = -0.02 - random.random() * 0.05
             flake.x = random.random()
 
-        if self._snowman_active:
+        if not self._snowman:
+            # Снеговик отключён в оформлении: сугробы просто копятся.
+            self._snowman_active = False
+        elif self._snowman_active:
             self._snowman_phase += dt
             # Идёт слева направо; как только проходит столбик, сугроб тает.
             self._snowman_x += dt / SNOW_WALK_DURATION * 1.24
@@ -328,12 +398,19 @@ class EffectOverlay(QWidget):
                 self._snowman_phase = 0.0
                 self._snow_cycle = 0.0
                 self._snow_piles = [0.0] * SNOW_COLUMNS
+                self._snow_shown = [0.0] * SNOW_COLUMNS
+                return
         else:
             self._snow_cycle += dt
             if self._snow_cycle >= SNOW_SWEEP_INTERVAL:
                 self._snowman_active = True
                 self._snowman_phase = 0.0
                 self._snowman_x = -0.12
+
+        # Плавное догоняние: горка подрастает и тает без рывков.
+        ease = 1.0 - math.exp(-dt * 4.0)
+        for index in range(SNOW_COLUMNS):
+            shown[index] += (piles[index] - shown[index]) * ease
 
     def paintEvent(self, event):  # noqa: N802
         if self._effect == EFFECT_NONE or not self._particles:
@@ -359,9 +436,9 @@ class EffectOverlay(QWidget):
 
     def _paint_snow(self, painter: QPainter, width: int, height: int,
                     scale: float) -> None:
-        if self._snow_piles and any(pile > 0.0 for pile in self._snow_piles):
+        if self._snow_shown and any(pile > 0.0 for pile in self._snow_shown):
             self._paint_snow_piles(painter, width, height)
-        base = QColor(255, 255, 255) if Theme.is_dark() else QColor(96, 150, 210)
+        base = QColor(255, 255, 255) if Theme.is_dark() else QColor(132, 176, 226)
         painter.setPen(Qt.NoPen)
         for flake in self._particles:
             x = (flake.x + math.sin(self._elapsed * 0.9 + flake.phase) * flake.sway) % 1.0
@@ -376,7 +453,7 @@ class EffectOverlay(QWidget):
 
     def _paint_snow_piles(self, painter: QPainter, width: int, height: int) -> None:
         """Рисует сугробы вдоль нижнего края окна плавной волной."""
-        piles = self._snow_piles
+        piles = self._snow_shown
         count = len(piles)
         if count < 2:
             return
@@ -401,20 +478,13 @@ class EffectOverlay(QWidget):
         if top_y >= height - 0.5:
             return
         ratio = min(1.0, max_pile / SNOW_PILE_CAP)
-        # Основание сугроба серее и темнее, верх — белый. Чем больше снега
-        # накопилось, тем заметнее серый оттенок у нижнего края.
+        # Основание сугроба чуть серее, верх — белый. Оттенок светлый:
+        # снег должен читаться как снег, а не как серая тень.
+        shade = int(26 * ratio)
         if dark:
-            bottom = QColor(
-                int(228 - 80 * ratio),
-                int(235 - 74 * ratio),
-                int(246 - 66 * ratio),
-            )
+            bottom = QColor(240 - shade, 245 - shade, 252 - shade)
         else:
-            bottom = QColor(
-                int(220 - 74 * ratio),
-                int(232 - 68 * ratio),
-                int(245 - 62 * ratio),
-            )
+            bottom = QColor(244 - shade, 248 - shade, 253 - shade)
         gradient = QLinearGradient(0.0, height, 0.0, top_y)
         gradient.setColorAt(0.0, bottom)
         gradient.setColorAt(
@@ -426,7 +496,7 @@ class EffectOverlay(QWidget):
             ),
         )
         gradient.setColorAt(1.0, QColor(255, 255, 255))
-        edge = QColor(150, 180, 215, 120) if dark else QColor(140, 175, 215, 170)
+        edge = QColor(196, 214, 238, 110) if dark else QColor(184, 205, 232, 140)
         painter.setPen(QPen(edge, 1.1))
         painter.setBrush(gradient)
         painter.drawPath(path)

@@ -36,7 +36,6 @@ from app.core.db_pool import sqlite_uri
 from app.core.app_paths import (
     DATA_DIRNAME,
     app_base_dir,
-    data_folder_conflict,
     has_database,
     normalize_folder,
     read_set_txt,
@@ -856,8 +855,7 @@ class FirstRunWizard(QDialog):
         # Старые базы могли лежать прямо в выбранной папке, без base.
         legacy = bool(school) and has_database(school)
         target = school if legacy else (school_data_folder(school) if school else "")
-        conflict = data_folder_conflict(target) if target else ""
-        existing = bool(target) and not conflict and has_database(target)
+        existing = bool(target) and has_database(target)
         was_existing = self._existing
         self._existing = existing
         self._school_folder = school
@@ -878,8 +876,6 @@ class FirstRunWizard(QDialog):
         ]
         for widget in fields:
             widget.setEnabled(not existing)
-        if hasattr(self, "create_btn"):
-            self.create_btn.setEnabled(not conflict)
 
         if existing:
             self.show_password.blockSignals(True)
@@ -936,15 +932,6 @@ class FirstRunWizard(QDialog):
 
         legacy = has_database(school)
         target = school if legacy else school_data_folder(school)
-        conflict = data_folder_conflict(target)
-        if conflict:
-            self._set_summary(
-                conflict,
-                tint(Theme.DANGER, 0.10),
-                tint(Theme.DANGER, 0.35),
-                Theme.DANGER,
-            )
-            return
 
         if has_database(target):
             self._set_summary(

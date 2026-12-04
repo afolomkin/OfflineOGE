@@ -19,7 +19,6 @@ import time
 from collections.abc import Callable
 
 from app.core.app_paths import (
-    DATA_DIRNAME,
     app_base_dir,
     atomic_write_text,
     normalize_folder,
@@ -65,32 +64,14 @@ def program_source() -> tuple[str, str] | None:
 
 
 def validate_program_folder(program_dir: str, data_dir: str) -> str:
-    """Проверяет, что папка программы отделена от папки данных."""
+    """Возвращает нормализованную папку программы.
+
+    Расположение папок программы и данных не ограничивается.
+    """
     program = normalize_folder(program_dir)
-    data = validate_data_folder(data_dir)
+    validate_data_folder(data_dir)
     if not program:
         raise ValueError("Папка программы не задана.")
-    if same_path(program, data):
-        raise ValueError(
-            "Папка программы не может совпадать с папкой данных. "
-            "start.exe, _internal и set.txt должны лежать отдельно."
-        )
-    if path_is_within(program, data):
-        raise ValueError(
-            "Папка программы и папка данных не должны находиться одна внутри "
-            "другой. Выберите отдельные каталоги."
-        )
-    if path_is_within(data, program):
-        # Допустимое исключение — раскладка школы: ``<школа>/base`` с базой
-        # и ``start.exe``, ``_internal``, ``set.txt`` рядом с ``base``.
-        nested_ok = same_path(os.path.dirname(data), program) and (
-            os.path.basename(data).lower() == DATA_DIRNAME
-        )
-        if not nested_ok:
-            raise ValueError(
-                "Папка программы и папка данных не должны находиться одна "
-                "внутри другой. Выберите отдельные каталоги."
-            )
     return program
 
 

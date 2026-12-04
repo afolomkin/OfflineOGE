@@ -174,51 +174,14 @@ def path_is_within(path: str, parent: str) -> bool:
     return os.path.normcase(common) == os.path.normcase(parent)
 
 
-def data_folder_conflict(folder: str) -> str:
-    """Проверяет, что папка данных отделена от папки программы.
+def validate_data_folder(folder: str) -> str:
+    """Возвращает нормализованный путь к папке данных.
 
-    Рядом с ``start.exe`` должны оставаться только ``start.exe``,
-    ``set.txt``, ``_internal`` и папка ``base``. Поэтому база, задания,
-    теория, картинки, backup и черновики не должны попадать в каталог
-    программы напрямую — только внутрь ``base``.
+    Расположение папки не ограничивается: данные можно держать где угодно.
     """
     data_folder = normalize_folder(folder)
     if not data_folder:
-        return ""
-    program_folder = normalize_folder(app_base_dir())
-    if same_path(data_folder, program_folder):
-        return (
-            "Папка данных не может совпадать с папкой программы. "
-            "Рядом с start.exe должны оставаться только start.exe, set.txt, "
-            "_internal и папка base. Выберите отдельную папку данных."
-        )
-    if path_is_within(data_folder, program_folder):
-        # Исключение — раскладка школы: <папка программы>/base. Рядом с
-        # start.exe остаются только start.exe, set.txt, _internal и base.
-        school_layout = same_path(
-            os.path.dirname(data_folder), program_folder
-        ) and os.path.basename(data_folder).lower() == DATA_DIRNAME
-        if not school_layout:
-            return (
-                "Папка данных не может находиться внутри папки программы. "
-                "Выберите отдельную папку — локальную или на сервере."
-            )
-    if path_is_within(program_folder, data_folder):
-        return (
-            "Папка программы не должна находиться внутри папки данных. "
-            "Выберите отдельную папку данных."
-        )
-    return ""
-
-
-def validate_data_folder(folder: str) -> str:
-    """Возвращает нормализованный путь или выбрасывает ``ValueError``."""
-    data_folder = normalize_folder(folder)
-    if not data_folder:
         raise ValueError("Папка данных не задана.")
-    conflict = data_folder_conflict(data_folder)
-    if conflict:
-        raise ValueError(conflict)
     return data_folder
 
 

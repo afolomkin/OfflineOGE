@@ -39,7 +39,7 @@ from app.ui_qt.design.charts import (
 )
 from app.ui_qt.design.flow import ResponsiveGrid
 from app.ui_qt.design.widgets import SummaryStrip, page_background
-from app.ui_qt.effects import EffectOverlay, load_effect
+from app.ui_qt.effects import EffectOverlay, load_effect, load_snowman
 from app.ui_qt.theme import Theme
 
 from app.stats.data.main_charts import load_chart_records
@@ -972,7 +972,9 @@ class ChartPanel(QWidget):
         # Прозрачный слой поверх карточек: снег, бабочки, солнышко или «барби».
         # Мышь он не перехватывает, поэтому кнопки и графики остаются рабочими.
         self._effect_overlay = EffectOverlay(
-            self, load_effect(getattr(_state, "filepath", ""))
+            self,
+            load_effect(getattr(_state, "filepath", "")),
+            load_snowman(getattr(_state, "filepath", "")),
         )
         self._effect_overlay.setGeometry(self.rect())
         self._effect_overlay.raise_()
@@ -987,8 +989,12 @@ class ChartPanel(QWidget):
             overlay.raise_()
 
     def reload_effect(self) -> None:
-        """Перечитывает эффект из общей базы и применяет его сразу."""
-        self.set_effect(load_effect(getattr(_state, "filepath", "")))
+        """Перечитывает эффект и режим снеговика из общей базы."""
+        path = getattr(_state, "filepath", "")
+        self.set_effect(load_effect(path))
+        overlay = getattr(self, "_effect_overlay", None)
+        if overlay is not None:
+            overlay.set_snowman(load_snowman(path))
 
     @gui_metrics.measure("charts.rebuild")
     def _rebuild_cards(self):

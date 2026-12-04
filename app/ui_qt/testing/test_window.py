@@ -50,6 +50,8 @@ from app.ui_qt.design.widgets import (
     tint,
 )
 from app.ui_qt.theme import Theme
+from app.ui_qt import new_year as ui_new_year
+from app.ui_qt.bridge import app_bridge
 from app.ui_qt.common import fit_message_buttons as _fit_message_buttons
 from app.ui_qt.testing.canvas import PEN_COLORS, TaskCanvas
 from app.ui_qt.testing.common import (
@@ -655,6 +657,10 @@ class TestWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+Z"), self, self._undo_drawing)
         QShortcut(QKeySequence("Ctrl+Y"), self, self._redo_drawing)
         QShortcut(QKeySequence("Ctrl+Shift+Z"), self, self._redo_drawing)
+        try:
+            app_bridge.effects_changed.connect(self._reload_newyear)
+        except Exception:  # noqa: BLE001 — украшение не важнее запуска
+            pass
         if self.session.practice:
             # «Отложить» пишет черновик по ключу ученика и могло бы затереть
             # недоделанный полный тест — в тренировке эта кнопка не нужна.
@@ -726,6 +732,20 @@ class TestWindow(QMainWindow):
         self.test_page = self._build_test_page()
         self.stack.addWidget(self.test_page)
         root.addWidget(self.stack, 1)
+
+        # Новогоднее настроение: прозрачный слой с Дедом Морозом поверх
+        # теста. Мышь он не ловит, поэтому ответы и кнопки работают как
+        # обычно, а таймер крутится только пока окно видимо.
+        self._newyear = ui_new_year.NewYearOverlay(
+            central,
+            enabled=ui_new_year.load_enabled(getattr(_state, "filepath", "")),
+        )
+        self._newyear.setGeometry(central.rect())
+        self._newyear.show()
+        self._newyear.raise_()
+        central.installEventFilter(self)
+        QTimer.singleShot(0, self._sync_newyear)
+
         self._update_toolbar_compact()
 
     def _build_top_bar(self) -> QWidget:
@@ -1189,9 +1209,28 @@ class TestWindow(QMainWindow):
             self.plant.move(10, max(0, self.canvas_card.height() - self.plant.height() - 10))
             self.plant.raise_()
 
+    # --------------------------------------------------------------- new year
+    def _sync_newyear(self) -> None:
+        """Растягивает слой с Дедом Морозом на всё окно теста."""
+        overlay = getattr(self, "_newyear", None)
+        central = self.centralWidget()
+        if overlay is None or central is None:
+            return
+        overlay.setGeometry(central.rect())
+        overlay.raise_()
+
+    def _reload_newyear(self) -> None:
+        """Администратор переключил режим — применяем без перезапуска."""
+        overlay = getattr(self, "_newyear", None)
+        if overlay is None:
+            return
+        overlay.set_enabled(ui_new_year.load_enabled(getattr(_state, "filepath", "")))
+
     def eventFilter(self, obj, event):  # noqa: N802
         if obj is self.canvas_card and event.type() == QEvent.Resize:
             self._position_plant()
+        if obj is self.centralWidget() and event.type() == QEvent.Resize:
+            self._sync_newyear()
         return super().eventFilter(obj, event)
 
     # ------------------------------------------------------------------ tasks
@@ -2014,4 +2053,5 @@ class TestWindow(QMainWindow):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._position_plant()
+        self._sync_newyear()
         self._update_toolbar_compact()
