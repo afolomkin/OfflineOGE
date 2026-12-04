@@ -532,6 +532,7 @@ class MainWindow(QMainWindow):
 
         # Удалённый просмотр экрана: включается только по запросу администратора.
         self._remote_assist = RemoteAssistController(self)
+        self._remote_assist.shutdown_requested.connect(self._on_remote_shutdown)
 
     def _build_ui(self) -> None:
         """Создаёт всё содержимое окна: сайдбар, страницы, графики, сигналы.
@@ -1391,6 +1392,28 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
         if event.isAccepted():
             QApplication.quit()
+
+    def _on_remote_shutdown(self, viewer: str) -> None:
+        """Администратор удалённо закрыл программу.
+
+        Активный тест сначала тихо сохраняется в черновики: удалённое
+        закрытие не должно терять ответы ученика. Диалогов нет — программа
+        завершается сама.
+        """
+        window = self._active_test
+        if window is not None:
+            try:
+                window.request_remote_shutdown()
+            except Exception as exc:  # noqa: BLE001 — выход важнее уборки
+                print(f"[remote] не удалось закрыть тест: {exc}", file=sys.stderr)
+        try:
+            from app.core.action_log import log_action
+
+            who = viewer or "администратор"
+            log_action(f"Программа закрыта удалённо ({who})")
+        except Exception:  # noqa: BLE001 — журнал не должен мешать выходу
+            pass
+        self._exit_app()
 
     def _exit_app(self):
         try:

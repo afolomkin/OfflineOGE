@@ -1746,6 +1746,34 @@ class TestWindow(QMainWindow):
         self._dirty = False
         return True
 
+    def request_remote_shutdown(self) -> None:
+        """Тихо закрывает тест по команде администратора.
+
+        В отличие от кнопки закрытия, ничего не спрашивает: удалённое
+        выключение некому подтверждать. Ответы по возможности уходят в
+        черновики, чтобы ученик мог продолжить после запуска.
+        """
+        if self._finished or self._closing:
+            self._closing = True
+            self.close()
+            return
+        if self._can_autosave():
+            self._persist_canvas()
+            lost, away = self._focus_stats()
+            try:
+                self.session.save_for_later(
+                    focus_lost_count=lost,
+                    focus_away_seconds=away,
+                    focus_by_task=self._focus_stats_by_task(),
+                )
+                self._dirty = False
+            except Exception as ex:  # noqa: BLE001 — выход важнее сохранения
+                log_ui_error(
+                    "Не удалось сохранить тест перед удалённым закрытием", ex
+                )
+        self._closing = True
+        self.close()
+
     def _save_for_later(self) -> None:
         if not self._store_for_later():
             return

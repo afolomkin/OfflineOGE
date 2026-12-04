@@ -6,7 +6,8 @@
     ``session.json`` — запрос администратора на просмотр;
     ``ack.json``    — отметка ученика «запрос получен» (с версией программы);
     ``frame.jpg``   — последний кадр экрана ученика;
-    ``strokes.json``— рисунок администратора поверх кадра.
+    ``strokes.json``— рисунок администратора поверх кадра;
+    ``command.json``— команда администратора (например, «закрыть программу»).
 
 Файлы маленькие и обновляются не чаще одного раза в секунду, поэтому
 сетевая папка не страдает. Запись выполняется атомарно (tmp + replace),
@@ -18,12 +19,24 @@ from __future__ import annotations
 import json
 import os
 import time
+import uuid
 
 REMOTE_DIRNAME = "remote"
 DEFAULT_INTERVAL_MS = 1000
 DEFAULT_MAX_WIDTH = 1024
 DEFAULT_QUALITY = 50
 SESSION_TTL_SECONDS = 20
+
+#: Команда администратора «закрыть программу ученика». Отправляется отдельным
+#: файлом, чтобы её не затирало обновление ``session.json`` каждые 5 секунд.
+COMMAND_FILENAME = "command.json"
+COMMAND_QUIT = "quit"
+#: Команда живёт недолго: если ученик не прочитал её (программа висела),
+#: старый файл не должен закрыть программу при следующем запуске.
+COMMAND_TTL_SECONDS = 120
+
+#: Первая версия, которая умеет читать ``command.json`` и закрываться.
+COMMAND_MIN_VERSION = "4.1.44"
 
 #: Первая версия программы, которая умеет присылать кадры экрана.
 #: Нужна, чтобы админка не предупреждала о «старой» сборке зря.
@@ -60,6 +73,11 @@ def ack_path(base_path: str, instance_id: str) -> str:
 def client_path(base_path: str, instance_id: str) -> str:
     """Состояние программы ученика: что она видит и какие кадры шлёт."""
     return os.path.join(instance_dir(base_path, instance_id), "client.json")
+
+
+def command_path(base_path: str, instance_id: str) -> str:
+    """Команда администратора программе ученика (например, «закрыть»)."""
+    return os.path.join(instance_dir(base_path, instance_id), COMMAND_FILENAME)
 
 
 def _atomic_write(path: str, data: bytes) -> bool:
@@ -214,19 +232,77 @@ def read_strokes(base_path: str, instance_id: str) -> list[dict]:
     return strokes if isinstance(strokes, list) else []
 
 
+def write_command(
+    base_path: str,
+    instance_id: str,
+    command: str,
+    *,
+    viewer: str = "",
+    ttl_seconds: int = COMMAND_TTL_SECONDS,
+) -> bool:
+    """Кладёт команду программе ученика: ``quit`` — закрыть приложение.
+
+    Пишется отдельным файлом: ``session.json`` администратор переписывает
+    каждые несколько секунд, и общая команда в нём терялась бы.
+    """
+    name = str(command or "").strip().lower()
+    if not base_path or not instance_id or not name:
+        return False
+    now = time.time()
+    return write_json(
+        command_path(base_path, instance_id),
+        {
+            "id": uuid.uuid4().hex,
+            "command": name,
+            "viewer": str(viewer or "").strip(),
+            "created_at": now,
+            "expires_at": now + max(30, int(ttl_seconds)),
+        },
+    )
+
+
+def read_command(base_path: str, instance_id: str) -> dict | None:
+    """Живая команда администратора; просроченная или битая — ``None``."""
+    data = read_json(command_path(base_path, instance_id))
+    if data is None:
+        return None
+    try:
+        if float(data.get("expires_at") or 0) < time.time():
+            return None
+    except (TypeError, ValueError):
+        return None
+    command = str(data.get("command") or "").strip()
+    return data if command else None
+
+
+def clear_command(base_path: str, instance_id: str) -> None:
+    """Убирает файл команды после выполнения, чтобы она не сработала снова."""
+    try:
+        os.remove(command_path(base_path, instance_id))
+    except OSError:
+        pass
+
+
 __all__ = [
     "DEFAULT_INTERVAL_MS",
     "DEFAULT_MAX_WIDTH",
     "DEFAULT_QUALITY",
+    "COMMAND_FILENAME",
+    "COMMAND_MIN_VERSION",
+    "COMMAND_QUIT",
+    "COMMAND_TTL_SECONDS",
     "MIN_CLIENT_VERSION",
     "REMOTE_DIRNAME",
     "SESSION_TTL_SECONDS",
     "ack_path",
+    "clear_command",
     "client_path",
+    "command_path",
     "frame_path",
     "instance_dir",
     "read_ack",
     "read_client",
+    "read_command",
     "read_session",
     "read_strokes",
     "remote_dir",
@@ -236,6 +312,7 @@ __all__ = [
     "strokes_path",
     "write_ack",
     "write_client",
+    "write_command",
     "write_frame",
     "write_json",
     "write_session",

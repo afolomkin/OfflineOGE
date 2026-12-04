@@ -11,6 +11,9 @@
 Все обращения к общей папке выполняются в отдельном потоке: на сетевом
 диске, который отвалился, чтение и запись файла висят секундами, и в потоке
 Qt это замирание окна на каждом такте.
+
+Кроме кадров и рисунка контроллер читает ``command.json``: администратор
+может удалённо закрыть программу ученика, не выключая компьютер.
 """
 
 from __future__ import annotations
@@ -187,6 +190,7 @@ class _RemoteWorker(QObject):
     strokes_read = Signal(object)
     ack_written = Signal(bool)
     finished = Signal()
+    clear_command_now = Signal(str, str)
 
     def __init__(self) -> None:
         super().__init__()
@@ -196,11 +200,12 @@ class _RemoteWorker(QObject):
     # ------------------------------------------------------------- запрос
     @Slot(str, str)
     def poll_session(self, base_path: str, instance_id: str) -> None:
-        """Читает файл запроса администратора и его время изменения."""
+        """Читает файл запроса администратора, команду и время изменения."""
         try:
             mtime = remote_assist.session_mtime(base_path, instance_id)
             live = self._session_is_live(mtime)
             session = remote_assist.read_session(base_path, instance_id)
+            command = remote_assist.read_command(base_path, instance_id)
             if session is None and live:
                 # Часы на компьютерах могут расходиться на минуты, и по
                 # expires_at запрос выглядел бы просроченным. Пока
@@ -209,7 +214,17 @@ class _RemoteWorker(QObject):
         except Exception as exc:  # noqa: BLE001 — фон не должен падать
             self.session_read.emit({"error": _describe(exc)})
             return
-        self.session_read.emit({"session": session, "live": live})
+        self.session_read.emit(
+            {"session": session, "live": live, "command": command}
+        )
+
+    @Slot(str, str)
+    def clear_command(self, base_path: str, instance_id: str) -> None:
+        """Убирает исполненную команду, чтобы она не сработала повторно."""
+        try:
+            remote_assist.clear_command(base_path, instance_id)
+        except Exception as exc:  # noqa: BLE001 — выход важнее уборки
+            _warn(f"команда не убрана: {_describe(exc)}")
 
     def _session_is_live(self, mtime: float) -> bool:
         """Обновляется ли файл запроса — без опоры на часы компьютеров."""
@@ -346,6 +361,9 @@ class _RemoteWorker(QObject):
         """Завершает поток: при необходимости убирает файлы сессии."""
         if cleanup:
             self._drop_session_files(base_path, instance_id)
+        if base_path and instance_id:
+            # Исполненная команда не должна сработать при следующем запуске.
+            remote_assist.clear_command(base_path, instance_id)
         self.finished.emit()
         # quit() вызываем из самого потока: он потокобезопасен, а сигнал
         # в главный поток на выходе уже никто не разберёт.
@@ -369,6 +387,9 @@ class RemoteAssistController(QObject):
     IDLE_POLL_MS = 3000
     REPORT_MS = 2000
 
+    #: Администратор попросил закрыть программу. Строка — кто именно.
+    shutdown_requested = Signal(str)
+
     #: Задания воркеру. Соединения — Qt.QueuedConnection: слоты выполняются
     #: в его потоке, а не в потоке окна.
     _poll_now = Signal(str, str)
@@ -391,6 +412,8 @@ class RemoteAssistController(QObject):
         self._last_error = ""
         self._last_report = 0.0
         self._strokes_key = None
+        #: id последней исполненной команды администратора.
+        self._last_command_id = ""
         #: Разрешение на слежение. Пока выключено, общую папку не трогаем.
         self._enabled = False
         #: Задание уже отправлено воркеру — новое не копим.
@@ -412,6 +435,9 @@ class RemoteAssistController(QObject):
         self._frame_now.connect(self._worker.save_frame, Qt.QueuedConnection)
         self._stop_session_now.connect(
             self._worker.stop_session, Qt.QueuedConnection
+        )
+        self._worker.clear_command_now.connect(
+            self._worker.clear_command, Qt.QueuedConnection
         )
         self._finish_now.connect(self._worker.finish, Qt.QueuedConnection)
         self._worker.session_read.connect(self._on_session_read)
@@ -487,6 +513,8 @@ class RemoteAssistController(QObject):
             _warn(f"опрос запроса: {error}")
             return
 
+        self._handle_command(payload.get("command"))
+
         session = payload.get("session")
         if session is None:
             if self._active:
@@ -520,6 +548,24 @@ class RemoteAssistController(QObject):
         except (TypeError, ValueError):
             interval = 1000
         return max(500, interval)
+
+    def _handle_command(self, command) -> None:
+        """Выполняет команду администратора, например «закрыть программу»."""
+        if not isinstance(command, dict):
+            return
+        marker = str(command.get("id") or command.get("created_at") or "")
+        if not marker or marker == self._last_command_id:
+            return
+        name = str(command.get("command") or "").strip().lower()
+        if name != remote_assist.COMMAND_QUIT:
+            return
+        self._last_command_id = marker
+        if self.base_path and self.instance_id:
+            self._worker.clear_command_now.emit(self.base_path, self.instance_id)
+        self._overlay.set_strokes([])
+        self._overlay.hide()
+        viewer = str(command.get("viewer") or "").strip()
+        self.shutdown_requested.emit(viewer)
 
     def _on_ack_written(self, ok: bool) -> None:
         if ok:

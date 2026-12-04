@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QVBoxLayout,
     QWidget,
 )
@@ -33,6 +34,23 @@ PEN_COLORS = (
     ("Зелёный", "#16A34A"),
     ("Оранжевый", "#F97316"),
 )
+
+
+def _version_parts(value: str) -> tuple[int, ...]:
+    parts: list[int] = []
+    for chunk in str(value or "").replace(",", ".").split("."):
+        try:
+            parts.append(int(chunk.strip()))
+        except ValueError:
+            break
+    return tuple(parts)
+
+
+def _supports_shutdown(entry: presence.PresenceEntry) -> bool:
+    """Умеет ли сборка ученика читать команду удалённого закрытия."""
+    return _version_parts(entry.version) >= _version_parts(
+        remote_assist.COMMAND_MIN_VERSION
+    )
 
 
 class _RemoteCanvas(QWidget):
@@ -257,6 +275,16 @@ class RemoteViewWindow(QDialog):
         clear_btn.clicked.connect(self._clear_strokes)
         header.addWidget(clear_btn)
 
+        self.shutdown_btn = make_button(
+            "Закрыть программу", "danger", "fa5s.power-off"
+        )
+        self.shutdown_btn.clicked.connect(self._request_shutdown)
+        self.shutdown_btn.setToolTip(
+            "Завершить OfflineOGE на компьютере ученика, не выключая компьютер. "
+            f"Нужна версия {remote_assist.COMMAND_MIN_VERSION} и новее."
+        )
+        header.addWidget(self.shutdown_btn)
+
         close_btn = make_button("Закрыть", "secondary", "fa5s.times")
         close_btn.clicked.connect(self.close)
         header.addWidget(close_btn)
@@ -451,6 +479,54 @@ class RemoteViewWindow(QDialog):
         self.canvas.update()
         self._last_strokes_write = 0.0
         self._write_strokes(force=True)
+
+    # ------------------------------------------------------------- команды
+    def _request_shutdown(self) -> None:
+        """Просит программу ученика закрыться, не выключая компьютер."""
+        if not _supports_shutdown(self.entry):
+            shown = self.entry.version or "не определена"
+            QMessageBox.warning(
+                self,
+                "Закрытие программы",
+                f"На компьютере {self.display_name} версия {shown}, а для "
+                f"удалённого закрытия нужна {remote_assist.COMMAND_MIN_VERSION} "
+                "или новее. Обновите программу на этом компьютере.",
+            )
+            return
+        answer = QMessageBox.question(
+            self,
+            "Закрытие программы",
+            f"Закрыть OfflineOGE на компьютере {self.display_name}?\n\n"
+            "Компьютер выключать не нужно — завершится только программа. "
+            "Активный тест по возможности сохранится в черновики.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if answer != QMessageBox.Yes:
+            return
+        viewer = f"{presence.computer_name()} / {presence.current_user()}"
+        if not remote_assist.write_command(
+            self.base_path,
+            self.instance_id,
+            remote_assist.COMMAND_QUIT,
+            viewer=viewer,
+        ):
+            QMessageBox.warning(
+                self,
+                "Команда не отправлена",
+                "Не удалось записать команду в общую папку данных. "
+                "Проверьте доступ к папке и повторите.",
+            )
+            return
+        self.status.setText(
+            "Команда «закрыть программу» отправлена. Ждём, пока компьютер "
+            "ученика её выполнит…"
+        )
+        log_action(
+            f"Отправлена команда закрыть программу: {self.display_name} "
+            f"({self.entry.username or 'пользователь не определён'}), "
+            f"ученик: {self.entry.student or 'не выбран'}"
+        )
 
     # ---------------------------------------------------------------- close
     def closeEvent(self, event) -> None:  # noqa: N802
