@@ -513,7 +513,8 @@ class RemoteAssistController(QObject):
             _warn(f"опрос запроса: {error}")
             return
 
-        self._handle_command(payload.get("command"))
+        if self._handle_command(payload.get("command")):
+            return
 
         session = payload.get("session")
         if session is None:
@@ -549,16 +550,20 @@ class RemoteAssistController(QObject):
             interval = 1000
         return max(500, interval)
 
-    def _handle_command(self, command) -> None:
-        """Выполняет команду администратора, например «закрыть программу»."""
+    def _handle_command(self, command) -> bool:
+        """Выполняет команду администратора, например «закрыть программу».
+
+        Возвращает ``True``, если команда выполнена: вызывающему не нужно
+        продолжать работу — программа завершается.
+        """
         if not isinstance(command, dict):
-            return
+            return False
         marker = str(command.get("id") or command.get("created_at") or "")
         if not marker or marker == self._last_command_id:
-            return
+            return False
         name = str(command.get("command") or "").strip().lower()
         if name != remote_assist.COMMAND_QUIT:
-            return
+            return False
         self._last_command_id = marker
         if self.base_path and self.instance_id:
             self._worker.clear_command_now.emit(self.base_path, self.instance_id)
@@ -566,6 +571,7 @@ class RemoteAssistController(QObject):
         self._overlay.hide()
         viewer = str(command.get("viewer") or "").strip()
         self.shutdown_requested.emit(viewer)
+        return True
 
     def _on_ack_written(self, ok: bool) -> None:
         if ok:
