@@ -35,6 +35,7 @@ DEFAULT_SECTION = "records"
 NAV_ITEMS = (
     ("group", "Данные"),
     ("records", "Записи", "fa5s.table"),
+    ("deferred", "Отложенные", "fa5s.hourglass-half"),
     ("students", "Пользователи", "fa5s.users"),
     ("drafts", "Черновики решений", "fa5s.edit"),
     ("group", "Навыки"),
@@ -63,6 +64,7 @@ WINDOW_SECTIONS = {
 # разделы, которые меняют данные; статистика живёт в «Центре статистики».
 PAGE_MODULES = {
     "records": ("app.ui_qt.admin.records", "RecordsPage"),
+    "deferred": ("app.ui_qt.admin.deferred", "DeferredPage"),
     "students": ("app.ui_qt.admin.students", "StudentsPage"),
     "drafts": ("app.ui_qt.admin.drafts", "DraftsPage"),
     "priority_skills": ("app.ui_qt.admin.priority", "PriorityPage"),
@@ -90,6 +92,7 @@ def _preload_pages_for_build() -> None:
     """Статические импорты страниц админки (нужны только упаковщику)."""
     import app.editors.tasks_editor_qt  # noqa: F401
     import app.skills.skills_editor_qt  # noqa: F401
+    import app.ui_qt.admin.deferred  # noqa: F401
     import app.ui_qt.admin.drafts  # noqa: F401
     import app.ui_qt.admin.health  # noqa: F401
     import app.ui_qt.admin.level_recalc  # noqa: F401

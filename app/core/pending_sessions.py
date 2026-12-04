@@ -33,6 +33,40 @@ _checked: set[str] = set()
 
 
 @dataclass(frozen=True)
+class DeferredSession:
+    """Отложенный тест, разобранный из JSON для списка админки.
+
+    Это незавершённая сессия: результат ещё не попал в ``test_history``,
+    поэтому в «Записях» её нет. Поля нужны только для отображения — сессия
+    сама по себе остаётся на диске и никак не меняется.
+    """
+
+    key: str
+    path: str
+    klass: str
+    student: str
+    variant: str
+    date: str
+    saved_at: float
+    answered: int
+    total: int
+    #: Исходная сессия из JSON: картинки, ответы, рисунки, время заданий.
+    #: Используется только для чтения в разделе «Отложенные».
+    session: dict
+
+    @property
+    def label(self) -> str:
+        """Короткое описание: ученик, класс, вариант, дата."""
+        tail = ", ".join(part for part in (self.klass, self.date) if part)
+        variant = self.variant.lstrip("#")
+        return (
+            f"{self.student} ({tail}), вариант №{variant}"
+            if tail
+            else f"{self.student}, вариант №{variant}"
+        )
+
+
+@dataclass(frozen=True)
 class LegacyStatus:
     """Судьба старого общего файла ``active_sessions.json``.
 
@@ -354,6 +388,90 @@ def delete_session_anywhere(base_path: str, key: str) -> None:
     delete_autosave(key)
 
 
+def _split_deferred_key(key: str) -> tuple[str, str]:
+    """Класс и ФИО из ключа ученика вида ``9а_Фамилия_Имя_Отчество``.
+
+    Старые ключи бывают короче — тогда весь ключ показываем как имя, а класс
+    оставляем пустым.
+    """
+    parts = [part.strip() for part in str(key or "").split("_") if part.strip()]
+    if len(parts) >= 4:
+        return parts[0], " ".join(parts[1:4])
+    if len(parts) == 3:
+        return "", " ".join(parts[1:3])
+    return "", " ".join(parts) or "Без имени"
+
+
+def list_deferred(base_path: str) -> list[DeferredSession]:
+    """Отложенные тесты из JSON — только чтение, без миграции и записи.
+
+    Админка показывает их в отдельном разделе «Отложенные» вместе с картинками
+    заданий и ответами. Каждая сессия лежит в файле ``pending_sessions/*.json``;
+    общий ``active_sessions.json`` намеренно не читается: он нужен только
+    старым копиям программы и есть не у всех наборов данных.
+    """
+    if not base_path:
+        return []
+    directory = sessions_dir(base_path)
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return []
+
+    result: list[DeferredSession] = []
+    for name in names:
+        if not name.endswith(".json") or name == MARKER_FILENAME:
+            continue
+        path = os.path.join(directory, name)
+        data = _read_json(path)
+        if not data:
+            continue
+        session = data.get("session")
+        if not isinstance(session, dict):
+            continue
+
+        try:
+            saved_at = float(data.get("saved_at") or 0.0)
+        except (TypeError, ValueError):
+            saved_at = 0.0
+        if not saved_at:
+            try:
+                saved_at = os.path.getmtime(path)
+            except OSError:
+                saved_at = 0.0
+
+        images = session.get("images")
+        answers = session.get("answers")
+        total = len(images) if isinstance(images, (list, tuple)) else 0
+        answered = (
+            sum(1 for answer in answers if str(answer).strip())
+            if isinstance(answers, (list, tuple))
+            else 0
+        )
+
+        key = str(data.get("key") or "")
+        klass, student = _split_deferred_key(key)
+        result.append(
+            DeferredSession(
+                key=key,
+                path=path,
+                klass=klass,
+                student=student,
+                variant=str(session.get("variant") or "").strip(),
+                date=str(session.get("date") or "").strip(),
+                saved_at=saved_at,
+                answered=answered,
+                total=total,
+                session=session,
+            )
+        )
+
+    result.sort(
+        key=lambda item: (item.date, item.variant, item.student), reverse=True
+    )
+    return result
+
+
 def load_all(base_path: str) -> dict[str, dict]:
     """Все отложенные сессии: ``{ключ ученика: данные}``."""
     if not base_path:
@@ -422,6 +540,8 @@ __all__ = [
     "delete_autosave",
     "delete_session",
     "delete_session_anywhere",
+    "DeferredSession",
+    "list_deferred",
     "load_all",
     "load_autosave",
     "load_session",
