@@ -39,6 +39,7 @@ from app.core import (
     db_guard,
     db_pool,
     drafts_repo,
+    plant_progress,
     ref_cache,
     test_history_repo,
     writer_lease,
@@ -347,10 +348,12 @@ def _plant_step(
     *,
     plant_stage: object = _STAGE_UNREAD,
 ) -> int | None:
-    """Растит стадию растения за усилие (как в окне теста).
+    """Растит общий прогресс сада за усилие (как в окне теста).
 
-    ``plant_stage`` — стадия, уже прочитанная вызывающим одной строкой вместе
-    с навыками (``None`` — в базе NULL). По умолчанию читается здесь.
+    В ``plant_stage`` хранится суммарный прогресс 0..28: четыре растения
+    по семь стадий. ``plant_stage`` — значение, уже прочитанное вызывающим
+    одной строкой вместе с навыками (``None`` — в базе NULL). По умолчанию
+    читается здесь.
     """
     if not student_id:
         return None
@@ -366,7 +369,7 @@ def _plant_step(
     else:
         need = max(3, (int(total) + 1) // 2)
         effort_ok = int(solved) >= need
-    if effort_ok and stage < 7:
+    if effort_ok and stage < plant_progress.MAX_STAGE:
         stage += 1
         cursor.execute(
             "UPDATE students SET plant_stage = ? WHERE id = ?", (stage, student_id)

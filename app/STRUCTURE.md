@@ -72,6 +72,7 @@ python start.py
 | `core/settings_repo.py` | — (модуль функций) | Тонкие обёртки над таблицей `settings` (ключ → значение) в `database.db`: `get_setting`, `set_setting`, `get_int_setting`, `get_date_range`, `set_date_range`, `ensure_settings_table`. Заменяет собой бывшие текстовые `settings.txt`, `internet.txt`, `teoriya/perm.txt`. |
 | `core/log_repo.py` | — (модуль функций) | Журнал и накопитель ошибок ученика в отдельной базе `logs.db`: таблицы `app_log` (заменяет `log.txt`, пишется через `Utils.filelog`) и `task_mistakes` (заменяет `oshibki.txt`, пишется через `Utils.oshibki` и читается редактором ответов через `count_mistakes_per_task`/`delete_mistakes_by_path`/`delete_all_mistakes`). При первом запуске старые строки из `database.db` копируются в `logs.db`. |
 | `core/test_history_repo.py` | — (модуль функций) | Хранилище истории пройденных тестов в таблице `test_history` (`database.db`). Реализует генерацию случайного `id` варианта (с защитой от коллизий), запись результата теста, чтение записей и слой обратной совместимости `iter_legacy_lines()` — генератор строк в формате удалённого `variant/statistic.txt` для существующих парсеров. |
+| `core/plant_progress.py` | — (модуль функций) | Правила сада растений: одно число `students.plant_stage` (0…28) хранит суммарный прогресс, а «выращено растений», стадия текущего и остаток тестов считаются из него на чтении. Новых записей в базу не добавляет. |
 | `core/network_guard.py` | `NetworkGuard` | Блокирует/разблокирует интернет на время теста (чтобы ученик не гуглил ответы). Флаг включения читается из таблицы `settings` (`internet_control`). |
 | `core/messaging.py` | `MessageManager` | Работа с SQLite-базой переписки учитель ↔ ученики: `get_connection`, CRUD-операции над сообщениями, маркировка прочитано/не прочитано. |
 
@@ -79,15 +80,17 @@ python start.py
 
 ## `app/ui_qt/student/` — кабинет ученика и переписка
 
-Окна для ученика поверх `core/messaging.py` и `core/student_profile_repo.py`.
+Окна для ученика поверх `core/messaging.py`, `core/student_profile_repo.py`
+и `core/plant_progress.py`.
 
 | Модуль | Класс | Назначение |
 |---|---|---|
-| `ui_qt/student/cabinet.py` | `CabinetWindow` | Кабинет ученика: сводка, рекомендации, навыки, переписка с учителем (пузыри, изображения из банка заданий). |
+| `ui_qt/student/cabinet.py` | `CabinetWindow` | Кабинет ученика: сводка, рекомендации, навыки, сад из четырёх растений, переписка с учителем (пузыри, изображения из банка заданий). |
+| `ui_qt/student/plant_garden.py` | — (модуль функций) | Ряд из четырёх растений для кабинета и карточки учителя: выращенные, текущее и серые силуэты будущих; картинки генерирует `ui/plant_images.py`. |
 | `ui_qt/student/picker.py` | `StudentPicker` | Модальный выбор ученика (вход в кабинет, запуск варианта). |
 | `ui_qt/student/test_review.py` | `TestReviewDialog` | Разбор пройденной работы по заданиям. |
 | `ui_qt/student/skill_radar.py` | — (модуль функций) | Радар микронавыков ученика (matplotlib). |
-| `ui_qt/student/teacher_card.py` | — (модуль функций) | Карточка учителя и «растение» прогресса (`ui/plant_images.py`). |
+| `ui_qt/student/teacher_card.py` | — (модуль функций) | Карточка учителя и общий сад прогресса (`ui/plant_images.py`, `ui_qt/student/plant_garden.py`). |
 | `ui_qt/admin/messages.py` | `MessagesPage` | Переписка учителя: список учеников слева, лента сообщений справа. |
 
 ---

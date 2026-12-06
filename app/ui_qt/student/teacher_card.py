@@ -28,12 +28,13 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import cabinet_rewards
+from app.core import cabinet_rewards, plant_progress
 from app.core.messaging import MessageManager
 from app.core.student_profile_repo import (
     StudentProfile,
     load_profile,
 )
+from app.ui import plant_images
 from app.ui_qt.design.widgets import (
     Card,
     build_header,
@@ -54,6 +55,7 @@ from app.ui_qt.student.cabinet import (
     _title,
     build_growth_card,
 )
+from app.ui_qt.student.plant_garden import build_garden, tests_left_text
 from app.ui_qt.theme import Theme
 
 
@@ -310,54 +312,40 @@ class StudentCardDialog(QDialog):
     def _build_plant(self, profile: StudentProfile) -> QWidget:
         card = Card(margins=(16, 14, 16, 14), spacing=8)
         card.body.addWidget(
-            _card_heading("Растение", "fa5s.seedling", "Мотивация ученика")
+            _card_heading(
+                "Сад растений",
+                "fa5s.seedling",
+                "4 растения · 28 тестов",
+            )
         )
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(12)
 
-        image = QLabel()
-        image.setFixedSize(90, 116)
-        image.setAlignment(Qt.AlignCenter)
-        image.setStyleSheet("background: transparent;")
-        try:
-            from app.ui.plant_images import generate
-            from app.ui_qt.testing.common import pil_to_pixmap
+        total = plant_progress.normalize_stage(profile.plant_stage)
+        grown = plant_progress.grown_count(total)
+        active = plant_progress.active_index(total)
+        stage = plant_progress.current_stage(total)
 
-            pixmap = pil_to_pixmap(generate(profile.plant_stage))
-            if not pixmap.isNull():
-                image.setPixmap(
-                    pixmap.scaled(
-                        90, 116, Qt.KeepAspectRatio, Qt.SmoothTransformation
-                    )
-                )
-        except Exception:
-            image.setText("🌱")
-        row.addWidget(image)
+        card.body.addWidget(build_garden(total, image_size=(62, 108)))
 
-        text = QVBoxLayout()
-        text.setContentsMargins(0, 0, 0, 0)
-        text.setSpacing(2)
-        text.addWidget(
-            _body(profile.plant_name or "Безымянное растение", bold=True)
-        )
-        stage_name = "Семечко"
-        try:
-            from app.ui.plant_images import get_stage_name
-
-            stage_name = get_stage_name(max(0, min(7, profile.plant_stage)))
-        except Exception:
-            pass
-        pot = cabinet_rewards.POT_BY_KEY.get(
-            profile.plant_pot,
-            cabinet_rewards.POT_BY_KEY[cabinet_rewards.DEFAULT_POT],
-        )
-        text.addWidget(
-            _caption(f"{stage_name} · стадия {profile.plant_stage} из 7 · {pot.title}")
-        )
-        text.addStretch(1)
-        row.addLayout(text, 1)
-        card.body.addLayout(row)
+        if active is None:
+            text = f"{profile.plant_name or 'Безымянное растение'} · сад собран"
+            sub = (
+                f"Выращено {grown} из {plant_progress.PLANTS_TOTAL}. "
+                "Все растения прошли полный цикл."
+            )
+        else:
+            species = plant_images.species_for(active)
+            stage_name = plant_images.get_stage_name(stage, active)
+            text = (
+                f"{profile.plant_name or 'Безымянное растение'} · "
+                f"{species.title} · {stage_name}"
+            )
+            sub = (
+                f"Растение {grown + 1} из {plant_progress.PLANTS_TOTAL} · "
+                f"{stage}/{plant_progress.STAGES_PER_PLANT} · "
+                f"{tests_left_text(total)}."
+            )
+        card.body.addWidget(_body(text, bold=True))
+        card.body.addWidget(_caption(sub))
         return card
 
     def _build_goals(self, profile: StudentProfile) -> QWidget:

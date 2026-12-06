@@ -1189,15 +1189,27 @@ class TestWindow(QMainWindow):
 
     # ------------------------------------------------------------------ plant
     def _load_plant(self) -> None:
-        stage = int(getattr(_state, "plant_stage", 0) or 0)
+        total = int(getattr(_state, "plant_stage", 0) or 0)
         try:
-            from app.ui.plant_images import generate
+            from app.core import plant_progress
+            from app.ui import plant_images
 
-            image = generate(stage)
+            active = plant_progress.active_index(total)
+            if active is None:
+                self.plant.hide()
+                return
+            stage = plant_progress.current_stage(total)
+            image = plant_images.generate(stage, active)
             pix = _pil_to_pixmap(image)
             if not pix.isNull():
                 self.plant.setPixmap(
                     pix.scaled(80, 145, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                )
+                species = plant_images.species_for(active)
+                self.plant.setToolTip(
+                    f"{species.title} · "
+                    f"{plant_images.get_stage_name(stage, active)} · "
+                    f"{stage}/{plant_progress.STAGES_PER_PLANT}"
                 )
                 self.plant.show()
                 self.plant.raise_()

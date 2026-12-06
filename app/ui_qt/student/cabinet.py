@@ -31,12 +31,13 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import cabinet_rewards
+from app.core import cabinet_rewards, plant_progress
 from app.core.student_profile_repo import (
     SkillGroup,
     StudentProfile,
     load_profile,
 )
+from app.ui import plant_images
 from app.ui_qt.design.widgets import (
     Card,
     build_header,
@@ -45,6 +46,7 @@ from app.ui_qt.design.widgets import (
     summary_chip,
 )
 from app.ui_qt.stats.common import combo_style
+from app.ui_qt.student.plant_garden import build_garden, tests_left_text
 from app.ui_qt.theme import Theme
 
 
@@ -723,7 +725,11 @@ class StudentProfilePage(QWidget):
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(8)
         top.addWidget(
-            _card_heading("Растение", "fa5s.seedling", "Растёт за решённые задания"),
+            _card_heading(
+                "Сад растений",
+                "fa5s.seedling",
+                "4 растения · 28 тестов",
+            ),
             1,
         )
         pot = cabinet_rewards.POT_BY_KEY.get(
@@ -740,32 +746,30 @@ class StudentProfilePage(QWidget):
         top.addWidget(pot_combo)
         card.body.addLayout(top)
 
-        stage = max(0, min(7, int(profile.plant_stage or 0)))
-        image_label = QLabel()
-        image_label.setAlignment(Qt.AlignCenter)
-        image_label.setMinimumHeight(150)
-        image_label.setStyleSheet("background: transparent;")
-        stage_name = "Семечко"
-        try:
-            from app.ui.plant_images import generate, get_stage_name
+        total = plant_progress.normalize_stage(profile.plant_stage)
+        grown = plant_progress.grown_count(total)
+        active = plant_progress.active_index(total)
+        stage = plant_progress.current_stage(total)
+        species = plant_images.species_for(active) if active is not None else None
+        stage_name = (
+            plant_images.get_stage_name(stage, active)
+            if active is not None
+            else ""
+        )
 
-            stage_name = get_stage_name(stage)
-            from app.ui_qt.testing.common import pil_to_pixmap
-
-            pixmap = pil_to_pixmap(generate(stage))
-            if not pixmap.isNull():
-                image_label.setPixmap(
-                    pixmap.scaled(
-                        170, 220, Qt.KeepAspectRatio, Qt.SmoothTransformation
-                    )
+        def caption_for(name: str) -> str:
+            label = name or "Безымянное растение"
+            if active is None:
+                return (
+                    f"{label} · сад собран: "
+                    f"{plant_progress.PLANTS_TOTAL} из "
+                    f"{plant_progress.PLANTS_TOTAL}"
                 )
-        except Exception:
-            image_label.setText("🌱")
-            image_label.setStyleSheet(
-                "font-size: 64px; background: transparent;"
+            return (
+                f"{label} · {species.title} · {stage_name} · "
+                f"растение {grown + 1} из {plant_progress.PLANTS_TOTAL} "
+                f"({stage}/{plant_progress.STAGES_PER_PLANT})"
             )
-        # QGraphicsOpacityEffect для плавного появления здесь не используется:
-        # внутри QScrollArea он терял изображение растения при прокрутке.
 
         holder = QFrame()
         holder.setObjectName("plantPot")
@@ -775,8 +779,8 @@ class StudentProfilePage(QWidget):
         holder.setAttribute(Qt.WA_StyledBackground, True)
         holder_layout = QVBoxLayout(holder)
         holder_layout.setContentsMargins(10, 8, 10, 8)
-        holder_layout.addWidget(image_label)
-        card.body.addWidget(holder, 1)
+        holder_layout.addWidget(build_garden(total))
+        card.body.addWidget(holder)
 
         def apply_pot(key: str) -> None:
             style = cabinet_rewards.POT_BY_KEY.get(
@@ -797,7 +801,7 @@ class StudentProfilePage(QWidget):
         name_row.setContentsMargins(0, 0, 0, 0)
         name_row.setSpacing(6)
         name_edit = QLineEdit(profile.plant_name)
-        name_edit.setPlaceholderText("Дай имя растению")
+        name_edit.setPlaceholderText("Дай имя саду")
         name_edit.setMaxLength(cabinet_rewards.PLANT_NAME_MAX)
         name_edit.setFixedHeight(30)
         name_row.addWidget(name_edit, 1)
@@ -808,45 +812,52 @@ class StudentProfilePage(QWidget):
         card.body.addLayout(name_row)
 
         caption = _body(
-            f"{profile.plant_name or 'Безымянное растение'} · {stage_name} · "
-            f"стадия {stage} из 7",
+            caption_for(profile.plant_name),
             Theme.TEXT_PRIMARY,
             bold=True,
         )
         card.body.addWidget(caption)
-        card.body.addWidget(
-            _caption("Новая стадия — когда решена хотя бы половина заданий теста.")
-        )
+        if active is None:
+            hint = "Все четыре растения выращены."
+        else:
+            hint = (
+                f"{tests_left_text(total).capitalize()}. "
+                "Новая стадия — когда решена хотя бы половина заданий теста."
+            )
+        card.body.addWidget(_caption(hint))
 
         def save_name() -> None:
             text = " ".join(name_edit.text().split())[
                 : cabinet_rewards.PLANT_NAME_MAX
             ]
+            if text == (profile.plant_name or ""):
+                name_edit.setText(text)
+                return
             try:
                 cabinet_rewards.set_plant(
                     _state.filepath, profile.student_id, name=text
                 )
             except Exception as ex:  # noqa: BLE001
                 QMessageBox.warning(
-                    self, "Не удалось сохранить", f"Имя растения не сохранено:\n{ex}"
+                    self, "Не удалось сохранить", f"Имя не сохранено:\n{ex}"
                 )
                 return
             profile.plant_name = text
             name_edit.setText(text)
-            caption.setText(
-                f"{text or 'Безымянное растение'} · {stage_name} · "
-                f"стадия {stage} из 7"
-            )
+            caption.setText(caption_for(text))
 
         def change_pot(_index: int) -> None:
-            key = pot_combo.currentData()
+            key = str(pot_combo.currentData() or "")
+            if key == profile.plant_pot:
+                return
+            previous = profile.plant_pot
             apply_pot(key)
             try:
                 cabinet_rewards.set_plant(
-                    _state.filepath, profile.student_id, pot=profile.plant_pot
+                    _state.filepath, profile.student_id, pot=key
                 )
             except Exception:
-                pass
+                apply_pot(previous)
 
         save_btn.clicked.connect(save_name)
         name_edit.returnPressed.connect(save_name)

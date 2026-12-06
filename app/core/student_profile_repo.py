@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from app import _state
-from app.core import cabinet_rewards, settings_repo
+from app.core import cabinet_rewards, plant_progress, settings_repo
 from app.core.db_pool import sqlite_uri
 
 # Порог освоенности совпадает с app/testing/adaptive_variant.MASTERED_THRESHOLD.
@@ -274,6 +274,22 @@ class StudentProfile:
     @property
     def xp_left(self) -> int:
         return max(0, self.xp_need - self.xp_into)
+
+    # ------------------------------------------------------------------ сад
+    @property
+    def plants_grown(self) -> int:
+        """Сколько растений уже выращено целиком (0..4)."""
+        return plant_progress.grown_count(self.plant_stage)
+
+    @property
+    def current_plant_stage(self) -> int:
+        """Стадия текущего растения (0 — семечко, 6 — плоды)."""
+        return plant_progress.current_stage(self.plant_stage)
+
+    @property
+    def active_plant_index(self) -> int | None:
+        """Индекс текущего растения или ``None``, если сад собран."""
+        return plant_progress.active_index(self.plant_stage)
 
 
 # --------------------------------------------------------------------- levels

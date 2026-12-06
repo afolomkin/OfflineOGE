@@ -372,7 +372,7 @@ def ensure_full_schema(base_path: str, *, timeout: float = 15.0) -> str:
             conn.execute(
                 """
                 UPDATE students SET plant_stage = (
-                    SELECT CASE WHEN COUNT(*) > 7 THEN 7 ELSE COUNT(*) END
+                    SELECT CASE WHEN COUNT(*) > 28 THEN 28 ELSE COUNT(*) END
                     FROM test_history
                     WHERE test_history.student_id = students.id
                     AND test_history.grade > 2
