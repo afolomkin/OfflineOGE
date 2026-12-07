@@ -11,7 +11,7 @@ import os
 import random
 import sqlite3
 
-from app.core.db_pool import READ_TIMEOUT, SCREEN_TIMEOUT, get_connection
+from app.core.db_pool import READ_TIMEOUT, SCREEN_TIMEOUT, read_connection
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import active_task_filenames
@@ -34,8 +34,8 @@ def _active_names(db_path: str) -> set[str] | None:
         return None
     try:
         # Вспомогательное чтение: при занятости лучше сразу отдать None.
-        conn = get_connection(db_path, timeout=READ_TIMEOUT)
-        return active_task_filenames(db_path, connection=conn)
+        with read_connection(db_path, timeout=READ_TIMEOUT) as conn:
+            return active_task_filenames(db_path, connection=conn)
     except sqlite3.Error:
         return None
 
@@ -63,14 +63,14 @@ def find_task_image(
     if skill_id:
         try:
             # Вспомогательное чтение: при занятости уходим к fallback из папки.
-            conn = get_connection(db_path, timeout=READ_TIMEOUT)
-            rows = conn.execute(
-                "SELECT ts.task_id FROM task_skills ts "
-                "LEFT JOIN tasks t ON t.image_path = ts.task_id "
-                "WHERE ts.skill_id = ? AND COALESCE(t.active, 1) = 1 "
-                "ORDER BY ts.weight DESC",
-                (int(skill_id),),
-            ).fetchall()
+            with read_connection(db_path, timeout=READ_TIMEOUT) as conn:
+                rows = conn.execute(
+                    "SELECT ts.task_id FROM task_skills ts "
+                    "LEFT JOIN tasks t ON t.image_path = ts.task_id "
+                    "WHERE ts.skill_id = ? AND COALESCE(t.active, 1) = 1 "
+                    "ORDER BY ts.weight DESC",
+                    (int(skill_id),),
+                ).fetchall()
             for (task_id,) in rows:
                 if task_id:
                     normalized = str(task_id).replace("\\", "/").lstrip("/")
@@ -130,28 +130,28 @@ def default_homework_skills(skills: dict[str, SkillInfo]) -> list[str]:
 def load_skill_tasks(db_path: str, skill_id: str) -> list[dict]:
     """Задания навыка: task_id, уровень, ответ и связанные навыки."""
     # Задания навыка для экрана: короткий экранный таймаут.
-    conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
     sid = int(skill_id)
-    rows = conn.execute(
-        "SELECT DISTINCT ts.task_id, t.level, t.answer "
-        "FROM task_skills ts "
-        "LEFT JOIN tasks t ON ts.task_id = t.image_path "
-        "WHERE ts.skill_id = ? AND COALESCE(t.active, 1) = 1 "
-        "ORDER BY ts.task_id",
-        (sid,),
-    ).fetchall()
-    if not rows:
-        return []
-    rel_rows = conn.execute(
-        "SELECT ts.task_id, s.skill_id, s.skill_name, s.task_type "
-        "FROM skills s JOIN task_skills ts ON s.skill_id = ts.skill_id "
-        "WHERE ts.task_id IN ("
-        "SELECT DISTINCT ts2.task_id FROM task_skills ts2 "
-        "LEFT JOIN tasks t2 ON ts2.task_id = t2.image_path "
-        "WHERE ts2.skill_id = ? AND COALESCE(t2.active, 1) = 1"
-        ") ORDER BY s.skill_id",
-        (sid,),
-    ).fetchall()
+    with read_connection(db_path, timeout=SCREEN_TIMEOUT) as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT ts.task_id, t.level, t.answer "
+            "FROM task_skills ts "
+            "LEFT JOIN tasks t ON ts.task_id = t.image_path "
+            "WHERE ts.skill_id = ? AND COALESCE(t.active, 1) = 1 "
+            "ORDER BY ts.task_id",
+            (sid,),
+        ).fetchall()
+        if not rows:
+            return []
+        rel_rows = conn.execute(
+            "SELECT ts.task_id, s.skill_id, s.skill_name, s.task_type "
+            "FROM skills s JOIN task_skills ts ON s.skill_id = ts.skill_id "
+            "WHERE ts.task_id IN ("
+            "SELECT DISTINCT ts2.task_id FROM task_skills ts2 "
+            "LEFT JOIN tasks t2 ON ts2.task_id = t2.image_path "
+            "WHERE ts2.skill_id = ? AND COALESCE(t2.active, 1) = 1"
+            ") ORDER BY s.skill_id",
+            (sid,),
+        ).fetchall()
     related_by_task: dict[str, list[dict]] = {}
     for task_id, rel_id, rel_name, rel_type in rel_rows:
         related_by_task.setdefault(str(task_id), []).append(
@@ -188,15 +188,15 @@ def build_group_variant(
     }
     try:
         # Вспомогательное чтение: при занятости собираем вариант без базы.
-        conn = get_connection(db_path, timeout=READ_TIMEOUT)
-        placeholders = ",".join("?" for _ in problem_sids)
-        rows = conn.execute(
-            f"SELECT DISTINCT ts.task_id FROM task_skills ts "
-            f"LEFT JOIN tasks t ON ts.task_id = t.image_path "
-            f"WHERE ts.skill_id IN ({placeholders}) "
-            f"AND COALESCE(t.active, 1) = 1",
-            problem_sids,
-        ).fetchall()
+        with read_connection(db_path, timeout=READ_TIMEOUT) as conn:
+            placeholders = ",".join("?" for _ in problem_sids)
+            rows = conn.execute(
+                f"SELECT DISTINCT ts.task_id FROM task_skills ts "
+                f"LEFT JOIN tasks t ON ts.task_id = t.image_path "
+                f"WHERE ts.skill_id IN ({placeholders}) "
+                f"AND COALESCE(t.active, 1) = 1",
+                problem_sids,
+            ).fetchall()
         for (task_id,) in rows:
             pos = str(task_id).split("/")[0]
             if pos in candidates_by_pos:

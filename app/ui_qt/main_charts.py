@@ -24,7 +24,7 @@ from PySide6.QtGui import QPainter, QPixmap
 
 from app import _state
 from app.core.data_manager import read_students_from_db
-from app.core.db_pool import SCREEN_TIMEOUT, get_connection
+from app.core.db_pool import SCREEN_TIMEOUT, get_connection, read_connection
 from app.core.error_log import log_ui_error
 from app.core import gui_metrics
 from app.core.subject_profile import current_profile
@@ -614,11 +614,11 @@ class _ChartData:
 
         skills_by_id: dict[int, str] = {}
         try:
-            conn = get_connection(self.stats_db, timeout=SCREEN_TIMEOUT)
-            skills_by_id = {
-                int(sid): raw
-                for sid, raw in conn.execute("SELECT id, skills FROM students")
-            }
+            with read_connection(self.stats_db, timeout=SCREEN_TIMEOUT) as conn:
+                skills_by_id = {
+                    int(sid): raw
+                    for sid, raw in conn.execute("SELECT id, skills FROM students")
+                }
         except sqlite3.Error as exc:
             log_ui_error("Не удалось прочитать навыки учеников", exc)
             return

@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 
 from app.core import ref_cache, test_history_repo
-from app.core.db_pool import SCREEN_TIMEOUT, get_connection
+from app.core.db_pool import SCREEN_TIMEOUT, read_connection
 
 #: Префикс имён наборов в общем кэше справочников. Общий, чтобы имя набора
 #: нельзя было перепутать с набором другого модуля, и чтобы сброс по имени
@@ -39,10 +39,11 @@ def _read_task_to_skills(db_path: str) -> dict[int, list[str]]:
     result: dict[int, list[str]] = {}
     try:
         # Данные для экрана: короткий экранный таймаут.
-        conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
-        cur = conn.cursor()
-        cur.execute("SELECT ts.task_id, ts.skill_id FROM task_skills ts")
-        for task_id, skill_id in cur.fetchall():
+        with read_connection(db_path, timeout=SCREEN_TIMEOUT) as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT ts.task_id, ts.skill_id FROM task_skills ts")
+            rows = cur.fetchall()
+        for task_id, skill_id in rows:
             try:
                 task_num = int(str(task_id).split("/")[0])
             except (TypeError, ValueError):
@@ -61,10 +62,10 @@ def load_skill_names(db_path: str) -> dict[str, str]:
 def _read_skill_names(db_path: str) -> dict[str, str]:
     try:
         # Данные для экрана: короткий экранный таймаут.
-        conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
-        cur = conn.cursor()
-        cur.execute("SELECT skill_id, skill_name FROM skills")
-        names = {str(r[0]): r[1] for r in cur.fetchall()}
+        with read_connection(db_path, timeout=SCREEN_TIMEOUT) as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT skill_id, skill_name FROM skills")
+            names = {str(r[0]): r[1] for r in cur.fetchall()}
         return names
     except Exception:
         return {}
@@ -78,12 +79,12 @@ def load_skill_info(db_path: str) -> dict[str, dict]:
 def _read_skill_info(db_path: str) -> dict[str, dict]:
     try:
         # Данные для экрана: короткий экранный таймаут.
-        conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
-        cur = conn.cursor()
-        cur.execute("SELECT skill_id, skill_name, priority FROM skills")
-        info = {
-            str(r[0]): {"name": r[1], "priority": r[2]} for r in cur.fetchall()
-        }
+        with read_connection(db_path, timeout=SCREEN_TIMEOUT) as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT skill_id, skill_name, priority FROM skills")
+            info = {
+                str(r[0]): {"name": r[1], "priority": r[2]} for r in cur.fetchall()
+            }
         return info
     except Exception:
         return {}
