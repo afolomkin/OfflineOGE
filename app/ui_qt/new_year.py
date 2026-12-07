@@ -42,6 +42,22 @@ DEFAULT_ENABLED = True
 SANTA_SETTING_KEY = "ui_test_santa"
 DEFAULT_SANTA = True
 
+#: Гирлянда по верхнему краю главного окна.
+GARLAND_SETTING_KEY = "ui_ny_garland"
+DEFAULT_GARLAND = True
+
+#: Ёлка достижений в кабинете «Мой прогресс».
+TREE_SETTING_KEY = "ui_ny_tree"
+DEFAULT_TREE = True
+
+#: Праздничное оформление экрана результата теста.
+RESULT_SETTING_KEY = "ui_ny_result"
+DEFAULT_RESULT = True
+
+#: Ёлочный шар на нитке, который висит у курсора.
+CURSOR_SETTING_KEY = "ui_ny_cursor"
+DEFAULT_CURSOR = True
+
 #: Сколько секунд слой стоит «пустым» между сценариями.
 PAUSE_MIN = 6.0
 PAUSE_MAX = 11.0
@@ -81,18 +97,63 @@ def save_enabled(base_path: str, enabled: bool) -> bool:
 
 def load_santa(base_path: str) -> bool:
     """Показывать ли Деда Мороза в углу страницы «Тестирование»."""
-    try:
-        raw = settings_repo.get_setting(base_path, SANTA_SETTING_KEY, None)
-    except Exception:  # noqa: BLE001 — украшение не важнее запуска
-        return DEFAULT_SANTA
-    return _as_enabled(raw, DEFAULT_SANTA)
+    return _load_flag(base_path, SANTA_SETTING_KEY, DEFAULT_SANTA)
 
 
 def save_santa(base_path: str, enabled: bool) -> bool:
     """Сохраняет режим «Дед Мороз на углу» в общей базе."""
+    return _save_flag(base_path, SANTA_SETTING_KEY, enabled)
+
+
+def _load_flag(base_path: str, key: str, default: bool) -> bool:
+    """Читает булеву настройку; при ошибке — значение по умолчанию."""
+    try:
+        raw = settings_repo.get_setting(base_path, key, None)
+    except Exception:  # noqa: BLE001 — украшение не важнее запуска
+        return default
+    return _as_enabled(raw, default)
+
+
+def _save_flag(base_path: str, key: str, enabled: bool) -> bool:
     value = bool(enabled)
-    settings_repo.set_setting(base_path, SANTA_SETTING_KEY, "1" if value else "0")
+    settings_repo.set_setting(base_path, key, "1" if value else "0")
     return value
+
+
+def load_garland(base_path: str) -> bool:
+    """Показывать ли гирлянду по верхнему краю главного окна."""
+    return _load_flag(base_path, GARLAND_SETTING_KEY, DEFAULT_GARLAND)
+
+
+def save_garland(base_path: str, enabled: bool) -> bool:
+    return _save_flag(base_path, GARLAND_SETTING_KEY, enabled)
+
+
+def load_tree(base_path: str) -> bool:
+    """Показывать ли ёлку достижений в кабинете «Мой прогресс»."""
+    return _load_flag(base_path, TREE_SETTING_KEY, DEFAULT_TREE)
+
+
+def save_tree(base_path: str, enabled: bool) -> bool:
+    return _save_flag(base_path, TREE_SETTING_KEY, enabled)
+
+
+def load_result(base_path: str) -> bool:
+    """Украшать ли экран результата теста к Новому году."""
+    return _load_flag(base_path, RESULT_SETTING_KEY, DEFAULT_RESULT)
+
+
+def save_result(base_path: str, enabled: bool) -> bool:
+    return _save_flag(base_path, RESULT_SETTING_KEY, enabled)
+
+
+def load_cursor(base_path: str) -> bool:
+    """Висит ли ёлочный шар у курсора."""
+    return _load_flag(base_path, CURSOR_SETTING_KEY, DEFAULT_CURSOR)
+
+
+def save_cursor(base_path: str, enabled: bool) -> bool:
+    return _save_flag(base_path, CURSOR_SETTING_KEY, enabled)
 
 
 def _clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:

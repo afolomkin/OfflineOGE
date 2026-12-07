@@ -1,4 +1,4 @@
-"""Цветовые токены интерфейса: светлая, тёмная и розовая палитры.
+"""Цветовые токены интерфейса: светлая, тёмная, розовая и зимняя палитры.
 
 Тема применяется до создания первого окна (:func:`apply`) и может
 переключаться на лету. Почти все окна подставляют цвета в свои
@@ -130,7 +130,7 @@ class Theme:
     TOAST_TEXT = "#FFFFFF"
     TOAST_ERROR_BG = "#BE123C"
 
-    #: Действующая тема: ``"light"``, ``"dark"`` или ``"pink"``.
+    #: Действующая тема: ``"light"``, ``"dark"``, ``"pink"`` или ``"winter"``.
     mode = "light"
 
     #: Отличия тёмной темы. Остальные токены (шрифты, отступы, радиусы)
@@ -283,21 +283,106 @@ class Theme:
         "TOAST_ERROR_BG": "#9F1239",
     }
 
+    #: Отличия зимней темы. Светлая и морозная: почти белый фон с голубым
+    #: отливом, ледяные акценты и тёмно-синий сайдбар. Доступна и
+    #: пользователю, и администратору.
+    WINTER = {
+        "PRIMARY": "#0369A1",
+        "PRIMARY_HOVER": "#075985",
+        "PRIMARY_LIGHT": "#E0F2FE",
+        "SUCCESS": "#0E9F6E",
+        "DANGER": "#E11D48",
+        "WARNING": "#EA580C",
+        "INFO": "#0891B2",
+        "SIDEBAR": "#0C2A43",
+        "SIDEBAR_HOVER": "#143A58",
+        "SIDEBAR_PRESSED": "#0284C7",
+        "SIDEBAR_TEXT": "#F0F9FF",
+        "SIDEBAR_TEXT_MUTED": "#B9D6E8",
+        "SIDEBAR_INDICATOR": "#7DD3FC",
+        "SIDEBAR_DIVIDER": "#1B3D58",
+        "BG_BASE": "#EAF4FB",
+        "BG_PANEL": "#FFFFFF",
+        "BG_PANEL_SOFT": "#F4FAFE",
+        "BG_CARD": "#F7FBFE",
+        "TEXT_PRIMARY": "#0B2436",
+        "TEXT_SECONDARY": "#25506B",
+        "TEXT_TERTIARY": "#4E7089",
+        "TEXT_MUTED": "#8AA7BA",
+        "TEXT_ON_PRIMARY": "#FFFFFF",
+        "BORDER": "#D5E7F3",
+        "DIVIDER": "#E2EFF8",
+        "CHART_PERIOD_LEFT": "#0369A1",
+        "CHART_PERIOD_RIGHT": "#0F766E",
+        "CHART_LINE_CLASS_AVG": "#075985",
+        "CHART_LINE_CLASS_TESTS": "#0E9F6E",
+        "CHART_LINE_DYN_TESTS": "#0D9488",
+        "CHART_LINE_DYN_THEORY": "#0284C7",
+        "CHART_SKILLS": ["#0C4A6E", "#0284C7", "#0891B2", "#0E7490", "#155E75", "#1D4ED8", "#0369A1", "#14B8A6"],
+        "CHART_LEADERS": ["#38BDF8", "#2DD4BF", "#818CF8", "#FBBF24", "#F472B6"],
+        "CHART_AVG_COLORS": ["#0EA5E9", "#34D399", "#A78BFA", "#FBBF24", "#FB7185"],
+        "CHART_PALETTE": (
+            "#0284C7",
+            "#0891B2",
+            "#0E9F6E",
+            "#0D9488",
+            "#6366F1",
+            "#38BDF8",
+            "#F59E0B",
+            "#E11D48",
+            "#64748B",
+            "#7C3AED",
+        ),
+        "CARD_BORDER": "rgba(2,132,199,0.10)",
+        "CARD_SHADOW_COLOR": "#1A0C4A6E",
+        "HOVER": "#EAF4FB",
+        "PRESSED": "#D8EAF6",
+        "FOCUS": "#7DD3FC",
+        "SUCCESS_LIGHT": "#DCFCE7",
+        "SUCCESS_DARK": "#059669",
+        "WARNING_LIGHT": "#FFEDD5",
+        "DANGER_LIGHT": "#FFE4E6",
+        "DANGER_DARK": "#BE123C",
+        "INFO_LIGHT": "#E0F2FE",
+        "SIDEBAR_LIGHT": "#E1EEF8",
+        "SIDEBAR_LIGHT_HOVER": "#D3E6F4",
+        "SIDEBAR_LIGHT_ACTIVE": "#BFDCF2",
+        "SIDEBAR_LIGHT_TEXT": "#0B2436",
+        "SIDEBAR_LIGHT_TEXT_ACTIVE": "#0369A1",
+        "SIDEBAR_LIGHT_MUTED": "#4A6B82",
+        "SIDEBAR_LIGHT_BORDER": "#C6DEED",
+        "TOOLTIP_BG": "#0B2436",
+        "TOOLTIP_TEXT": "#FFFFFF",
+        "TOAST_BG": "#0B2436",
+        "TOAST_TEXT": "#FFFFFF",
+        "TOAST_ERROR_BG": "#9F1239",
+    }
+
     @classmethod
     def normalize_mode(cls, mode: str | None) -> str:
-        """Приводит значение из настроек к ``light``/``dark``/``pink``."""
+        """Приводит значение из настроек к ``light``/``dark``/``pink``/``winter``."""
         value = str(mode or "").strip().lower()
         if value in {"dark", "тёмная", "темная", "night"}:
             return "dark"
         if value in {"pink", "розовая", "розовый", "rose"}:
             return "pink"
+        if value in {"winter", "зимняя", "зимняя тема", "frozen", "frost"}:
+            return "winter"
         return "light"
 
     @classmethod
     def apply(cls, mode: str | None = None) -> str:
         """Переключает палитру. Вызывать до создания окон."""
         name = cls.normalize_mode(mode)
-        palette = cls.DARK if name == "dark" else cls.PINK if name == "pink" else cls._LIGHT
+        palette = (
+            cls.DARK
+            if name == "dark"
+            else cls.PINK
+            if name == "pink"
+            else cls.WINTER
+            if name == "winter"
+            else cls._LIGHT
+        )
         for key in cls.DARK:
             setattr(cls, key, palette[key])
         cls.mode = name

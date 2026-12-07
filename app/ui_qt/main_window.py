@@ -47,6 +47,9 @@ from app.ui_qt.student.cabinet import StudentProfilePage
 from app.ui_qt.student.picker import StudentPickerDialog
 from app.ui_qt.remote_assist import RemoteAssistController
 from app.ui_qt.testing_view import TestingView
+from app.ui_qt import new_year as ui_new_year
+from app.ui_qt.new_year_garland import GarlandOverlay
+from app.ui_qt.new_year_cursor import BaubleCursorOverlay
 
 
 class _ChartLoadSignals(QObject):
@@ -513,6 +516,7 @@ class MainWindow(QMainWindow):
         self.stacked: QStackedWidget | None = None
 
         self._build_ui()
+        self._build_garland()
 
         # Отметка «кто сейчас работает» для админ-панели. Запись в базу
         # откладываем до первого цикла событий, чтобы не задерживать показ окна.
@@ -534,6 +538,45 @@ class MainWindow(QMainWindow):
         # Удалённый просмотр экрана: включается только по запросу администратора.
         self._remote_assist = RemoteAssistController(self)
         self._remote_assist.shutdown_requested.connect(self._on_remote_shutdown)
+
+    # ------------------------------------------------------------- украшения
+    def _build_garland(self) -> None:
+        """Гирлянда по верхнему краю окна (можно отключить в «Оформлении»)."""
+        self._garland = GarlandOverlay(
+            self,
+            enabled=ui_new_year.load_garland(getattr(_state, "filepath", "")),
+        )
+        self._garland.place()
+        self._build_cursor()
+
+    def _build_cursor(self) -> None:
+        """Шар на нитке у курсора (можно отключить в «Оформлении»)."""
+        self._bauble = BaubleCursorOverlay(
+            self,
+            enabled=ui_new_year.load_cursor(getattr(_state, "filepath", "")),
+        )
+
+    def _reload_decorations(self) -> None:
+        """Перечитывает настройки украшений окна (гирлянда и шар)."""
+        overlay = getattr(self, "_garland", None)
+        if overlay is not None:
+            overlay.set_enabled(
+                ui_new_year.load_garland(getattr(_state, "filepath", ""))
+            )
+        bauble = getattr(self, "_bauble", None)
+        if bauble is not None:
+            bauble.set_enabled(
+                ui_new_year.load_cursor(getattr(_state, "filepath", ""))
+            )
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        overlay = getattr(self, "_garland", None)
+        if overlay is not None:
+            overlay.place()
+        bauble = getattr(self, "_bauble", None)
+        if bauble is not None:
+            bauble.place()
 
     def _build_ui(self) -> None:
         """Создаёт всё содержимое окна: сайдбар, страницы, графики, сигналы.
@@ -587,6 +630,15 @@ class MainWindow(QMainWindow):
 
         self.stacked.currentChanged.connect(lambda _index: self._presence_beat())
 
+        # Слой гирлянды создаётся один раз на окно: после пересборки
+        # содержимого поднимаем его наверх, иначе он окажется под страницами.
+        overlay = getattr(self, "_garland", None)
+        if overlay is not None:
+            overlay.place()
+        bauble = getattr(self, "_bauble", None)
+        if bauble is not None:
+            bauble.place()
+
     def rebuild_ui(self) -> None:
         """Пересобирает содержимое окна под текущую тему.
 
@@ -631,6 +683,12 @@ class MainWindow(QMainWindow):
         убирает эффект «открылось на 92% экрана» на маленьких мониторах.
         """
         super().showEvent(event)
+        overlay = getattr(self, "_garland", None)
+        if overlay is not None:
+            overlay.place()
+        bauble = getattr(self, "_bauble", None)
+        if bauble is not None:
+            bauble.place()
         if self._auto_maximized:
             return
         self._auto_maximized = True
@@ -749,6 +807,7 @@ class MainWindow(QMainWindow):
         reload_effect = getattr(panel, "reload_effect", None)
         if callable(reload_effect):
             reload_effect()
+        self._reload_decorations()
 
     def _build_sidebar(self):
         logo_path = workspace.logo_path_for(_state.filepath)
@@ -807,7 +866,7 @@ class MainWindow(QMainWindow):
             return
 
     def _toggle_theme(self) -> None:
-        """Переключает светлую и тёмную тему этого компьютера.
+        """Переключает светлую, тёмную и зимнюю тему этого компьютера.
 
         Тема хранится локально в профиле Windows, поэтому переключение
         больше не меняет оформление на других компьютерах сети. Если
@@ -858,7 +917,7 @@ class MainWindow(QMainWindow):
                 0, self, lambda: self._apply_theme_now(state.mode)
             )
             return
-        target = "light" if Theme.mode == "dark" else "dark"
+        target = {"light": "dark", "dark": "winter"}.get(Theme.mode, "light")
         # Если действует незаблокированное назначение, помечаем его как
         # увиденное: иначе при следующем старте тема администратора снова
         # перекрыла бы выбор пользователя.
@@ -879,7 +938,11 @@ class MainWindow(QMainWindow):
         from app.ui_qt.theme_switch import switch_theme
 
         switch_theme(self, target)
-        name = {"dark": "Тёмная", "pink": "Розовая"}.get(target, "Светлая")
+        name = {
+            "dark": "Тёмная",
+            "pink": "Розовая",
+            "winter": "Зимняя",
+        }.get(target, "Светлая")
         self.show_toast(f"Тема: {name.lower()}", 3000)
 
     def _open_admin_window(self):
@@ -918,6 +981,25 @@ class MainWindow(QMainWindow):
                 self.cabinet_panel.refresh()
             except Exception as exc:
                 print(f"[MainWindow] не удалось обновить кабинет: {exc}")
+        self._sync_theme_after_admin()
+
+    def _sync_theme_after_admin(self) -> None:
+        """Применяет тему, выбранную в настройках, сразу после их закрытия.
+
+        Пересборка окна идёт отдельным событием: сначала должны отработать
+        обновления страниц, которые держат виджеты старой темы.
+        """
+        filepath = _state.filepath
+        if not filepath:
+            return
+        try:
+            state = theme_state.effective(filepath)
+        except Exception as exc:  # noqa: BLE001 — тема не важнее закрытия
+            print(f"[MainWindow] тема не прочитана: {exc}")
+            return
+        if state.mode != Theme.mode:
+            target = state.mode
+            QTimer.singleShot(0, self, lambda: self._apply_theme_now(target))
 
     def _reload_global_settings(self) -> None:
         """Перечитывает настройки из базы после работы админ-панели."""

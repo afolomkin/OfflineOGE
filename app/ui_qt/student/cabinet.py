@@ -48,6 +48,8 @@ from app.ui_qt.design.widgets import (
 from app.ui_qt.stats.common import combo_style
 from app.ui_qt.student.plant_garden import build_garden, tests_left_text
 from app.ui_qt.theme import Theme
+from app.ui_qt import new_year as ui_new_year
+from app.ui_qt.new_year_tree import ORNAMENT_SPOTS, NewYearTreeWidget
 
 
 def _caption(text: str, color: str | None = None) -> QLabel:
@@ -309,7 +311,20 @@ class StudentProfilePage(QWidget):
         self._scroll.viewport().setStyleSheet("background: transparent;")
         self._root.addWidget(self._scroll)
 
+        try:
+            from app.ui_qt.bridge import app_bridge
+
+            app_bridge.effects_changed.connect(self._on_effects_changed)
+        except Exception:  # noqa: BLE001 — украшение не важнее кабинета
+            pass
+
         self._render_empty()
+
+    # ------------------------------------------------------------- украшения
+    def _on_effects_changed(self) -> None:
+        """Администратор сменил оформление — собираем кабинет заново."""
+        if self._profile is not None:
+            self._render()
 
     # ---------------------------------------------------------------- profile
     @property
@@ -393,6 +408,9 @@ class StudentProfilePage(QWidget):
         left = QVBoxLayout()
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(14)
+        tree = self._build_ny_tree(profile)
+        if tree is not None:
+            left.addWidget(tree)
         left.addWidget(self._build_plant(profile))
         left.addWidget(self._build_goals(profile))
         left.addStretch(1)
@@ -717,6 +735,45 @@ class StudentProfilePage(QWidget):
                     f"освоено {weak.mastered_count} из {weak.skill_count})."
                 )
         return " ".join(parts)
+
+    def _build_ny_tree(self, profile: StudentProfile) -> QWidget | None:
+        """Ёлка достижений: шарики — полученные награды."""
+        if not ui_new_year.load_tree(getattr(_state, "filepath", "")):
+            return None
+
+        earned = sum(1 for badge in profile.badges if badge.earned)
+        total = len(profile.badges)
+        card = Card(margins=(16, 14, 16, 14), spacing=8)
+        card.body.addWidget(
+            _card_heading(
+                "Ёлка достижений",
+                "fa5s.star",
+                "Шарики на ветках — ваши награды",
+            )
+        )
+        tree = NewYearTreeWidget(earned, total)
+        card.body.addWidget(tree, alignment=Qt.AlignHCenter)
+
+        spots = len(ORNAMENT_SPOTS)
+        if total <= 0:
+            text = "Пройдите первый тест — на ёлке зажгутся огни."
+        elif earned >= total:
+            text = (
+                f"Все достижения собраны ({earned} из {total}) — "
+                "звезда на макушке горит!"
+            )
+        elif earned > spots:
+            text = (
+                f"Достижений {earned} из {total}: все {spots} шариков "
+                "уже на ёлке."
+            )
+        else:
+            text = (
+                f"Шариков на ёлке: {earned} из {total}. "
+                "Новая награда добавит ещё один."
+            )
+        card.body.addWidget(_caption(text))
+        return card
 
     def _build_plant(self, profile: StudentProfile) -> QWidget:
         card = Card(margins=(16, 14, 16, 14), spacing=8)

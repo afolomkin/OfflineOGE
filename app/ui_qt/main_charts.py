@@ -940,15 +940,20 @@ class ChartPanel(QWidget):
             lambda _checked=False: self.profile_requested.emit()
         )
         # Значок смены темы: только символ, без текста. Луна — включить
-        # тёмную, солнце — вернуть светлую.
+        # тёмную, снежинка — зимнюю, солнце — вернуть светлую.
+        if Theme.mode == "pink":
+            theme_icon, theme_hint = (
+                "fa5s.lock",
+                "Розовую тему меняет только администратор",
+            )
+        elif Theme.is_dark():
+            theme_icon, theme_hint = "fa5s.snowflake", "Включить зимнюю тему"
+        elif Theme.mode == "winter":
+            theme_icon, theme_hint = "fa5s.sun", "Включить светлую тему"
+        else:
+            theme_icon, theme_hint = "fa5s.moon", "Включить тёмную тему"
         self.theme_btn = self.summary_strip.add_icon_action(
-            "fa5s.lock" if Theme.mode == "pink"
-            else "fa5s.sun" if Theme.is_dark() else "fa5s.moon",
-            "Розовую тему меняет только администратор"
-            if Theme.mode == "pink"
-            else "Включить светлую тему" if Theme.is_dark()
-            else "Включить тёмную тему",
-            kind="secondary",
+            theme_icon, theme_hint, kind="secondary"
         )
         self.theme_btn.clicked.connect(
             lambda _checked=False: self.theme_toggle_requested.emit()

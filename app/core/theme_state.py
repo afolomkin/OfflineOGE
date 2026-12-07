@@ -11,7 +11,7 @@
 
     theme_overrides (
         target     TEXT PRIMARY KEY,  -- имя компьютера или "*" (все)
-        mode       TEXT NOT NULL,     -- light / dark / pink
+        mode       TEXT NOT NULL,     -- light / dark / pink / winter
         locked     INTEGER NOT NULL,  -- 1 — пользователь не может менять
         updated_at TEXT NOT NULL
     )
@@ -41,12 +41,13 @@ LOCAL_FILENAME = "ui_theme.json"
 
 ALL_TARGET = "*"
 DEFAULT_MODE = "light"
-VALID_MODES = {"light", "dark", "pink"}
+VALID_MODES = {"light", "dark", "pink", "winter"}
 
 MODE_LABELS = {
     "light": "Светлая",
     "dark": "Тёмная",
     "pink": "Розовая",
+    "winter": "Зимняя",
 }
 
 TABLE_SQL = """
@@ -74,12 +75,14 @@ class EffectiveTheme:
 
 
 def normalize_mode(mode: str | None) -> str:
-    """Приводит значение к ``light``/``dark``/``pink``."""
+    """Приводит значение к ``light``/``dark``/``pink``/``winter``."""
     value = str(mode or "").strip().lower()
     if value in {"dark", "тёмная", "темная", "night"}:
         return "dark"
     if value in {"pink", "розовая", "розовый", "rose"}:
         return "pink"
+    if value in {"winter", "зимняя", "зимняя тема", "frozen", "frost"}:
+        return "winter"
     return "light"
 
 

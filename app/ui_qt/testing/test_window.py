@@ -51,6 +51,7 @@ from app.ui_qt.design.widgets import (
 )
 from app.ui_qt.theme import Theme
 from app.ui_qt import new_year as ui_new_year
+from app.ui_qt.new_year_result import ConfettiOverlay, FestiveFigure
 from app.ui_qt.bridge import app_bridge
 from app.ui_qt.common import fit_message_buttons as _fit_message_buttons
 from app.ui_qt.testing.canvas import PEN_COLORS, TaskCanvas
@@ -348,6 +349,11 @@ class ResultPage(QWidget):
             export_btn.clicked.connect(self._export_result)
             hl.addWidget(export_btn)
 
+        self._confetti: ConfettiOverlay | None = None
+        self._add_new_year_decor(
+            hl, header, practice=practice, no_save=no_save
+        )
+
         header.body.addLayout(hl)
         outer.addWidget(header)
 
@@ -448,6 +454,48 @@ class ResultPage(QWidget):
         scroll.setWidget(inner)
         rec_card.body.addWidget(scroll, 1)
         outer.addWidget(rec_card, 2)
+
+    def _add_new_year_decor(
+        self, hl, header, *, practice: bool, no_save: bool
+    ) -> None:
+        """Фигурка в шапке и конфетти на «5» — если включено в «Оформлении»."""
+        if practice or no_save:
+            return
+        if not ui_new_year.load_result(getattr(_state, "filepath", "")):
+            return
+        try:
+            grade = int(getattr(self.result, "grade", 0) or 0)
+        except (TypeError, ValueError):
+            return
+        if grade >= 4:
+            figure = FestiveFigure("santa", header)
+        elif grade and grade <= 2:
+            figure = FestiveFigure("snowman", header)
+        else:
+            return
+        # Перед оценками и кнопками: фигурка стоит справа от ФИО.
+        hl.insertWidget(3, figure)
+
+        if grade >= 5:
+            self._confetti = ConfettiOverlay(self)
+            self._confetti.setGeometry(self.rect())
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        confetti = getattr(self, "_confetti", None)
+        if confetti is None:
+            return
+        confetti.setGeometry(self.rect())
+        if not getattr(self, "_confetti_fired", False):
+            self._confetti_fired = True
+            # Небольшая пауза: страница успевает появиться целиком.
+            QTimer.singleShot(220, confetti.start)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        confetti = getattr(self, "_confetti", None)
+        if confetti is not None:
+            confetti.setGeometry(self.rect())
 
     def _build_anti_cheat_card(self) -> QWidget:
         """Короткая карточка: что в работе стоит проверить учителю."""

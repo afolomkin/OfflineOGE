@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -103,6 +104,26 @@ def _section(title: str) -> tuple[Card, QVBoxLayout]:
     )
     card.body.addWidget(header)
     return card, card.body
+
+
+def _tab_page(title: str) -> tuple[QWidget, QVBoxLayout]:
+    """Содержимое вкладки: прозрачный фон, заголовок и отступы.
+
+    Вкладки уже стоят в рамке ``QTabWidget``, поэтому карточку вокруг не
+    делаем — иначе получился бы «карточка в карточке».
+    """
+    page = QWidget()
+    page.setStyleSheet("background: transparent;")
+    layout = QVBoxLayout(page)
+    layout.setContentsMargins(22, 18, 22, 18)
+    layout.setSpacing(8)
+    header = QLabel(title)
+    header.setStyleSheet(
+        f"font-size: {Theme.FONT_SIZE_LARGE}px; font-weight: bold;"
+        f"color: {Theme.TEXT_PRIMARY}; background: transparent;"
+    )
+    layout.addWidget(header)
+    return page, layout
 
 
 def _info_box(text: str, bg: str | None = None, border: str | None = None,
@@ -267,7 +288,17 @@ class SettingsPage(QWidget):
         return self._page_scroll(page)
 
     def _build_theme_page(self) -> QWidget:
-        page, layout = _section("Оформление")
+        """«Оформление» из трёх вкладок: темы, эффекты и Новый год."""
+        tabs = QTabWidget()
+        tabs.setDocumentMode(True)
+        tabs.addTab(self._page_scroll(self._build_theme_tab()), "Темы")
+        tabs.addTab(self._page_scroll(self._build_effects_tab()), "Эффекты")
+        tabs.addTab(self._page_scroll(self._build_newyear_tab()), "Новогоднее")
+        self.theme_tabs = tabs
+        return tabs
+
+    def _build_theme_tab(self) -> QWidget:
+        page, layout = _tab_page("Тема оформления")
 
         caption = QLabel("Тема оформления программы:")
         caption.setStyleSheet(caption_qss())
@@ -294,8 +325,14 @@ class SettingsPage(QWidget):
         self.theme_group = QButtonGroup(self)
         self.theme_light = QRadioButton("Светлая")
         self.theme_dark = QRadioButton("Тёмная")
+        self.theme_winter = QRadioButton("Зимняя (морозная)")
         self.theme_pink = QRadioButton("Розовая")
-        for button in (self.theme_light, self.theme_dark, self.theme_pink):
+        for button in (
+            self.theme_light,
+            self.theme_dark,
+            self.theme_winter,
+            self.theme_pink,
+        ):
             self.theme_group.addButton(button)
             layout.addWidget(button, 0, Qt.AlignLeft)
         self._set_theme_radio(state.mode)
@@ -361,6 +398,12 @@ class SettingsPage(QWidget):
         layout.addWidget(note)
 
         layout.addSpacing(14)
+        layout.addStretch()
+        return page
+
+    def _build_effects_tab(self) -> QWidget:
+        page, layout = _tab_page("Эффект на главной странице")
+
         effect_caption = QLabel("Эффект на главной странице:")
         effect_caption.setStyleSheet(caption_qss())
         layout.addWidget(effect_caption)
@@ -396,6 +439,31 @@ class SettingsPage(QWidget):
         snowman_hint.setStyleSheet(note_qss())
         layout.addWidget(snowman_hint)
 
+        effect_buttons = QHBoxLayout()
+        effect_buttons.setSpacing(8)
+        effect_apply = make_button(
+            "Сохранить оформление", "primary", icon="fa5s.check", height=34
+        )
+        effect_apply.setToolTip(
+            "Сохранить эффект главной, снеговика и новогодние украшения"
+        )
+        effect_apply.clicked.connect(self._apply_effect_setting)
+        effect_buttons.addWidget(effect_apply)
+        effect_buttons.addStretch()
+        layout.addLayout(effect_buttons)
+
+        layout.addStretch()
+        return page
+
+    def _build_newyear_tab(self) -> QWidget:
+        page, layout = _tab_page("Новогоднее оформление")
+
+        layout.addWidget(_info_box(
+            "Все украшения рисуются поверх интерфейса и прозрачны для мыши: "
+            "они не мешают нажимать кнопки и печатать. Каждый пункт можно "
+            "выключить отдельно — настройка общая для всех компьютеров сети."
+        ))
+
         layout.addSpacing(10)
         self.newyear_check = QCheckBox(
             "Дед Мороз в окне тестирования (новогоднее настроение)"
@@ -428,33 +496,95 @@ class SettingsPage(QWidget):
         santa_hint.setStyleSheet(note_qss())
         layout.addWidget(santa_hint)
 
-        effect_buttons = QHBoxLayout()
-        effect_buttons.setSpacing(8)
-        effect_apply = make_button(
-            "Применить оформление", "primary", icon="fa5s.check", height=34
+        layout.addSpacing(10)
+        self.garland_check = QCheckBox("Гирлянда по краю главного окна")
+        layout.addWidget(self.garland_check)
+
+        garland_hint = QLabel(
+            "По верхнему краю окна висит гирлянда из мигающих лампочек. "
+            "Она не мешает нажимать кнопки: слой прозрачен для мыши. "
+            "Настройка общая для всех компьютеров сети."
         )
-        effect_apply.setToolTip(
-            "Сохранить эффект главной, снеговика и режимы Деда Мороза"
+        garland_hint.setWordWrap(True)
+        garland_hint.setMaximumWidth(720)
+        garland_hint.setStyleSheet(note_qss())
+        layout.addWidget(garland_hint)
+
+        layout.addSpacing(10)
+        self.ny_tree_check = QCheckBox("Ёлка достижений в «Мой прогресс»")
+        layout.addWidget(self.ny_tree_check)
+
+        tree_hint = QLabel(
+            "В кабинете ученика появляется ёлка: шарики на ветках — полученные "
+            "достижения, а звезда на макушке загорается, когда собраны все. "
+            "Настройка общая для всех компьютеров сети."
         )
-        effect_apply.clicked.connect(self._apply_effect_setting)
-        effect_buttons.addWidget(effect_apply)
-        effect_buttons.addStretch()
-        layout.addLayout(effect_buttons)
+        tree_hint.setWordWrap(True)
+        tree_hint.setMaximumWidth(720)
+        tree_hint.setStyleSheet(note_qss())
+        layout.addWidget(tree_hint)
+
+        layout.addSpacing(10)
+        self.ny_result_check = QCheckBox("Праздничный экран результата теста")
+        layout.addWidget(self.ny_result_check)
+
+        result_hint = QLabel(
+            "После сдачи теста на «5» падает конфетти и рядом с оценкой "
+            "появляется Дед Мороз с подарком; на «2» — сочувствующий снеговик. "
+            "Настройка общая для всех компьютеров сети."
+        )
+        result_hint.setWordWrap(True)
+        result_hint.setMaximumWidth(720)
+        result_hint.setStyleSheet(note_qss())
+        layout.addWidget(result_hint)
+
+        layout.addSpacing(10)
+        self.ny_cursor_check = QCheckBox("Ёлочный шар у курсора")
+        layout.addWidget(self.ny_cursor_check)
+
+        cursor_hint = QLabel(
+            "К указателю подвешен ёлочный шар на нитке: при движении он "
+            "покачивается. Слой прозрачен для мыши, поэтому не мешает "
+            "печатать и нажимать. Настройка общая для всех компьютеров сети."
+        )
+        cursor_hint.setWordWrap(True)
+        cursor_hint.setMaximumWidth(720)
+        cursor_hint.setStyleSheet(note_qss())
+        layout.addWidget(cursor_hint)
+
+        ny_buttons = QHBoxLayout()
+        ny_buttons.setSpacing(8)
+        ny_apply = make_button(
+            "Сохранить новогоднее оформление",
+            "primary",
+            icon="fa5s.check",
+            height=34,
+        )
+        ny_apply.clicked.connect(self._apply_effect_setting)
+        ny_buttons.addWidget(ny_apply)
+        ny_buttons.addStretch()
+        layout.addLayout(ny_buttons)
 
         self._refresh_theme_page()
         layout.addStretch()
-        return self._page_scroll(page)
+        return page
 
     def _set_theme_radio(self, mode: str) -> None:
         mode = theme_state.normalize_mode(mode)
         {
             "dark": self.theme_dark,
             "pink": self.theme_pink,
+            "winter": self.theme_winter,
         }.get(mode, self.theme_light).setChecked(True)
 
     def _theme_value(self) -> str:
         if getattr(self, "theme_pink", None) is not None and self.theme_pink.isChecked():
             return "pink"
+        if (
+            getattr(self, "theme_winter", None) is not None
+            and self.theme_winter.isChecked()
+        ):
+            return "winter"
         if getattr(self, "theme_dark", None) is not None and self.theme_dark.isChecked():
             return "dark"
         return "light"
@@ -630,6 +760,17 @@ class SettingsPage(QWidget):
                 else ui_new_year.DEFAULT_SANTA
             )
             self.santa_check.setChecked(enabled)
+        for widget_name, loader, default in (
+            ("garland_check", ui_new_year.load_garland, ui_new_year.DEFAULT_GARLAND),
+            ("ny_tree_check", ui_new_year.load_tree, ui_new_year.DEFAULT_TREE),
+            ("ny_result_check", ui_new_year.load_result, ui_new_year.DEFAULT_RESULT),
+            ("ny_cursor_check", ui_new_year.load_cursor, ui_new_year.DEFAULT_CURSOR),
+        ):
+            widget = getattr(self, widget_name, None)
+            if widget is None:
+                continue
+            value = loader(self.filepath) if self.filepath else default
+            widget.setChecked(value)
 
     def _apply_theme_settings(self) -> None:
         if not self.filepath:
@@ -769,6 +910,26 @@ class SettingsPage(QWidget):
             if hasattr(self, "santa_check")
             else ui_new_year.DEFAULT_SANTA
         )
+        garland = (
+            bool(self.garland_check.isChecked())
+            if hasattr(self, "garland_check")
+            else ui_new_year.DEFAULT_GARLAND
+        )
+        ny_tree = (
+            bool(self.ny_tree_check.isChecked())
+            if hasattr(self, "ny_tree_check")
+            else ui_new_year.DEFAULT_TREE
+        )
+        ny_result = (
+            bool(self.ny_result_check.isChecked())
+            if hasattr(self, "ny_result_check")
+            else ui_new_year.DEFAULT_RESULT
+        )
+        ny_cursor = (
+            bool(self.ny_cursor_check.isChecked())
+            if hasattr(self, "ny_cursor_check")
+            else ui_new_year.DEFAULT_CURSOR
+        )
         snowman = (
             bool(self.snowman_check.isChecked())
             if hasattr(self, "snowman_check")
@@ -781,6 +942,10 @@ class SettingsPage(QWidget):
                 ui_effects.save_snowman(self.filepath, snowman)
                 ui_new_year.save_enabled(self.filepath, newyear)
                 ui_new_year.save_santa(self.filepath, santa)
+                ui_new_year.save_garland(self.filepath, garland)
+                ui_new_year.save_tree(self.filepath, ny_tree)
+                ui_new_year.save_result(self.filepath, ny_result)
+                ui_new_year.save_cursor(self.filepath, ny_cursor)
                 return effect
 
         ok, result = run_db_write(
@@ -807,6 +972,14 @@ class SettingsPage(QWidget):
             + ("включён" if newyear else "выключен")
             + "; Дед Мороз на углу — "
             + ("включён" if santa else "выключен")
+            + "; гирлянда — "
+            + ("включена" if garland else "выключена")
+            + "; ёлка достижений — "
+            + ("включена" if ny_tree else "выключена")
+            + "; праздничный результат — "
+            + ("включён" if ny_result else "выключен")
+            + "; шар у курсора — "
+            + ("включён" if ny_cursor else "выключен")
         )
         try:
             from app.ui_qt.bridge import app_bridge
@@ -832,6 +1005,22 @@ class SettingsPage(QWidget):
         message += (
             "\n\nДед Мороз на углу страницы «Тестирование»: "
             + ("включён." if santa else "выключен.")
+        )
+        message += (
+            "\n\nГирлянда по краю окна: "
+            + ("включена." if garland else "выключена.")
+        )
+        message += (
+            "\n\nЁлка достижений в «Мой прогресс»: "
+            + ("включена." if ny_tree else "выключена.")
+        )
+        message += (
+            "\n\nПраздничный экран результата: "
+            + ("включён." if ny_result else "выключен.")
+        )
+        message += (
+            "\n\nЁлочный шар у курсора: "
+            + ("включён." if ny_cursor else "выключен.")
         )
         QMessageBox.information(self, "Оформление", message)
 
@@ -1827,6 +2016,26 @@ class SettingsPage(QWidget):
                 if self.filepath
                 else ui_new_year.DEFAULT_SANTA
             )
+            old_garland = (
+                ui_new_year.load_garland(self.filepath)
+                if self.filepath
+                else ui_new_year.DEFAULT_GARLAND
+            )
+            old_ny_tree = (
+                ui_new_year.load_tree(self.filepath)
+                if self.filepath
+                else ui_new_year.DEFAULT_TREE
+            )
+            old_ny_result = (
+                ui_new_year.load_result(self.filepath)
+                if self.filepath
+                else ui_new_year.DEFAULT_RESULT
+            )
+            old_ny_cursor = (
+                ui_new_year.load_cursor(self.filepath)
+                if self.filepath
+                else ui_new_year.DEFAULT_CURSOR
+            )
             org_name = self.org_entry.text()
             path = self.path_entry.text().strip().strip('"').strip("'").strip()
             start_date = self.start_date.date().toString("yyyy-MM-dd")
@@ -1835,6 +2044,7 @@ class SettingsPage(QWidget):
             internet_control = 1 if self.internet_on.isChecked() else 0
             theme = (
                 "pink" if self.theme_pink.isChecked()
+                else "winter" if self.theme_winter.isChecked()
                 else "dark" if self.theme_dark.isChecked()
                 else "light"
             )
@@ -1852,6 +2062,26 @@ class SettingsPage(QWidget):
                 bool(self.santa_check.isChecked())
                 if hasattr(self, "santa_check")
                 else old_santa
+            )
+            garland = (
+                bool(self.garland_check.isChecked())
+                if hasattr(self, "garland_check")
+                else old_garland
+            )
+            ny_tree = (
+                bool(self.ny_tree_check.isChecked())
+                if hasattr(self, "ny_tree_check")
+                else old_ny_tree
+            )
+            ny_result = (
+                bool(self.ny_result_check.isChecked())
+                if hasattr(self, "ny_result_check")
+                else old_ny_result
+            )
+            ny_cursor = (
+                bool(self.ny_cursor_check.isChecked())
+                if hasattr(self, "ny_cursor_check")
+                else old_ny_cursor
             )
             snowman = (
                 bool(self.snowman_check.isChecked())
@@ -1942,6 +2172,10 @@ class SettingsPage(QWidget):
                 "ui_snowman": "1" if snowman else "0",
                 "ui_test_newyear": "1" if newyear else "0",
                 "ui_test_santa": "1" if santa else "0",
+                "ui_ny_garland": "1" if garland else "0",
+                "ui_ny_tree": "1" if ny_tree else "0",
+                "ui_ny_result": "1" if ny_result else "0",
+                "ui_ny_cursor": "1" if ny_cursor else "0",
                 **thresholds,
             }
             if new_admin_password is not None:
@@ -2011,6 +2245,10 @@ class SettingsPage(QWidget):
             snowman_changed = snowman != old_snowman
             newyear_changed = newyear != old_newyear
             santa_changed = santa != old_santa
+            garland_changed = garland != old_garland
+            ny_tree_changed = ny_tree != old_ny_tree
+            ny_result_changed = ny_result != old_ny_result
+            ny_cursor_changed = ny_cursor != old_ny_cursor
             try:
                 from app.ui_qt.bridge import app_bridge
                 app_bridge.charts_refresh.emit()
@@ -2019,6 +2257,10 @@ class SettingsPage(QWidget):
                     or snowman_changed
                     or newyear_changed
                     or santa_changed
+                    or garland_changed
+                    or ny_tree_changed
+                    or ny_result_changed
+                    or ny_cursor_changed
                 ):
                     app_bridge.effects_changed.emit()
             except Exception:
@@ -2077,6 +2319,26 @@ class SettingsPage(QWidget):
                 changes.append(
                     "Дед Мороз на углу страницы «Тестирование» "
                     + ("включён" if santa else "выключен")
+                )
+            if garland_changed:
+                changes.append(
+                    "гирлянда по краю окна "
+                    + ("включена" if garland else "выключена")
+                )
+            if ny_tree_changed:
+                changes.append(
+                    "ёлка достижений в «Мой прогресс» "
+                    + ("включена" if ny_tree else "выключена")
+                )
+            if ny_result_changed:
+                changes.append(
+                    "праздничный экран результата "
+                    + ("включён" if ny_result else "выключен")
+                )
+            if ny_cursor_changed:
+                changes.append(
+                    "ёлочный шар у курсора "
+                    + ("включён" if ny_cursor else "выключен")
                 )
             if ay and ay != old_year:
                 changes.append(f"учебный год {old_year or '—'} → {ay}")
