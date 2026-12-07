@@ -509,21 +509,19 @@ def bulk_insert(
             ) VALUES (?, ?, ?, ?, 3.0, 0, '{}', ?, ?)
         """
 
-            for st in students:
-                ay = st.academic_year.strip() or academic_year.strip()
-                sch = st.school.strip() or school.strip()
-                cur.execute(
-                    sql,
-                    (
-                        st.klass.strip(),
-                        st.lname.strip(),
-                        st.fname.strip(),
-                        st.och.strip(),
-                        ay,
-                        sch,
-                    ),
+            rows = [
+                (
+                    st.klass.strip(),
+                    st.lname.strip(),
+                    st.fname.strip(),
+                    st.och.strip(),
+                    st.academic_year.strip() or academic_year.strip(),
+                    st.school.strip() or school.strip(),
                 )
-                inserted += 1
+                for st in students
+            ]
+            cur.executemany(sql, rows)
+            inserted = len(rows)
 
             conn.commit()
             # Свой запрос не виден кэшу до чужой фиксации — сбрасываем сразу.

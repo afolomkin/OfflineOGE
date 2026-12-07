@@ -332,7 +332,7 @@ class TestSession:
                 known.add(item)
 
     def _load_student_meta(self) -> None:
-        self.student_id = self._lookup_student_id()
+        self.student_id = 0
         if not os.path.exists(self.db_path):
             return
         try:
@@ -341,7 +341,7 @@ class TestSession:
             c = conn.cursor()
             try:
                 c.execute(
-                    "SELECT COALESCE(level, 0), COALESCE(plant_stage, 0) FROM students "
+                    "SELECT id, COALESCE(level, 0), COALESCE(plant_stage, 0) FROM students "
                     "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
                     "AND COALESCE(och, '') = ? LIMIT 1",
                     (self.klass, self.lname, self.fname, self.och),
@@ -349,18 +349,19 @@ class TestSession:
                 row = c.fetchone()
             except sqlite3.OperationalError:
                 c.execute(
-                    "SELECT COALESCE(level, 0) FROM students "
+                    "SELECT id, COALESCE(level, 0) FROM students "
                     "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
                     "AND COALESCE(och, '') = ? LIMIT 1",
                     (self.klass, self.lname, self.fname, self.och),
                 )
                 row = c.fetchone()
                 if row:
-                    row = (row[0], 0)
+                    row = (row[0], row[1], 0)
             # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
             if row:
-                self.level = int(row[0] or 0)
-                self.plant_stage = int(row[1] or 0)
+                self.student_id = int(row[0] or 0)
+                self.level = int(row[1] or 0)
+                self.plant_stage = int(row[2] or 0)
         except Exception as ex:
             log_ui_error(
                 "Не удалось прочитать уровень и стадию растения ученика", ex
@@ -688,26 +689,6 @@ class TestSession:
         return saved
 
     # ------------------------------------------------------------------ finish
-    def _lookup_student_id(self) -> int:
-        if not os.path.exists(self.db_path):
-            return 0
-        try:
-            # Поиск id ученика для сдачи: короткий экранный таймаут.
-            conn = get_connection(self.db_path, timeout=SCREEN_TIMEOUT)
-            c = conn.cursor()
-            c.execute(
-                "SELECT id FROM students "
-                "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
-                "AND COALESCE(och, '') = ? LIMIT 1",
-                (self.klass, self.lname, self.fname, self.och),
-            )
-            row = c.fetchone()
-            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
-            return int(row[0]) if row else 0
-        except Exception as ex:
-            log_ui_error("Не удалось определить id ученика", ex)
-            return 0
-
     @staticmethod
     def _task_number_for_image(position: int, image_path: str) -> int:
         """Номер задания для обновления навыков.

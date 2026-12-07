@@ -235,11 +235,15 @@ def _collect_skills(data: dict, task_types: list[int], db_path: str):
         if os.path.isfile(db_path):
             conn = sqlite3.connect(db_path)
             # Только SELECT: база справочника может быть эталонной копией.
-            filtered = {s for s in all_skills if has_image_association(conn, s)}
+            rows = conn.execute(
+                "SELECT skill_id, skill_name FROM skills "
+                "WHERE task_type IS NOT NULL AND task_type != 0"
+            ).fetchall()
             skill_names = {}
-            for skill in sorted(filtered):
-                name = get_skill_name_by_id(conn, skill)
-                skill_names[skill] = name if name else f"Навык {skill}"
+            for sid, name in rows:
+                key = str(sid)
+                if key in all_skills:
+                    skill_names[key] = name if name else f"Навык {key}"
         else:
             # Нет справочника — не фильтруем и не падаем: график строится по
             # идентификаторам из статистики.

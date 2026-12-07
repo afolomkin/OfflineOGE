@@ -587,7 +587,7 @@ class TestingView(QWidget):
             return variant_id in used_ids
         db_path = os.path.join(_state.filepath, "database.db")
         try:
-            return variant_id in test_history_repo.used_variant_ids(db_path)
+            return test_history_repo.is_variant_used(db_path, variant_id)
         except Exception:  # noqa: BLE001 — база занята, черновик не трогаем
             return False
 

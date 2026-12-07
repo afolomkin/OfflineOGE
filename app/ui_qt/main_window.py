@@ -989,21 +989,25 @@ class MainWindow(QMainWindow):
         if not filepath:
             return
         try:
-            start, end = settings_repo.get_date_range(
-                filepath,
-                default_start=_state.GRAPH_START_DATE or "2022-09-01",
-                default_end=_state.GRAPH_END_DATE or "2030-12-31",
-            )
-            _state.GRAPH_START_DATE, _state.GRAPH_END_DATE = start, end
-            _state.current_academic_year = settings_repo.get_current_academic_year(
-                filepath
-            )
-            _state.current_school = settings_repo.get_current_school(filepath)
-            _state.grade_thresholds = settings_repo.get_grade_thresholds(filepath)
-            _state.subject_name = settings_repo.get_subject_name(filepath)
-            _state.oge_title = settings_repo.get_oge_title(filepath)
-            _state.max_tasks = settings_repo.get_task_count(filepath)
-            _state.subject_profile = load_subject_profile(filepath)
+            settings_repo.preload_settings(filepath)
+            try:
+                start, end = settings_repo.get_date_range(
+                    filepath,
+                    default_start=_state.GRAPH_START_DATE or "2022-09-01",
+                    default_end=_state.GRAPH_END_DATE or "2030-12-31",
+                )
+                _state.GRAPH_START_DATE, _state.GRAPH_END_DATE = start, end
+                _state.current_academic_year = settings_repo.get_current_academic_year(
+                    filepath
+                )
+                _state.current_school = settings_repo.get_current_school(filepath)
+                _state.grade_thresholds = settings_repo.get_grade_thresholds(filepath)
+                _state.subject_name = settings_repo.get_subject_name(filepath)
+                _state.oge_title = settings_repo.get_oge_title(filepath)
+                _state.max_tasks = settings_repo.get_task_count(filepath)
+                _state.subject_profile = load_subject_profile(filepath)
+            finally:
+                settings_repo.clear_preloaded_settings()
         except Exception as exc:
             print(f"[MainWindow] не удалось перечитать настройки: {exc}")
 

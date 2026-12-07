@@ -607,16 +607,21 @@ class StudentsPage(QWidget):
                 cur = conn.cursor()
                 cur.execute("PRAGMA table_info(students)")
                 existing_cols = {row[1] for row in cur.fetchall()}
+                altered = False
                 if "academic_year" not in existing_cols:
                     cur.execute("ALTER TABLE students ADD COLUMN academic_year TEXT NOT NULL DEFAULT ''")
+                    altered = True
                 if "school" not in existing_cols:
                     cur.execute("ALTER TABLE students ADD COLUMN school TEXT NOT NULL DEFAULT ''")
+                    altered = True
                 if "is_exam" not in existing_cols:
                     cur.execute("ALTER TABLE students ADD COLUMN is_exam INTEGER NOT NULL DEFAULT 0")
+                    altered = True
                 # Добавление колонок фиксируем сразу: иначе окно
                 # подтверждения удаления ниже висело бы поверх блокировки
                 # записи, и другие копии не смогли бы сохранить данные.
-                conn.commit()
+                if altered:
+                    conn.commit()
 
                 existing_ids = {int(r[0]) for r in cur.execute("SELECT id FROM students").fetchall()}
                 old_rows = cur.execute(

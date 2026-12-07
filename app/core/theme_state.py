@@ -196,10 +196,33 @@ def load_effective_override(
 ) -> dict | None:
     """Назначение для компьютера: сначала точное, затем общее ``"*"``."""
     name = str(computer or "").strip() or current_computer()
-    exact = load_override(base_path, name) if name else None
-    if exact is not None:
-        return exact
-    return load_override(base_path, ALL_TARGET)
+    if not name or name == ALL_TARGET:
+        return load_override(base_path, ALL_TARGET)
+    db_path = _database_path(base_path)
+    if not db_path or not os.path.isfile(db_path):
+        return None
+    connection = None
+    try:
+        connection = db_pool.open_read_connection(db_path, timeout=1.0)
+        rows = connection.execute(
+            "SELECT target, mode, locked, updated_at "
+            "FROM theme_overrides WHERE target IN (?, ?)",
+            (name, ALL_TARGET),
+        ).fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
+    by_target = {
+        str(row[0] or "").strip(): _override_from_row(row)
+        for row in rows
+        if str(row[0] or "").strip()
+    }
+    return by_target.get(name) or by_target.get(ALL_TARGET)
 
 
 def list_overrides(base_path: str) -> dict[str, dict]:

@@ -1119,6 +1119,28 @@ def used_variant_ids(db_path: str) -> set:
         raise
 
 
+def is_variant_used(db_path: str, variant_id: int) -> bool:
+    """Проверяет, есть ли ``variant_id`` в ``test_history`` без загрузки всей таблицы."""
+    if not os.path.isfile(db_path):
+        return False
+    from app.core.db_pool import open_read_connection
+
+    conn = open_read_connection(db_path, timeout=READ_TIMEOUT)
+    try:
+        has_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='test_history' LIMIT 1"
+        ).fetchone()
+        if not has_table:
+            return False
+        row = conn.execute(
+            "SELECT 1 FROM test_history WHERE id = ? LIMIT 1",
+            (int(variant_id),),
+        ).fetchone()
+        return row is not None
+    finally:
+        conn.close()
+
+
 def get_max_rowid(db_path: str) -> int:
     """Возвращает максимальный ``rowid`` таблицы ``test_history``."""
     if not os.path.exists(db_path):

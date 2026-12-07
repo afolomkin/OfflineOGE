@@ -131,30 +131,41 @@ def load_skill_tasks(db_path: str, skill_id: str) -> list[dict]:
     """Задания навыка: task_id, уровень, ответ и связанные навыки."""
     # Задания навыка для экрана: короткий экранный таймаут.
     conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
+    sid = int(skill_id)
     rows = conn.execute(
         "SELECT DISTINCT ts.task_id, t.level, t.answer "
         "FROM task_skills ts "
         "LEFT JOIN tasks t ON ts.task_id = t.image_path "
         "WHERE ts.skill_id = ? AND COALESCE(t.active, 1) = 1 "
         "ORDER BY ts.task_id",
-        (int(skill_id),),
+        (sid,),
     ).fetchall()
+    if not rows:
+        return []
+    rel_rows = conn.execute(
+        "SELECT ts.task_id, s.skill_id, s.skill_name, s.task_type "
+        "FROM skills s JOIN task_skills ts ON s.skill_id = ts.skill_id "
+        "WHERE ts.task_id IN ("
+        "SELECT DISTINCT ts2.task_id FROM task_skills ts2 "
+        "LEFT JOIN tasks t2 ON ts2.task_id = t2.image_path "
+        "WHERE ts2.skill_id = ? AND COALESCE(t2.active, 1) = 1"
+        ") ORDER BY s.skill_id",
+        (sid,),
+    ).fetchall()
+    related_by_task: dict[str, list[dict]] = {}
+    for task_id, rel_id, rel_name, rel_type in rel_rows:
+        related_by_task.setdefault(str(task_id), []).append(
+            {"id": rel_id, "name": rel_name, "type": rel_type}
+        )
     result = []
     for task_id, level, answer in rows:
-        related = conn.execute(
-            "SELECT s.skill_id, s.skill_name, s.task_type "
-            "FROM skills s JOIN task_skills ts ON s.skill_id = ts.skill_id "
-            "WHERE ts.task_id = ? ORDER BY s.skill_id",
-            (task_id,),
-        ).fetchall()
+        key = str(task_id)
         result.append(
             {
-                "task_id": str(task_id),
+                "task_id": key,
                 "level": int(level) if level is not None else 0,
                 "answer": str(answer or ""),
-                "skills": [
-                    {"id": r[0], "name": r[1], "type": r[2]} for r in related
-                ],
+                "skills": related_by_task.get(key, []),
             }
         )
     return result
