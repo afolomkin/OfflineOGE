@@ -879,13 +879,13 @@ def _fill_student_names(entries: list[QueueEntry], root: str) -> list[QueueEntry
     if not missing or not db_path or not os.path.exists(db_path):
         return entries
     try:
-        conn = db_pool.get_connection(db_path, timeout=0.5)
-        placeholders = ",".join("?" for _ in missing)
-        rows = conn.execute(
-            "SELECT id, lname, fname, och, COALESCE(klass, '') FROM students "
-            f"WHERE id IN ({placeholders})",
-            tuple(missing),
-        ).fetchall()
+        with db_pool.read_connection(db_path, timeout=0.5) as conn:
+            placeholders = ",".join("?" for _ in missing)
+            rows = conn.execute(
+                "SELECT id, lname, fname, och, COALESCE(klass, '') FROM students "
+                f"WHERE id IN ({placeholders})",
+                tuple(missing),
+            ).fetchall()
     except sqlite3.Error:
         return entries
     found = {

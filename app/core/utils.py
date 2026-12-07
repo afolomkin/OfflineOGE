@@ -14,7 +14,12 @@ import getpass
 from app import _state
 
 from app.core.data_manager import read_students_from_db
-from app.core.db_pool import DEFAULT_TIMEOUT, SCREEN_TIMEOUT, get_connection
+from app.core.db_pool import (
+    DEFAULT_TIMEOUT,
+    SCREEN_TIMEOUT,
+    get_connection,
+    read_connection,
+)
 from app.core import db_guard
 from app.core import ref_cache
 from app.core import pending_sessions
@@ -171,28 +176,27 @@ class Utils:
         try:
             # Список классов для экрана: короткий таймаут, занятая база не
             # должна подвешивать выпадающий список.
-            conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
-            c = conn.cursor()
-            try:
-                sql = (
-                    "SELECT DISTINCT klass FROM students "
-                    "WHERE klass IS NOT NULL AND TRIM(klass) <> ''"
-                )
-                params: list = []
-                if academic_year:
-                    sql += " AND academic_year = ?"
-                    params.append(academic_year)
-                sql += " ORDER BY klass"
-                c.execute(sql, params)
-            except sqlite3.OperationalError:
-                # fallback — старый формат БД
-                c.execute(
-                    "SELECT DISTINCT klass FROM students "
-                    "WHERE klass IS NOT NULL AND TRIM(klass) <> '' "
-                    "ORDER BY klass"
-                )
-            classes = [row[0] for row in c.fetchall()]
-            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
+            with read_connection(db_path, timeout=SCREEN_TIMEOUT) as conn:
+                c = conn.cursor()
+                try:
+                    sql = (
+                        "SELECT DISTINCT klass FROM students "
+                        "WHERE klass IS NOT NULL AND TRIM(klass) <> ''"
+                    )
+                    params: list = []
+                    if academic_year:
+                        sql += " AND academic_year = ?"
+                        params.append(academic_year)
+                    sql += " ORDER BY klass"
+                    c.execute(sql, params)
+                except sqlite3.OperationalError:
+                    # fallback — старый формат БД
+                    c.execute(
+                        "SELECT DISTINCT klass FROM students "
+                        "WHERE klass IS NOT NULL AND TRIM(klass) <> '' "
+                        "ORDER BY klass"
+                    )
+                classes = [row[0] for row in c.fetchall()]
             return classes if classes else ["Нет данных"]
         except Exception as e:
             print(f"Ошибка при чтении классов из database.db: {e}")
@@ -867,15 +871,14 @@ class Utils:
         class_scores = defaultdict(list)
         try:
             # Средние по классам — данные отчёта: короткий экранный таймаут.
-            conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
-            c = conn.cursor()
-            c.execute(
-                "SELECT COALESCE(klass, ''), COALESCE(avg, 0.0) FROM students "
-                "WHERE klass IS NOT NULL AND TRIM(klass) <> ''"
-            )
-            for class_name, avg in c.fetchall():
-                class_scores[class_name].append(float(avg))
-            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
+            with read_connection(db_path, timeout=SCREEN_TIMEOUT) as conn:
+                c = conn.cursor()
+                c.execute(
+                    "SELECT COALESCE(klass, ''), COALESCE(avg, 0.0) FROM students "
+                    "WHERE klass IS NOT NULL AND TRIM(klass) <> ''"
+                )
+                for class_name, avg in c.fetchall():
+                    class_scores[class_name].append(float(avg))
         except Exception as e:
             print(f"Ошибка при чтении средних баллов из database.db: {e}")
             return [], []

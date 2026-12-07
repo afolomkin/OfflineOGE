@@ -84,21 +84,22 @@ def _rollback(conn: sqlite3.Connection) -> None:
 
 def _load_from_db(base_path: str) -> dict[str, str] | None:
     """Имена из базы; ``None`` — базу не удалось прочитать."""
-    conn = _read_connection(base_path)
-    if conn is None:
+    db_path = get_database_path(base_path)
+    if not base_path or not os.path.exists(db_path):
         return None
     try:
-        if (
-            conn.execute(
-                "SELECT 1 FROM sqlite_master "
-                "WHERE type = 'table' AND name = 'computer_names'"
-            ).fetchone()
-            is None
-        ):
-            return {}
-        rows = conn.execute(
-            "SELECT computer_name, display_name FROM computer_names"
-        ).fetchall()
+        with db_pool.read_connection(db_path, timeout=10) as conn:
+            if (
+                conn.execute(
+                    "SELECT 1 FROM sqlite_master "
+                    "WHERE type = 'table' AND name = 'computer_names'"
+                ).fetchone()
+                is None
+            ):
+                return {}
+            rows = conn.execute(
+                "SELECT computer_name, display_name FROM computer_names"
+            ).fetchall()
     except sqlite3.Error:
         return None
     return {

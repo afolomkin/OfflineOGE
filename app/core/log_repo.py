@@ -623,23 +623,20 @@ def fetch_log(
     if not base_path or not os.path.exists(db_path):
         return []
     try:
-        conn = db_pool.get_connection(db_path, timeout=LOG_READ_TIMEOUT)
-    except sqlite3.Error:
-        return []
-    try:
-        if not _app_log_ready(conn):
-            return []
-        names = computer_names.load_names(base_path)
-        where, params = _log_where(
-            days=days, search=search, computer=computer, names=names
-        )
-        rows = conn.execute(
-            "SELECT created_at, action, COALESCE(computer_name, ''), "
-            "COALESCE(hostname, ''), COALESCE(ip_address, ''), "
-            "COALESCE(username, '') "
-            f"FROM app_log{where} ORDER BY id DESC LIMIT ?",
-            [*params, int(limit)],
-        ).fetchall()
+        with db_pool.read_connection(db_path, timeout=LOG_READ_TIMEOUT) as conn:
+            if not _app_log_ready(conn):
+                return []
+            names = computer_names.load_names(base_path)
+            where, params = _log_where(
+                days=days, search=search, computer=computer, names=names
+            )
+            rows = conn.execute(
+                "SELECT created_at, action, COALESCE(computer_name, ''), "
+                "COALESCE(hostname, ''), COALESCE(ip_address, ''), "
+                "COALESCE(username, '') "
+                f"FROM app_log{where} ORDER BY id DESC LIMIT ?",
+                [*params, int(limit)],
+            ).fetchall()
     except sqlite3.Error:
         _forget_schema(db_path)
         return []
@@ -662,14 +659,11 @@ def log_count(base_path: str, *, days: int | None = None) -> int:
     if not base_path or not os.path.exists(db_path):
         return 0
     try:
-        conn = db_pool.get_connection(db_path, timeout=LOG_READ_TIMEOUT)
-    except sqlite3.Error:
-        return 0
-    try:
-        if not _app_log_ready(conn):
-            return 0
-        where, params = _log_where(days=days, search="", computer="")
-        row = conn.execute(f"SELECT COUNT(*) FROM app_log{where}", params).fetchone()
+        with db_pool.read_connection(db_path, timeout=LOG_READ_TIMEOUT) as conn:
+            if not _app_log_ready(conn):
+                return 0
+            where, params = _log_where(days=days, search="", computer="")
+            row = conn.execute(f"SELECT COUNT(*) FROM app_log{where}", params).fetchone()
     except sqlite3.Error:
         _forget_schema(db_path)
         return 0
@@ -682,16 +676,13 @@ def log_computers(base_path: str) -> list[str]:
     if not base_path or not os.path.exists(db_path):
         return []
     try:
-        conn = db_pool.get_connection(db_path, timeout=LOG_READ_TIMEOUT)
-    except sqlite3.Error:
-        return []
-    try:
-        if not _app_log_ready(conn):
-            return []
-        rows = conn.execute(
-            "SELECT DISTINCT computer_name FROM app_log "
-            "WHERE COALESCE(computer_name, '') <> '' ORDER BY computer_name"
-        ).fetchall()
+        with db_pool.read_connection(db_path, timeout=LOG_READ_TIMEOUT) as conn:
+            if not _app_log_ready(conn):
+                return []
+            rows = conn.execute(
+                "SELECT DISTINCT computer_name FROM app_log "
+                "WHERE COALESCE(computer_name, '') <> '' ORDER BY computer_name"
+            ).fetchall()
     except sqlite3.Error:
         _forget_schema(db_path)
         return []
@@ -705,15 +696,12 @@ def log_span(base_path: str) -> tuple[str, str] | None:
     if not base_path or not os.path.exists(db_path):
         return None
     try:
-        conn = db_pool.get_connection(db_path, timeout=LOG_READ_TIMEOUT)
-    except sqlite3.Error:
-        return None
-    try:
-        if not _app_log_ready(conn):
-            return None
-        row = conn.execute(
-            "SELECT MIN(created_at), MAX(created_at) FROM app_log"
-        ).fetchone()
+        with db_pool.read_connection(db_path, timeout=LOG_READ_TIMEOUT) as conn:
+            if not _app_log_ready(conn):
+                return None
+            row = conn.execute(
+                "SELECT MIN(created_at), MAX(created_at) FROM app_log"
+            ).fetchone()
     except sqlite3.Error:
         _forget_schema(db_path)
         return None
