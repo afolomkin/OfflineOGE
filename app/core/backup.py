@@ -210,11 +210,13 @@ def _copy_sqlite(source: str, target: str) -> None:
     except OSError:
         pass
     try:
-        src = sqlite3.connect(source, timeout=3)
+        from app.core.db_pool import open_read_connection
+
+        src = open_read_connection(source, timeout=3)
         try:
             dst = sqlite3.connect(part)
             try:
-                src.backup(dst)
+                src.backup(dst, pages=100, sleep=0.05)
             finally:
                 dst.close()
         finally:
