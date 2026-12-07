@@ -544,6 +544,7 @@ class MainWindow(QMainWindow):
         self._garland = GarlandOverlay(
             self,
             enabled=ui_new_year.load_garland(getattr(_state, "filepath", "")),
+            sidebar=getattr(self, "sidebar", None),
         )
         self._garland.place()
 
@@ -617,6 +618,7 @@ class MainWindow(QMainWindow):
         # содержимого поднимаем его наверх, иначе он окажется под страницами.
         overlay = getattr(self, "_garland", None)
         if overlay is not None:
+            overlay.set_sidebar(self.sidebar)
             overlay.place()
 
     def rebuild_ui(self) -> None:

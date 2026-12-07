@@ -467,10 +467,14 @@ class ResultPage(QWidget):
             grade = int(getattr(self.result, "grade", 0) or 0)
         except (TypeError, ValueError):
             return
-        if grade >= 4:
-            figure = FestiveFigure("santa", header)
+        if grade >= 5:
+            figure = FestiveFigure("santa_5", header)
+        elif grade == 4:
+            figure = FestiveFigure("santa_4", header)
+        elif grade == 3:
+            figure = FestiveFigure("snowman_3", header)
         elif grade and grade <= 2:
-            figure = FestiveFigure("snowman", header)
+            figure = FestiveFigure("snowman_2", header)
         else:
             return
         # Перед оценками и кнопками: фигурка стоит справа от ФИО.
@@ -787,6 +791,10 @@ class TestWindow(QMainWindow):
         self._newyear = ui_new_year.NewYearOverlay(
             central,
             enabled=ui_new_year.load_enabled(getattr(_state, "filepath", "")),
+        )
+        self._newyear.set_anchors(
+            canvas_card=getattr(self, "canvas_card", None),
+            sidebar=getattr(self, "_answers_sidebar", None),
         )
         self._newyear.setGeometry(central.rect())
         self._newyear.show()
@@ -1115,6 +1123,7 @@ class TestWindow(QMainWindow):
 
     def _build_sidebar(self) -> QWidget:
         sidebar = QFrame()
+        self._answers_sidebar = sidebar
         sidebar.setFixedWidth(340)
         sidebar.setObjectName("answers-sidebar")
         sidebar.setStyleSheet(
@@ -1434,6 +1443,13 @@ class TestWindow(QMainWindow):
         self.session.set_answer(index, text)
         self._update_task_buttons()
         self._mark_dirty()
+        overlay = getattr(self, "_newyear", None)
+        if (
+            overlay is not None
+            and self.session.answers
+            and all(str(ans or "").strip() for ans in self.session.answers)
+        ):
+            overlay.notify_all_answered()
 
     def _focus_next(self, index: int) -> None:
         if index + 1 < len(self.entries):

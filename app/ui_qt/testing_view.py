@@ -179,6 +179,7 @@ class TestingView(QWidget):
             anchor=getattr(self, "_card", None),
         )
         self._santa.place()
+        self._santa.set_ready(self.selector.is_complete())
         # Раскладка страницы готова не сразу: ставим фигуру ещё раз, когда
         # карточка получила настоящие координаты.
         QTimer.singleShot(0, self._sync_santa)
@@ -221,9 +222,11 @@ class TestingView(QWidget):
         self._check_ready()
 
     def _check_ready(self):
-        self.start_btn.setEnabled(
-            not self._preparing and self.selector.is_complete()
-        )
+        ready = self.selector.is_complete()
+        self.start_btn.setEnabled(not self._preparing and ready)
+        overlay = getattr(self, "_santa", None)
+        if overlay is not None:
+            overlay.set_ready(ready)
 
     def _set_preparing(self, preparing: bool) -> None:
         self._preparing = bool(preparing)

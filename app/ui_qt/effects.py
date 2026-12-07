@@ -23,7 +23,7 @@ import math
 import random
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QLinearGradient,
@@ -32,9 +32,10 @@ from PySide6.QtGui import (
     QPen,
     QRadialGradient,
 )
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QFrame, QWidget
 
 from app.core import settings_repo
+from app.ui_qt.new_year_art import draw_santa_standing, draw_snowflake
 from app.ui_qt.theme import Theme
 
 EFFECT_NONE = "none"
@@ -114,24 +115,6 @@ def save_snowman(base_path: str, enabled: bool) -> bool:
         base_path, SNOWMAN_SETTING_KEY, "1" if value else "0"
     )
     return value
-
-
-def _star_path(center: QPointF, outer: float, inner: float) -> QPainterPath:
-    """Пятиконечная звезда с центром ``center``."""
-    path = QPainterPath()
-    for index in range(10):
-        angle = -math.pi / 2.0 + index * math.pi / 5.0
-        radius = outer if index % 2 == 0 else inner
-        point = QPointF(
-            center.x() + math.cos(angle) * radius,
-            center.y() + math.sin(angle) * radius,
-        )
-        if index == 0:
-            path.moveTo(point)
-        else:
-            path.lineTo(point)
-    path.closeSubpath()
-    return path
 
 
 @dataclass
@@ -454,20 +437,74 @@ class EffectOverlay(QWidget):
 
     def _paint_snow(self, painter: QPainter, width: int, height: int,
                     scale: float) -> None:
+        self._paint_card_frost(painter, width, height)
         if self._snow_shown and any(pile > 0.0 for pile in self._snow_shown):
             self._paint_snow_piles(painter, width, height)
-        base = QColor(255, 255, 255) if Theme.is_dark() else QColor(132, 176, 226)
-        painter.setPen(Qt.NoPen)
-        for flake in self._particles:
+        base = QColor(255, 255, 255) if Theme.is_dark() else QColor(124, 170, 224)
+        for index, flake in enumerate(self._particles):
             x = (flake.x + math.sin(self._elapsed * 0.9 + flake.phase) * flake.sway) % 1.0
+            px = x * width
+            py = flake.y * height
             color = QColor(base)
             color.setAlpha(flake.alpha)
-            painter.setBrush(color)
             radius = max(0.8, flake.radius * scale)
-            painter.drawEllipse(QPointF(x * width, flake.y * height),
-                                radius, radius)
+            if flake.radius >= 1.95 and index % 3 == 0:
+                draw_snowflake(
+                    painter,
+                    QPointF(px, py),
+                    radius * 2.1,
+                    color,
+                    angle=self._elapsed * 0.45 + flake.phase,
+                    line_width=max(0.8, radius * 0.42),
+                )
+            else:
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(color)
+                painter.drawEllipse(QPointF(px, py), radius, radius)
         if self._snowman_active:
             self._paint_walker(painter, width, height, scale)
+
+    def _paint_card_frost(self, painter: QPainter, width: int, height: int) -> None:
+        """Лёгкая снежная кайма вдоль верхних кромок карточек дашборда."""
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        max_pile = max(self._snow_shown) if self._snow_shown else 0.0
+        strength = min(1.0, 0.28 + (max_pile / SNOW_PILE_CAP) * 0.72)
+        dark = Theme.is_dark()
+        snow_top = QColor(255, 255, 255, int((150 if dark else 190) * strength))
+        snow_edge = QColor(175, 212, 245, int((70 if dark else 110) * strength))
+
+        for card in parent.findChildren(QFrame, "card"):
+            if not card.isVisible() or card.width() < 80:
+                continue
+            pos = card.mapTo(self, QPoint(0, 0))
+            if pos.y() > height or pos.y() + card.height() < 0:
+                continue
+            if pos.x() > width or pos.x() + card.width() < 0:
+                continue
+            x0 = float(pos.x()) + 12.0
+            x1 = float(pos.x() + card.width()) - 12.0
+            if x1 <= x0 + 20.0:
+                continue
+            y0 = float(pos.y()) + 0.5
+            cap = QPainterPath()
+            cap.moveTo(x0, y0)
+            mid = (x0 + x1) * 0.5
+            cap.cubicTo(
+                x0 + (x1 - x0) * 0.25, y0 - 2.6 * strength,
+                mid, y0 + 1.2 * strength,
+                x1, y0,
+            )
+            cap.cubicTo(
+                x0 + (x1 - x0) * 0.72, y0 + 3.2 * strength,
+                x0 + (x1 - x0) * 0.28, y0 + 2.8 * strength,
+                x0, y0,
+            )
+            cap.closeSubpath()
+            painter.setPen(QPen(snow_edge, 0.8))
+            painter.setBrush(snow_top)
+            painter.drawPath(cap)
 
     def _paint_snow_piles(self, painter: QPainter, width: int, height: int) -> None:
         """Рисует сугробы вдоль нижнего края окна плавной волной."""
@@ -500,9 +537,9 @@ class EffectOverlay(QWidget):
         # снег должен читаться как снег, а не как серая тень.
         shade = int(26 * ratio)
         if dark:
-            bottom = QColor(240 - shade, 245 - shade, 252 - shade)
+            bottom = QColor(235 - shade, 243 - shade, 253 - shade)
         else:
-            bottom = QColor(244 - shade, 248 - shade, 253 - shade)
+            bottom = QColor(242 - shade, 248 - shade, 255 - shade)
         gradient = QLinearGradient(0.0, height, 0.0, top_y)
         gradient.setColorAt(0.0, bottom)
         gradient.setColorAt(
@@ -514,11 +551,21 @@ class EffectOverlay(QWidget):
             ),
         )
         gradient.setColorAt(1.0, QColor(255, 255, 255))
-        edge = QColor(196, 214, 238, 110) if dark else QColor(184, 205, 232, 140)
-        painter.setPen(QPen(edge, 1.1))
+        edge = QColor(196, 220, 244, 145) if dark else QColor(180, 206, 236, 155)
+        painter.setPen(QPen(edge, 1.2))
         painter.setBrush(gradient)
         painter.drawPath(path)
+
+        # Мягкий искристый блеск на гребне сугроба.
         painter.setPen(Qt.NoPen)
+        for index in range(2, count - 2, 7):
+            if piles[index] < 0.008:
+                continue
+            sx, sy = points[index]
+            twinkle = 0.5 + 0.5 * math.sin(self._elapsed * 2.4 + index * 1.1)
+            spark = QColor(255, 255, 255, int(90 + 140 * twinkle))
+            painter.setBrush(spark)
+            painter.drawEllipse(QPointF(sx, sy + 2.5), 1.4, 1.4)
 
     def _paint_walker(self, painter: QPainter, width: int, height: int,
                       scale: float) -> None:
@@ -527,202 +574,42 @@ class EffectOverlay(QWidget):
         ground = height - 4.0
         r = max(15.0, min(width, height) * 0.040)
         t = self._elapsed + self._snowman_phase
-        step = math.sin(t * 6.4)
-        bob = abs(step) * 0.10 * r
+        bob = abs(math.sin(t * 6.4)) * 0.10 * r
 
-        red = QColor("#C62828")
-        red_dark = QColor("#8E1B1B")
-        red_light = QColor("#E53935")
-        fur = QColor("#FFFFFF")
-        skin = QColor("#F6D2AC")
-        boot = QColor("#4A0D0D")
-        gold = QColor("#F2C94C")
+        draw_santa_standing(
+            painter,
+            cx,
+            ground - bob,
+            r * 4.5,
+            facing=1,
+            pose="walk",
+            phase=t,
+        )
 
-        painter.save()
-        # Тень на снегу.
+        # Искры от посоха и морозный след за шагами.
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(40, 70, 110, 45))
-        painter.drawEllipse(QPointF(cx, ground + 2.0), r * 1.25, r * 0.22)
-
-        painter.translate(0.0, -bob)
-
-        # Посох: за фигурой, чуть впереди по ходу движения.
-        staff_x = cx + r * 1.55
-        staff_top = ground - r * 4.30
-        painter.setPen(
-            QPen(QColor("#7A5230"), max(2.0, r * 0.11),
-                 Qt.SolidLine, Qt.RoundCap)
-        )
-        painter.drawLine(QPointF(staff_x, staff_top + r * 0.25),
-                         QPointF(staff_x, ground))
-        # Золотое навершие и мягкое свечение вокруг него.
-        glow = QRadialGradient(QPointF(staff_x, staff_top), r * 0.95)
-        glow.setColorAt(0.0, QColor(255, 236, 160, 150))
-        glow.setColorAt(1.0, QColor(255, 236, 160, 0))
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(glow)
-        painter.drawEllipse(QPointF(staff_x, staff_top), r * 0.95, r * 0.95)
-        painter.setBrush(gold)
-        painter.drawPath(
-            _star_path(QPointF(staff_x, staff_top), r * 0.30, r * 0.13)
-        )
-
-        # Ноги и валенки: шаг в противофазе.
-        left_foot = QPointF(cx - r * 0.42 + step * r * 0.26, ground - r * 0.16)
-        right_foot = QPointF(cx + r * 0.42 - step * r * 0.26, ground - r * 0.16)
-        painter.setPen(
-            QPen(red_dark, max(2.0, r * 0.16), Qt.SolidLine, Qt.RoundCap)
-        )
-        painter.drawLine(QPointF(cx - r * 0.30, ground - r * 1.18), left_foot)
-        painter.drawLine(QPointF(cx + r * 0.30, ground - r * 1.18), right_foot)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(boot)
-        for foot in (left_foot, right_foot):
-            painter.drawRoundedRect(
-                QRectF(foot.x() - r * 0.27, foot.y(), r * 0.54, r * 0.30),
-                r * 0.13, r * 0.13,
-            )
-
-        # Шуба.
-        hem = ground - r * 1.04
-        shoulder = ground - r * 3.05
-        coat = QPainterPath()
-        coat.moveTo(cx - r * 0.72, shoulder)
-        coat.quadTo(cx - r * 0.98, ground - r * 2.10, cx - r * 0.96, hem)
-        coat.quadTo(cx, hem + r * 0.24, cx + r * 0.96, hem)
-        coat.quadTo(cx + r * 0.98, ground - r * 2.10, cx + r * 0.72, shoulder)
-        coat.quadTo(cx, shoulder - r * 0.30, cx - r * 0.72, shoulder)
-        coat.closeSubpath()
-        grad = QLinearGradient(cx - r, 0.0, cx + r, 0.0)
-        grad.setColorAt(0.0, red_dark)
-        grad.setColorAt(0.5, red_light)
-        grad.setColorAt(1.0, red_dark)
-        painter.setBrush(grad)
-        painter.drawPath(coat)
-
-        # Опушка по низу и воротнику, пояс с пряжкой.
-        painter.setBrush(fur)
-        painter.drawRoundedRect(
-            QRectF(cx - r * 1.02, hem - r * 0.08, r * 2.04, r * 0.26),
-            r * 0.13, r * 0.13,
-        )
-        painter.drawRoundedRect(
-            QRectF(cx - r * 0.78, shoulder - r * 0.10, r * 1.56, r * 0.26),
-            r * 0.13, r * 0.13,
-        )
-        painter.setBrush(QColor("#6B1414"))
-        painter.drawRect(
-            QRectF(cx - r * 0.92, ground - r * 2.02, r * 1.84, r * 0.20)
-        )
-        painter.setBrush(gold)
-        painter.drawRect(
-            QRectF(cx - r * 0.17, ground - r * 2.06, r * 0.34, r * 0.28)
-        )
-
-        # Левая рука машет, правая держит посох.
-        painter.setPen(
-            QPen(red, max(2.0, r * 0.19), Qt.SolidLine, Qt.RoundCap)
-        )
-        left_hand = QPointF(
-            cx - r * 1.38, ground - r * 2.10 + step * r * 0.18
-        )
-        painter.drawLine(QPointF(cx - r * 0.68, shoulder + r * 0.12), left_hand)
-        right_hand = QPointF(cx + r * 1.30, ground - r * 2.48)
-        painter.drawLine(QPointF(cx + r * 0.68, shoulder + r * 0.12), right_hand)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(fur)
-        painter.drawEllipse(left_hand, r * 0.17, r * 0.15)
-        painter.drawEllipse(right_hand, r * 0.17, r * 0.15)
-
-        # Голова, борода и лицо.
-        head = QPointF(cx + r * 0.04, ground - r * 3.58)
-        head_r = r * 0.52
-        painter.setBrush(skin)
-        painter.drawEllipse(head, head_r, head_r)
-
-        beard = QPainterPath()
-        beard.moveTo(head.x() - r * 0.52, ground - r * 3.70)
-        beard.cubicTo(
-            head.x() - r * 0.66, ground - r * 2.95,
-            head.x() - r * 0.26, ground - r * 2.66,
-            head.x(), ground - r * 2.62,
-        )
-        beard.cubicTo(
-            head.x() + r * 0.30, ground - r * 2.66,
-            head.x() + r * 0.66, ground - r * 2.95,
-            head.x() + r * 0.52, ground - r * 3.70,
-        )
-        beard.closeSubpath()
-        painter.setBrush(fur)
-        painter.drawPath(beard)
-        painter.drawEllipse(
-            QPointF(head.x() - r * 0.16, ground - r * 3.30),
-            r * 0.20, r * 0.11,
-        )
-        painter.drawEllipse(
-            QPointF(head.x() + r * 0.16, ground - r * 3.30),
-            r * 0.20, r * 0.11,
-        )
-
-        painter.setBrush(QColor("#3A3540"))
-        painter.drawEllipse(
-            QPointF(head.x() - r * 0.16, ground - r * 3.62), r * 0.065, r * 0.07
-        )
-        painter.drawEllipse(
-            QPointF(head.x() + r * 0.20, ground - r * 3.62), r * 0.065, r * 0.07
-        )
-        painter.setBrush(QColor("#E39B73"))
-        painter.drawEllipse(
-            QPointF(head.x() + r * 0.02, ground - r * 3.45), r * 0.09, r * 0.08
-        )
-        painter.setBrush(QColor(233, 122, 110, 130))
-        painter.drawEllipse(
-            QPointF(head.x() - r * 0.30, ground - r * 3.44), r * 0.12, r * 0.08
-        )
-        painter.drawEllipse(
-            QPointF(head.x() + r * 0.34, ground - r * 3.44), r * 0.12, r * 0.08
-        )
-
-        # Красная шапка с меховой опушкой и помпоном.
-        hat = QPainterPath()
-        hat.moveTo(head.x() - r * 0.54, ground - r * 4.06)
-        hat.quadTo(
-            head.x() - r * 0.44, ground - r * 4.86,
-            head.x() + r * 0.34, ground - r * 4.80,
-        )
-        hat.quadTo(
-            head.x() + r * 0.16, ground - r * 4.34,
-            head.x() + r * 0.58, ground - r * 4.04,
-        )
-        hat.closeSubpath()
-        painter.setBrush(red)
-        painter.drawPath(hat)
-        painter.setBrush(fur)
-        painter.drawRoundedRect(
-            QRectF(head.x() - r * 0.56, ground - r * 4.14,
-                   r * 1.16, r * 0.26),
-            r * 0.13, r * 0.13,
-        )
-        pom_x = head.x() + r * 0.38 + math.sin(t * 1.6) * r * 0.07
-        painter.drawEllipse(QPointF(pom_x, ground - r * 4.84), r * 0.17, r * 0.17)
-
-        # Искры от посоха и след на снегу.
-        painter.setPen(Qt.NoPen)
-        for index in range(5):
-            phase = t * 1.9 + index * 1.7
-            spark_x = staff_x - r * (0.35 + index * 0.55) + math.sin(phase) * r * 0.12
+        staff_x = cx + r * 0.90
+        for index in range(7):
+            phase = t * 2.0 + index * 1.45
+            spark_x = staff_x - r * (0.45 + index * 0.52) + math.sin(phase) * r * 0.14
             spark_y = ground - r * (
-                0.20 + 0.75 * (0.5 + 0.5 * math.sin(phase * 0.7))
+                0.18 + 0.85 * (0.5 + 0.5 * math.sin(phase * 0.75))
             )
-            alpha = int(110 + 90 * abs(math.sin(phase)))
-            color = QColor(gold) if index % 2 == 0 else QColor("#CDEBFF")
+            alpha = int(105 + 115 * abs(math.sin(phase)))
+            color = QColor("#F2C94C") if index % 2 == 0 else QColor("#BAE6FD")
             color.setAlpha(alpha)
-            painter.setBrush(color)
-            painter.drawEllipse(
-                QPointF(spark_x, spark_y), r * 0.055, r * 0.055
-            )
-
-        painter.restore()
+            if index % 3 == 0:
+                draw_snowflake(
+                    painter,
+                    QPointF(spark_x, spark_y),
+                    r * 0.15,
+                    color,
+                    angle=phase,
+                    line_width=max(0.8, r * 0.03),
+                )
+            else:
+                painter.setBrush(color)
+                painter.drawEllipse(QPointF(spark_x, spark_y), r * 0.06, r * 0.06)
 
 
     def _paint_butterflies(self, painter: QPainter, width: int, height: int,

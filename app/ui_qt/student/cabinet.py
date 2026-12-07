@@ -751,7 +751,7 @@ class StudentProfilePage(QWidget):
                 "Шарики на ветках — ваши награды",
             )
         )
-        tree = NewYearTreeWidget(earned, total)
+        tree = NewYearTreeWidget(earned, total, badges=profile.badges)
         card.body.addWidget(tree, alignment=Qt.AlignHCenter)
 
         spots = len(ORNAMENT_SPOTS)
@@ -765,12 +765,12 @@ class StudentProfilePage(QWidget):
         elif earned > spots:
             text = (
                 f"Достижений {earned} из {total}: все {spots} шариков "
-                "уже на ёлке."
+                "на ёлке зажглись. Наведи на шарик, чтобы увидеть награду."
             )
         else:
             text = (
                 f"Шариков на ёлке: {earned} из {total}. "
-                "Новая награда добавит ещё один."
+                "Наведи на шарик или силуэт, чтобы узнать, какая это награда."
             )
         card.body.addWidget(_caption(text))
         return card
