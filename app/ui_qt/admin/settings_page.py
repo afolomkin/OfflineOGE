@@ -538,20 +538,6 @@ class SettingsPage(QWidget):
         result_hint.setStyleSheet(note_qss())
         layout.addWidget(result_hint)
 
-        layout.addSpacing(10)
-        self.ny_cursor_check = QCheckBox("Ёлочный шар у курсора")
-        layout.addWidget(self.ny_cursor_check)
-
-        cursor_hint = QLabel(
-            "К указателю подвешен ёлочный шар на нитке: при движении он "
-            "покачивается. Слой прозрачен для мыши, поэтому не мешает "
-            "печатать и нажимать. Настройка общая для всех компьютеров сети."
-        )
-        cursor_hint.setWordWrap(True)
-        cursor_hint.setMaximumWidth(720)
-        cursor_hint.setStyleSheet(note_qss())
-        layout.addWidget(cursor_hint)
-
         ny_buttons = QHBoxLayout()
         ny_buttons.setSpacing(8)
         ny_apply = make_button(
@@ -764,7 +750,6 @@ class SettingsPage(QWidget):
             ("garland_check", ui_new_year.load_garland, ui_new_year.DEFAULT_GARLAND),
             ("ny_tree_check", ui_new_year.load_tree, ui_new_year.DEFAULT_TREE),
             ("ny_result_check", ui_new_year.load_result, ui_new_year.DEFAULT_RESULT),
-            ("ny_cursor_check", ui_new_year.load_cursor, ui_new_year.DEFAULT_CURSOR),
         ):
             widget = getattr(self, widget_name, None)
             if widget is None:
@@ -925,11 +910,6 @@ class SettingsPage(QWidget):
             if hasattr(self, "ny_result_check")
             else ui_new_year.DEFAULT_RESULT
         )
-        ny_cursor = (
-            bool(self.ny_cursor_check.isChecked())
-            if hasattr(self, "ny_cursor_check")
-            else ui_new_year.DEFAULT_CURSOR
-        )
         snowman = (
             bool(self.snowman_check.isChecked())
             if hasattr(self, "snowman_check")
@@ -945,7 +925,6 @@ class SettingsPage(QWidget):
                 ui_new_year.save_garland(self.filepath, garland)
                 ui_new_year.save_tree(self.filepath, ny_tree)
                 ui_new_year.save_result(self.filepath, ny_result)
-                ui_new_year.save_cursor(self.filepath, ny_cursor)
                 return effect
 
         ok, result = run_db_write(
@@ -978,8 +957,6 @@ class SettingsPage(QWidget):
             + ("включена" if ny_tree else "выключена")
             + "; праздничный результат — "
             + ("включён" if ny_result else "выключен")
-            + "; шар у курсора — "
-            + ("включён" if ny_cursor else "выключен")
         )
         try:
             from app.ui_qt.bridge import app_bridge
@@ -1017,10 +994,6 @@ class SettingsPage(QWidget):
         message += (
             "\n\nПраздничный экран результата: "
             + ("включён." if ny_result else "выключен.")
-        )
-        message += (
-            "\n\nЁлочный шар у курсора: "
-            + ("включён." if ny_cursor else "выключен.")
         )
         QMessageBox.information(self, "Оформление", message)
 
@@ -2031,11 +2004,6 @@ class SettingsPage(QWidget):
                 if self.filepath
                 else ui_new_year.DEFAULT_RESULT
             )
-            old_ny_cursor = (
-                ui_new_year.load_cursor(self.filepath)
-                if self.filepath
-                else ui_new_year.DEFAULT_CURSOR
-            )
             org_name = self.org_entry.text()
             path = self.path_entry.text().strip().strip('"').strip("'").strip()
             start_date = self.start_date.date().toString("yyyy-MM-dd")
@@ -2077,11 +2045,6 @@ class SettingsPage(QWidget):
                 bool(self.ny_result_check.isChecked())
                 if hasattr(self, "ny_result_check")
                 else old_ny_result
-            )
-            ny_cursor = (
-                bool(self.ny_cursor_check.isChecked())
-                if hasattr(self, "ny_cursor_check")
-                else old_ny_cursor
             )
             snowman = (
                 bool(self.snowman_check.isChecked())
@@ -2175,7 +2138,6 @@ class SettingsPage(QWidget):
                 "ui_ny_garland": "1" if garland else "0",
                 "ui_ny_tree": "1" if ny_tree else "0",
                 "ui_ny_result": "1" if ny_result else "0",
-                "ui_ny_cursor": "1" if ny_cursor else "0",
                 **thresholds,
             }
             if new_admin_password is not None:
@@ -2248,7 +2210,6 @@ class SettingsPage(QWidget):
             garland_changed = garland != old_garland
             ny_tree_changed = ny_tree != old_ny_tree
             ny_result_changed = ny_result != old_ny_result
-            ny_cursor_changed = ny_cursor != old_ny_cursor
             try:
                 from app.ui_qt.bridge import app_bridge
                 app_bridge.charts_refresh.emit()
@@ -2260,7 +2221,6 @@ class SettingsPage(QWidget):
                     or garland_changed
                     or ny_tree_changed
                     or ny_result_changed
-                    or ny_cursor_changed
                 ):
                     app_bridge.effects_changed.emit()
             except Exception:
@@ -2334,11 +2294,6 @@ class SettingsPage(QWidget):
                 changes.append(
                     "праздничный экран результата "
                     + ("включён" if ny_result else "выключен")
-                )
-            if ny_cursor_changed:
-                changes.append(
-                    "ёлочный шар у курсора "
-                    + ("включён" if ny_cursor else "выключен")
                 )
             if ay and ay != old_year:
                 changes.append(f"учебный год {old_year or '—'} → {ay}")

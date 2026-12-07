@@ -54,10 +54,6 @@ DEFAULT_TREE = True
 RESULT_SETTING_KEY = "ui_ny_result"
 DEFAULT_RESULT = True
 
-#: Ёлочный шар на нитке, который висит у курсора.
-CURSOR_SETTING_KEY = "ui_ny_cursor"
-DEFAULT_CURSOR = True
-
 #: Сколько секунд слой стоит «пустым» между сценариями.
 PAUSE_MIN = 6.0
 PAUSE_MAX = 11.0
@@ -145,15 +141,6 @@ def load_result(base_path: str) -> bool:
 
 def save_result(base_path: str, enabled: bool) -> bool:
     return _save_flag(base_path, RESULT_SETTING_KEY, enabled)
-
-
-def load_cursor(base_path: str) -> bool:
-    """Висит ли ёлочный шар у курсора."""
-    return _load_flag(base_path, CURSOR_SETTING_KEY, DEFAULT_CURSOR)
-
-
-def save_cursor(base_path: str, enabled: bool) -> bool:
-    return _save_flag(base_path, CURSOR_SETTING_KEY, enabled)
 
 
 def _clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:

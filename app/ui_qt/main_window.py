@@ -49,7 +49,6 @@ from app.ui_qt.remote_assist import RemoteAssistController
 from app.ui_qt.testing_view import TestingView
 from app.ui_qt import new_year as ui_new_year
 from app.ui_qt.new_year_garland import GarlandOverlay
-from app.ui_qt.new_year_cursor import BaubleCursorOverlay
 
 
 class _ChartLoadSignals(QObject):
@@ -547,26 +546,13 @@ class MainWindow(QMainWindow):
             enabled=ui_new_year.load_garland(getattr(_state, "filepath", "")),
         )
         self._garland.place()
-        self._build_cursor()
-
-    def _build_cursor(self) -> None:
-        """Шар на нитке у курсора (можно отключить в «Оформлении»)."""
-        self._bauble = BaubleCursorOverlay(
-            self,
-            enabled=ui_new_year.load_cursor(getattr(_state, "filepath", "")),
-        )
 
     def _reload_decorations(self) -> None:
-        """Перечитывает настройки украшений окна (гирлянда и шар)."""
+        """Перечитывает настройки украшений окна (гирлянда)."""
         overlay = getattr(self, "_garland", None)
         if overlay is not None:
             overlay.set_enabled(
                 ui_new_year.load_garland(getattr(_state, "filepath", ""))
-            )
-        bauble = getattr(self, "_bauble", None)
-        if bauble is not None:
-            bauble.set_enabled(
-                ui_new_year.load_cursor(getattr(_state, "filepath", ""))
             )
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -574,9 +560,6 @@ class MainWindow(QMainWindow):
         overlay = getattr(self, "_garland", None)
         if overlay is not None:
             overlay.place()
-        bauble = getattr(self, "_bauble", None)
-        if bauble is not None:
-            bauble.place()
 
     def _build_ui(self) -> None:
         """Создаёт всё содержимое окна: сайдбар, страницы, графики, сигналы.
@@ -635,9 +618,6 @@ class MainWindow(QMainWindow):
         overlay = getattr(self, "_garland", None)
         if overlay is not None:
             overlay.place()
-        bauble = getattr(self, "_bauble", None)
-        if bauble is not None:
-            bauble.place()
 
     def rebuild_ui(self) -> None:
         """Пересобирает содержимое окна под текущую тему.
@@ -686,9 +666,6 @@ class MainWindow(QMainWindow):
         overlay = getattr(self, "_garland", None)
         if overlay is not None:
             overlay.place()
-        bauble = getattr(self, "_bauble", None)
-        if bauble is not None:
-            bauble.place()
         if self._auto_maximized:
             return
         self._auto_maximized = True
