@@ -50,18 +50,27 @@ def flush() -> None:
 
 
 def _flush_loop() -> None:
-    while True:
-        time.sleep(FLUSH_INTERVAL_SECONDS)
-        with _lock:
-            if not _pending:
-                return
-            batch = _pending[:]
-            _pending.clear()
-        if batch:
-            _write(batch)
+    try:
+        while True:
+            time.sleep(FLUSH_INTERVAL_SECONDS)
+            with _lock:
+                if not _pending:
+                    return
+                batch = _pending[:]
+                _pending.clear()
+            if batch:
+                _write(batch)
+    finally:
+        try:
+            from app.core.db_pool import close_thread_resources
+
+            close_thread_resources()
+        except Exception:
+            pass
 
 
 def _write(batch: list[str]) -> None:
+    conn = None
     try:
         filepath = getattr(_state, "filepath", "")
         if not filepath:
@@ -77,7 +86,11 @@ def _write(batch: list[str]) -> None:
             utils.filelog(text, connection=conn)
         conn.commit()
     except Exception:
-        pass
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
 
 
 atexit.register(flush)

@@ -28,7 +28,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtWidgets import QProgressDialog, QWidget
 
-from app.core import db_write
+from app.core import db_pool, db_write
 from app.ui_qt.theme import Theme
 
 
@@ -53,15 +53,18 @@ class _WriteWorker(QRunnable):
 
     def run(self) -> None:
         try:
-            result = db_write.write_with_retry(
-                self._action, base_path=self._base_path
-            )
-        except BaseException as exc:  # noqa: BLE001 — иначе окно ожидания замрёт
-            # Ловим и BaseException: если сигнал не уйдёт, модальное окно
-            # «Ждём базу» останется на экране навсегда.
-            self._signals.failed.emit(exc)
-        else:
-            self._signals.finished.emit(result)
+            try:
+                result = db_write.write_with_retry(
+                    self._action, base_path=self._base_path
+                )
+            except BaseException as exc:  # noqa: BLE001 — иначе окно ожидания замрёт
+                # Ловим и BaseException: если сигнал не уйдёт, модальное окно
+                # «Ждём базу» останется на экране навсегда.
+                self._signals.failed.emit(exc)
+            else:
+                self._signals.finished.emit(result)
+        finally:
+            db_pool.close_thread_resources()
 
 
 def _wait_dialog(parent: QWidget | None, title: str, message: str) -> QProgressDialog:

@@ -680,21 +680,26 @@ class MainWindow(QMainWindow):
         def worker() -> None:
             # Импорт matplotlib и чтение базы — самая тяжёлая часть запуска.
             # Держим её вне потока Qt, чтобы кнопки меню оставались живыми.
-            try:
-                from app.ui_qt.main_charts import _ChartData
+            from app.core import db_pool
 
-                data = _ChartData()
-                data.collect()
-            except Exception as e:  # noqa: BLE001
+            try:
                 try:
-                    signals.failed.emit(str(e))
+                    from app.ui_qt.main_charts import _ChartData
+
+                    data = _ChartData()
+                    data.collect()
+                except Exception as e:  # noqa: BLE001
+                    try:
+                        signals.failed.emit(str(e))
+                    except RuntimeError:
+                        pass
+                    return
+                try:
+                    signals.ready.emit(data)
                 except RuntimeError:
                     pass
-                return
-            try:
-                signals.ready.emit(data)
-            except RuntimeError:
-                pass
+            finally:
+                db_pool.close_thread_resources()
 
         self._chart_thread = threading.Thread(
             target=worker, name="chart-loader", daemon=True

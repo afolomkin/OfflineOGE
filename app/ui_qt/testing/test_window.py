@@ -1954,8 +1954,17 @@ class TestWindow(QMainWindow):
         """Пересчёт уровней заданий — в фоне, не задерживая сдачу работы."""
         if not getattr(self.session, "_pending_analytics", None):
             return
+
+        def worker() -> None:
+            from app.core import db_pool
+
+            try:
+                self.session.run_deferred_analytics()
+            finally:
+                db_pool.close_thread_resources()
+
         self._analytics_thread = threading.Thread(
-            target=self.session.run_deferred_analytics,
+            target=worker,
             name="test-analytics",
             daemon=True,
         )

@@ -828,21 +828,26 @@ class ChartPanel(QWidget):
         self._refresh_thread.start()
 
     def _collect_in_background(self, signature) -> None:
+        from app.core.db_pool import close_thread_resources
+
         error = ""
         try:
-            data = _ChartData()
-            data.collect()
-        except Exception as ex:
-            error = log_ui_error("Не удалось собрать данные графиков", ex)
-            data = _ChartData()
-            # None не совпадёт со следующей подписью: повторный вход на
-            # главную разрешит новую попытку вместо постоянной заглушки.
-            signature = None
-        self._pending_data = (data, signature, error)
-        try:
-            self._data_collected.emit()
-        except RuntimeError:
-            pass
+            try:
+                data = _ChartData()
+                data.collect()
+            except Exception as ex:
+                error = log_ui_error("Не удалось собрать данные графиков", ex)
+                data = _ChartData()
+                # None не совпадёт со следующей подписью: повторный вход на
+                # главную разрешит новую попытку вместо постоянной заглушки.
+                signature = None
+            self._pending_data = (data, signature, error)
+            try:
+                self._data_collected.emit()
+            except RuntimeError:
+                pass
+        finally:
+            close_thread_resources()
 
     @gui_metrics.measure("charts.apply")
     def _apply_pending_data(self) -> None:

@@ -264,3 +264,17 @@ def close_thread_connection() -> None:
     не осталось в пуле после завершения потока.
     """
     close_connection()
+
+
+def close_thread_resources() -> None:
+    """Закрывает пул-соединения и пробы ref_cache текущего потока."""
+    try:
+        from app.core import ref_cache
+
+        ref_cache.close_thread_probes()
+    except Exception:
+        pass
+    try:
+        close_thread_connection()
+    except Exception:
+        pass

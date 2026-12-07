@@ -7,6 +7,8 @@ from typing import Callable, Generic, TypeVar
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 
+from app.core import db_pool
+
 
 _ResultT = TypeVar("_ResultT")
 
@@ -40,11 +42,14 @@ class _LoadWorker(QRunnable):
 
     def run(self) -> None:
         try:
-            result = self._loader()
-        except Exception as exc:  # noqa: BLE001 — ошибку покажет страница в GUI
-            self._signals.failed.emit(self._generation, exc)
-        else:
-            self._signals.succeeded.emit(self._generation, result)
+            try:
+                result = self._loader()
+            except Exception as exc:  # noqa: BLE001 — ошибку покажет страница в GUI
+                self._signals.failed.emit(self._generation, exc)
+            else:
+                self._signals.succeeded.emit(self._generation, result)
+        finally:
+            db_pool.close_thread_resources()
 
 
 class SingleFlightLoader(QObject):
