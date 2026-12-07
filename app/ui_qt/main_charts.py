@@ -946,10 +946,10 @@ class ChartPanel(QWidget):
                 "fa5s.lock",
                 "Розовую тему меняет только администратор",
             )
-        elif Theme.is_dark():
-            theme_icon, theme_hint = "fa5s.snowflake", "Включить зимнюю тему"
         elif Theme.mode == "winter":
             theme_icon, theme_hint = "fa5s.sun", "Включить светлую тему"
+        elif Theme.is_dark():
+            theme_icon, theme_hint = "fa5s.snowflake", "Включить зимнюю тему"
         else:
             theme_icon, theme_hint = "fa5s.moon", "Включить тёмную тему"
         self.theme_btn = self.summary_strip.add_icon_action(

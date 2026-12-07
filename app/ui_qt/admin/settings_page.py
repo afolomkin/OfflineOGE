@@ -325,7 +325,7 @@ class SettingsPage(QWidget):
         self.theme_group = QButtonGroup(self)
         self.theme_light = QRadioButton("Светлая")
         self.theme_dark = QRadioButton("Тёмная")
-        self.theme_winter = QRadioButton("Зимняя (морозная)")
+        self.theme_winter = QRadioButton("Зимняя (вечерняя)")
         self.theme_pink = QRadioButton("Розовая")
         for button in (
             self.theme_light,
