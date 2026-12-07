@@ -110,7 +110,7 @@ def _query_task_skills(db_path, unique_ids: list[str], connection):
     if own_connection:
         from app.core.db_pool import open_read_connection
 
-        conn = open_read_connection(db_path)
+        conn = open_read_connection(db_path, timeout=5.0)
     else:
         conn = connection
     try:

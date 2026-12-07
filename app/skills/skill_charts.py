@@ -234,7 +234,7 @@ def _collect_skills(data: dict, task_types: list[int], db_path: str):
         if os.path.isfile(db_path):
             from app.core.db_pool import read_connection
 
-            with read_connection(db_path) as conn:
+            with read_connection(db_path, timeout=5.0) as conn:
                 # Только SELECT: база справочника может быть эталонной копией.
                 rows = conn.execute(
                     "SELECT skill_id, skill_name FROM skills "

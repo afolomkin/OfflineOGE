@@ -614,7 +614,7 @@ def list_tasks(base_path):
     """Возвращает все задания из таблицы tasks."""
     db_path = get_database_path(base_path)
     ensure_tasks_table(db_path)
-    with read_connection(db_path) as conn:
+    with read_connection(db_path, timeout=DEFAULT_TIMEOUT) as conn:
         rows = conn.execute(
             """
             SELECT id, image_path, answer, level, reference_level, active
@@ -664,7 +664,7 @@ def list_skill_catalog(base_path):
     """
     db_path = get_database_path(base_path)
     try:
-        with read_connection(db_path) as conn:
+        with read_connection(db_path, timeout=DEFAULT_TIMEOUT) as conn:
             rows = conn.execute(
                 "SELECT skill_id, skill_name, task_type FROM skills "
                 "ORDER BY task_type, skill_name COLLATE NOCASE"
@@ -682,7 +682,7 @@ def get_task_skill_map(base_path):
     db_path = get_database_path(base_path)
     result: dict[str, set[int]] = {}
     try:
-        with read_connection(db_path) as conn:
+        with read_connection(db_path, timeout=DEFAULT_TIMEOUT) as conn:
             rows = conn.execute(
                 "SELECT task_id, skill_id FROM task_skills"
             ).fetchall()
@@ -699,7 +699,7 @@ def list_task_skills(base_path, task_id):
     """Микронавыки одного задания: ``[(skill_id, название, weight), ...]``."""
     db_path = get_database_path(base_path)
     path = normalize_image_path(task_id)
-    with read_connection(db_path) as conn:
+    with read_connection(db_path, timeout=DEFAULT_TIMEOUT) as conn:
         rows = conn.execute(
             """
             SELECT ts.skill_id, s.skill_name, ts.weight

@@ -134,7 +134,7 @@ class SkillsUsagePage(QWidget):
         try:
             from app.core.db_pool import read_connection
 
-            with read_connection(self.db) as conn:
+            with read_connection(self.db, timeout=5.0) as conn:
                 cur = conn.cursor()
                 cur.execute(QUERY)
                 self._rows = cur.fetchall()
@@ -194,7 +194,7 @@ class SkillsUsagePage(QWidget):
         try:
             from app.core.db_pool import read_connection
 
-            with read_connection(self.db) as conn:
+            with read_connection(self.db, timeout=5.0) as conn:
                 cur = conn.cursor()
                 cur.execute(QUERY)
                 rows = cur.fetchall()

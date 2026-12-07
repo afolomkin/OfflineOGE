@@ -237,7 +237,7 @@ class DraftsPage(QWidget):
             try:
                 from app.core.db_pool import read_connection
 
-                with read_connection(db_path()) as conn:
+                with read_connection(db_path(), timeout=5.0) as conn:
                     cur = conn.cursor()
                     cur.execute(
                         "SELECT tasks, total_score, grade FROM test_history WHERE id = ?",

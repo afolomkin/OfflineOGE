@@ -199,7 +199,7 @@ class SkillTasksDialog(QDialog):
         try:
             from app.core.db_pool import read_connection
 
-            with read_connection(db_path()) as conn:
+            with read_connection(db_path(), timeout=5.0) as conn:
                 cur = conn.cursor()
                 # Выключенные задания и «сироты» из task_skills не показываем:
                 # сейчас это старые задания, оставшиеся после импорта.

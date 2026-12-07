@@ -159,7 +159,7 @@ class SkillsCoveragePage(QWidget):
     def _fetch_rows(self) -> list[tuple]:
         from app.core.db_pool import read_connection
 
-        with read_connection(self.db) as conn:
+        with read_connection(self.db, timeout=5.0) as conn:
             cur = conn.cursor()
             cur.execute(FETCH_QUERY)
             return cur.fetchall()

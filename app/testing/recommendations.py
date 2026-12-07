@@ -87,7 +87,7 @@ def _load_skills_data(db_path: str, task_ids: list[str] | None = None) -> dict:
     try:
         from app.core.db_pool import read_connection
 
-        with read_connection(db_path) as conn:
+        with read_connection(db_path, timeout=5.0) as conn:
             c = conn.cursor()
 
             # skills table
@@ -135,7 +135,7 @@ def _load_student_skills(db_path: str, student_id: int) -> dict[str, float]:
     try:
         from app.core.db_pool import read_connection
 
-        with read_connection(db_path) as conn:
+        with read_connection(db_path, timeout=5.0) as conn:
             c = conn.cursor()
             c.execute("SELECT skills FROM students WHERE id = ?", (student_id,))
             row = c.fetchone()
