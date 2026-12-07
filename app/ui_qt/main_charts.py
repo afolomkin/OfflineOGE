@@ -994,7 +994,7 @@ class ChartPanel(QWidget):
             overlay.raise_()
 
     def reload_effect(self) -> None:
-        """Перечитывает эффект и режим снеговика из общей базы."""
+        """Перечитывает эффект и режим Деда Мороза из общей базы."""
         path = getattr(_state, "filepath", "")
         self.set_effect(load_effect(path))
         overlay = getattr(self, "_effect_overlay", None)

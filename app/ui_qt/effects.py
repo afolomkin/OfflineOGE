@@ -8,9 +8,9 @@
 основание сугроба светлое, а верх белый. Высота сугробов сглаживается:
 снежинки добавляют снег небольшими порциями, а рисуется плавно
 подтянутая высота, поэтому горка не дёргается. Раз в сорок секунд по
-экрану проходит снеговик с лопатой и сгребает сугробы, после чего всё
-начинается заново. Снеговика можно отключить отдельно — снег при этом
-остаётся (ключ ``ui_snowman``).
+экрану проходит Дед Мороз с посохом, и там, где он ступает, сугробы тают,
+после чего всё начинается заново. Деда Мороза можно отключить отдельно —
+снег при этом остаётся (ключ ``ui_snowman``).
 
 Выбор эффекта общий для всех компьютеров и хранится в таблице ``settings``
 общей базы под ключом ``ui_effect``. Администратор меняет его в разделе
@@ -40,7 +40,7 @@ from app.ui_qt.theme import Theme
 EFFECT_NONE = "none"
 DEFAULT_EFFECT = "snow"
 SETTING_KEY = "ui_effect"
-#: Снеговик — отдельная настройка: его можно выключить, оставив снег.
+#: Прогулка Деда Мороза — отдельная настройка: её можно выключить, оставив снег.
 SNOWMAN_SETTING_KEY = "ui_snowman"
 DEFAULT_SNOWMAN = True
 
@@ -49,9 +49,9 @@ DEFAULT_SNOWMAN = True
 SNOW_COLUMNS = 56
 SNOW_PILE_CAP = 0.060
 SNOW_PILE_CHUNK = 0.011
-#: Сколько секунд копится снег, прежде чем выйдет снеговик.
+#: Сколько секунд копится снег, прежде чем выйдет Дед Мороз.
 SNOW_SWEEP_INTERVAL = 40.0
-#: За сколько секунд снеговик проходит экран и сгребает сугробы.
+#: За сколько секунд Дед Мороз проходит экран и разгоняет сугробы.
 SNOW_WALK_DURATION = 11.0
 
 #: Порядок пунктов в админке. «Нет» стоит первым, чтобы его было легко найти.
@@ -99,7 +99,7 @@ def _as_enabled(value: object, default: bool = True) -> bool:
 
 
 def load_snowman(base_path: str) -> bool:
-    """Показывать ли снеговика на главной; при ошибке — включён."""
+    """Показывать ли прогулку Деда Мороза на главной; при ошибке — включена."""
     try:
         raw = settings_repo.get_setting(base_path, SNOWMAN_SETTING_KEY, None)
     except Exception:  # noqa: BLE001 — оформление не важнее запуска
@@ -108,12 +108,30 @@ def load_snowman(base_path: str) -> bool:
 
 
 def save_snowman(base_path: str, enabled: bool) -> bool:
-    """Сохраняет режим снеговика в общей базе."""
+    """Сохраняет режим прогулки Деда Мороза в общей базе."""
     value = bool(enabled)
     settings_repo.set_setting(
         base_path, SNOWMAN_SETTING_KEY, "1" if value else "0"
     )
     return value
+
+
+def _star_path(center: QPointF, outer: float, inner: float) -> QPainterPath:
+    """Пятиконечная звезда с центром ``center``."""
+    path = QPainterPath()
+    for index in range(10):
+        angle = -math.pi / 2.0 + index * math.pi / 5.0
+        radius = outer if index % 2 == 0 else inner
+        point = QPointF(
+            center.x() + math.cos(angle) * radius,
+            center.y() + math.sin(angle) * radius,
+        )
+        if index == 0:
+            path.moveTo(point)
+        else:
+            path.lineTo(point)
+    path.closeSubpath()
+    return path
 
 
 @dataclass
@@ -195,7 +213,7 @@ class EffectOverlay(QWidget):
         self._snowman = bool(snowman)
         self._elapsed = 0.0
         self._particles: list = []
-        # Сугробы и снеговик живут только у эффекта «снег».
+        # Сугробы и Дед Мороз живут только у эффекта «снег».
         self._snow_piles: list[float] = []
         # Показываемая высота сугробов плавно догоняет настоящую: иначе
         # каждая упавшая снежинка дёргала бы горку вверх.
@@ -218,13 +236,13 @@ class EffectOverlay(QWidget):
         return self._snowman
 
     def set_snowman(self, enabled: bool) -> None:
-        """Включает или выключает снеговика, не трогая сам снег."""
+        """Включает или выключает прогулку Деда Мороза, не трогая снег."""
         enabled = bool(enabled)
         if enabled == self._snowman:
             return
         self._snowman = enabled
         if not enabled:
-            # Если снеговик уже шёл, убираем его сразу; сугробы остаются.
+            # Если Дед Мороз уже шёл, убираем его сразу; сугробы остаются.
             self._snowman_active = False
             self._snowman_phase = 0.0
         else:
@@ -263,7 +281,7 @@ class EffectOverlay(QWidget):
     def _seed(self) -> None:
         rng = random.Random()
         effect = self._effect
-        # Снеговик и сугробы не должны переезжать в другие эффекты.
+        # Дед Мороз и сугробы не должны переезжать в другие эффекты.
         self._snow_piles = []
         self._snow_shown = []
         self._snow_cycle = 0.0
@@ -346,7 +364,7 @@ class EffectOverlay(QWidget):
         self.update()
 
     def _advance_snow(self, dt: float) -> None:
-        """Движение снежинок, накопление сугробов и выход снеговика."""
+        """Движение снежинок, накопление сугробов и выход Деда Мороза."""
         piles = self._snow_piles
         if not piles:
             self._snow_piles = piles = [0.0] * SNOW_COLUMNS
@@ -380,11 +398,11 @@ class EffectOverlay(QWidget):
             flake.x = random.random()
 
         if not self._snowman:
-            # Снеговик отключён в оформлении: сугробы просто копятся.
+            # Дед Мороз отключён в оформлении: сугробы просто копятся.
             self._snowman_active = False
         elif self._snowman_active:
             self._snowman_phase += dt
-            # Идёт слева направо; как только проходит столбик, сугроб тает.
+            # Идёт слева направо; где прошёл — сугроб тает.
             self._snowman_x += dt / SNOW_WALK_DURATION * 1.24
             passed = self._snowman_x
             for index in range(SNOW_COLUMNS):
@@ -449,7 +467,7 @@ class EffectOverlay(QWidget):
             painter.drawEllipse(QPointF(x * width, flake.y * height),
                                 radius, radius)
         if self._snowman_active:
-            self._paint_snowman(painter, width, height, scale)
+            self._paint_walker(painter, width, height, scale)
 
     def _paint_snow_piles(self, painter: QPainter, width: int, height: int) -> None:
         """Рисует сугробы вдоль нижнего края окна плавной волной."""
@@ -502,122 +520,210 @@ class EffectOverlay(QWidget):
         painter.drawPath(path)
         painter.setPen(Qt.NoPen)
 
-    def _paint_snowman(self, painter: QPainter, width: int, height: int,
-                       scale: float) -> None:
-        """Снеговик с лопатой, который идёт по низу и сгребает сугробы."""
+    def _paint_walker(self, painter: QPainter, width: int, height: int,
+                      scale: float) -> None:
+        """Дед Мороз с посохом: идёт по низу и разгоняет сугробы."""
         cx = self._snowman_x * width
         ground = height - 4.0
-        r = max(16.0, min(width, height) * 0.05)
-        bob = abs(math.sin(self._elapsed * 7.0)) * 0.12 * r
-        body_white = QColor(255, 255, 255)
-        outline = QColor(165, 195, 225) if Theme.is_dark() else QColor(145, 180, 215)
-        coal = QColor(55, 58, 68)
+        r = max(15.0, min(width, height) * 0.040)
+        t = self._elapsed + self._snowman_phase
+        step = math.sin(t * 6.4)
+        bob = abs(step) * 0.10 * r
+
+        red = QColor("#C62828")
+        red_dark = QColor("#8E1B1B")
+        red_light = QColor("#E53935")
+        fur = QColor("#FFFFFF")
+        skin = QColor("#F6D2AC")
+        boot = QColor("#4A0D0D")
+        gold = QColor("#F2C94C")
 
         painter.save()
         # Тень на снегу.
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(40, 70, 110, 45))
-        painter.drawEllipse(QPointF(cx, ground + 2.0), r * 1.15, r * 0.26)
+        painter.drawEllipse(QPointF(cx, ground + 2.0), r * 1.25, r * 0.22)
 
         painter.translate(0.0, -bob)
-        painter.setPen(QPen(outline, max(1.0, r * 0.045)))
-        painter.setBrush(body_white)
-        painter.drawEllipse(QPointF(cx, ground - r), r, r)
-        mid_r = r * 0.68
-        mid_c = QPointF(cx, ground - 1.90 * r)
-        painter.drawEllipse(mid_c, mid_r, mid_r)
-        head_r = r * 0.50
-        head_c = QPointF(cx, ground - 2.95 * r)
-        painter.drawEllipse(head_c, head_r, head_r)
 
-        # Пуговицы на среднем коме.
+        # Посох: за фигурой, чуть впереди по ходу движения.
+        staff_x = cx + r * 1.55
+        staff_top = ground - r * 4.30
+        painter.setPen(
+            QPen(QColor("#7A5230"), max(2.0, r * 0.11),
+                 Qt.SolidLine, Qt.RoundCap)
+        )
+        painter.drawLine(QPointF(staff_x, staff_top + r * 0.25),
+                         QPointF(staff_x, ground))
+        # Золотое навершие и мягкое свечение вокруг него.
+        glow = QRadialGradient(QPointF(staff_x, staff_top), r * 0.95)
+        glow.setColorAt(0.0, QColor(255, 236, 160, 150))
+        glow.setColorAt(1.0, QColor(255, 236, 160, 0))
         painter.setPen(Qt.NoPen)
-        painter.setBrush(coal)
-        for offset in (-0.34, 0.02, 0.38):
-            painter.drawEllipse(
-                QPointF(cx, mid_c.y() + offset * mid_r),
-                r * 0.055, r * 0.055,
+        painter.setBrush(glow)
+        painter.drawEllipse(QPointF(staff_x, staff_top), r * 0.95, r * 0.95)
+        painter.setBrush(gold)
+        painter.drawPath(
+            _star_path(QPointF(staff_x, staff_top), r * 0.30, r * 0.13)
+        )
+
+        # Ноги и валенки: шаг в противофазе.
+        left_foot = QPointF(cx - r * 0.42 + step * r * 0.26, ground - r * 0.16)
+        right_foot = QPointF(cx + r * 0.42 - step * r * 0.26, ground - r * 0.16)
+        painter.setPen(
+            QPen(red_dark, max(2.0, r * 0.16), Qt.SolidLine, Qt.RoundCap)
+        )
+        painter.drawLine(QPointF(cx - r * 0.30, ground - r * 1.18), left_foot)
+        painter.drawLine(QPointF(cx + r * 0.30, ground - r * 1.18), right_foot)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(boot)
+        for foot in (left_foot, right_foot):
+            painter.drawRoundedRect(
+                QRectF(foot.x() - r * 0.27, foot.y(), r * 0.54, r * 0.30),
+                r * 0.13, r * 0.13,
             )
 
-        # Глаза, морковка и улыбка.
-        painter.setBrush(coal)
-        eye_r = max(1.0, head_r * 0.11)
-        painter.drawEllipse(
-            QPointF(head_c.x() - head_r * 0.34, head_c.y() - head_r * 0.10),
-            eye_r, eye_r,
-        )
-        painter.drawEllipse(
-            QPointF(head_c.x() + head_r * 0.34, head_c.y() - head_r * 0.10),
-            eye_r, eye_r,
-        )
-        painter.setBrush(QColor(243, 146, 55))
-        nose = QPainterPath()
-        nose.moveTo(head_c.x() + head_r * 0.10, head_c.y() + head_r * 0.02)
-        nose.lineTo(head_c.x() + head_r * 0.10, head_c.y() + head_r * 0.24)
-        nose.lineTo(head_c.x() + head_r * 0.92, head_c.y() + head_r * 0.13)
-        nose.closeSubpath()
-        painter.drawPath(nose)
-        painter.setPen(QPen(coal, max(1.0, r * 0.03)))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawArc(
-            QRectF(head_c.x() - head_r * 0.42, head_c.y() + head_r * 0.16,
-                   head_r * 0.84, head_r * 0.52),
-            200 * 16, 140 * 16,
-        )
+        # Шуба.
+        hem = ground - r * 1.04
+        shoulder = ground - r * 3.05
+        coat = QPainterPath()
+        coat.moveTo(cx - r * 0.72, shoulder)
+        coat.quadTo(cx - r * 0.98, ground - r * 2.10, cx - r * 0.96, hem)
+        coat.quadTo(cx, hem + r * 0.24, cx + r * 0.96, hem)
+        coat.quadTo(cx + r * 0.98, ground - r * 2.10, cx + r * 0.72, shoulder)
+        coat.quadTo(cx, shoulder - r * 0.30, cx - r * 0.72, shoulder)
+        coat.closeSubpath()
+        grad = QLinearGradient(cx - r, 0.0, cx + r, 0.0)
+        grad.setColorAt(0.0, red_dark)
+        grad.setColorAt(0.5, red_light)
+        grad.setColorAt(1.0, red_dark)
+        painter.setBrush(grad)
+        painter.drawPath(coat)
 
-        # Красная шапка.
-        hat_dark = QColor(150, 40, 40)
-        hat_fill = QColor(219, 68, 68)
-        painter.setPen(QPen(hat_dark, max(1.0, r * 0.035)))
-        painter.setBrush(hat_fill)
+        # Опушка по низу и воротнику, пояс с пряжкой.
+        painter.setBrush(fur)
         painter.drawRoundedRect(
-            QRectF(head_c.x() - head_r * 0.62, head_c.y() - head_r * 1.52,
-                   head_r * 1.24, head_r * 0.78),
-            head_r * 0.14, head_r * 0.14,
+            QRectF(cx - r * 1.02, hem - r * 0.08, r * 2.04, r * 0.26),
+            r * 0.13, r * 0.13,
+        )
+        painter.drawRoundedRect(
+            QRectF(cx - r * 0.78, shoulder - r * 0.10, r * 1.56, r * 0.26),
+            r * 0.13, r * 0.13,
+        )
+        painter.setBrush(QColor("#6B1414"))
+        painter.drawRect(
+            QRectF(cx - r * 0.92, ground - r * 2.02, r * 1.84, r * 0.20)
+        )
+        painter.setBrush(gold)
+        painter.drawRect(
+            QRectF(cx - r * 0.17, ground - r * 2.06, r * 0.34, r * 0.28)
+        )
+
+        # Левая рука машет, правая держит посох.
+        painter.setPen(
+            QPen(red, max(2.0, r * 0.19), Qt.SolidLine, Qt.RoundCap)
+        )
+        left_hand = QPointF(
+            cx - r * 1.38, ground - r * 2.10 + step * r * 0.18
+        )
+        painter.drawLine(QPointF(cx - r * 0.68, shoulder + r * 0.12), left_hand)
+        right_hand = QPointF(cx + r * 1.30, ground - r * 2.48)
+        painter.drawLine(QPointF(cx + r * 0.68, shoulder + r * 0.12), right_hand)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(fur)
+        painter.drawEllipse(left_hand, r * 0.17, r * 0.15)
+        painter.drawEllipse(right_hand, r * 0.17, r * 0.15)
+
+        # Голова, борода и лицо.
+        head = QPointF(cx + r * 0.04, ground - r * 3.58)
+        head_r = r * 0.52
+        painter.setBrush(skin)
+        painter.drawEllipse(head, head_r, head_r)
+
+        beard = QPainterPath()
+        beard.moveTo(head.x() - r * 0.52, ground - r * 3.70)
+        beard.cubicTo(
+            head.x() - r * 0.66, ground - r * 2.95,
+            head.x() - r * 0.26, ground - r * 2.66,
+            head.x(), ground - r * 2.62,
+        )
+        beard.cubicTo(
+            head.x() + r * 0.30, ground - r * 2.66,
+            head.x() + r * 0.66, ground - r * 2.95,
+            head.x() + r * 0.52, ground - r * 3.70,
+        )
+        beard.closeSubpath()
+        painter.setBrush(fur)
+        painter.drawPath(beard)
+        painter.drawEllipse(
+            QPointF(head.x() - r * 0.16, ground - r * 3.30),
+            r * 0.20, r * 0.11,
         )
         painter.drawEllipse(
-            QRectF(head_c.x() - head_r * 0.98, head_c.y() - head_r * 1.02,
-                   head_r * 1.96, head_r * 0.34)
+            QPointF(head.x() + r * 0.16, ground - r * 3.30),
+            r * 0.20, r * 0.11,
         )
 
-        # Руки-веточки: левая поднята, правая держит лопату.
-        arm = QColor(120, 82, 52)
-        painter.setPen(QPen(arm, max(1.2, r * 0.05)))
-        painter.drawLine(
-            QPointF(cx - mid_r * 0.85, mid_c.y() - mid_r * 0.05),
-            QPointF(cx - r * 1.20, mid_c.y() - r * 0.62),
+        painter.setBrush(QColor("#3A3540"))
+        painter.drawEllipse(
+            QPointF(head.x() - r * 0.16, ground - r * 3.62), r * 0.065, r * 0.07
         )
-        painter.drawLine(
-            QPointF(cx - r * 1.20, mid_c.y() - r * 0.62),
-            QPointF(cx - r * 1.55, mid_c.y() - r * 0.42),
+        painter.drawEllipse(
+            QPointF(head.x() + r * 0.20, ground - r * 3.62), r * 0.065, r * 0.07
         )
-        hand = QPointF(cx + r * 1.12, mid_c.y() + r * 0.18)
-        painter.drawLine(
-            QPointF(cx + mid_r * 0.85, mid_c.y()),
-            hand,
+        painter.setBrush(QColor("#E39B73"))
+        painter.drawEllipse(
+            QPointF(head.x() + r * 0.02, ground - r * 3.45), r * 0.09, r * 0.08
+        )
+        painter.setBrush(QColor(233, 122, 110, 130))
+        painter.drawEllipse(
+            QPointF(head.x() - r * 0.30, ground - r * 3.44), r * 0.12, r * 0.08
+        )
+        painter.drawEllipse(
+            QPointF(head.x() + r * 0.34, ground - r * 3.44), r * 0.12, r * 0.08
         )
 
-        # Лопата: черенок и металлический совок, чуть покачивается.
-        sweep = math.sin(self._elapsed * 5.0 + self._snowman_phase) * 0.30
-        painter.save()
-        painter.translate(hand)
-        painter.rotate(math.degrees(sweep))
-        handle_len = r * 1.55
-        painter.setPen(QPen(QColor(133, 92, 60), max(1.6, r * 0.075)))
-        painter.drawLine(QPointF(0.0, 0.0), QPointF(0.0, handle_len))
-        painter.setPen(QPen(QColor(120, 132, 142), max(1.0, r * 0.04)))
-        painter.setBrush(QColor(180, 194, 205))
-        blade = QPainterPath()
-        blade_x = -r * 0.34
-        blade.moveTo(blade_x, handle_len)
-        blade.lineTo(blade_x + r * 0.72, handle_len)
-        blade.lineTo(blade_x + r * 0.58, handle_len + r * 0.48)
-        blade.lineTo(blade_x + r * 0.14, handle_len + r * 0.48)
-        blade.closeSubpath()
-        painter.drawPath(blade)
+        # Красная шапка с меховой опушкой и помпоном.
+        hat = QPainterPath()
+        hat.moveTo(head.x() - r * 0.54, ground - r * 4.06)
+        hat.quadTo(
+            head.x() - r * 0.44, ground - r * 4.86,
+            head.x() + r * 0.34, ground - r * 4.80,
+        )
+        hat.quadTo(
+            head.x() + r * 0.16, ground - r * 4.34,
+            head.x() + r * 0.58, ground - r * 4.04,
+        )
+        hat.closeSubpath()
+        painter.setBrush(red)
+        painter.drawPath(hat)
+        painter.setBrush(fur)
+        painter.drawRoundedRect(
+            QRectF(head.x() - r * 0.56, ground - r * 4.14,
+                   r * 1.16, r * 0.26),
+            r * 0.13, r * 0.13,
+        )
+        pom_x = head.x() + r * 0.38 + math.sin(t * 1.6) * r * 0.07
+        painter.drawEllipse(QPointF(pom_x, ground - r * 4.84), r * 0.17, r * 0.17)
+
+        # Искры от посоха и след на снегу.
+        painter.setPen(Qt.NoPen)
+        for index in range(5):
+            phase = t * 1.9 + index * 1.7
+            spark_x = staff_x - r * (0.35 + index * 0.55) + math.sin(phase) * r * 0.12
+            spark_y = ground - r * (
+                0.20 + 0.75 * (0.5 + 0.5 * math.sin(phase * 0.7))
+            )
+            alpha = int(110 + 90 * abs(math.sin(phase)))
+            color = QColor(gold) if index % 2 == 0 else QColor("#CDEBFF")
+            color.setAlpha(alpha)
+            painter.setBrush(color)
+            painter.drawEllipse(
+                QPointF(spark_x, spark_y), r * 0.055, r * 0.055
+            )
+
         painter.restore()
 
-        painter.restore()
 
     def _paint_butterflies(self, painter: QPainter, width: int, height: int,
                            scale: float) -> None:

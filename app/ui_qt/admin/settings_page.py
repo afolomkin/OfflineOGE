@@ -425,14 +425,16 @@ class SettingsPage(QWidget):
         layout.addWidget(self.effect_combo)
 
         layout.addSpacing(10)
-        self.snowman_check = QCheckBox("Снеговик на главной странице")
+        self.snowman_check = QCheckBox("Дед Мороз на главной странице")
         layout.addWidget(self.snowman_check)
 
         snowman_hint = QLabel(
-            "Снеговик выходит раз в сорок секунд при эффекте «Мелкий снег» и "
-            "сгребает сугробы. Если его выключить, снег продолжит идти и "
-            "копить сугробы, но снеговик появляться не будет. Настройка "
-            "общая для всех компьютеров сети."
+            "Раз в сорок секунд при эффекте «Мелкий снег» по главной "
+            "странице проходит Дед Мороз с посохом: где он ступает, "
+            "сугробы тают, а за посохом вспыхивают искры. Если его "
+            "выключить, снег продолжит идти и копить сугробы, но Дед "
+            "Мороз появляться не будет. Настройка общая для всех "
+            "компьютеров сети."
         )
         snowman_hint.setWordWrap(True)
         snowman_hint.setMaximumWidth(720)
@@ -445,7 +447,7 @@ class SettingsPage(QWidget):
             "Сохранить оформление", "primary", icon="fa5s.check", height=34
         )
         effect_apply.setToolTip(
-            "Сохранить эффект главной, снеговика и новогодние украшения"
+            "Сохранить эффект главной, Деда Мороза и новогодние украшения"
         )
         effect_apply.clicked.connect(self._apply_effect_setting)
         effect_buttons.addWidget(effect_apply)
@@ -872,7 +874,7 @@ class SettingsPage(QWidget):
         )
 
     def _apply_effect_setting(self) -> None:
-        """Сохраняет эффект главной, снеговика и режимы Деда Мороза."""
+        """Сохраняет эффект главной, прогулку Деда Мороза и режимы украшений."""
         if not self.filepath:
             QMessageBox.warning(
                 self,
@@ -945,7 +947,7 @@ class SettingsPage(QWidget):
         log_action(
             "Оформление: эффект главной — "
             + ui_effects.effect_label(effect).lower()
-            + "; снеговик — "
+            + "; Дед Мороз на главной — "
             + ("включён" if snowman else "выключен")
             + "; Дед Мороз в тестировании — "
             + ("включён" if newyear else "выключен")
@@ -972,7 +974,7 @@ class SettingsPage(QWidget):
                 "для всех компьютеров сети."
             )
         message += (
-            "\n\nСнеговик на главной: "
+            "\n\nДед Мороз на главной: "
             + ("включён." if snowman else "выключен.")
         )
         message += (
@@ -2267,7 +2269,7 @@ class SettingsPage(QWidget):
                 )
             if snowman_changed:
                 changes.append(
-                    "снеговик на главной "
+                    "Дед Мороз на главной "
                     + ("включён" if snowman else "выключен")
                 )
             if newyear_changed:
