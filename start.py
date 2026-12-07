@@ -66,7 +66,7 @@ def _startup_update():
 
         if update_would_conflict():
             _say("[update] пропущено: программа уже запущена")
-            return None
+            return None 
     except Exception as exc:  # noqa: BLE001 — проверка не должна ломать запуск
         _say(f"[update] проверка запущенных копий: {exc}")
     try:
