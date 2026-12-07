@@ -25,7 +25,7 @@ from app.core import (
     settings_repo,
     writer_lease,
 )
-from app.core.db_pool import SCREEN_TIMEOUT, get_connection
+from app.core.db_pool import SCREEN_TIMEOUT, get_connection, read_connection
 from app.core.error_log import log_ui_error, write as log_line
 from app.core.subject_profile import current_profile
 from app.core.tasks_repository import get_answer_map
@@ -337,27 +337,26 @@ class TestSession:
             return
         try:
             # Данные ученика для экрана теста: короткий экранный таймаут.
-            conn = get_connection(self.db_path, timeout=SCREEN_TIMEOUT)
-            c = conn.cursor()
-            try:
-                c.execute(
-                    "SELECT id, COALESCE(level, 0), COALESCE(plant_stage, 0) FROM students "
-                    "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
-                    "AND COALESCE(och, '') = ? LIMIT 1",
-                    (self.klass, self.lname, self.fname, self.och),
-                )
-                row = c.fetchone()
-            except sqlite3.OperationalError:
-                c.execute(
-                    "SELECT id, COALESCE(level, 0) FROM students "
-                    "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
-                    "AND COALESCE(och, '') = ? LIMIT 1",
-                    (self.klass, self.lname, self.fname, self.och),
-                )
-                row = c.fetchone()
-                if row:
-                    row = (row[0], row[1], 0)
-            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
+            with read_connection(self.db_path, timeout=SCREEN_TIMEOUT) as conn:
+                c = conn.cursor()
+                try:
+                    c.execute(
+                        "SELECT id, COALESCE(level, 0), COALESCE(plant_stage, 0) FROM students "
+                        "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
+                        "AND COALESCE(och, '') = ? LIMIT 1",
+                        (self.klass, self.lname, self.fname, self.och),
+                    )
+                    row = c.fetchone()
+                except sqlite3.OperationalError:
+                    c.execute(
+                        "SELECT id, COALESCE(level, 0) FROM students "
+                        "WHERE COALESCE(klass, '') = ? AND lname = ? AND fname = ? "
+                        "AND COALESCE(och, '') = ? LIMIT 1",
+                        (self.klass, self.lname, self.fname, self.och),
+                    )
+                    row = c.fetchone()
+                    if row:
+                        row = (row[0], row[1], 0)
             if row:
                 self.student_id = int(row[0] or 0)
                 self.level = int(row[1] or 0)

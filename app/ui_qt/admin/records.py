@@ -45,7 +45,7 @@ from app.core import computer_names
 from app.core import db_retry, db_write
 from app.core import test_history_repo
 from app.core.action_log import log_action
-from app.core.db_pool import SCREEN_TIMEOUT, get_connection
+from app.core.db_pool import SCREEN_TIMEOUT, get_connection, read_connection
 from app.core.messaging import MessageManager
 from app.core.offline_exchange import (
     PACKAGE_EXTENSION,
@@ -1771,16 +1771,15 @@ class RecordsPage(QWidget):
         if test_id:
             try:
                 # Детали записи для экрана: короткий экранный таймаут.
-                conn = get_connection(self.db_path, timeout=SCREEN_TIMEOUT)
-                cur = conn.cursor()
-                cur.execute(
-                    "SELECT tasks, total_score, grade, student_id, "
-                    "COALESCE(anti_cheat, '') "
-                    "FROM test_history WHERE id = ?",
-                    (test_id,),
-                )
-                row = cur.fetchone()
-                # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
+                with read_connection(self.db_path, timeout=SCREEN_TIMEOUT) as conn:
+                    cur = conn.cursor()
+                    cur.execute(
+                        "SELECT tasks, total_score, grade, student_id, "
+                        "COALESCE(anti_cheat, '') "
+                        "FROM test_history WHERE id = ?",
+                        (test_id,),
+                    )
+                    row = cur.fetchone()
                 if row:
                     if row[0]:
                         try:
@@ -2646,15 +2645,14 @@ class RecordsPage(QWidget):
         student_id = None
         try:
             # Поиск ученика для отправки картинки: короткий экранный таймаут.
-            conn = get_connection(self.db_path, timeout=SCREEN_TIMEOUT)
-            cur = conn.cursor()
-            cur.execute(
-                "SELECT id FROM students WHERE COALESCE(klass, '') = ? AND lname = ?"
-                " AND fname = ? AND COALESCE(och, '') = ? LIMIT 1",
-                (class_name, lname, fname, och),
-            )
-            row = cur.fetchone()
-            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
+            with read_connection(self.db_path, timeout=SCREEN_TIMEOUT) as conn:
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT id FROM students WHERE COALESCE(klass, '') = ? AND lname = ?"
+                    " AND fname = ? AND COALESCE(och, '') = ? LIMIT 1",
+                    (class_name, lname, fname, och),
+                )
+                row = cur.fetchone()
             if row:
                 student_id = int(row[0])
         except Exception as exc:

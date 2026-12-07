@@ -15,7 +15,12 @@ import chardet
 import openpyxl
 
 from app.core import db_guard, ref_cache
-from app.core.db_pool import DEFAULT_TIMEOUT, SCREEN_TIMEOUT, get_connection
+from app.core.db_pool import (
+    DEFAULT_TIMEOUT,
+    SCREEN_TIMEOUT,
+    get_connection,
+    read_connection,
+)
 
 
 @dataclass
@@ -407,20 +412,19 @@ def validate_students(students: list[ImportStudent], db_path: str) -> None:
     if os.path.exists(db_path):
         try:
             # Существующие ученики для проверки дублей: экранный таймаут.
-            conn = get_connection(db_path, timeout=SCREEN_TIMEOUT)
-            cur = conn.cursor()
-            cur.execute(
-                "SELECT id, COALESCE(klass, ''), lname, fname, COALESCE(och, '') FROM students"
-            )
-            for row in cur.fetchall():
-                sid = int(row[0])
-                k = str(row[1] or "").strip().lower()
-                l = str(row[2] or "").strip().lower()
-                fn = str(row[3] or "").strip().lower()
-                o = str(row[4] or "").strip().lower()
-                existing_db[(k, l, fn, o)] = sid
-                existing_3part[(k, l, fn)] = sid
-            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
+            with read_connection(db_path, timeout=SCREEN_TIMEOUT) as conn:
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT id, COALESCE(klass, ''), lname, fname, COALESCE(och, '') FROM students"
+                )
+                for row in cur.fetchall():
+                    sid = int(row[0])
+                    k = str(row[1] or "").strip().lower()
+                    l = str(row[2] or "").strip().lower()
+                    fn = str(row[3] or "").strip().lower()
+                    o = str(row[4] or "").strip().lower()
+                    existing_db[(k, l, fn, o)] = sid
+                    existing_3part[(k, l, fn)] = sid
         except Exception as exc:
             print(f"[student_import] Ошибка чтения существующих студентов: {exc}")
 

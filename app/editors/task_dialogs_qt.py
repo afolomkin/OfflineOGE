@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core.action_log import log_action
-from app.core.db_pool import SCREEN_TIMEOUT, get_connection
+from app.core.db_pool import SCREEN_TIMEOUT, get_connection, read_connection
 from app.core import db_write, log_repo, ref_cache, test_history_repo
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
@@ -276,14 +276,13 @@ class _AddTaskDialog(QDialog):
         self._skills_error = ""
         try:
             # Список навыков для диалога: короткий экранный таймаут.
-            conn = get_connection(self._db_path, timeout=SCREEN_TIMEOUT)
-            c = conn.cursor()
-            c.execute(
-                "SELECT skill_id, skill_name, task_type, priority "
-                "FROM skills ORDER BY task_type, skill_name"
-            )
-            self._all_skills = c.fetchall()
-            # Соединение остаётся в пуле: close() закрыл бы общий файл базы.
+            with read_connection(self._db_path, timeout=SCREEN_TIMEOUT) as conn:
+                c = conn.cursor()
+                c.execute(
+                    "SELECT skill_id, skill_name, task_type, priority "
+                    "FROM skills ORDER BY task_type, skill_name"
+                )
+                self._all_skills = c.fetchall()
         except Exception as e:
             self._skills_error = str(e)
 
@@ -314,29 +313,29 @@ class _AddTaskDialog(QDialog):
     def _find_skill_by_name(self, name):
         """Ищет навык по названию (уникально для всех заданий)."""
         try:
-            conn = get_connection(self._db_path, timeout=SCREEN_TIMEOUT)
-            c = conn.cursor()
-            c.execute(
-                "SELECT skill_id, skill_name, task_type, priority FROM skills "
-                "WHERE skill_name = ? COLLATE NOCASE",
-                (name,),
-            )
-            return c.fetchone()
+            with read_connection(self._db_path, timeout=SCREEN_TIMEOUT) as conn:
+                c = conn.cursor()
+                c.execute(
+                    "SELECT skill_id, skill_name, task_type, priority FROM skills "
+                    "WHERE skill_name = ? COLLATE NOCASE",
+                    (name,),
+                )
+                return c.fetchone()
         except Exception:
             return None
 
     def _skill_usage_count(self, skill_id):
         """Сколько активных заданий привязано к навыку."""
         try:
-            conn = get_connection(self._db_path, timeout=SCREEN_TIMEOUT)
-            c = conn.cursor()
-            c.execute(
-                "SELECT COUNT(*) FROM task_skills ts "
-                "JOIN tasks t ON t.image_path = ts.task_id "
-                "WHERE ts.skill_id = ? AND COALESCE(t.active, 1) = 1",
-                (skill_id,),
-            )
-            return c.fetchone()[0]
+            with read_connection(self._db_path, timeout=SCREEN_TIMEOUT) as conn:
+                c = conn.cursor()
+                c.execute(
+                    "SELECT COUNT(*) FROM task_skills ts "
+                    "JOIN tasks t ON t.image_path = ts.task_id "
+                    "WHERE ts.skill_id = ? AND COALESCE(t.active, 1) = 1",
+                    (skill_id,),
+                )
+                return c.fetchone()[0]
         except Exception:
             return 0
 
