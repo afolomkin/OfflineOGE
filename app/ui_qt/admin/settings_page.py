@@ -412,13 +412,29 @@ class SettingsPage(QWidget):
         newyear_hint.setStyleSheet(note_qss())
         layout.addWidget(newyear_hint)
 
+        layout.addSpacing(10)
+        self.santa_check = QCheckBox(
+            "Дед Мороз на углу страницы «Тестирование»"
+        )
+        layout.addWidget(self.santa_check)
+
+        santa_hint = QLabel(
+            "В правом верхнем углу страницы выбора ученика сидит Дед Мороз "
+            "и свесил ноги. Картинка не мешает выбирать класс и ФИО: слой "
+            "прозрачен для мыши. Настройка общая для всех компьютеров сети."
+        )
+        santa_hint.setWordWrap(True)
+        santa_hint.setMaximumWidth(720)
+        santa_hint.setStyleSheet(note_qss())
+        layout.addWidget(santa_hint)
+
         effect_buttons = QHBoxLayout()
         effect_buttons.setSpacing(8)
         effect_apply = make_button(
             "Применить оформление", "primary", icon="fa5s.check", height=34
         )
         effect_apply.setToolTip(
-            "Сохранить эффект главной, снеговика и режим Деда Мороза"
+            "Сохранить эффект главной, снеговика и режимы Деда Мороза"
         )
         effect_apply.clicked.connect(self._apply_effect_setting)
         effect_buttons.addWidget(effect_apply)
@@ -607,6 +623,13 @@ class SettingsPage(QWidget):
                 else ui_new_year.DEFAULT_ENABLED
             )
             self.newyear_check.setChecked(enabled)
+        if hasattr(self, "santa_check"):
+            enabled = (
+                ui_new_year.load_santa(self.filepath)
+                if self.filepath
+                else ui_new_year.DEFAULT_SANTA
+            )
+            self.santa_check.setChecked(enabled)
 
     def _apply_theme_settings(self) -> None:
         if not self.filepath:
@@ -723,7 +746,7 @@ class SettingsPage(QWidget):
         )
 
     def _apply_effect_setting(self) -> None:
-        """Сохраняет эффект главной, снеговика и режим Деда Мороза."""
+        """Сохраняет эффект главной, снеговика и режимы Деда Мороза."""
         if not self.filepath:
             QMessageBox.warning(
                 self,
@@ -741,6 +764,11 @@ class SettingsPage(QWidget):
             if hasattr(self, "newyear_check")
             else ui_new_year.DEFAULT_ENABLED
         )
+        santa = (
+            bool(self.santa_check.isChecked())
+            if hasattr(self, "santa_check")
+            else ui_new_year.DEFAULT_SANTA
+        )
         snowman = (
             bool(self.snowman_check.isChecked())
             if hasattr(self, "snowman_check")
@@ -752,6 +780,7 @@ class SettingsPage(QWidget):
                 ui_effects.save_effect(self.filepath, effect)
                 ui_effects.save_snowman(self.filepath, snowman)
                 ui_new_year.save_enabled(self.filepath, newyear)
+                ui_new_year.save_santa(self.filepath, santa)
                 return effect
 
         ok, result = run_db_write(
@@ -776,6 +805,8 @@ class SettingsPage(QWidget):
             + ("включён" if snowman else "выключен")
             + "; Дед Мороз в тестировании — "
             + ("включён" if newyear else "выключен")
+            + "; Дед Мороз на углу — "
+            + ("включён" if santa else "выключен")
         )
         try:
             from app.ui_qt.bridge import app_bridge
@@ -797,6 +828,10 @@ class SettingsPage(QWidget):
         message += (
             "\n\nДед Мороз в окне тестирования: "
             + ("включён." if newyear else "выключен.")
+        )
+        message += (
+            "\n\nДед Мороз на углу страницы «Тестирование»: "
+            + ("включён." if santa else "выключен.")
         )
         QMessageBox.information(self, "Оформление", message)
 
@@ -1787,6 +1822,11 @@ class SettingsPage(QWidget):
                 if self.filepath
                 else ui_new_year.DEFAULT_ENABLED
             )
+            old_santa = (
+                ui_new_year.load_santa(self.filepath)
+                if self.filepath
+                else ui_new_year.DEFAULT_SANTA
+            )
             org_name = self.org_entry.text()
             path = self.path_entry.text().strip().strip('"').strip("'").strip()
             start_date = self.start_date.date().toString("yyyy-MM-dd")
@@ -1807,6 +1847,11 @@ class SettingsPage(QWidget):
                 bool(self.newyear_check.isChecked())
                 if hasattr(self, "newyear_check")
                 else old_newyear
+            )
+            santa = (
+                bool(self.santa_check.isChecked())
+                if hasattr(self, "santa_check")
+                else old_santa
             )
             snowman = (
                 bool(self.snowman_check.isChecked())
@@ -1896,6 +1941,7 @@ class SettingsPage(QWidget):
                 "ui_effect": effect,
                 "ui_snowman": "1" if snowman else "0",
                 "ui_test_newyear": "1" if newyear else "0",
+                "ui_test_santa": "1" if santa else "0",
                 **thresholds,
             }
             if new_admin_password is not None:
@@ -1964,10 +2010,16 @@ class SettingsPage(QWidget):
             effect_changed = effect != old_effect
             snowman_changed = snowman != old_snowman
             newyear_changed = newyear != old_newyear
+            santa_changed = santa != old_santa
             try:
                 from app.ui_qt.bridge import app_bridge
                 app_bridge.charts_refresh.emit()
-                if effect_changed or snowman_changed or newyear_changed:
+                if (
+                    effect_changed
+                    or snowman_changed
+                    or newyear_changed
+                    or santa_changed
+                ):
                     app_bridge.effects_changed.emit()
             except Exception:
                 pass
@@ -2020,6 +2072,11 @@ class SettingsPage(QWidget):
                 changes.append(
                     "Дед Мороз в тестировании "
                     + ("включён" if newyear else "выключен")
+                )
+            if santa_changed:
+                changes.append(
+                    "Дед Мороз на углу страницы «Тестирование» "
+                    + ("включён" if santa else "выключен")
                 )
             if ay and ay != old_year:
                 changes.append(f"учебный год {old_year or '—'} → {ay}")

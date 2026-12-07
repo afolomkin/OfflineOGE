@@ -7,9 +7,14 @@
 * ползёт на четвереньках в обратную сторону;
 * ставит лестницу, залезает по ней, машет и уходит.
 
-Режим общий для всех компьютеров сети: он хранится в таблице ``settings``
-под ключом ``ui_test_newyear`` и переключается в разделе «Оформление»
-админки рядом с эффектом главной страницы.
+Отдельно на странице выбора ученика («Тестирование») в правом верхнем
+углу сидит Дед Мороз и свесил ноги — это лёгкая картинка-украшение,
+которая тоже не ловит мышь.
+
+Оба режима общие для всех компьютеров сети: они хранятся в таблице
+``settings`` под ключами ``ui_test_newyear`` и ``ui_test_santa`` и
+переключаются в разделе «Оформление» админки рядом с эффектом главной
+страницы.
 """
 
 from __future__ import annotations
@@ -33,6 +38,10 @@ from app.ui_qt.theme import Theme
 SETTING_KEY = "ui_test_newyear"
 DEFAULT_ENABLED = True
 
+#: Дед Мороз на углу страницы выбора ученика — отдельная настройка.
+SANTA_SETTING_KEY = "ui_test_santa"
+DEFAULT_SANTA = True
+
 #: Сколько секунд слой стоит «пустым» между сценариями.
 PAUSE_MIN = 6.0
 PAUSE_MAX = 11.0
@@ -47,10 +56,10 @@ SIDEBAR_RESERVE = 352
 SMALL_WINDOW = 900
 
 
-def _as_enabled(value: object) -> bool:
+def _as_enabled(value: object, default: bool = DEFAULT_ENABLED) -> bool:
     text = str(value or "").strip().lower()
     if not text:
-        return DEFAULT_ENABLED
+        return default
     return text not in ("0", "false", "off", "no", "нет", "выкл")
 
 
@@ -67,6 +76,22 @@ def save_enabled(base_path: str, enabled: bool) -> bool:
     """Сохраняет режим в общей базе и возвращает записанное значение."""
     value = bool(enabled)
     settings_repo.set_setting(base_path, SETTING_KEY, "1" if value else "0")
+    return value
+
+
+def load_santa(base_path: str) -> bool:
+    """Показывать ли Деда Мороза в углу страницы «Тестирование»."""
+    try:
+        raw = settings_repo.get_setting(base_path, SANTA_SETTING_KEY, None)
+    except Exception:  # noqa: BLE001 — украшение не важнее запуска
+        return DEFAULT_SANTA
+    return _as_enabled(raw, DEFAULT_SANTA)
+
+
+def save_santa(base_path: str, enabled: bool) -> bool:
+    """Сохраняет режим «Дед Мороз на углу» в общей базе."""
+    value = bool(enabled)
+    settings_repo.set_setting(base_path, SANTA_SETTING_KEY, "1" if value else "0")
     return value
 
 
@@ -668,3 +693,310 @@ class NewYearOverlay(QWidget):
             inset = half * (1.0 - 0.18 * t)
             painter.drawLine(QPointF(-inset, y), QPointF(inset, y))
         painter.restore()
+
+
+class CornerSantaOverlay(QWidget):
+    """Дед Мороз сидит на снежном карнизе в правом верхнем углу страницы.
+
+    Картинка рисуется вектором, поэтому не зависит от набора иконок и
+    масштаба экрана. Слой прозрачен для мыши: выбор класса, ФИО и кнопки
+    под ним работают как обычно. Ноги и помпон шапки слегка покачиваются.
+    """
+
+    FRAME_MS = 80
+
+    #: Логическая система координат рисунка (в ней заданы все точки).
+    DESIGN_WIDTH = 162.0
+    DESIGN_HEIGHT = 214.0
+    PAD_TOP = 6.0
+
+    #: Размер виджета на экране: рисунок вписан в него без искажений.
+    WIDTH = 138
+    HEIGHT = 182
+    MARGIN_RIGHT = 8
+    MARGIN_TOP = 0
+
+    #: На совсем узкой странице украшение не показываем.
+    MIN_PAGE_WIDTH = 420
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        enabled: bool = DEFAULT_SANTA,
+    ):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setFixedSize(self.WIDTH, self.HEIGHT)
+        self._enabled = bool(enabled)
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(self.FRAME_MS)
+        self._timer.timeout.connect(self._advance)
+        if self._enabled and self.isVisible():
+            self._timer.start()
+
+    # ------------------------------------------------------------- состояние
+    def enabled(self) -> bool:
+        return self._enabled
+
+    def set_enabled(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if enabled == self._enabled:
+            return
+        self._enabled = enabled
+        if enabled:
+            self.place()
+            if self.isVisible() and not self._timer.isActive():
+                self._timer.start()
+        else:
+            self._timer.stop()
+            self.hide()
+
+    def place(self) -> None:
+        """Ставит картинку в правый верхний угол родительской страницы."""
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        available = parent.width()
+        if available < self.MIN_PAGE_WIDTH:
+            self.hide()
+            return
+        self.move(
+            max(0, available - self.width() - self.MARGIN_RIGHT),
+            self.MARGIN_TOP,
+        )
+        if self._enabled and parent.isVisible():
+            self.show()
+            self.raise_()
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        if self._enabled and not self._timer.isActive():
+            self._timer.start()
+        self.raise_()
+
+    def hideEvent(self, event):  # noqa: N802
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def _advance(self) -> None:
+        self._phase += self.FRAME_MS / 1000.0
+        self.update()
+
+    # ------------------------------------------------------------- отрисовка
+    def paintEvent(self, event):  # noqa: N802
+        if not self._enabled:
+            return
+        width = self.width()
+        height = self.height()
+        if width <= 0 or height <= 0:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        try:
+            painter.scale(
+                width / self.DESIGN_WIDTH, height / self.DESIGN_HEIGHT
+            )
+            painter.translate(0.0, self.PAD_TOP)
+            self._paint_figure(painter)
+        finally:
+            painter.end()
+
+    def _paint_figure(self, painter: QPainter) -> None:
+        dark = Theme.is_dark()
+        cx = 81.0
+        seat = 118.0
+        head_y = 36.0
+
+        red = QColor("#D62F2F")
+        red_dark = QColor("#A61F1F")
+        red_light = QColor("#EC4B4B")
+        fur = QColor("#FFFFFF")
+        skin = QColor("#F7D3AF")
+        boot = QColor("#7C1A1A")
+        gold = QColor("#E9B949")
+        coal = QColor("#3A3540")
+        cheek = QColor("#F09A86")
+
+        # Мягкая тень под карнизом, на котором сидит Дед Мороз.
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(30, 55, 95, 26))
+        painter.drawEllipse(QPointF(cx, seat + 20.0), 56.0, 9.0)
+
+        # Ноги: слегка покачиваются, будто и правда свесил их с карниза.
+        swing_left = math.sin(self._phase * 1.7) * 3.2
+        swing_right = math.sin(self._phase * 1.7 + 0.6) * 3.2
+        leg_pen = QPen(red_dark, 13.0, Qt.SolidLine, Qt.RoundCap)
+        painter.setPen(leg_pen)
+        painter.drawLine(
+            QPointF(cx - 12.0, seat - 2.0), QPointF(cx - 20.0, seat + 40.0)
+        )
+        painter.drawLine(
+            QPointF(cx - 20.0, seat + 40.0),
+            QPointF(cx - 19.0 + swing_left, seat + 70.0),
+        )
+        painter.drawLine(
+            QPointF(cx + 12.0, seat - 2.0), QPointF(cx + 22.0, seat + 38.0)
+        )
+        painter.drawLine(
+            QPointF(cx + 22.0, seat + 38.0),
+            QPointF(cx + 23.0 + swing_right, seat + 68.0),
+        )
+
+        # Валенки.
+        painter.setPen(Qt.NoPen)
+        for offset_x, offset_y, angle in (
+            (cx - 19.0 + swing_left, seat + 70.0, -7.0),
+            (cx + 23.0 + swing_right, seat + 68.0, 7.0),
+        ):
+            painter.save()
+            painter.translate(offset_x, offset_y)
+            painter.rotate(angle)
+            painter.setBrush(boot)
+            painter.drawRoundedRect(QRectF(-10.0, -12.0, 20.0, 27.0), 8.0, 8.0)
+            painter.setBrush(QColor("#5E1010"))
+            painter.drawEllipse(QRectF(-13.0, 4.0, 26.0, 13.0))
+            painter.restore()
+
+        # Снежный карниз: ноги уходят за его передний край и свисают вниз.
+        snow_top = QColor(255, 255, 255)
+        snow_bottom = QColor(214, 227, 245) if not dark else QColor(198, 213, 235)
+        snow_grad = QLinearGradient(0.0, seat - 8.0, 0.0, seat + 16.0)
+        snow_grad.setColorAt(0.0, snow_top)
+        snow_grad.setColorAt(1.0, snow_bottom)
+        painter.setBrush(snow_grad)
+        painter.drawEllipse(QPointF(cx - 4.0, seat + 6.0), 52.0, 11.0)
+        painter.drawEllipse(QPointF(cx + 30.0, seat + 4.0), 22.0, 8.0)
+        painter.drawEllipse(QPointF(cx - 38.0, seat + 5.0), 18.0, 7.0)
+        painter.setBrush(
+            QColor(226, 236, 250) if not dark else QColor(186, 203, 228)
+        )
+        painter.drawEllipse(QPointF(cx, seat + 11.0), 52.0, 6.0)
+
+        # Шуба: трапеция с белой опушкой по низу.
+        coat = QPainterPath()
+        coat.moveTo(cx - 27.0, seat - 50.0)
+        coat.quadTo(cx - 31.0, seat - 22.0, cx - 30.0, seat + 2.0)
+        coat.quadTo(cx, seat + 11.0, cx + 30.0, seat + 2.0)
+        coat.quadTo(cx + 31.0, seat - 22.0, cx + 27.0, seat - 50.0)
+        coat.quadTo(cx, seat - 58.0, cx - 27.0, seat - 50.0)
+        coat.closeSubpath()
+        coat_grad = QLinearGradient(cx - 30.0, 0.0, cx + 30.0, 0.0)
+        coat_grad.setColorAt(0.0, red_dark)
+        coat_grad.setColorAt(0.5, red_light)
+        coat_grad.setColorAt(1.0, red_dark)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(coat_grad)
+        painter.drawPath(coat)
+
+        hem = QPainterPath()
+        hem.moveTo(cx - 30.0, seat - 2.0)
+        hem.quadTo(cx, seat + 7.0, cx + 30.0, seat - 2.0)
+        hem.lineTo(cx + 30.0, seat + 6.0)
+        hem.quadTo(cx, seat + 15.0, cx - 30.0, seat + 6.0)
+        hem.closeSubpath()
+        painter.setBrush(fur)
+        painter.drawPath(hem)
+
+        # Белая полоса по борту.
+        trim = QPainterPath()
+        trim.moveTo(cx - 5.0, seat - 49.0)
+        trim.lineTo(cx + 5.0, seat - 49.0)
+        trim.lineTo(cx + 7.0, seat + 4.0)
+        trim.lineTo(cx - 7.0, seat + 4.0)
+        trim.closeSubpath()
+        painter.setBrush(fur)
+        painter.drawPath(trim)
+
+        # Пояс с пряжкой.
+        painter.setBrush(QColor("#701414"))
+        painter.drawRect(QRectF(cx - 30.0, seat - 26.0, 60.0, 8.0))
+        painter.setBrush(gold)
+        painter.drawRect(QRectF(cx - 6.0, seat - 28.0, 12.0, 13.0))
+        painter.setBrush(QColor("#701414"))
+        painter.drawRect(QRectF(cx - 2.5, seat - 24.5, 5.0, 6.0))
+
+        # Руки лежат на карнизе.
+        arm_pen = QPen(red, 8.0, Qt.SolidLine, Qt.RoundCap)
+        painter.setPen(arm_pen)
+        painter.drawLine(
+            QPointF(cx - 26.0, seat - 46.0), QPointF(cx - 40.0, seat - 8.0)
+        )
+        painter.drawLine(
+            QPointF(cx + 26.0, seat - 46.0), QPointF(cx + 40.0, seat - 8.0)
+        )
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(fur)
+        painter.drawEllipse(QPointF(cx - 41.0, seat - 7.0), 6.0, 5.0)
+        painter.drawEllipse(QPointF(cx + 41.0, seat - 7.0), 6.0, 5.0)
+
+        # Голова и борода.
+        painter.setBrush(skin)
+        painter.drawEllipse(QPointF(cx, head_y), 17.0, 17.0)
+        beard = QPainterPath()
+        beard.moveTo(cx - 15.0, head_y + 2.0)
+        beard.cubicTo(
+            cx - 20.0, head_y + 18.0,
+            cx - 9.0, head_y + 34.0, cx, head_y + 36.0,
+        )
+        beard.cubicTo(
+            cx + 9.0, head_y + 34.0,
+            cx + 20.0, head_y + 18.0, cx + 15.0, head_y + 2.0,
+        )
+        beard.closeSubpath()
+        painter.setBrush(fur)
+        painter.drawPath(beard)
+
+        # Усы, нос, глаза и румянец.
+        painter.drawEllipse(QPointF(cx - 6.0, head_y + 10.0), 7.5, 4.0)
+        painter.drawEllipse(QPointF(cx + 6.0, head_y + 10.0), 7.5, 4.0)
+        painter.setBrush(QColor("#E9A17A"))
+        painter.drawEllipse(QPointF(cx, head_y + 5.0), 3.4, 3.0)
+        painter.setBrush(coal)
+        painter.drawEllipse(QPointF(cx - 6.5, head_y - 2.0), 1.8, 2.0)
+        painter.drawEllipse(QPointF(cx + 6.5, head_y - 2.0), 1.8, 2.0)
+        rosy = QColor(cheek)
+        rosy.setAlpha(120)
+        painter.setBrush(rosy)
+        painter.drawEllipse(QPointF(cx - 9.5, head_y + 3.0), 4.0, 3.0)
+        painter.drawEllipse(QPointF(cx + 9.5, head_y + 3.0), 4.0, 3.0)
+
+        # Красная шапка с белой опушкой и помпоном.
+        painter.setBrush(red)
+        hat = QPainterPath()
+        hat.moveTo(cx - 18.0, head_y - 13.0)
+        hat.quadTo(cx - 14.0, head_y - 30.0, cx + 2.0, head_y - 33.0)
+        hat.quadTo(cx + 15.0, head_y - 31.0, cx + 18.0, head_y - 13.0)
+        hat.closeSubpath()
+        painter.drawPath(hat)
+        painter.setBrush(fur)
+        painter.drawRoundedRect(
+            QRectF(cx - 20.0, head_y - 18.0, 40.0, 9.0), 4.5, 4.5
+        )
+        pom_x = cx + 12.0 + math.sin(self._phase * 1.3) * 2.0
+        painter.drawEllipse(QPointF(pom_x, head_y - 34.0), 6.0, 6.0)
+
+        # Немного искрящегося снега вокруг.
+        sparkle_blue = QColor(150, 190, 235, 200) if not dark else QColor(180, 210, 245, 200)
+        painter.setPen(Qt.NoPen)
+        for index, (px, py, radius) in enumerate(
+            (
+                (18.0, 60.0, 2.0),
+                (146.0, 52.0, 1.6),
+                (152.0, 96.0, 2.2),
+                (40.0, 158.0, 1.6),
+                (132.0, 176.0, 2.0),
+                (96.0, 200.0, 1.4),
+            )
+        ):
+            alpha = 70 + int(
+                110 * abs(math.sin(self._phase * 1.9 + index * 1.3))
+            )
+            color = QColor(sparkle_blue)
+            color.setAlpha(min(230, alpha))
+            painter.setBrush(color)
+            painter.drawEllipse(QPointF(px, py), radius, radius)
+

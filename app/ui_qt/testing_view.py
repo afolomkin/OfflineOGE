@@ -21,6 +21,7 @@ from app.core.error_log import log_ui_error
 from app.core.offline_exchange import import_test_from_file, PACKAGE_EXTENSION
 from app.core.utils import Utils
 from app.testing.adaptive_variant import build_adaptive_variant
+from app.ui_qt import new_year as ui_new_year
 from app.ui_qt.design.widgets import (
     Card,
     build_header,
@@ -68,6 +69,7 @@ class TestingView(QWidget):
         self._prep_worker: TestPrepWorker | None = None
         self._preparing = False
         self._build_ui()
+        self._build_santa()
 
     def _build_ui(self):
         page_background(self)
@@ -165,6 +167,43 @@ class TestingView(QWidget):
         outer.addStretch(1)
 
         self._load_classes()
+
+    # ----------------------------------------------- новогоднее украшение
+    def _build_santa(self) -> None:
+        """Дед Мороз в правом верхнем углу страницы (можно отключить)."""
+        self._santa = ui_new_year.CornerSantaOverlay(
+            self,
+            enabled=ui_new_year.load_santa(getattr(_state, "filepath", "")),
+        )
+        self._santa.place()
+        try:
+            from app.ui_qt.bridge import app_bridge
+
+            app_bridge.effects_changed.connect(self._reload_santa)
+        except Exception:  # noqa: BLE001 — украшение не важнее запуска
+            pass
+
+    def _sync_santa(self) -> None:
+        overlay = getattr(self, "_santa", None)
+        if overlay is not None:
+            overlay.place()
+
+    def _reload_santa(self) -> None:
+        """Администратор переключил режим — применяем без перезапуска."""
+        overlay = getattr(self, "_santa", None)
+        if overlay is None:
+            return
+        overlay.set_enabled(
+            ui_new_year.load_santa(getattr(_state, "filepath", ""))
+        )
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._sync_santa()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._sync_santa()
 
     def _load_classes(self):
         # Селектор только что прочитал учеников в конструкторе: повторное
