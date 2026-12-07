@@ -6,7 +6,7 @@ import random
 import sqlite3
 from datetime import datetime
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QDateEdit, QMessageBox
@@ -94,6 +94,8 @@ class TestingView(QWidget):
         card = Card(margins=(24, 20, 24, 20), spacing=16)
         card.setMinimumWidth(460)
         card.setMaximumWidth(640)
+        #: К верхнему правому углу этой карточки «сядет» Дед Мороз.
+        self._card = card
 
         title = QLabel("Данные ученика")
         title.setStyleSheet(
@@ -170,12 +172,16 @@ class TestingView(QWidget):
 
     # ----------------------------------------------- новогоднее украшение
     def _build_santa(self) -> None:
-        """Дед Мороз в правом верхнем углу страницы (можно отключить)."""
+        """Дед Мороз на верхнем углу карточки ученика (можно отключить)."""
         self._santa = ui_new_year.CornerSantaOverlay(
             self,
             enabled=ui_new_year.load_santa(getattr(_state, "filepath", "")),
+            anchor=getattr(self, "_card", None),
         )
         self._santa.place()
+        # Раскладка страницы готова не сразу: ставим фигуру ещё раз, когда
+        # карточка получила настоящие координаты.
+        QTimer.singleShot(0, self._sync_santa)
         try:
             from app.ui_qt.bridge import app_bridge
 
@@ -200,10 +206,13 @@ class TestingView(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._sync_santa()
+        # Раскладка могла ещё не пересчитать карточку — повторим после неё.
+        QTimer.singleShot(0, self._sync_santa)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         self._sync_santa()
+        QTimer.singleShot(0, self._sync_santa)
 
     def _load_classes(self):
         # Селектор только что прочитал учеников в конструкторе: повторное

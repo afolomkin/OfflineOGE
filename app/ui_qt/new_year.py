@@ -7,9 +7,9 @@
 * ползёт на четвереньках в обратную сторону;
 * ставит лестницу, залезает по ней, машет и уходит.
 
-Отдельно на странице выбора ученика («Тестирование») в правом верхнем
-углу сидит Дед Мороз и свесил ноги — это лёгкая картинка-украшение,
-которая тоже не ловит мышь.
+Отдельно на странице выбора ученика («Тестирование») на верхнем правом
+углу карточки «Данные ученика» сидит Дед Мороз и свесил ноги — это лёгкая
+картинка-украшение, которая тоже не ловит мышь.
 
 Оба режима общие для всех компьютеров сети: они хранятся в таблице
 ``settings`` под ключами ``ui_test_newyear`` и ``ui_test_santa`` и
@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 import random
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QLinearGradient,
@@ -696,7 +696,7 @@ class NewYearOverlay(QWidget):
 
 
 class CornerSantaOverlay(QWidget):
-    """Дед Мороз сидит на снежном карнизе в правом верхнем углу страницы.
+    """Дед Мороз сидит на верхнем правом углу карточки «Данные ученика».
 
     Картинка рисуется вектором, поэтому не зависит от набора иконок и
     масштаба экрана. Слой прозрачен для мыши: выбор класса, ФИО и кнопки
@@ -716,6 +716,13 @@ class CornerSantaOverlay(QWidget):
     MARGIN_RIGHT = 8
     MARGIN_TOP = 0
 
+    #: Насколько центр фигуры смещён влево от правого края карточки.
+    ANCHOR_SHIFT_X = 12
+
+    #: Доля высоты виджета до линии «сидения» — по ней фигура ставится на
+    #: верхнюю кромку карточки.
+    SEAT_RATIO = 0.58
+
     #: На совсем узкой странице украшение не показываем.
     MIN_PAGE_WIDTH = 420
 
@@ -723,6 +730,7 @@ class CornerSantaOverlay(QWidget):
         self,
         parent: QWidget | None = None,
         enabled: bool = DEFAULT_SANTA,
+        anchor: QWidget | None = None,
     ):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
@@ -730,6 +738,7 @@ class CornerSantaOverlay(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setFocusPolicy(Qt.NoFocus)
         self.setFixedSize(self.WIDTH, self.HEIGHT)
+        self._anchor = anchor
         self._enabled = bool(enabled)
         self._phase = 0.0
         self._timer = QTimer(self)
@@ -755,19 +764,28 @@ class CornerSantaOverlay(QWidget):
             self._timer.stop()
             self.hide()
 
+    def set_anchor(self, anchor: QWidget | None) -> None:
+        self._anchor = anchor
+        self.place()
+
     def place(self) -> None:
-        """Ставит картинку в правый верхний угол родительской страницы."""
+        """Ставит фигуру на верхнюю кромку карточки, свесив ноги вниз."""
         parent = self.parentWidget()
         if parent is None:
             return
-        available = parent.width()
-        if available < self.MIN_PAGE_WIDTH:
+        if parent.width() < self.MIN_PAGE_WIDTH:
             self.hide()
             return
-        self.move(
-            max(0, available - self.width() - self.MARGIN_RIGHT),
-            self.MARGIN_TOP,
-        )
+        anchor = self._anchor
+        if anchor is not None and anchor.parentWidget() is parent:
+            corner = anchor.mapTo(parent, QPoint(0, 0))
+            right = corner.x() + anchor.width()
+            x = right - self.ANCHOR_SHIFT_X - self.width() // 2
+            y = corner.y() - int(round(self.height() * self.SEAT_RATIO))
+        else:
+            x = parent.width() - self.width() - self.MARGIN_RIGHT
+            y = self.MARGIN_TOP
+        self.move(max(0, x), max(0, y))
         if self._enabled and parent.isVisible():
             self.show()
             self.raise_()
