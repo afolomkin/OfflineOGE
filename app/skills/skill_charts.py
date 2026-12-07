@@ -230,15 +230,16 @@ def _collect_skills(data: dict, task_types: list[int], db_path: str):
         if str(task_type) in data:
             all_skills.update(data[str(task_type)].keys())
 
-    conn = None
     try:
         if os.path.isfile(db_path):
-            conn = sqlite3.connect(db_path)
-            # Только SELECT: база справочника может быть эталонной копией.
-            rows = conn.execute(
-                "SELECT skill_id, skill_name FROM skills "
-                "WHERE task_type IS NOT NULL AND task_type != 0"
-            ).fetchall()
+            from app.core.db_pool import read_connection
+
+            with read_connection(db_path) as conn:
+                # Только SELECT: база справочника может быть эталонной копией.
+                rows = conn.execute(
+                    "SELECT skill_id, skill_name FROM skills "
+                    "WHERE task_type IS NOT NULL AND task_type != 0"
+                ).fetchall()
             skill_names = {}
             for sid, name in rows:
                 key = str(sid)
@@ -250,9 +251,6 @@ def _collect_skills(data: dict, task_types: list[int], db_path: str):
             skill_names = {s: f"Навык {s}" for s in sorted(all_skills)}
     except sqlite3.Error:
         skill_names = {s: f"Навык {s}" for s in sorted(all_skills)}
-    finally:
-        if conn is not None:
-            conn.close()
 
     return sorted(skill_names), skill_names
 

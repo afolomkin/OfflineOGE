@@ -235,14 +235,15 @@ class DraftsPage(QWidget):
         test_id = session_info.get("test_id")
         if test_id:
             try:
-                conn = sqlite3.connect(db_path())
-                cur = conn.cursor()
-                cur.execute(
-                    "SELECT tasks, total_score, grade FROM test_history WHERE id = ?",
-                    (test_id,),
-                )
-                row = cur.fetchone()
-                conn.close()
+                from app.core.db_pool import read_connection
+
+                with read_connection(db_path()) as conn:
+                    cur = conn.cursor()
+                    cur.execute(
+                        "SELECT tasks, total_score, grade FROM test_history WHERE id = ?",
+                        (test_id,),
+                    )
+                    row = cur.fetchone()
                 if row and row[0]:
                     session_info["tasks"] = json.loads(row[0])
                     session_info["total_score"] = row[1]

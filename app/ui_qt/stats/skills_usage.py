@@ -132,11 +132,12 @@ class SkillsUsagePage(QWidget):
 
     def _load_report(self) -> None:
         try:
-            conn = sqlite3.connect(self.db)
-            cur = conn.cursor()
-            cur.execute(QUERY)
-            self._rows = cur.fetchall()
-            conn.close()
+            from app.core.db_pool import read_connection
+
+            with read_connection(self.db) as conn:
+                cur = conn.cursor()
+                cur.execute(QUERY)
+                self._rows = cur.fetchall()
         except Exception as exc:
             self._rows = []
             QMessageBox.critical(self, "Ошибка", f"Ошибка загрузки данных: {exc}")
@@ -191,11 +192,12 @@ class SkillsUsagePage(QWidget):
         if not filename:
             return
         try:
-            conn = sqlite3.connect(self.db)
-            cur = conn.cursor()
-            cur.execute(QUERY)
-            rows = cur.fetchall()
-            conn.close()
+            from app.core.db_pool import read_connection
+
+            with read_connection(self.db) as conn:
+                cur = conn.cursor()
+                cur.execute(QUERY)
+                rows = cur.fetchall()
             with open(filename, "w", encoding="utf-8-sig", newline="") as f:
                 writer = csv.writer(f)
                 writer.writerow(

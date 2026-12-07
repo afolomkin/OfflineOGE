@@ -197,27 +197,28 @@ class SkillTasksDialog(QDialog):
 
     def _load_tasks(self, skill_id: int) -> None:
         try:
-            conn = sqlite3.connect(db_path())
-            cur = conn.cursor()
-            # Выключенные задания и «сироты» из task_skills не показываем:
-            # сейчас это старые задания, оставшиеся после импорта.
-            cur.execute(
-                "SELECT DISTINCT ts.task_id, t.level, t.answer"
-                " FROM task_skills ts LEFT JOIN tasks t ON ts.task_id = t.image_path"
-                " WHERE ts.skill_id = ?"
-                "   AND t.image_path IS NOT NULL AND COALESCE(t.active, 1) = 1"
-                " ORDER BY ts.task_id",
-                (skill_id,),
-            )
-            for task_id, level, answer in cur.fetchall():
-                self.tasks.append(
-                    {
-                        "task_id": task_id,
-                        "level": level if level is not None else 0,
-                        "answer": answer or "",
-                    }
+            from app.core.db_pool import read_connection
+
+            with read_connection(db_path()) as conn:
+                cur = conn.cursor()
+                # Выключенные задания и «сироты» из task_skills не показываем:
+                # сейчас это старые задания, оставшиеся после импорта.
+                cur.execute(
+                    "SELECT DISTINCT ts.task_id, t.level, t.answer"
+                    " FROM task_skills ts LEFT JOIN tasks t ON ts.task_id = t.image_path"
+                    " WHERE ts.skill_id = ?"
+                    "   AND t.image_path IS NOT NULL AND COALESCE(t.active, 1) = 1"
+                    " ORDER BY ts.task_id",
+                    (skill_id,),
                 )
-            conn.close()
+                for task_id, level, answer in cur.fetchall():
+                    self.tasks.append(
+                        {
+                            "task_id": task_id,
+                            "level": level if level is not None else 0,
+                            "answer": answer or "",
+                        }
+                    )
         except Exception as exc:
             print(f"[SkillTasksDialog] ошибка загрузки: {exc}")
 

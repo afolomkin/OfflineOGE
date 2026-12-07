@@ -387,18 +387,18 @@ def cleanup_orphan_drafts(filepath: str) -> int:
     main_conn = None
     drafts_conn = None
     try:
-        main_conn = sqlite3.connect(main_db_path, timeout=15)
-        main_cur = main_conn.cursor()
-        main_cur.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='test_history'"
-        )
-        if not main_cur.fetchone():
-            return 0
+        from app.core.db_pool import read_connection
 
-        main_cur.execute("SELECT id FROM test_history WHERE id IS NOT NULL")
-        existing_ids = {int(row[0]) for row in main_cur.fetchall()}
-        main_conn.close()
-        main_conn = None
+        with read_connection(main_db_path, timeout=15) as main_conn:
+            main_cur = main_conn.cursor()
+            main_cur.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='test_history'"
+            )
+            if not main_cur.fetchone():
+                return 0
+
+            main_cur.execute("SELECT id FROM test_history WHERE id IS NOT NULL")
+            existing_ids = {int(row[0]) for row in main_cur.fetchall()}
 
         drafts_conn = sqlite3.connect(drafts_path, timeout=15)
         drafts_cur = drafts_conn.cursor()

@@ -157,12 +157,12 @@ class SkillsCoveragePage(QWidget):
         layout.addWidget(self.table, 1)
 
     def _fetch_rows(self) -> list[tuple]:
-        conn = sqlite3.connect(self.db)
-        cur = conn.cursor()
-        cur.execute(FETCH_QUERY)
-        rows = cur.fetchall()
-        conn.close()
-        return rows
+        from app.core.db_pool import read_connection
+
+        with read_connection(self.db) as conn:
+            cur = conn.cursor()
+            cur.execute(FETCH_QUERY)
+            return cur.fetchall()
 
     def _load_report(self) -> None:
         max_tasks = self.threshold_spin.value()
