@@ -60,8 +60,9 @@ def available_years(db_path: str) -> list[str]:
     if not os.path.exists(db_path):
         return []
     try:
-        conn = sqlite3.connect(db_path, timeout=15)
-        try:
+        from app.core.db_pool import read_connection
+
+        with read_connection(db_path, timeout=15) as conn:
             for table in ("students", "test_history"):
                 try:
                     rows = conn.execute(
@@ -73,8 +74,6 @@ def available_years(db_path: str) -> list[str]:
                     text = str(value or "").strip()
                     if text:
                         years.add(text)
-        finally:
-            conn.close()
     except sqlite3.Error as exc:  # noqa: BLE001 — отчёт не должен падать
         print(f"[class_year_compare] years: {exc}")
     return sorted(years, reverse=True)
@@ -288,13 +287,12 @@ def _load_catalog(db_path: str) -> dict[str, tuple[str, int]]:
     if not os.path.exists(db_path):
         return catalog
     try:
-        conn = sqlite3.connect(db_path, timeout=15)
-        try:
+        from app.core.db_pool import read_connection
+
+        with read_connection(db_path, timeout=15) as conn:
             rows = conn.execute(
                 "SELECT skill_id, skill_name, task_type FROM skills"
             ).fetchall()
-        finally:
-            conn.close()
     except sqlite3.Error as exc:  # noqa: BLE001
         print(f"[class_year_compare] skills catalog: {exc}")
         return catalog
@@ -319,15 +317,14 @@ def _load_student_skills(
     if not year or not os.path.exists(db_path):
         return grouped
     try:
-        conn = sqlite3.connect(db_path, timeout=15)
-        try:
+        from app.core.db_pool import read_connection
+
+        with read_connection(db_path, timeout=15) as conn:
             rows = conn.execute(
                 "SELECT id, COALESCE(klass, '') FROM students "
                 "WHERE academic_year = ? AND COALESCE(klass, '') <> ''",
                 (year,),
             ).fetchall()
-        finally:
-            conn.close()
     except sqlite3.Error as exc:  # noqa: BLE001
         print(f"[class_year_compare] student skills {year}: {exc}")
         return grouped

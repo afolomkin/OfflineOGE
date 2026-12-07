@@ -670,7 +670,9 @@ class TestingView(QWidget):
         if own_connection:
             if not db_path or not os.path.exists(db_path):
                 return None, None, None
-            conn = sqlite3.connect(db_path, timeout=5)
+            from app.core.db_pool import open_read_connection
+
+            conn = open_read_connection(db_path, timeout=5)
         else:
             conn = connection
         try:

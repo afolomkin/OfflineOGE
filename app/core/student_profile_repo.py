@@ -319,10 +319,10 @@ def level_title(level: int) -> str:
 def _connect_readonly(db_path: str) -> sqlite3.Connection | None:
     if not os.path.exists(db_path):
         return None
-    path = os.path.abspath(db_path).replace(os.sep, "/")
-    uri = sqlite_uri(path)
     try:
-        conn = sqlite3.connect(uri, uri=True, timeout=3)
+        from app.core.db_pool import open_read_connection
+
+        conn = open_read_connection(db_path, timeout=3)
     except sqlite3.Error:
         try:
             conn = sqlite3.connect(db_path, timeout=3)

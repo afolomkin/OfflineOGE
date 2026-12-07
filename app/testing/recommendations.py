@@ -85,44 +85,44 @@ def _load_skills_data(db_path: str, task_ids: list[str] | None = None) -> dict:
     if not os.path.exists(db_path):
         return result
     try:
-        conn = sqlite3.connect(db_path)
-        c = conn.cursor()
+        from app.core.db_pool import read_connection
 
-        # skills table
-        try:
-            c.execute("SELECT skill_id, task_type, skill_name FROM skills")
-            for sid, tt, sname in c.fetchall():
-                result["skill_map"][sid] = sname
-                result["type_skills"].setdefault(tt, []).append((sid, sname))
-        except sqlite3.OperationalError:
-            pass
+        with read_connection(db_path) as conn:
+            c = conn.cursor()
 
-        # task_skills table
-        try:
-            if task_ids is None:
-                # ORDER BY rowid — порядок навыков внутри задания не должен
-                # зависеть от плана запроса (раньше его задавал скан таблицы).
-                c.execute(
-                    "SELECT task_id, skill_id, weight FROM task_skills ORDER BY rowid"
-                )
-                for tid, sid, w in c.fetchall():
-                    result["task_skills"].setdefault(tid, []).append((sid, w))
-            else:
-                unique_ids = list(dict.fromkeys(task_ids))
-                for start in range(0, len(unique_ids), SQL_CHUNK_SIZE):
-                    chunk = unique_ids[start : start + SQL_CHUNK_SIZE]
-                    placeholders = ",".join("?" for _ in chunk)
+            # skills table
+            try:
+                c.execute("SELECT skill_id, task_type, skill_name FROM skills")
+                for sid, tt, sname in c.fetchall():
+                    result["skill_map"][sid] = sname
+                    result["type_skills"].setdefault(tt, []).append((sid, sname))
+            except sqlite3.OperationalError:
+                pass
+
+            # task_skills table
+            try:
+                if task_ids is None:
+                    # ORDER BY rowid — порядок навыков внутри задания не должен
+                    # зависеть от плана запроса (раньше его задавал скан таблицы).
                     c.execute(
-                        "SELECT task_id, skill_id, weight FROM task_skills "
-                        f"WHERE task_id IN ({placeholders}) ORDER BY rowid",
-                        chunk,
+                        "SELECT task_id, skill_id, weight FROM task_skills ORDER BY rowid"
                     )
                     for tid, sid, w in c.fetchall():
                         result["task_skills"].setdefault(tid, []).append((sid, w))
-        except sqlite3.OperationalError:
-            pass
-
-        conn.close()
+                else:
+                    unique_ids = list(dict.fromkeys(task_ids))
+                    for start in range(0, len(unique_ids), SQL_CHUNK_SIZE):
+                        chunk = unique_ids[start : start + SQL_CHUNK_SIZE]
+                        placeholders = ",".join("?" for _ in chunk)
+                        c.execute(
+                            "SELECT task_id, skill_id, weight FROM task_skills "
+                            f"WHERE task_id IN ({placeholders}) ORDER BY rowid",
+                            chunk,
+                        )
+                        for tid, sid, w in c.fetchall():
+                            result["task_skills"].setdefault(tid, []).append((sid, w))
+            except sqlite3.OperationalError:
+                pass
     except Exception:
         pass
     return result
@@ -133,11 +133,12 @@ def _load_student_skills(db_path: str, student_id: int) -> dict[str, float]:
     if not os.path.exists(db_path):
         return {}
     try:
-        conn = sqlite3.connect(db_path)
-        c = conn.cursor()
-        c.execute("SELECT skills FROM students WHERE id = ?", (student_id,))
-        row = c.fetchone()
-        conn.close()
+        from app.core.db_pool import read_connection
+
+        with read_connection(db_path) as conn:
+            c = conn.cursor()
+            c.execute("SELECT skills FROM students WHERE id = ?", (student_id,))
+            row = c.fetchone()
         if row and row[0]:
             return json.loads(row[0])
     except Exception:

@@ -107,7 +107,12 @@ def _query_task_skills(db_path, unique_ids: list[str], connection):
     """Читает навыки заданий чанками; исключения не глушит (не кэшируются)."""
     result: dict[str, list[tuple[int, float, str]]] = {}
     own_connection = connection is None
-    conn = connection if connection is not None else sqlite3.connect(db_path)
+    if own_connection:
+        from app.core.db_pool import open_read_connection
+
+        conn = open_read_connection(db_path)
+    else:
+        conn = connection
     try:
         cursor = conn.cursor()
         for start in range(0, len(unique_ids), SQL_CHUNK_SIZE):
