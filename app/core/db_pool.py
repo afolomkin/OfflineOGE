@@ -5,6 +5,7 @@ import os
 import sqlite3
 import threading
 import weakref
+from contextlib import contextmanager
 from dataclasses import dataclass
 from urllib.parse import quote
 
@@ -237,6 +238,19 @@ def open_read_connection(
         except sqlite3.Error:
             pass
     return connection
+
+
+@contextmanager
+def read_connection(filepath: str, *, timeout: float = READ_TIMEOUT):
+    """Короткое read-only соединение; всегда закрывается после использования."""
+    connection = open_read_connection(filepath, timeout=timeout)
+    try:
+        yield connection
+    finally:
+        try:
+            connection.close()
+        except sqlite3.Error:
+            pass
 
 
 def close_connection(filepath: str | None = None) -> None:
