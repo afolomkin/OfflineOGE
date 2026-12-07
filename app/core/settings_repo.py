@@ -87,15 +87,14 @@ def get_settings(
     if is_degraded():
         timeout = min(timeout, DEGRADED_TIMEOUT)
     try:
-        conn = sqlite3.connect(db_path, timeout=timeout)
-        try:
+        from app.core.db_pool import read_connection
+
+        with read_connection(db_path, timeout=timeout) as conn:
             placeholders = ",".join("?" for _ in key_list)
             rows = conn.execute(
                 f"SELECT key, value FROM settings WHERE key IN ({placeholders})",
                 key_list,
             ).fetchall()
-        finally:
-            conn.close()
     except sqlite3.Error:
         return {}
     return {str(key): str(value) for key, value in rows if value is not None}
@@ -131,11 +130,10 @@ def preload_settings(base_path: str = "", *, timeout: float = 15.0) -> int:
     if is_degraded():
         timeout = min(timeout, DEGRADED_TIMEOUT)
     try:
-        conn = sqlite3.connect(db_path, timeout=timeout)
-        try:
+        from app.core.db_pool import read_connection
+
+        with read_connection(db_path, timeout=timeout) as conn:
             rows = conn.execute("SELECT key, value FROM settings").fetchall()
-        finally:
-            conn.close()
     except sqlite3.Error:
         return 0
     _preloaded_values = {
@@ -181,14 +179,13 @@ def get_setting(
     if not os.path.exists(db_path):
         return default
     try:
-        # Соединение из пула: одно открытие файла на десяток настроек
-        # вместо отдельного подключения к сетевой базе на каждый ключ.
-        conn = get_connection(db_path, timeout=timeout)
-        row = conn.execute(
-            "SELECT value FROM settings WHERE key = ?", (key,)
-        ).fetchone()
+        from app.core.db_pool import read_connection
+
+        with read_connection(db_path, timeout=timeout) as conn:
+            row = conn.execute(
+                "SELECT value FROM settings WHERE key = ?", (key,)
+            ).fetchone()
     except sqlite3.Error:
-        close_connection(db_path)
         return default
     if row is None:
         return default

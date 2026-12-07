@@ -10,6 +10,7 @@ from app.core.db_pool import (
     SCREEN_TIMEOUT,
     close_connection,
     get_connection,
+    read_connection,
 )
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage, normalize_task_rel_path
@@ -613,8 +614,7 @@ def list_tasks(base_path):
     """Возвращает все задания из таблицы tasks."""
     db_path = get_database_path(base_path)
     ensure_tasks_table(db_path)
-    try:
-        conn = get_connection(db_path)
+    with read_connection(db_path) as conn:
         rows = conn.execute(
             """
             SELECT id, image_path, answer, level, reference_level, active
@@ -622,9 +622,6 @@ def list_tasks(base_path):
             ORDER BY id
             """
         ).fetchall()
-    except sqlite3.Error:
-        _reset_connection(db_path)
-        raise
     return [
         {
             "id": int(task_id),
@@ -645,12 +642,8 @@ def count_tasks(base_path, *, timeout=SCREEN_TIMEOUT, active_only=False):
     sql = "SELECT COUNT(*) FROM tasks"
     if active_only:
         sql += " WHERE active = 1"
-    try:
-        conn = get_connection(db_path, timeout=timeout)
+    with read_connection(db_path, timeout=timeout) as conn:
         return int(conn.execute(sql).fetchone()[0])
-    except sqlite3.Error:
-        _reset_connection(db_path)
-        raise
 
 
 def get_answer_map(base_path):
@@ -671,13 +664,12 @@ def list_skill_catalog(base_path):
     """
     db_path = get_database_path(base_path)
     try:
-        conn = get_connection(db_path)
-        rows = conn.execute(
-            "SELECT skill_id, skill_name, task_type FROM skills "
-            "ORDER BY task_type, skill_name COLLATE NOCASE"
-        ).fetchall()
+        with read_connection(db_path) as conn:
+            rows = conn.execute(
+                "SELECT skill_id, skill_name, task_type FROM skills "
+                "ORDER BY task_type, skill_name COLLATE NOCASE"
+            ).fetchall()
     except sqlite3.Error:
-        _reset_connection(db_path)
         return []
     return [
         (int(skill_id), str(skill_name), int(task_type))
@@ -690,12 +682,11 @@ def get_task_skill_map(base_path):
     db_path = get_database_path(base_path)
     result: dict[str, set[int]] = {}
     try:
-        conn = get_connection(db_path)
-        rows = conn.execute(
-            "SELECT task_id, skill_id FROM task_skills"
-        ).fetchall()
+        with read_connection(db_path) as conn:
+            rows = conn.execute(
+                "SELECT task_id, skill_id FROM task_skills"
+            ).fetchall()
     except sqlite3.Error:
-        _reset_connection(db_path)
         return result
     for task_id, skill_id in rows:
         path = normalize_image_path(task_id)
@@ -708,8 +699,7 @@ def list_task_skills(base_path, task_id):
     """Микронавыки одного задания: ``[(skill_id, название, weight), ...]``."""
     db_path = get_database_path(base_path)
     path = normalize_image_path(task_id)
-    try:
-        conn = get_connection(db_path)
+    with read_connection(db_path) as conn:
         rows = conn.execute(
             """
             SELECT ts.skill_id, s.skill_name, ts.weight
@@ -720,9 +710,6 @@ def list_task_skills(base_path, task_id):
             """,
             (path,),
         ).fetchall()
-    except sqlite3.Error:
-        _reset_connection(db_path)
-        raise
     return [
         (int(skill_id), str(skill_name), float(weight))
         for skill_id, skill_name, weight in rows

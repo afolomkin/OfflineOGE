@@ -57,6 +57,10 @@ class MessageManager:
         """
         return db_pool.get_connection(self.db_path, timeout=TIMEOUT)
 
+    def read_connection(self):
+        """Короткое read-only соединение для опроса и чтения сообщений."""
+        return db_pool.read_connection(self.db_path, timeout=TIMEOUT)
+
     def _reply_column_exists(self, cursor) -> bool:
         """Наличие колонки reply_to_message_id (один PRAGMA на экземпляр)."""
         if self._has_reply_column is None:
@@ -119,75 +123,75 @@ class MessageManager:
         Returns:
             Список словарей с сообщениями
         """
-        conn = self.get_connection()
-        cursor = conn.cursor()
+        with self.read_connection() as conn:
+            cursor = conn.cursor()
 
-        has_reply = self._reply_column_exists(cursor)
+            has_reply = self._reply_column_exists(cursor)
 
-        if after_id is None:
-            # Без after_id нужны последние `limit` сообщений, а не первые:
-            # иначе в длинной переписке новые сообщения никогда не подгружаются.
-            if has_reply:
-                cursor.execute("""
-                    SELECT m.message_id, m.sender_type, m.sender_id, m.student_id,
-                           m.message_text, m.timestamp, m.is_read, m.task_image,
-                           m.reply_to_message_id,
-                           r.message_text as reply_to_text,
-                           r.sender_type as reply_to_sender_type,
-                           r.task_image as reply_to_task_image
-                    FROM (
-                        SELECT message_id FROM messages
-                        WHERE student_id = ?
-                        ORDER BY timestamp DESC, message_id DESC
-                        LIMIT ?
-                    ) newest
-                    JOIN messages m ON m.message_id = newest.message_id
-                    LEFT JOIN messages r ON m.reply_to_message_id = r.message_id
-                    ORDER BY m.timestamp ASC, m.message_id ASC
-                """, (student_id, limit))
+            if after_id is None:
+                # Без after_id нужны последние `limit` сообщений, а не первые:
+                # иначе в длинной переписке новые сообщения никогда не подгружаются.
+                if has_reply:
+                    cursor.execute("""
+                        SELECT m.message_id, m.sender_type, m.sender_id, m.student_id,
+                               m.message_text, m.timestamp, m.is_read, m.task_image,
+                               m.reply_to_message_id,
+                               r.message_text as reply_to_text,
+                               r.sender_type as reply_to_sender_type,
+                               r.task_image as reply_to_task_image
+                        FROM (
+                            SELECT message_id FROM messages
+                            WHERE student_id = ?
+                            ORDER BY timestamp DESC, message_id DESC
+                            LIMIT ?
+                        ) newest
+                        JOIN messages m ON m.message_id = newest.message_id
+                        LEFT JOIN messages r ON m.reply_to_message_id = r.message_id
+                        ORDER BY m.timestamp ASC, m.message_id ASC
+                    """, (student_id, limit))
+                else:
+                    cursor.execute("""
+                        SELECT message_id, sender_type, sender_id, student_id,
+                               message_text, timestamp, is_read, task_image
+                        FROM (
+                            SELECT message_id, sender_type, sender_id, student_id,
+                                   message_text, timestamp, is_read, task_image
+                            FROM messages
+                            WHERE student_id = ?
+                            ORDER BY timestamp DESC, message_id DESC
+                            LIMIT ?
+                        ) newest
+                        ORDER BY timestamp ASC, message_id ASC
+                    """, (student_id, limit))
             else:
-                cursor.execute("""
-                    SELECT message_id, sender_type, sender_id, student_id,
-                           message_text, timestamp, is_read, task_image
-                    FROM (
+                after_sql = (
+                    " AND m.message_id > ?" if has_reply else " AND message_id > ?"
+                )
+                if has_reply:
+                    cursor.execute(f"""
+                        SELECT m.message_id, m.sender_type, m.sender_id, m.student_id,
+                               m.message_text, m.timestamp, m.is_read, m.task_image,
+                               m.reply_to_message_id,
+                               r.message_text as reply_to_text,
+                               r.sender_type as reply_to_sender_type,
+                               r.task_image as reply_to_task_image
+                        FROM messages m
+                        LEFT JOIN messages r ON m.reply_to_message_id = r.message_id
+                        WHERE m.student_id = ?{after_sql}
+                        ORDER BY m.timestamp ASC, m.message_id ASC
+                        LIMIT ?
+                    """, (student_id, int(after_id), limit))
+                else:
+                    cursor.execute(f"""
                         SELECT message_id, sender_type, sender_id, student_id,
                                message_text, timestamp, is_read, task_image
                         FROM messages
-                        WHERE student_id = ?
-                        ORDER BY timestamp DESC, message_id DESC
+                        WHERE student_id = ?{after_sql}
+                        ORDER BY timestamp ASC, message_id ASC
                         LIMIT ?
-                    ) newest
-                    ORDER BY timestamp ASC, message_id ASC
-                """, (student_id, limit))
-        else:
-            after_sql = (
-                " AND m.message_id > ?" if has_reply else " AND message_id > ?"
-            )
-            if has_reply:
-                cursor.execute(f"""
-                    SELECT m.message_id, m.sender_type, m.sender_id, m.student_id,
-                           m.message_text, m.timestamp, m.is_read, m.task_image,
-                           m.reply_to_message_id,
-                           r.message_text as reply_to_text,
-                           r.sender_type as reply_to_sender_type,
-                           r.task_image as reply_to_task_image
-                    FROM messages m
-                    LEFT JOIN messages r ON m.reply_to_message_id = r.message_id
-                    WHERE m.student_id = ?{after_sql}
-                    ORDER BY m.timestamp ASC, m.message_id ASC
-                    LIMIT ?
-                """, (student_id, int(after_id), limit))
-            else:
-                cursor.execute(f"""
-                    SELECT message_id, sender_type, sender_id, student_id,
-                           message_text, timestamp, is_read, task_image
-                    FROM messages
-                    WHERE student_id = ?{after_sql}
-                    ORDER BY timestamp ASC, message_id ASC
-                    LIMIT ?
-                """, (student_id, int(after_id), limit))
+                    """, (student_id, int(after_id), limit))
 
-        messages = _fetch_dicts(cursor)
+            messages = _fetch_dicts(cursor)
 
         return messages
 
@@ -203,25 +207,25 @@ class MessageManager:
         Returns:
             Количество непрочитанных сообщений
         """
-        conn = self.get_connection()
-        cursor = conn.cursor()
+        with self.read_connection() as conn:
+            cursor = conn.cursor()
 
-        if for_student:
+            if for_student:
 
-            cursor.execute("""
-                SELECT COUNT(*) as count
-                FROM messages
-                WHERE student_id = ? AND sender_type = 'teacher' AND is_read = 0
-            """, (student_id,))
-        else:
+                cursor.execute("""
+                    SELECT COUNT(*) as count
+                    FROM messages
+                    WHERE student_id = ? AND sender_type = 'teacher' AND is_read = 0
+                """, (student_id,))
+            else:
 
-            cursor.execute("""
-                SELECT COUNT(*) as count
-                FROM messages
-                WHERE student_id = ? AND sender_type = 'student' AND is_read = 0
-            """, (student_id,))
+                cursor.execute("""
+                    SELECT COUNT(*) as count
+                    FROM messages
+                    WHERE student_id = ? AND sender_type = 'student' AND is_read = 0
+                """, (student_id,))
 
-        result = cursor.fetchone()
+            result = cursor.fetchone()
         count = int(result[0]) if result else 0
 
         return count
@@ -288,16 +292,16 @@ class MessageManager:
         Returns:
             list: Список student_id
         """
-        conn = self.get_connection()
-        cursor = conn.cursor()
+        with self.read_connection() as conn:
+            cursor = conn.cursor()
 
-        cursor.execute("""
-            SELECT DISTINCT student_id
-            FROM messages
-            ORDER BY student_id
-        """)
+            cursor.execute("""
+                SELECT DISTINCT student_id
+                FROM messages
+                ORDER BY student_id
+            """)
 
-        result = [row[0] for row in cursor.fetchall()]
+            result = [row[0] for row in cursor.fetchall()]
 
         return result
 
@@ -318,28 +322,31 @@ class MessageManager:
                 'total_messages': int
             }
         """
-        conn = self.get_connection()
-        cursor = conn.cursor()
+        with self.read_connection() as conn:
+            cursor = conn.cursor()
 
+            cursor.execute("""
+                SELECT message_text, timestamp, sender_type
+                FROM messages
+                WHERE student_id = ?
+                ORDER BY timestamp DESC, message_id DESC
+                LIMIT 1
+            """, (student_id,))
 
-        cursor.execute("""
-            SELECT message_text, timestamp, sender_type
-            FROM messages
-            WHERE student_id = ?
-            ORDER BY timestamp DESC, message_id DESC
-            LIMIT 1
-        """, (student_id,))
+            last_msg = _fetch_dict(cursor)
 
-        last_msg = _fetch_dict(cursor)
+            cursor.execute("""
+                SELECT COUNT(*) as count
+                FROM messages
+                WHERE student_id = ? AND sender_type = 'student' AND is_read = 0
+            """, (student_id,))
+            unread_row = cursor.fetchone()
+            unread_count = int(unread_row[0]) if unread_row else 0
 
-
-        unread_count = self.get_unread_count(student_id, for_student=False)
-
-
-        cursor.execute("""
-            SELECT COUNT(*) FROM messages WHERE student_id = ?
-        """, (student_id,))
-        total = cursor.fetchone()[0]
+            cursor.execute("""
+                SELECT COUNT(*) FROM messages WHERE student_id = ?
+            """, (student_id,))
+            total = cursor.fetchone()[0]
 
         return {
             'student_id': student_id,
@@ -358,8 +365,8 @@ class MessageManager:
         значением позволяет не пересчитывать сводки чатов каждые 5 секунд,
         пока новых сообщений нет.
         """
-        conn = self.get_connection()
-        row = conn.execute("SELECT MAX(message_id) FROM messages").fetchone()
+        with self.read_connection() as conn:
+            row = conn.execute("SELECT MAX(message_id) FROM messages").fetchone()
         return int(row[0]) if row and row[0] is not None else 0
 
     def get_chat_summaries(self):
@@ -368,28 +375,28 @@ class MessageManager:
         Это заменяет серию запросов ``get_chat_summary`` для каждого ученика
         при обновлении списка переписки.
         """
-        conn = self.get_connection()
-        cursor = conn.cursor()
+        with self.read_connection() as conn:
+            cursor = conn.cursor()
 
-        cursor.execute("""
-            SELECT m.student_id,
-                   COALESCE((
-                       SELECT m2.message_text
-                       FROM messages m2
-                       WHERE m2.student_id = m.student_id
-                       ORDER BY m2.timestamp DESC, m2.message_id DESC
-                       LIMIT 1
-                   ), '') AS last_message,
-                   MAX(m.timestamp) AS last_timestamp,
-                   SUM(CASE WHEN m.sender_type = 'student' AND m.is_read = 0
-                            THEN 1 ELSE 0 END) AS unread_count,
-                   COUNT(*) AS total_messages
-            FROM messages m
-            GROUP BY m.student_id
-            ORDER BY last_timestamp DESC
-        """)
+            cursor.execute("""
+                SELECT m.student_id,
+                       COALESCE((
+                           SELECT m2.message_text
+                           FROM messages m2
+                           WHERE m2.student_id = m.student_id
+                           ORDER BY m2.timestamp DESC, m2.message_id DESC
+                           LIMIT 1
+                       ), '') AS last_message,
+                       MAX(m.timestamp) AS last_timestamp,
+                       SUM(CASE WHEN m.sender_type = 'student' AND m.is_read = 0
+                                THEN 1 ELSE 0 END) AS unread_count,
+                       COUNT(*) AS total_messages
+                FROM messages m
+                GROUP BY m.student_id
+                ORDER BY last_timestamp DESC
+            """)
 
-        summaries = _fetch_dicts(cursor)
+            summaries = _fetch_dicts(cursor)
         return summaries
 
     def delete_message(self, message_id):
