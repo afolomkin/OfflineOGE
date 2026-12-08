@@ -324,6 +324,110 @@ def _draw_santa_head(
     painter.drawEllipse(pom_c, 0.34 * u, 0.34 * u)
 
 
+def _draw_open_sack(
+    painter: QPainter,
+    center: QPointF,
+    half_w: float,
+    half_h: float,
+    pal: dict[str, QColor],
+    fill: float = 0.0,
+    tilt: float = -7.0,
+) -> QPointF:
+    """Открытый мешок: тёмное горло, внутри растёт снежная горка.
+
+    Возвращает точку горловины в системе координат вызывающего кода —
+    туда «втягиваются» снежинки.
+    """
+    fill = _clamp(fill)
+    painter.save()
+    painter.translate(center)
+    painter.rotate(tilt)
+
+    # Полотно: широкое у днища, сужается к открытой горловине.
+    body = QPainterPath()
+    body.moveTo(-0.62 * half_w, -0.84 * half_h)
+    body.cubicTo(
+        -half_w * 1.20, -0.30 * half_h,
+        -half_w * 1.12, half_h * 0.74,
+        -half_w * 0.40, half_h * 0.96,
+    )
+    body.cubicTo(
+        -half_w * 0.12, half_h * 1.07,
+        half_w * 0.12, half_h * 1.07,
+        half_w * 0.40, half_h * 0.96,
+    )
+    body.cubicTo(
+        half_w * 1.12, half_h * 0.74,
+        half_w * 1.20, -0.30 * half_h,
+        0.62 * half_w, -0.84 * half_h,
+    )
+    body.quadTo(0.0, -0.66 * half_h, -0.62 * half_w, -0.84 * half_h)
+    body.closeSubpath()
+    grad = QLinearGradient(-half_w, -half_h, half_w, half_h)
+    grad.setColorAt(0.0, QColor("#C08A4E"))
+    grad.setColorAt(0.55, QColor("#A56E41"))
+    grad.setColorAt(1.0, QColor("#7A4C24"))
+    painter.setPen(QPen(QColor("#5E3A18"), max(0.7, half_h * 0.035)))
+    painter.setBrush(grad)
+    painter.drawPath(body)
+
+    # Мягкие вертикальные складки ткани.
+    painter.setPen(QPen(QColor(94, 58, 24, 110), max(0.6, half_h * 0.03)))
+    painter.setBrush(Qt.NoBrush)
+    for dx, bend in ((-0.36, -0.10), (0.26, 0.10)):
+        fold = QPainterPath()
+        fold.moveTo(dx * half_w, -0.50 * half_h)
+        fold.quadTo(
+            (dx + bend) * half_w,
+            0.12 * half_h,
+            (dx + bend * 0.6) * half_w,
+            0.84 * half_h,
+        )
+        painter.drawPath(fold)
+
+    # Горло: тёмный провал и снег внутри, горка растёт с наполнением.
+    mouth_y = -0.84 * half_h
+    mouth_rect = QRectF(
+        -0.60 * half_w,
+        mouth_y - 0.20 * half_h,
+        1.20 * half_w,
+        0.40 * half_h,
+    )
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor("#42280F"))
+    painter.drawEllipse(mouth_rect)
+
+    painter.save()
+    clip = QPainterPath()
+    clip.addEllipse(
+        mouth_rect.adjusted(
+            0.04 * half_w, 0.03 * half_h, -0.04 * half_w, -0.03 * half_h
+        )
+    )
+    painter.setClipPath(clip)
+    surface_y = mouth_y + 0.16 * half_h - 0.32 * half_h * fill
+    painter.setBrush(QColor("#F2F8FF"))
+    painter.drawEllipse(
+        QPointF(0.0, surface_y + 0.17 * half_h),
+        0.64 * half_w,
+        0.22 * half_h,
+    )
+    painter.restore()
+
+    painter.setBrush(Qt.NoBrush)
+    painter.setPen(QPen(QColor("#6B4420"), max(0.8, half_h * 0.045)))
+    painter.drawEllipse(QPointF(0.0, mouth_y), 0.62 * half_w, 0.21 * half_h)
+    painter.restore()
+
+    # Точка горловины в координатах вызывающего кода.
+    angle = math.radians(tilt)
+    local_y = -0.90 * half_h
+    return QPointF(
+        center.x() - local_y * math.sin(angle),
+        center.y() + local_y * math.cos(angle),
+    )
+
+
 def draw_santa_standing(
     painter: QPainter,
     cx: float,
@@ -509,6 +613,208 @@ def draw_santa_standing(
         pal,
         pom_sway=pom_sway,
     )
+    painter.restore()
+
+
+def draw_santa_collecting(
+    painter: QPainter,
+    cx: float,
+    feet_y: float,
+    height: float,
+    facing: int = 1,
+    phase: float = 0.0,
+    fill: float = 0.0,
+) -> None:
+    """Толстенький Дед Мороз идёт и собирает снег в мешок слева.
+
+    ``fill`` (0..1) — насколько полон мешок: по ходу прогулки он растёт,
+    а снежинки со снега втягиваются в горловину.
+    """
+    fill = _clamp(fill)
+    painter.save()
+    painter.translate(cx, feet_y)
+    painter.scale(float(facing), 1.0)
+    u = height / 11.8
+    pal = _santa_palette()
+
+    swing = math.sin(phase * 6.8) * 0.34
+    pom_sway = math.sin(phase * 2.2) * 0.14 * u
+
+    # Тень под Дедом Морозом и отдельно под мешком.
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(pal["shadow"])
+    painter.drawEllipse(QPointF(0.0, 0.45 * u), 2.55 * u, 0.34 * u)
+    painter.drawEllipse(QPointF(-2.95 * u, 0.32 * u), 1.15 * u, 0.24 * u)
+
+    # Мешок стоит на снегу слева: он растёт по мере того, как копится снег.
+    sack_w = (0.95 + 0.38 * fill) * u
+    sack_h = (1.45 + 0.45 * fill) * u
+    sack_c = QPointF(-2.95 * u, -sack_h * 1.02 - 0.02 * u)
+    mouth = _draw_open_sack(painter, sack_c, sack_w, sack_h, pal, fill)
+
+    # Короткие ноги и большие валенки.
+    left_x = -0.78 * u + swing * 0.55 * u
+    right_x = 0.78 * u - swing * 0.55 * u
+    painter.setPen(
+        QPen(pal["red_dark"], max(1.8, 0.52 * u), Qt.SolidLine, Qt.RoundCap)
+    )
+    painter.drawLine(QPointF(-0.55 * u, -2.05 * u), QPointF(left_x, -0.62 * u))
+    painter.drawLine(QPointF(0.55 * u, -2.05 * u), QPointF(right_x, -0.62 * u))
+    painter.setPen(Qt.NoPen)
+    for bx in (left_x, right_x):
+        painter.setBrush(pal["boot_sole"])
+        painter.drawRoundedRect(
+            QRectF(bx - 0.52 * u, -0.20 * u, 1.08 * u, 0.40 * u),
+            0.18 * u, 0.18 * u,
+        )
+        painter.setBrush(pal["boot"])
+        painter.drawRoundedRect(
+            QRectF(bx - 0.47 * u, -1.20 * u, 0.94 * u, 1.04 * u),
+            0.26 * u, 0.26 * u,
+        )
+        painter.setBrush(pal["fur"])
+        painter.drawRoundedRect(
+            QRectF(bx - 0.50 * u, -1.33 * u, 1.00 * u, 0.30 * u),
+            0.15 * u, 0.15 * u,
+        )
+
+    # Шуба: широкий круглый живот.
+    coat = QPainterPath()
+    coat.moveTo(-1.30 * u, -7.55 * u)
+    coat.quadTo(-1.98 * u, -6.15 * u, -2.12 * u, -4.30 * u)
+    coat.quadTo(-2.05 * u, -2.35 * u, -1.62 * u, -1.60 * u)
+    coat.quadTo(0.0, -1.25 * u, 1.62 * u, -1.60 * u)
+    coat.quadTo(2.05 * u, -2.35 * u, 2.12 * u, -4.30 * u)
+    coat.quadTo(1.98 * u, -6.15 * u, 1.30 * u, -7.55 * u)
+    coat.quadTo(0.0, -8.05 * u, -1.30 * u, -7.55 * u)
+    coat.closeSubpath()
+    coat_grad = QLinearGradient(-2.1 * u, 0.0, 2.1 * u, 0.0)
+    coat_grad.setColorAt(0.0, pal["red_dark"])
+    coat_grad.setColorAt(0.48, pal["red_light"])
+    coat_grad.setColorAt(1.0, pal["red_dark"])
+    painter.setPen(QPen(pal["outline"], max(0.7, 0.05 * u)))
+    painter.setBrush(coat_grad)
+    painter.drawPath(coat)
+
+    # Белая опушка по подолу.
+    hem = QPainterPath()
+    hem.moveTo(-1.68 * u, -1.72 * u)
+    hem.quadTo(0.0, -1.32 * u, 1.68 * u, -1.72 * u)
+    hem.lineTo(1.70 * u, -1.30 * u)
+    hem.quadTo(0.0, -0.92 * u, -1.70 * u, -1.30 * u)
+    hem.closeSubpath()
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(pal["fur"])
+    painter.drawPath(hem)
+
+    # Воротник и пояс с большой пряжкой поверх живота.
+    painter.drawRoundedRect(
+        QRectF(-1.34 * u, -7.92 * u, 2.68 * u, 0.48 * u), 0.24 * u, 0.24 * u
+    )
+    painter.setBrush(pal["belt"])
+    painter.drawRoundedRect(
+        QRectF(-2.02 * u, -4.52 * u, 4.04 * u, 0.50 * u), 0.16 * u, 0.16 * u
+    )
+    painter.setBrush(pal["gold"])
+    painter.drawRoundedRect(
+        QRectF(-0.62 * u, -4.74 * u, 1.24 * u, 0.92 * u), 0.14 * u, 0.14 * u
+    )
+    painter.setBrush(pal["belt"])
+    painter.drawRoundedRect(
+        QRectF(-0.26 * u, -4.50 * u, 0.52 * u, 0.46 * u), 0.08 * u, 0.08 * u
+    )
+
+    # Руки: левая держит верёвку мешка, правая — посох.
+    arm_pen = QPen(pal["red"], max(1.8, 0.50 * u), Qt.SolidLine, Qt.RoundCap)
+    painter.setPen(arm_pen)
+    elbow_l = QPointF(-1.98 * u, -6.00 * u)
+    hand_l = QPointF(-2.18 * u, -4.42 * u)
+    painter.drawLine(QPointF(-1.18 * u, -7.30 * u), elbow_l)
+    painter.drawLine(elbow_l, hand_l)
+
+    # Верёвка от варежки к горловине мешка и золотое кольцо на кромке.
+    knot = QPointF(mouth.x() + 0.56 * sack_w, mouth.y() + 0.10 * u)
+    rope = QPainterPath()
+    rope.moveTo(hand_l.x(), hand_l.y() + 0.18 * u)
+    rope.quadTo(
+        (hand_l.x() + knot.x()) / 2.0 + 0.28 * u,
+        (hand_l.y() + knot.y()) / 2.0,
+        knot.x(),
+        knot.y(),
+    )
+    painter.setPen(
+        QPen(QColor("#9A6A38"), max(1.2, 0.13 * u), Qt.SolidLine, Qt.RoundCap)
+    )
+    painter.setBrush(Qt.NoBrush)
+    painter.drawPath(rope)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(pal["gold"])
+    painter.drawEllipse(knot, 0.12 * u, 0.12 * u)
+    painter.setBrush(pal["gold_dark"])
+    painter.drawEllipse(knot, 0.06 * u, 0.06 * u)
+    _draw_mitten(painter, hand_l, u * 1.05, pal, thumb_dir=1.0)
+
+    hand_r = QPointF(2.05 * u, -5.45 * u)
+    painter.setPen(arm_pen)
+    painter.drawLine(QPointF(1.18 * u, -7.30 * u), hand_r)
+    _draw_mitten(painter, hand_r, u * 1.05, pal, thumb_dir=-1.0)
+
+    # Посох со звездой.
+    staff_x = 2.35 * u
+    painter.setPen(
+        QPen(pal["wood"], max(1.5, 0.20 * u), Qt.SolidLine, Qt.RoundCap)
+    )
+    painter.drawLine(QPointF(staff_x, 0.15 * u), QPointF(staff_x, -10.35 * u))
+    draw_sparkle_star(
+        painter,
+        QPointF(staff_x, -10.35 * u),
+        0.55 * u,
+        0.24 * u,
+        pal["gold"],
+        points=6,
+        glow=True,
+        rotation=phase * 0.6,
+    )
+
+    # Голова чуть крупнее обычной — для полноты.
+    _draw_santa_head(
+        painter,
+        QPointF(0.0, -9.35 * u),
+        u * 1.02,
+        phase,
+        pal,
+        pom_sway=pom_sway,
+    )
+
+    # Снежинки: снег с земли затягивает в открытую горловину мешка.
+    start = QPointF(mouth.x() - 1.95 * u, -0.10 * u)
+    ctrl = QPointF(mouth.x() - 1.35 * u, mouth.y() - 0.85 * u)
+    flake_base = QColor("#FFFFFF") if Theme.is_dark() else QColor("#7FA9D6")
+    for index in range(5):
+        k = (phase * 0.42 + index / 5.0) % 1.0
+        rest = 1.0 - k
+        fx = (
+            rest * rest * start.x()
+            + 2.0 * rest * k * ctrl.x()
+            + k * k * mouth.x()
+        )
+        fy = (
+            rest * rest * start.y()
+            + 2.0 * rest * k * ctrl.y()
+            + k * k * mouth.y()
+        )
+        fx += math.sin(k * 9.0 + phase * 2.0 + index) * 0.10 * u * rest
+        color = QColor(flake_base)
+        fade = min(1.0, k * 6.0) * min(1.0, rest * 6.0)
+        color.setAlpha(int(245 * fade))
+        draw_snowflake(
+            painter,
+            QPointF(fx, fy),
+            (0.24 - 0.11 * k) * u,
+            color,
+            angle=k * 3.0 + index,
+            line_width=max(0.7, 0.035 * u),
+        )
     painter.restore()
 
 

@@ -8,9 +8,10 @@
 основание сугроба светлое, а верх белый. Высота сугробов сглаживается:
 снежинки добавляют снег небольшими порциями, а рисуется плавно
 подтянутая высота, поэтому горка не дёргается. Раз в сорок секунд по
-экрану проходит Дед Мороз с посохом, и там, где он ступает, сугробы тают,
-после чего всё начинается заново. Деда Мороза можно отключить отдельно —
-снег при этом остаётся (ключ ``ui_snowman``).
+экрану проходит толстенький Дед Мороз с мешком и посохом: он собирает
+сугробы в мешок, мешок растёт, а снег за ним исчезает, после чего всё
+начинается заново. Деда Мороза можно отключить отдельно — снег при этом
+остаётся (ключ ``ui_snowman``).
 
 Выбор эффекта общий для всех компьютеров и хранится в таблице ``settings``
 общей базы под ключом ``ui_effect``. Администратор меняет его в разделе
@@ -35,7 +36,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QFrame, QWidget
 
 from app.core import settings_repo
-from app.ui_qt.new_year_art import draw_santa_standing, draw_snowflake
+from app.ui_qt.new_year_art import draw_santa_collecting, draw_snowflake
 from app.ui_qt.theme import Theme
 
 EFFECT_NONE = "none"
@@ -385,7 +386,7 @@ class EffectOverlay(QWidget):
             self._snowman_active = False
         elif self._snowman_active:
             self._snowman_phase += dt
-            # Идёт слева направо; где прошёл — сугроб тает.
+            # Идёт слева направо и подбирает снег: где прошёл — пусто.
             self._snowman_x += dt / SNOW_WALK_DURATION * 1.24
             passed = self._snowman_x
             for index in range(SNOW_COLUMNS):
@@ -569,31 +570,36 @@ class EffectOverlay(QWidget):
 
     def _paint_walker(self, painter: QPainter, width: int, height: int,
                       scale: float) -> None:
-        """Дед Мороз с посохом: идёт по низу и разгоняет сугробы."""
+        """Толстенький Дед Мороз идёт по низу и собирает сугробы в мешок."""
         cx = self._snowman_x * width
         ground = height - 4.0
         r = max(15.0, min(width, height) * 0.040)
         t = self._elapsed + self._snowman_phase
         bob = abs(math.sin(t * 6.4)) * 0.10 * r
+        # Насколько мешок полон: растёт по мере того, как Дед Мороз
+        # проходит экран и подбирает снег. Немного снега есть сразу,
+        # чтобы мешок не выглядел пустым на первых шагах.
+        progress = min(1.0, max(0.0, (self._snowman_x + 0.12) / 1.24))
+        fill = 0.18 + 0.82 * progress
 
-        draw_santa_standing(
+        draw_santa_collecting(
             painter,
             cx,
             ground - bob,
             r * 4.5,
             facing=1,
-            pose="walk",
             phase=t,
+            fill=fill,
         )
 
-        # Искры от посоха и морозный след за шагами.
+        # Морозные искры у посоха.
         painter.setPen(Qt.NoPen)
         staff_x = cx + r * 0.90
-        for index in range(7):
+        for index in range(4):
             phase = t * 2.0 + index * 1.45
-            spark_x = staff_x - r * (0.45 + index * 0.52) + math.sin(phase) * r * 0.14
+            spark_x = staff_x + math.sin(phase) * r * 0.22
             spark_y = ground - r * (
-                0.18 + 0.85 * (0.5 + 0.5 * math.sin(phase * 0.75))
+                0.50 + 3.00 * (0.5 + 0.5 * math.sin(phase * 0.75 + index))
             )
             alpha = int(105 + 115 * abs(math.sin(phase)))
             color = QColor("#F2C94C") if index % 2 == 0 else QColor("#BAE6FD")
@@ -610,7 +616,6 @@ class EffectOverlay(QWidget):
             else:
                 painter.setBrush(color)
                 painter.drawEllipse(QPointF(spark_x, spark_y), r * 0.06, r * 0.06)
-
 
     def _paint_butterflies(self, painter: QPainter, width: int, height: int,
                            scale: float) -> None:
