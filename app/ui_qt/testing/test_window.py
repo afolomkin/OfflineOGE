@@ -58,7 +58,6 @@ from app.ui_qt.testing.canvas import PEN_COLORS, TaskCanvas
 from app.ui_qt.testing.common import (
     ScaledImageLabel,
     ask_yes_no as _ask_yes_no,
-    pil_to_pixmap as _pil_to_pixmap,
 )
 from app.ui_qt.testing.draft_review import DraftReviewWindow
 from app.ui_qt.testing.image_cache import TaskImageCache
@@ -1250,14 +1249,14 @@ class TestWindow(QMainWindow):
         try:
             from app.core import plant_progress
             from app.ui import plant_images
+            from app.ui_qt import plant_art
 
             active = plant_progress.active_index(total)
             if active is None:
                 self.plant.hide()
                 return
             stage = plant_progress.current_stage(total)
-            image = plant_images.generate(stage, active)
-            pix = _pil_to_pixmap(image)
+            pix = plant_art.pixmap(active, stage)
             if not pix.isNull():
                 self.plant.setPixmap(
                     pix.scaled(80, 145, Qt.KeepAspectRatio, Qt.SmoothTransformation)

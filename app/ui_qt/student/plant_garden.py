@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from app.core import plant_progress
 from app.ui import plant_images
-from app.ui_qt.common import pil_to_pixmap
+from app.ui_qt import plant_art
 from app.ui_qt.theme import Theme
 
 #: Размер картинки в кабинете ученика и в карточке учителя.
@@ -28,10 +28,7 @@ def plant_pixmap(
     silhouette: bool = False,
 ) -> QPixmap:
     """Готовая картинка растения (или его силуэт) для QLabel."""
-    image = plant_images.generate(stage, species_index)
-    if silhouette:
-        image = plant_images.silhouette(image)
-    return pil_to_pixmap(image)
+    return plant_art.pixmap(species_index, stage, silhouette=silhouette)
 
 
 def tests_word(count: int) -> str:
