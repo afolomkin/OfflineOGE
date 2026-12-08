@@ -1091,7 +1091,7 @@ def _load_tests(
         if academic_year:
             skill_items.extend(_solved_skill_items(tasks))
 
-    recent = list(reversed(recent[-5:]))
+    recent = list(reversed(recent))
     return {
         "count": len(rows),
         "solved": solved,
