@@ -248,190 +248,345 @@ class NewYearTreeWidget(QWidget):
         dark = Theme.is_dark()
 
         # Мягкое праздничное свечение вокруг ёлки.
-        glow = QRadialGradient(QPointF(100.0, 128.0), 112.0)
-        glow.setColorAt(0.0, QColor(255, 236, 170, 42 if dark else 30))
+        glow = QRadialGradient(QPointF(100.0, 128.0), 116.0)
+        glow.setColorAt(0.0, QColor(255, 236, 170, 48 if dark else 34))
         glow.setColorAt(1.0, QColor(255, 236, 170, 0))
         painter.setPen(Qt.NoPen)
         painter.setBrush(glow)
-        painter.drawEllipse(QPointF(100.0, 128.0), 112.0, 112.0)
+        painter.drawEllipse(QPointF(100.0, 128.0), 116.0, 116.0)
 
-        # Сугроб под ёлкой.
-        snow = QLinearGradient(0.0, 214.0, 0.0, 235.0)
+        # Объёмный сугроб под ёлкой.
+        snow = QLinearGradient(0.0, 213.0, 0.0, 236.0)
         snow.setColorAt(0.0, QColor(255, 255, 255))
-        snow.setColorAt(1.0, QColor(214, 228, 247) if not dark else QColor(196, 212, 236))
+        snow.setColorAt(0.65, QColor(235, 244, 255))
+        snow.setColorAt(1.0, QColor(204, 222, 246) if not dark else QColor(186, 206, 234))
         painter.setBrush(snow)
-        painter.drawEllipse(QPointF(100.0, 224.0), 86.0, 11.5)
-        painter.setBrush(QColor(28, 52, 92, 32))
+        painter.drawEllipse(QPointF(100.0, 224.0), 88.0, 12.0)
+        painter.setBrush(QColor(24, 48, 88, 36))
         painter.drawEllipse(QPointF(100.0, 230.0), 74.0, 6.5)
 
-        # Ствол и декоративная кадка.
-        painter.setBrush(QColor("#784B24"))
-        painter.drawRoundedRect(QRectF(92.0, 194.0, 16.0, 20.0), 3.0, 3.0)
-        painter.setBrush(QColor("#9E6737"))
-        painter.drawRoundedRect(QRectF(85.0, 208.0, 30.0, 16.0), 4.0, 4.0)
-        painter.setBrush(QColor("#C62828"))
-        painter.drawRect(QRectF(85.0, 214.0, 30.0, 4.0))
+        # Ствол и деревянная кадка с дощечками, обручами и красным бантом.
+        trunk_grad = QLinearGradient(92.0, 0.0, 108.0, 0.0)
+        trunk_grad.setColorAt(0.0, QColor("#5A3617"))
+        trunk_grad.setColorAt(0.45, QColor("#8A5629"))
+        trunk_grad.setColorAt(1.0, QColor("#5A3617"))
+        painter.setBrush(trunk_grad)
+        painter.drawRoundedRect(QRectF(92.0, 193.0, 16.0, 18.0), 2.5, 2.5)
 
-        # Три пушистых яруса хвои.
+        tub = QPainterPath()
+        tub.moveTo(83.0, 207.0)
+        tub.lineTo(117.0, 207.0)
+        tub.lineTo(113.5, 225.0)
+        tub.lineTo(86.5, 225.0)
+        tub.closeSubpath()
+        tub_grad = QLinearGradient(83.0, 0.0, 117.0, 0.0)
+        tub_grad.setColorAt(0.0, QColor("#70441F"))
+        tub_grad.setColorAt(0.35, QColor("#B0733E"))
+        tub_grad.setColorAt(0.70, QColor("#915B2C"))
+        tub_grad.setColorAt(1.0, QColor("#663C1A"))
+        painter.setPen(QPen(QColor("#522E12"), 0.7))
+        painter.setBrush(tub_grad)
+        painter.drawPath(tub)
+
+        # Стыки дощечек кадки.
+        painter.setPen(QPen(QColor(72, 38, 14, 110), 0.7))
+        for px0, px1 in ((91.0, 92.5), (100.0, 100.0), (109.0, 107.5)):
+            painter.drawLine(QPointF(px0, 207.5), QPointF(px1, 224.5))
+
+        # Ободки кадки и красная лента с бантом.
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#D4AF37"))
+        painter.drawRoundedRect(QRectF(82.5, 206.5, 35.0, 2.6), 1.2, 1.2)
+        painter.drawRoundedRect(QRectF(85.5, 221.5, 29.0, 2.2), 1.0, 1.0)
+        painter.setBrush(QColor("#C82828"))
+        painter.drawRect(QRectF(84.5, 213.0, 31.0, 4.0))
+        for side in (-1.0, 1.0):
+            bow = QPainterPath()
+            bow.moveTo(100.0, 215.0)
+            bow.cubicTo(100.0 + side * 6.0, 211.0, 100.0 + side * 6.5, 218.5, 100.0, 216.0)
+            bow.closeSubpath()
+            painter.setBrush(QColor("#E63B3B"))
+            painter.drawPath(bow)
+        painter.setBrush(QColor("#F2C94C"))
+        painter.drawEllipse(QPointF(100.0, 215.2), 1.8, 1.8)
+
+        # Три пушистых яруса хвои (снизу вверх, чтобы верхние ветви естественно ложились поверх нижних).
         tiers = (
             (22.0, 56.0, 144.0, 96.0),
             (60.0, 40.0, 160.0, 150.0),
             (104.0, 24.0, 176.0, 202.0),
         )
-        for tier_idx, (top, left, right, bottom) in enumerate(tiers):
+        needle_col = QColor("#2D874B") if not dark else QColor("#2F8552")
+        for tier_idx in range(len(tiers) - 1, -1, -1):
+            top, left, right, bottom = tiers[tier_idx]
             mid_y = (top + bottom) * 0.5
+            lx_mid = (100.0 + left) * 0.5
+            rx_mid = (100.0 + right) * 0.5
             path = QPainterPath()
             path.moveTo(100.0, top)
-            path.quadTo(left + 12.0, mid_y - 4.0, left, bottom)
-            # Фестоны нижнего края ветвей.
+            # Левый склон с пушистым выступом ветки.
+            path.quadTo(lx_mid + 4.0, mid_y - 10.0, lx_mid - 7.0, mid_y + 1.0)
+            path.quadTo(lx_mid - 1.0, mid_y + 4.0, left, bottom)
             scallops = 4 + tier_idx
             span = right - left
             for step in range(scallops):
                 x0 = left + span * (step / scallops)
                 x1 = left + span * ((step + 1) / scallops)
                 xm = (x0 + x1) * 0.5
-                path.quadTo(xm, bottom + 9.0, x1, bottom)
-            path.quadTo(right - 12.0, mid_y - 4.0, 100.0, top)
+                path.quadTo(xm, bottom + 9.5, x1, bottom)
+            # Правый склон с пушистым выступом ветки.
+            path.quadTo(rx_mid + 1.0, mid_y + 4.0, rx_mid + 7.0, mid_y + 1.0)
+            path.quadTo(rx_mid - 4.0, mid_y - 10.0, 100.0, top)
             path.closeSubpath()
 
-            # Тень под предыдущим ярусом.
-            if tier_idx > 0:
+            # Мягкая тень от текущего яруса на нижележащий.
+            if tier_idx < len(tiers) - 1:
+                painter.save()
+                painter.translate(0.0, 4.5)
                 painter.setPen(Qt.NoPen)
-                painter.setBrush(QColor(10, 38, 20, 45))
-                painter.drawEllipse(QPointF(100.0, top + 14.0), 22.0 + tier_idx * 9.0, 7.0)
+                painter.setBrush(QColor(8, 30, 15, 52))
+                painter.drawPath(path)
+                painter.restore()
 
-            tier_grad = QLinearGradient(0.0, top, 0.0, bottom)
-            tier_grad.setColorAt(0.0, QColor("#328A4E") if not dark else QColor("#2B7048"))
-            tier_grad.setColorAt(0.55, QColor("#206D3C") if not dark else QColor("#1E5A37"))
-            tier_grad.setColorAt(1.0, QColor("#134B28") if not dark else QColor("#123F26"))
-            painter.setPen(QPen(QColor("#144927") if not dark else QColor("#358B58"), 0.8))
+            tier_grad = QLinearGradient(left, top, right, bottom)
+            tier_grad.setColorAt(0.0, QColor("#349154") if not dark else QColor("#2A744A"))
+            tier_grad.setColorAt(0.45, QColor("#277B44") if not dark else QColor("#22643E"))
+            tier_grad.setColorAt(0.78, QColor("#185630") if not dark else QColor("#174C2E"))
+            tier_grad.setColorAt(1.0, QColor("#103D20") if not dark else QColor("#0F3620"))
+            painter.setPen(QPen(QColor("#134625") if not dark else QColor("#358B58"), 0.85))
             painter.setBrush(tier_grad)
             painter.drawPath(path)
 
-            # Снежная изморозь по кончикам ветвей.
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(255, 255, 255, 195))
+            # Светлые штрихи-хвоинки внутри яруса и снежок на боковых веточках.
+            painter.setPen(QPen(needle_col, 1.05, Qt.SolidLine, Qt.RoundCap))
             for step in range(scallops):
-                x0 = left + span * (step / scallops) + 2.0
-                x1 = left + span * ((step + 1) / scallops) - 2.0
+                xm = left + span * ((step + 0.5) / scallops)
+                painter.drawLine(QPointF(xm - 2.0, bottom - 13.0), QPointF(xm - 4.5, bottom - 3.5))
+                painter.drawLine(QPointF(xm + 2.0, bottom - 13.0), QPointF(xm + 4.5, bottom - 3.5))
+            painter.drawLine(QPointF(lx_mid + 1.0, mid_y - 4.0), QPointF(lx_mid - 5.0, mid_y + 1.0))
+            painter.drawLine(QPointF(rx_mid - 1.0, mid_y - 4.0), QPointF(rx_mid + 5.0, mid_y + 1.0))
+
+            # Объёмная снежная изморозь с лёгкой голубой тенью на кончиках ветвей.
+            painter.setPen(Qt.NoPen)
+            for step in range(scallops):
+                x0 = left + span * (step / scallops) + 1.5
+                x1 = left + span * ((step + 1) / scallops) - 1.5
                 xm = (x0 + x1) * 0.5
                 rim = QPainterPath()
                 rim.moveTo(x0, bottom - 0.5)
-                rim.quadTo(xm, bottom + 6.5, x1, bottom - 0.5)
-                rim.quadTo(xm, bottom + 2.0, x0, bottom - 0.5)
+                rim.quadTo(xm, bottom + 7.2, x1, bottom - 0.5)
+                rim.quadTo(xm, bottom + 1.4, x0, bottom - 0.5)
                 rim.closeSubpath()
+                painter.setBrush(QColor(186, 212, 240, 165))
                 painter.drawPath(rim)
+                rim_top = QPainterPath()
+                rim_top.moveTo(x0 + 0.6, bottom - 1.0)
+                rim_top.quadTo(xm, bottom + 5.6, x1 - 0.6, bottom - 1.0)
+                rim_top.quadTo(xm, bottom + 0.6, x0 + 0.6, bottom - 1.0)
+                rim_top.closeSubpath()
+                painter.setBrush(QColor(255, 255, 255, 228))
+                painter.drawPath(rim_top)
 
-        # Подарки под ёлкой (1–3 коробочки в зависимости от прогресса).
+        # Объёмные подарки под ёлкой (1–3 коробочки + бирка + леденец-трость).
         gifts = (
-            (54.0, 207.0, 20.0, 16.0, "#2F80ED", "#F2C94C"),
-            (126.0, 208.0, 22.0, 15.0, "#E23E3E", "#FFFFFF"),
-            (72.0, 211.0, 15.0, 13.0, "#9B51E0", "#F2C94C"),
+            (50.0, 206.0, 22.0, 17.0, "#388BFF", "#1F5FC9", "#F4CA4E"),
+            (126.0, 207.0, 23.0, 16.0, "#EA4343", "#AD1F1F", "#FFFFFF"),
+            (72.0, 210.0, 16.0, 14.0, "#A960EE", "#7330B5", "#F4CA4E"),
         )
         gift_count = 0 if self._earned <= 0 else (1 if self._earned < 3 else (2 if self._earned < 7 else 3))
-        for gx, gy, gw, gh, box_col, rib_col in gifts[:gift_count]:
+        for g_idx, (gx, gy, gw, gh, c_light, c_dark, rib_col) in enumerate(gifts[:gift_count]):
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(box_col))
-            painter.drawRoundedRect(QRectF(gx, gy, gw, gh), 2.5, 2.5)
-            painter.setBrush(QColor(rib_col))
-            painter.drawRect(QRectF(gx + gw * 0.5 - 1.5, gy, 3.0, gh))
-            painter.drawRect(QRectF(gx, gy + gh * 0.5 - 1.5, gw, 3.0))
-            painter.drawEllipse(QPointF(gx + gw * 0.5 - 2.4, gy - 1.4), 2.6, 1.8)
-            painter.drawEllipse(QPointF(gx + gw * 0.5 + 2.4, gy - 1.4), 2.6, 1.8)
+            # Тень под коробкой.
+            painter.setBrush(QColor(20, 42, 78, 45))
+            painter.drawEllipse(QPointF(gx + gw * 0.5, gy + gh + 0.5), gw * 0.54, 2.4)
 
-        # Спиральная гирлянда-огоньки на ёлке.
+            bgrad = QLinearGradient(gx, gy, gx + gw, gy + gh)
+            bgrad.setColorAt(0.0, QColor(c_light))
+            bgrad.setColorAt(1.0, QColor(c_dark))
+            painter.setBrush(bgrad)
+            painter.drawRoundedRect(QRectF(gx, gy, gw, gh), 2.4, 2.4)
+
+            # Крышка коробки.
+            painter.setBrush(QColor(c_light).lighter(110))
+            painter.drawRoundedRect(QRectF(gx - 1.0, gy - 1.0, gw + 2.0, 4.2), 1.6, 1.6)
+            painter.setBrush(QColor(0, 0, 0, 35))
+            painter.drawRect(QRectF(gx, gy + 3.2, gw, 1.3))
+
+            # Лента и двойной бант.
+            painter.setBrush(QColor(rib_col))
+            painter.drawRect(QRectF(gx + gw * 0.5 - 1.5, gy - 1.0, 3.0, gh + 1.0))
+            painter.drawRect(QRectF(gx, gy + gh * 0.52 - 1.4, gw, 2.8))
+            for side in (-1.0, 1.0):
+                loop = QPainterPath()
+                cx = gx + gw * 0.5
+                loop.moveTo(cx, gy - 1.0)
+                loop.cubicTo(cx + side * 4.5, gy - 5.2, cx + side * 5.2, gy - 0.5, cx, gy - 0.5)
+                loop.closeSubpath()
+                painter.drawPath(loop)
+            painter.drawEllipse(QPointF(gx + gw * 0.5, gy - 1.2), 1.5, 1.3)
+            if g_idx == 0:
+                painter.save()
+                painter.translate(gx + gw * 0.72, gy + 5.0)
+                painter.rotate(18.0)
+                painter.setBrush(QColor("#FFF8DC"))
+                painter.drawRoundedRect(QRectF(-2.0, 0.0, 4.0, 5.2), 0.9, 0.9)
+                painter.restore()
+
+        if gift_count >= 3:
+            # Леденец-трость возле правого подарка.
+            cane = QPainterPath()
+            cane.moveTo(153.0, 222.0)
+            cane.lineTo(153.0, 211.0)
+            cane.arcTo(QRectF(153.0, 207.5, 6.0, 6.0), 180, -180)
+            painter.setPen(QPen(QColor("#FFFFFF"), 2.4, Qt.SolidLine, Qt.RoundCap))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawPath(cane)
+            painter.setPen(QPen(QColor("#E23E3E"), 1.5, Qt.DashLine, Qt.RoundCap))
+            painter.drawPath(cane)
+
+        # Золотистая мишура + спиральная гирлянда-огоньки на ёлке.
         garland_strands = (
-            (84.0, 62.0, 118.0, 82.0, 7),
-            (66.0, 108.0, 136.0, 134.0, 9),
-            (46.0, 154.0, 156.0, 186.0, 11),
+            (82.0, 62.0, 120.0, 82.0, 7),
+            (64.0, 108.0, 138.0, 134.0, 9),
+            (44.0, 154.0, 158.0, 186.0, 11),
         )
         for row_idx, (x0, y0, x1, y1, count) in enumerate(garland_strands):
             wire = QPainterPath()
             wire.moveTo(x0, y0)
-            wire.quadTo((x0 + x1) * 0.5, (y0 + y1) * 0.5 + 10.0, x1, y1)
-            painter.setPen(QPen(QColor(255, 240, 190, 95), 1.0))
+            wire.quadTo((x0 + x1) * 0.5, (y0 + y1) * 0.5 + 10.5, x1, y1)
+            # Мягкий золотой отблеск мишуры.
+            painter.setPen(QPen(QColor(255, 228, 150, 72), 2.4, Qt.SolidLine, Qt.RoundCap))
             painter.setBrush(Qt.NoBrush)
             painter.drawPath(wire)
+            painter.setPen(QPen(QColor(255, 244, 205, 115), 0.9))
+            painter.drawPath(wire)
+
             painter.setPen(Qt.NoPen)
             for idx in range(count):
                 t = idx / float(max(1, count - 1))
                 cx = (1 - t) * (1 - t) * x0 + 2 * (1 - t) * t * ((x0 + x1) * 0.5) + t * t * x1
-                cy = (1 - t) * (1 - t) * y0 + 2 * (1 - t) * t * ((y0 + y1) * 0.5 + 10.0) + t * t * y1
+                cy = (1 - t) * (1 - t) * y0 + 2 * (1 - t) * t * ((y0 + y1) * 0.5 + 10.5) + t * t * y1
                 phase = self._phase * 2.2 - idx * 0.75 - row_idx * 1.1
-                brightness = max(0.22, 0.5 + 0.5 * math.sin(phase))
+                brightness = max(0.24, 0.5 + 0.5 * math.sin(phase))
                 color = QColor(ORNAMENT_COLORS[(idx + row_idx) % len(ORNAMENT_COLORS)])
                 halo = QColor(color)
-                halo.setAlpha(int(24 + 98 * brightness))
+                halo.setAlpha(int(26 + 108 * brightness))
                 painter.setBrush(halo)
-                painter.drawEllipse(QPointF(cx, cy), 5.4, 5.4)
+                painter.drawEllipse(QPointF(cx, cy), 5.6, 5.6)
                 lit = QColor(color)
-                lit.setAlpha(int(155 + 100 * brightness))
+                lit.setAlpha(int(165 + 90 * brightness))
                 painter.setBrush(lit)
-                painter.drawEllipse(QPointF(cx, cy), 2.0, 2.0)
+                painter.drawEllipse(QPointF(cx, cy), 2.1, 2.1)
+                painter.setBrush(QColor(255, 255, 255, int(105 + 125 * brightness)))
+                painter.drawEllipse(QPointF(cx - 0.5, cy - 0.5), 0.85, 0.85)
+                if brightness > 0.82:
+                    painter.setPen(QPen(QColor(255, 255, 235, int(160 * brightness)), 0.75, Qt.SolidLine, Qt.RoundCap))
+                    painter.drawLine(QPointF(cx - 3.6, cy), QPointF(cx + 3.6, cy))
+                    painter.drawLine(QPointF(cx, cy - 3.6), QPointF(cx, cy + 3.6))
+                    painter.setPen(Qt.NoPen)
 
-        # Шарики-достижения (полученные — глянцевые с узором, будущие — силуэты).
+        # Шарики-достижения: колпачок, узор, глянец и маятниковое покачивание при наведении/клике.
         for index, (is_earned, _badge) in enumerate(self._spot_badges):
             x, y = ORNAMENT_SPOTS[index]
             hovered = index == self._hovered_spot
-            jiggle = (
-                math.sin(self._phase * 18.0) * 1.6
-                if index == self._jiggle_spot
-                else (math.sin(self._phase * 4.5) * 0.9 if hovered else 0.0)
-            )
-            bx = x + jiggle
-            by = y
+            if index == self._jiggle_spot:
+                swing_deg = math.sin(self._phase * 18.0) * 14.0 * min(1.0, self._jiggle_left / 0.35)
+            elif hovered:
+                swing_deg = math.sin(self._phase * 4.8) * 6.5
+            else:
+                swing_deg = 0.0
 
-            # Золотой крючок-петелька сверху шарика.
+            painter.save()
+            pivot = QPointF(x, y - 7.5)
+            painter.translate(pivot)
+            painter.rotate(swing_deg)
+            painter.translate(-pivot)
+
+            # Золотой крючок-петелька и колпачок крепления.
             painter.setPen(QPen(QColor("#D4AF37" if is_earned else "#8C98A4"), 1.0))
             painter.setBrush(Qt.NoBrush)
-            painter.drawEllipse(QPointF(bx, by - 6.6), 1.6, 1.6)
+            painter.drawEllipse(QPointF(x, y - 7.2), 1.4, 1.4)
 
             if not is_earned:
-                rim_col = QColor(200, 218, 236, 150 if hovered else 95)
-                fill_col = QColor(255, 255, 255, 44 if hovered else 24)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(175, 190, 206, 120 if hovered else 80))
+                painter.drawRoundedRect(QRectF(x - 1.8, y - 6.3, 3.6, 2.0), 0.7, 0.7)
+                rim_col = QColor(208, 224, 240, 165 if hovered else 100)
+                fill_col = QColor(255, 255, 255, 48 if hovered else 24)
                 painter.setPen(QPen(rim_col, 1.0, Qt.DashLine if not hovered else Qt.SolidLine))
                 painter.setBrush(fill_col)
-                painter.drawEllipse(QPointF(bx, by), 5.4, 5.4)
+                painter.drawEllipse(QPointF(x, y), 5.5, 5.5)
+                painter.restore()
                 continue
 
             color = QColor(ORNAMENT_COLORS[index % len(ORNAMENT_COLORS)])
             if hovered:
                 halo = QColor(color)
-                halo.setAlpha(110)
+                halo.setAlpha(120)
                 painter.setPen(Qt.NoPen)
                 painter.setBrush(halo)
-                painter.drawEllipse(QPointF(bx, by), 9.2, 9.2)
+                painter.drawEllipse(QPointF(x, y), 9.6, 9.6)
 
-            radius = 6.3 if hovered else 5.8
-            shine = QRadialGradient(QPointF(bx - 1.8, by - 2.1), radius * 1.35)
-            shine.setColorAt(0.0, QColor(255, 255, 255, 240))
-            shine.setColorAt(0.35, color)
-            shine.setColorAt(1.0, color.darker(140))
-            painter.setPen(QPen(QColor(255, 255, 255, 130 if hovered else 90), 0.85))
+            radius = 6.5 if hovered else 6.0
+            shine = QRadialGradient(QPointF(x - 2.0, y - 2.2), radius * 1.42)
+            shine.setColorAt(0.0, QColor(255, 255, 255, 245))
+            shine.setColorAt(0.30, color.lighter(115))
+            shine.setColorAt(0.75, color)
+            shine.setColorAt(1.0, color.darker(150))
+            painter.setPen(QPen(QColor(255, 255, 255, 145 if hovered else 95), 0.85))
             painter.setBrush(shine)
-            painter.drawEllipse(QPointF(bx, by), radius, radius)
+            painter.drawEllipse(QPointF(x, y), radius, radius)
 
-            # Узор на шарике: полоска или звёздочка.
+            # Золотой колпачок шарика.
             painter.setPen(Qt.NoPen)
-            if index % 2 == 0:
-                painter.setBrush(QColor(255, 245, 195, 150))
-                painter.drawRoundedRect(QRectF(bx - radius + 1.0, by - 1.0, (radius - 1.0) * 2.0, 2.0), 1.0, 1.0)
-            else:
-                draw_sparkle_star(painter, QPointF(bx, by + 0.5), 2.5, 1.1, QColor(255, 255, 255, 180), points=4, glow=False)
+            painter.setBrush(QColor("#E3BD42"))
+            painter.drawRoundedRect(QRectF(x - 2.1, y - radius - 0.9, 4.2, 2.2), 0.8, 0.8)
 
-            painter.setBrush(QColor(255, 255, 255, 225))
-            painter.drawEllipse(QPointF(bx - 1.9, by - 2.3), 1.4, 1.4)
+            # Четыре варианта праздничного узора внутри сферы.
+            clip = QPainterPath()
+            clip.addEllipse(QPointF(x, y), radius - 0.5, radius - 0.5)
+            painter.save()
+            painter.setClipPath(clip)
+            pattern = index % 4
+            if pattern == 0:
+                painter.setPen(QPen(QColor(255, 245, 195, 165), 1.4, Qt.SolidLine, Qt.RoundCap))
+                painter.setBrush(Qt.NoBrush)
+                swirl = QPainterPath()
+                swirl.moveTo(x - radius, y - 1.5)
+                swirl.quadTo(x, y + 2.5, x + radius, y - 1.5)
+                painter.drawPath(swirl)
+                swirl2 = QPainterPath()
+                swirl2.moveTo(x - radius, y + 2.0)
+                swirl2.quadTo(x, y + 5.2, x + radius, y + 2.0)
+                painter.drawPath(swirl2)
+            elif pattern == 1:
+                draw_sparkle_star(painter, QPointF(x, y + 0.4), 2.7, 1.1, QColor(255, 255, 255, 195), points=4, glow=False)
+            elif pattern == 2:
+                draw_snowflake(painter, QPointF(x, y + 0.3), 2.8, QColor(255, 255, 255, 185), line_width=0.7)
+            else:
+                painter.setBrush(QColor(255, 245, 190, 185))
+                for dx, dy in ((-2.4, 1.6), (0.2, 2.6), (2.5, 1.1)):
+                    painter.drawEllipse(QPointF(x + dx, y + dy), 0.9, 0.9)
+            painter.restore()
+
+            # Глянцевый блик стекла.
+            painter.setBrush(QColor(255, 255, 255, 230))
+            painter.drawEllipse(QPointF(x - 2.0, y - 2.4), 1.4, 1.2)
+            painter.restore()
 
         # Звезда на макушке.
         complete = self._total > 0 and self._earned >= self._total
         if complete:
             pulse = 0.72 + 0.28 * abs(math.sin(self._phase * 1.7))
             star_col = QColor("#F6C445")
-            halo = QColor(246, 196, 69, int(85 * pulse))
+            halo = QRadialGradient(QPointF(100.0, 13.0), 23.0)
+            halo.setColorAt(0.0, QColor(255, 236, 135, int(145 * pulse)))
+            halo.setColorAt(0.55, QColor(246, 196, 69, int(65 * pulse)))
+            halo.setColorAt(1.0, QColor(246, 196, 69, 0))
             painter.setPen(Qt.NoPen)
             painter.setBrush(halo)
-            painter.drawEllipse(QPointF(100.0, 13.0), 19.0, 19.0)
-            draw_sparkle_star(painter, QPointF(100.0, 13.0), 11.5, 4.8, star_col, glow=False)
+            painter.drawEllipse(QPointF(100.0, 13.0), 23.0, 23.0)
+            draw_sparkle_star(painter, QPointF(100.0, 13.0), 12.0, 5.0, star_col, glow=False)
         else:
             dim = QColor("#C9CFD6") if not dark else QColor("#7C8794")
             draw_sparkle_star(painter, QPointF(100.0, 13.0), 10.5, 4.4, dim, glow=False)

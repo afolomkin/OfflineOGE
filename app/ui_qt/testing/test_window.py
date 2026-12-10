@@ -795,6 +795,9 @@ class TestWindow(QMainWindow):
             canvas_card=getattr(self, "canvas_card", None),
             sidebar=getattr(self, "_answers_sidebar", None),
         )
+        answers = getattr(self.session, "answers", None) or []
+        answered = sum(1 for ans in answers if str(ans or "").strip())
+        self._newyear.set_progress(answered, len(answers))
         self._newyear.setGeometry(central.rect())
         self._newyear.show()
         self._newyear.raise_()
@@ -1443,12 +1446,12 @@ class TestWindow(QMainWindow):
         self._update_task_buttons()
         self._mark_dirty()
         overlay = getattr(self, "_newyear", None)
-        if (
-            overlay is not None
-            and self.session.answers
-            and all(str(ans or "").strip() for ans in self.session.answers)
-        ):
-            overlay.notify_all_answered()
+        if overlay is not None and self.session.answers:
+            answered = sum(1 for ans in self.session.answers if str(ans or "").strip())
+            total = len(self.session.answers)
+            overlay.set_progress(answered, total)
+            if answered >= total:
+                overlay.notify_all_answered()
 
     def _focus_next(self, index: int) -> None:
         if index + 1 < len(self.entries):

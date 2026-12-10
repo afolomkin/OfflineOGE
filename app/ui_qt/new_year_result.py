@@ -225,34 +225,46 @@ class ConfettiOverlay(QWidget):
                     draw_sparkle_star(
                         painter,
                         QPointF(px, py),
-                        size * 0.65,
+                        size * 0.68,
                         size * 0.28,
                         color,
                         points=4,
-                        glow=False,
+                        glow=True,
                         rotation=particle["angle"],
                     )
                 elif kind == "flake":
-                    flake_col = QColor(255, 255, 255, int(215 * fade)) if Theme.is_dark() else color
+                    flake_col = QColor(255, 255, 255, int(220 * fade)) if Theme.is_dark() else color
                     draw_snowflake(
                         painter,
                         QPointF(px, py),
-                        size * 0.65,
+                        size * 0.72,
                         flake_col,
                         angle=particle["angle"],
                         line_width=1.1,
                     )
                 else:
+                    # 3D-вращение ленточки конфетти с металлическим бликом.
+                    tilt = math.cos(particle["angle"] * 1.7 + particle["sway_phase"])
+                    ribbon_col = color.lighter(118) if tilt >= 0 else color.darker(122)
+                    ribbon_col.setAlpha(int(235 * fade))
                     painter.setPen(Qt.NoPen)
-                    painter.setBrush(color)
+                    painter.setBrush(ribbon_col)
                     painter.save()
                     painter.translate(px, py)
                     painter.rotate(math.degrees(particle["angle"]))
+                    painter.scale(1.0, max(0.25, abs(tilt)))
                     painter.drawRoundedRect(
-                        QRectF(-size * 0.52, -size * 0.24, size * 1.04, size * 0.48),
+                        QRectF(-size * 0.56, -size * 0.26, size * 1.12, size * 0.52),
                         1.8,
                         1.8,
                     )
+                    if tilt > 0.35:
+                        painter.setBrush(QColor(255, 255, 255, int(95 * fade)))
+                        painter.drawRoundedRect(
+                            QRectF(-size * 0.42, -size * 0.16, size * 0.84, size * 0.14),
+                            0.9,
+                            0.9,
+                        )
                     painter.restore()
         finally:
             painter.end()

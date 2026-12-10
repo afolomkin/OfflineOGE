@@ -23,10 +23,11 @@ from __future__ import annotations
 
 import math
 import random
+from dataclasses import dataclass
 
-from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QWidget
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtWidgets import QApplication, QWidget
 
 from app.core import settings_repo
 from app.ui_qt.new_year_art import (
@@ -34,6 +35,7 @@ from app.ui_qt.new_year_art import (
     draw_santa_sitting,
     draw_santa_standing,
     draw_snowflake,
+    draw_sparkle_star,
 )
 from app.ui_qt.theme import Theme
 
@@ -158,8 +160,33 @@ def _lerp(start: float, end: float, t: float) -> float:
     return start + (end - start) * t
 
 
+@dataclass
+class _TestBurst:
+    x: float
+    y: float
+    vx: float
+    vy: float
+    size: float
+    angle: float
+    spin: float
+    life: float
+    max_life: float
+    kind: str
+    color: QColor
+
+
+_PROGRESS_BULB_COLORS = (
+    "#F4CA4E",
+    "#34C759",
+    "#E63E3E",
+    "#4A90E2",
+    "#EC6AA8",
+    "#38D0D0",
+)
+
+
 class NewYearOverlay(QWidget):
-    """Прозрачный слой с гуляющим Дедом Морозом поверх окна теста."""
+    """Прозрачный слой с гуляющим Дедом Морозом и прогресс-гирляндой поверх окна теста."""
 
     FRAME_MS = 40
 
@@ -184,15 +211,33 @@ class NewYearOverlay(QWidget):
         self._canvas_card: QWidget | None = None
         self._sidebar: QWidget | None = None
         self._cheered = False
+        self._answered = 0
+        self._total = 0
+        self._bursts: list[_TestBurst] = []
+        self._hop_left = 0.0
+        self._last_santa_rect: QRectF | None = None
+        self._filter_installed = False
         self._timer = QTimer(self)
         self._timer.setInterval(self.FRAME_MS)
         self._timer.timeout.connect(self._advance)
         if self._enabled and self.isVisible():
             self._timer.start()
+            self._set_filter_active(True)
 
     # ------------------------------------------------------------- состояние
     def enabled(self) -> bool:
         return self._enabled
+
+    def _set_filter_active(self, active: bool) -> None:
+        app = QApplication.instance()
+        if app is None:
+            return
+        if active and not self._filter_installed:
+            app.installEventFilter(self)
+            self._filter_installed = True
+        elif not active and self._filter_installed:
+            app.removeEventFilter(self)
+            self._filter_installed = False
 
     def set_anchors(
         self,
@@ -200,9 +245,20 @@ class NewYearOverlay(QWidget):
         canvas_card: QWidget | None = None,
         sidebar: QWidget | None = None,
     ) -> None:
-        """Привязывает дорожку и лестницу к карточке задания и панели ответов."""
+        """Привязывает дорожку, лестницу и гирлянду к карточке задания и панели ответов."""
         self._canvas_card = canvas_card
         self._sidebar = sidebar
+        self.update()
+
+    def set_progress(self, answered: int, total: int) -> None:
+        """Обновляет число зажжённых огоньков на карточке задания."""
+        prev = self._answered
+        self._answered = max(0, int(answered))
+        self._total = max(0, int(total))
+        if self._enabled and self._answered > prev and self._total > 0:
+            bulb_pt = self._progress_bulb_pos(self._answered - 1)
+            if bulb_pt is not None:
+                self._spawn_burst(bulb_pt.x(), bulb_pt.y() + 4.0, count=9, stars=True)
         self.update()
 
     def notify_all_answered(self) -> None:
@@ -225,10 +281,14 @@ class NewYearOverlay(QWidget):
             self._pause = min(self._pause, 1.5)
             if self.isVisible():
                 self._timer.start()
+                self._set_filter_active(True)
         else:
             self._timer.stop()
+            self._set_filter_active(False)
             self._mode = "idle"
             self._t = 0.0
+            self._bursts.clear()
+            self._last_santa_rect = None
         self.update()
 
     def start(self) -> None:
@@ -241,11 +301,72 @@ class NewYearOverlay(QWidget):
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
         self.start()
+        if self._enabled:
+            self._set_filter_active(True)
         self.raise_()
 
     def hideEvent(self, event):  # noqa: N802
         self.stop()
+        self._set_filter_active(False)
         super().hideEvent(event)
+
+    def _spawn_burst(
+        self, x: float, y: float, *, count: int = 14, stars: bool = False
+    ) -> None:
+        dark = Theme.is_dark()
+        flake_col = QColor("#FFFFFF") if dark else QColor("#8EC0F0")
+        for idx in range(count):
+            ang = self._rng.uniform(-math.pi * 0.92, -math.pi * 0.08)
+            spd = self._rng.uniform(42.0, 125.0)
+            is_star = stars and idx % 2 == 0
+            col = (
+                QColor(self._rng.choice(_PROGRESS_BULB_COLORS))
+                if is_star
+                else QColor(flake_col)
+            )
+            max_life = self._rng.uniform(0.55, 1.05)
+            self._bursts.append(
+                _TestBurst(
+                    x=x + self._rng.uniform(-6.0, 6.0),
+                    y=y + self._rng.uniform(-4.0, 4.0),
+                    vx=math.cos(ang) * spd,
+                    vy=math.sin(ang) * spd - 12.0,
+                    size=self._rng.uniform(3.2, 6.2),
+                    angle=self._rng.uniform(0.0, math.tau),
+                    spin=self._rng.uniform(-4.5, 4.5),
+                    life=max_life,
+                    max_life=max_life,
+                    kind="star" if is_star else ("flake" if idx % 2 == 0 else "dot"),
+                    color=col,
+                )
+            )
+        if len(self._bursts) > 120:
+            self._bursts = self._bursts[-120:]
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        if (
+            self._enabled
+            and self.isVisible()
+            and event.type() == QEvent.MouseButtonPress
+            and getattr(event, "button", lambda: None)() == Qt.LeftButton
+        ):
+            try:
+                gpos = event.globalPosition().toPoint()
+                local = self.mapFromGlobal(gpos)
+            except Exception:
+                return False
+            if self.rect().contains(local):
+                pt = QPointF(local)
+                if self._last_santa_rect is not None and self._last_santa_rect.contains(pt):
+                    self._hop_left = 0.44
+                    self._spawn_burst(pt.x(), pt.y() - 8.0, count=16, stars=True)
+                    self.update()
+                else:
+                    strip = self._card_top_strip()
+                    if strip is not None and strip.contains(pt):
+                        self._spawn_burst(pt.x(), strip.top() + 5.0, count=12, stars=False)
+                        self.update()
+        return False
 
     # ------------------------------------------------------------- сценарии
     def _start_scene(self) -> None:
@@ -271,6 +392,21 @@ class NewYearOverlay(QWidget):
             return
         dt = self.FRAME_MS / 1000.0
         self._elapsed += dt
+        if self._hop_left > 0.0:
+            self._hop_left = max(0.0, self._hop_left - dt)
+        if self._bursts:
+            alive: list[_TestBurst] = []
+            for p in self._bursts:
+                p.life -= dt
+                if p.life <= 0.0:
+                    continue
+                p.vy += 170.0 * dt
+                p.vx *= 1.0 - min(0.8, dt * 1.4)
+                p.x += p.vx * dt
+                p.y += p.vy * dt
+                p.angle += p.spin * dt
+                alive.append(p)
+            self._bursts = alive
         if self._mode == "idle":
             self._pause -= dt
             if self._pause <= 0.0:
@@ -281,15 +417,34 @@ class NewYearOverlay(QWidget):
                 self._mode = "idle"
                 self._scene = ""
                 self._t = 0.0
+                self._last_santa_rect = None
                 self._pause = self._rng.uniform(PAUSE_MIN, PAUSE_MAX)
         self.update()
 
     # ------------------------------------------------------------- геометрия
+    def _card_top_strip(self) -> QRectF | None:
+        card = self._canvas_card
+        if card is None or not card.isVisible() or card.width() < 160:
+            return None
+        tl = self.mapFromGlobal(card.mapToGlobal(QPoint(0, 0)))
+        return QRectF(float(tl.x()) + 14.0, float(tl.y()) - 4.0, float(card.width()) - 28.0, 22.0)
+
+    def _progress_bulb_pos(self, index: int) -> QPointF | None:
+        strip = self._card_top_strip()
+        if strip is None or self._total <= 0:
+            return None
+        bulbs = min(24, self._total)
+        idx = min(bulbs - 1, max(0, int(round(index * (bulbs - 1) / max(1, self._total - 1))))) if self._total > 1 else 0
+        t = (idx + 0.5) / float(bulbs)
+        x = strip.left() + strip.width() * t
+        y = strip.top() + 5.0 + 4.5 * math.sin(math.pi * t)
+        return QPointF(x, y)
+
     def _track(self) -> tuple[float, float]:
         width = float(self.width())
         card = self._canvas_card
         if card is not None and card.isVisible() and card.width() > 160:
-            tl = card.mapTo(self, QPoint(0, 0))
+            tl = self.mapFromGlobal(card.mapToGlobal(QPoint(0, 0)))
             left = max(8.0, float(tl.x()) + 10.0)
             right = min(width - 10.0, float(tl.x() + card.width()) - 10.0)
             if right > left + 120.0:
@@ -315,45 +470,147 @@ class NewYearOverlay(QWidget):
     def _ground(self) -> float:
         card = self._canvas_card
         if card is not None and card.isVisible() and card.height() > 120:
-            tl = card.mapTo(self, QPoint(0, 0))
+            tl = self.mapFromGlobal(card.mapToGlobal(QPoint(0, 0)))
             bottom = float(tl.y() + card.height()) - 3.0
             if 100.0 < bottom <= float(self.height()):
                 return bottom
         return float(self.height()) - 6.0
 
+    def _hop_offset(self, height: float) -> float:
+        if self._hop_left <= 0.0:
+            return 0.0
+        k = 1.0 - self._hop_left / 0.44
+        return math.sin(math.pi * k) * height * 0.24
+
     # ------------------------------------------------------------- отрисовка
     def paintEvent(self, event):  # noqa: N802
-        if not self._enabled or self._mode != "scene":
+        if not self._enabled:
             return
         width = self.width()
         height = self.height()
-        if width <= 0 or height <= 0 or self._dur <= 0.0:
+        if width <= 0 or height <= 0:
             return
-        p = _clamp(self._t / self._dur)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
         try:
-            if self._scene == "walk":
-                self._paint_walk(painter, p)
-            elif self._scene == "crawl":
-                self._paint_crawl(painter, p)
-            elif self._scene == "ladder":
-                self._paint_ladder_scene(painter, p)
-            elif self._scene == "cheer":
-                self._paint_cheer(painter, p)
+            self._paint_progress_garland(painter)
+            if self._mode == "scene" and self._dur > 0.0:
+                p = _clamp(self._t / self._dur)
+                if self._scene == "walk":
+                    self._paint_walk(painter, p)
+                elif self._scene == "crawl":
+                    self._paint_crawl(painter, p)
+                elif self._scene == "ladder":
+                    self._paint_ladder_scene(painter, p)
+                elif self._scene == "cheer":
+                    self._paint_cheer(painter, p)
+            else:
+                self._last_santa_rect = None
+            self._paint_bursts(painter)
         finally:
             painter.end()
+
+    def _paint_progress_garland(self, painter: QPainter) -> None:
+        """Тонкая новогодняя прогресс-гирлянда вдоль верхней кромки карточки задания."""
+        strip = self._card_top_strip()
+        if strip is None or self._total <= 0:
+            return
+        dark = Theme.is_dark()
+        bulbs = min(24, self._total)
+        lit_count = (
+            bulbs
+            if self._answered >= self._total
+            else int(round(bulbs * (self._answered / float(self._total))))
+        )
+        all_lit = self._answered >= self._total and self._total > 0
+
+        # Тонкий провод гирлянды с лёгким провисом.
+        wire = QPainterPath()
+        x0, x1 = strip.left(), strip.right()
+        y0 = strip.top() + 5.0
+        wire.moveTo(x0, y0)
+        wire.quadTo((x0 + x1) * 0.5, y0 + 9.0, x1, y0)
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(QColor(45, 92, 62, 145 if dark else 115), 1.4, Qt.SolidLine, Qt.RoundCap))
+        painter.drawPath(wire)
+
+        painter.setPen(Qt.NoPen)
+        for idx in range(bulbs):
+            t = (idx + 0.5) / float(bulbs)
+            bx = x0 + (x1 - x0) * t
+            by = y0 + 4.5 * math.sin(math.pi * t) + 2.5
+            is_lit = idx < lit_count
+            if not is_lit:
+                painter.setBrush(QColor(170, 188, 208, 70 if dark else 95))
+                painter.drawEllipse(QPointF(bx, by), 2.3, 2.8)
+                continue
+
+            col = QColor(_PROGRESS_BULB_COLORS[idx % len(_PROGRESS_BULB_COLORS)])
+            wave = (
+                0.55 + 0.45 * math.sin(self._elapsed * 3.2 - idx * 0.55)
+                if all_lit
+                else 0.78 + 0.22 * math.sin(self._elapsed * 1.8 + idx)
+            )
+            halo = QRadialGradient(QPointF(bx, by), 8.5)
+            hc = QColor(col)
+            hc.setAlpha(int((95 if dark else 70) * wave))
+            he = QColor(col)
+            he.setAlpha(0)
+            halo.setColorAt(0.0, hc)
+            halo.setColorAt(1.0, he)
+            painter.setBrush(halo)
+            painter.drawEllipse(QPointF(bx, by), 8.5, 8.5)
+
+            painter.setBrush(col)
+            painter.drawEllipse(QPointF(bx, by), 2.7, 3.3)
+            painter.setBrush(QColor(255, 255, 255, int(190 * wave)))
+            painter.drawEllipse(QPointF(bx - 0.7, by - 0.9), 0.9, 1.1)
+
+    def _paint_bursts(self, painter: QPainter) -> None:
+        if not self._bursts:
+            return
+        for p in self._bursts:
+            alpha = int(245 * _clamp(p.life / max(0.01, p.max_life)))
+            col = QColor(p.color)
+            col.setAlpha(alpha)
+            if p.kind == "star":
+                draw_sparkle_star(
+                    painter,
+                    QPointF(p.x, p.y),
+                    p.size * 0.75,
+                    p.size * 0.30,
+                    col,
+                    points=4,
+                    glow=False,
+                    rotation=p.angle,
+                )
+            elif p.kind == "flake":
+                draw_snowflake(
+                    painter,
+                    QPointF(p.x, p.y),
+                    p.size * 0.85,
+                    col,
+                    angle=p.angle,
+                    line_width=1.0,
+                )
+            else:
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(col)
+                painter.drawEllipse(QPointF(p.x, p.y), p.size * 0.36, p.size * 0.36)
 
     def _paint_walk(self, painter: QPainter, p: float) -> None:
         start = -0.08 if self._dir > 0 else 1.08
         end = 1.08 if self._dir > 0 else -0.08
         norm = _lerp(start, end, p)
         height = self._figure_height()
-        bob = abs(math.sin(self._elapsed * 7.0)) * height * 0.035
+        bob = abs(math.sin(self._elapsed * 7.0)) * height * 0.035 + self._hop_offset(height)
+        cx = self._x_at(norm)
+        feet_y = self._ground() - bob
+        self._last_santa_rect = QRectF(cx - height * 0.36, feet_y - height, height * 0.72, height)
         draw_santa_standing(
             painter,
-            self._x_at(norm),
-            self._ground() - bob,
+            cx,
+            feet_y,
             height,
             self._dir,
             "walk",
@@ -365,10 +622,13 @@ class NewYearOverlay(QWidget):
         end = -0.08 if self._dir > 0 else 1.08
         norm = _lerp(start, end, p)
         height = self._figure_height() * 0.68
+        cx = self._x_at(norm)
+        gy = self._ground() - self._hop_offset(height)
+        self._last_santa_rect = QRectF(cx - height * 0.65, gy - height, height * 1.30, height)
         draw_santa_crawling(
             painter,
-            self._x_at(norm),
-            self._ground(),
+            cx,
+            gy,
             height,
             -self._dir,
             self._elapsed,
@@ -389,11 +649,14 @@ class NewYearOverlay(QWidget):
             pose = "walk"
             facing = 1
         height = self._figure_height()
-        bob = abs(math.sin(self._elapsed * 7.0)) * height * 0.03 if pose == "walk" else 0.0
+        bob = (abs(math.sin(self._elapsed * 7.0)) * height * 0.03 if pose == "walk" else 0.0) + self._hop_offset(height)
+        cx = self._x_at(norm)
+        feet_y = self._ground() - bob
+        self._last_santa_rect = QRectF(cx - height * 0.36, feet_y - height, height * 0.72, height)
         draw_santa_standing(
             painter,
-            self._x_at(norm),
-            self._ground() - bob,
+            cx,
+            feet_y,
             height,
             facing,
             pose,
@@ -447,6 +710,8 @@ class NewYearOverlay(QWidget):
             pose = "wave"
             feet_y = ground - ladder_h * 0.88
 
+        feet_y -= self._hop_offset(height)
+        self._last_santa_rect = QRectF(cx - height * 0.36, feet_y - height, height * 0.72, height)
         draw_santa_standing(
             painter, cx, feet_y, height, facing, pose, self._elapsed
         )
@@ -460,33 +725,45 @@ class NewYearOverlay(QWidget):
         progress: float,
         facing: int,
     ) -> None:
-        """Деревянная стремянка вдоль края карточки задания."""
+        """Деревянная стремянка вдоль края карточки задания со следами снежка."""
         painter.save()
         painter.setOpacity(_clamp(progress))
         painter.translate(cx, ground)
         painter.rotate(-5.0 * facing)
         half = max(13.0, height * 0.11)
-        wood = QColor("#B27A3F")
-        edge = QColor("#7C5124")
-        rail = max(1.8, height * 0.018)
+        wood = QColor("#BA8244")
+        wood_hi = QColor("#D59C5B")
+        edge = QColor("#70471E")
+        rail = max(2.0, height * 0.020)
 
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(20, 35, 60, 35))
-        painter.drawEllipse(QPointF(0.0, 2.0), half * 1.4, 3.0)
+        painter.setBrush(QColor(20, 35, 60, 38))
+        painter.drawEllipse(QPointF(0.0, 2.0), half * 1.4, 3.2)
 
-        painter.setPen(QPen(edge, rail + 0.9, Qt.SolidLine, Qt.RoundCap))
+        # Ступеньки с лёгкой тенью и инеем сверху.
+        rungs = max(4, int(height / 15.0))
+        rung_w = max(1.4, rail * 0.62)
+        for index in range(1, rungs + 1):
+            t = index / (rungs + 1.0)
+            y = -height * t
+            inset = half * (1.0 - 0.18 * t)
+            painter.setPen(QPen(edge, rung_w + 0.8, Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(QPointF(-inset, y), QPointF(inset, y))
+            painter.setPen(QPen(wood, rung_w, Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(QPointF(-inset, y), QPointF(inset, y))
+            painter.setPen(QPen(QColor(245, 250, 255, 165), max(0.8, rung_w * 0.38), Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(QPointF(-inset * 0.72, y - rung_w * 0.35), QPointF(inset * 0.72, y - rung_w * 0.35))
+
+        # Боковые тетивы с объёмной кромкой и бликом дерева.
+        painter.setPen(QPen(edge, rail + 1.1, Qt.SolidLine, Qt.RoundCap))
         painter.drawLine(QPointF(-half, 0.0), QPointF(-half * 0.82, -height))
         painter.drawLine(QPointF(half, 0.0), QPointF(half * 0.82, -height))
         painter.setPen(QPen(wood, rail, Qt.SolidLine, Qt.RoundCap))
         painter.drawLine(QPointF(-half, 0.0), QPointF(-half * 0.82, -height))
         painter.drawLine(QPointF(half, 0.0), QPointF(half * 0.82, -height))
-        rungs = max(4, int(height / 15.0))
-        painter.setPen(QPen(edge, max(1.2, rail * 0.55), Qt.SolidLine, Qt.RoundCap))
-        for index in range(1, rungs + 1):
-            t = index / (rungs + 1.0)
-            y = -height * t
-            inset = half * (1.0 - 0.18 * t)
-            painter.drawLine(QPointF(-inset, y), QPointF(inset, y))
+        painter.setPen(QPen(wood_hi, max(0.7, rail * 0.32), Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(QPointF(-half - 0.4, -2.0), QPointF(-half * 0.82 - 0.4, -height + 2.0))
+        painter.drawLine(QPointF(half - 0.4, -2.0), QPointF(half * 0.82 - 0.4, -height + 2.0))
         painter.restore()
 
 
@@ -504,21 +781,21 @@ class CornerSantaOverlay(QWidget):
 
     #: Логическая система координат рисунка (в ней заданы все точки).
     DESIGN_WIDTH = 162.0
-    DESIGN_HEIGHT = 214.0
+    DESIGN_HEIGHT = 176.0
     PAD_TOP = 6.0
 
     #: Размер виджета на экране: рисунок вписан в него без искажений.
     WIDTH = 138
-    HEIGHT = 182
+    HEIGHT = 150
     MARGIN_RIGHT = 8
     MARGIN_TOP = 0
 
     #: Насколько центр фигуры смещён влево от правого края карточки.
-    ANCHOR_SHIFT_X = 14
+    ANCHOR_SHIFT_X = 28
 
     #: Доля высоты виджета до линии «сидения» — по ней фигура ставится на
     #: верхнюю кромку карточки.
-    SEAT_RATIO = 0.58
+    SEAT_RATIO = 0.70
 
     #: На совсем узкой странице украшение не показываем.
     MIN_PAGE_WIDTH = 420
@@ -630,18 +907,18 @@ class CornerSantaOverlay(QWidget):
 
     def _paint_figure(self, painter: QPainter) -> None:
         dark = Theme.is_dark()
-        draw_santa_sitting(painter, 81.0, 118.0, self._phase, ready=self._ready)
+        draw_santa_sitting(painter, 81.0, 114.0, self._phase, ready=self._ready)
 
         # Искрящиеся снежинки вокруг сидящего Деда Мороза.
         sparkle_blue = QColor(150, 190, 235, 210) if not dark else QColor(186, 218, 250, 210)
         for index, (px, py, radius) in enumerate(
             (
-                (18.0, 58.0, 2.6),
-                (146.0, 50.0, 2.0),
-                (152.0, 96.0, 3.0),
-                (38.0, 158.0, 2.0),
-                (132.0, 176.0, 2.6),
-                (96.0, 198.0, 1.8),
+                (18.0, 44.0, 2.4),
+                (144.0, 38.0, 2.0),
+                (150.0, 88.0, 2.6),
+                (26.0, 134.0, 1.9),
+                (136.0, 142.0, 2.4),
+                (82.0, 160.0, 1.7),
             )
         ):
             alpha = 75 + int(115 * abs(math.sin(self._phase * 1.9 + index * 1.3)))
@@ -651,7 +928,7 @@ class CornerSantaOverlay(QWidget):
                 draw_snowflake(
                     painter,
                     QPointF(px, py),
-                    radius * 1.6,
+                    radius * 1.55,
                     color,
                     angle=self._phase * 0.4 + index,
                     line_width=0.9,

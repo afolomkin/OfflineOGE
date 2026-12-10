@@ -35,8 +35,8 @@ class GarlandOverlay(QWidget):
 
     FRAME_MS = 100
 
-    #: Высота слоя: веточка с провисом, лампочки и мягкое свечение.
-    HEIGHT = 38
+    #: Высота слоя: пушистая веточка с провисом, лампочки и мягкое свечение.
+    HEIGHT = 42
 
     #: Шаг между «крючками» в рабочей части окна.
     ANCHOR_STEP = 260.0
@@ -129,7 +129,7 @@ class GarlandOverlay(QWidget):
         """Высота провода в точке ``x``: отдельная дуга над меню и равные дуги над полем."""
         if seam > 0.0 and x <= seam:
             t = max(0.0, min(1.0, x / seam))
-            return 7.5 + (self.SAG * 0.72) * math.sin(math.pi * t)
+            return 8.0 + (self.SAG * 0.72) * math.sin(math.pi * t)
 
         span_x = max(0.0, x - seam)
         content_w = max(80.0, float(width) - seam)
@@ -138,7 +138,19 @@ class GarlandOverlay(QWidget):
         offset = math.fmod(span_x, step)
         if abs(span_x - content_w) < 0.5:
             offset = step
-        return 7.5 + self.SAG * math.sin(math.pi * offset / step)
+        return 8.0 + self.SAG * math.sin(math.pi * offset / step)
+
+    def _anchor_xs(self, seam: float, width: int) -> list[float]:
+        """Возвращает X-координаты точек подвеса гирлянды (для бантиков)."""
+        anchors: list[float] = []
+        if seam > 0.0:
+            anchors.append(seam)
+        content_w = max(80.0, float(width) - seam)
+        arches = max(1, round(content_w / self.ANCHOR_STEP))
+        step = content_w / float(arches)
+        for idx in range(1, arches):
+            anchors.append(seam + step * idx)
+        return anchors
 
     # ------------------------------------------------------------- отрисовка
     def paintEvent(self, event):  # noqa: N802
@@ -155,7 +167,7 @@ class GarlandOverlay(QWidget):
             dark = Theme.is_dark()
             seam = self._seam_x(width)
 
-            # Тёмная основа провода и мягкие иголки еловой гирлянды.
+            # Тёмная основа провода и многослойная пышная еловая ветка.
             wire = QPainterPath()
             steps = max(32, int(width / 8.0))
             for index in range(steps + 1):
@@ -166,101 +178,180 @@ class GarlandOverlay(QWidget):
                 else:
                     wire.lineTo(QPointF(x, y))
 
-            needle_dark = QColor("#1F5A36") if not dark else QColor("#194D2E")
-            needle_light = QColor("#2F7D4E") if not dark else QColor("#2B7449")
-            needle_step = 7.5
-            needle_count = max(8, int(width / needle_step))
+            needle_dark = QColor("#154728") if not dark else QColor("#123D23")
+            needle_mid = QColor("#256B40") if not dark else QColor("#22643B")
+            needle_light = QColor("#368E57") if not dark else QColor("#2F7D4E")
+            needle_frost = QColor(225, 242, 255, 110 if not dark else 90)
+
+            needle_step = 4.6
+            needle_count = max(12, int(width / needle_step))
             painter.setPen(QPen(needle_dark, 1.5, Qt.SolidLine, Qt.RoundCap))
             for index in range(needle_count):
                 nx = (index + 0.5) * (width / float(needle_count))
                 ny = self._wire_y(nx, seam, width)
-                spread = 4.5 + (index % 3) * 1.1
-                tilt = -0.35 if index % 2 == 0 else 0.35
-                painter.drawLine(
-                    QPointF(nx, ny),
-                    QPointF(nx + tilt * 5.0, ny - spread * 0.65),
-                )
-                painter.drawLine(
-                    QPointF(nx, ny),
-                    QPointF(nx - tilt * 4.5, ny + spread * 0.80),
-                )
+                spread = 4.2 + ((index * 7) % 4) * 0.9
+                lean = 2.6 + (index % 3) * 0.9
+                painter.drawLine(QPointF(nx, ny), QPointF(nx + lean, ny - spread * 0.72))
+                painter.drawLine(QPointF(nx, ny), QPointF(nx + lean * 0.85, ny + spread * 0.88))
 
-            painter.setPen(QPen(needle_light, 1.1, Qt.SolidLine, Qt.RoundCap))
+            painter.setPen(QPen(needle_mid, 1.15, Qt.SolidLine, Qt.RoundCap))
+            for index in range(needle_count):
+                nx = (index + 0.25) * (width / float(needle_count))
+                ny = self._wire_y(nx, seam, width)
+                spread = 3.5 + ((index * 5) % 3) * 0.85
+                painter.drawLine(QPointF(nx, ny), QPointF(nx + 2.8, ny + spread * 0.75))
+                painter.drawLine(QPointF(nx, ny), QPointF(nx - 2.2, ny - spread * 0.55))
+
+            painter.setPen(QPen(needle_light, 0.95, Qt.SolidLine, Qt.RoundCap))
             for index in range(0, needle_count, 2):
+                nx = (index + 0.6) * (width / float(needle_count))
+                ny = self._wire_y(nx, seam, width)
+                painter.drawLine(QPointF(nx, ny), QPointF(nx + 2.2, ny + 3.2))
+
+            painter.setPen(QPen(needle_frost, 0.85, Qt.SolidLine, Qt.RoundCap))
+            for index in range(1, needle_count, 4):
                 nx = (index + 0.5) * (width / float(needle_count))
                 ny = self._wire_y(nx, seam, width)
-                painter.drawLine(QPointF(nx, ny), QPointF(nx + 2.5, ny + 4.2))
+                painter.drawLine(QPointF(nx + 0.6, ny - 1.2), QPointF(nx + 2.6, ny - 3.6))
 
             painter.setBrush(Qt.NoBrush)
             painter.setPen(
                 QPen(
-                    QColor(34, 72, 46, 220) if not dark else QColor(42, 92, 60, 220),
-                    2.0,
+                    QColor(28, 64, 40, 230) if not dark else QColor(38, 86, 56, 230),
+                    2.2,
                     Qt.SolidLine,
                     Qt.RoundCap,
                 )
             )
             painter.drawPath(wire)
 
-            # Красные декоративные ягодки между лампочками.
-            painter.setPen(Qt.NoPen)
+            # Листочки остролиста и глянцевые ягодки между лампочками.
             berry_step = self.BULB_STEP * 2.0
             berry_count = max(2, int(width / berry_step))
             for index in range(berry_count):
                 bx = (index + 0.25) * (width / float(berry_count))
-                by = self._wire_y(bx, seam, width) + 1.0
-                painter.setBrush(QColor("#C62828"))
-                painter.drawEllipse(QPointF(bx - 1.6, by), 1.8, 1.8)
-                painter.drawEllipse(QPointF(bx + 1.6, by + 1.0), 1.7, 1.7)
+                by = self._wire_y(bx, seam, width) + 1.2
+                # Пара остроконечных листочков.
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor("#1B6B38"))
+                for side in (-1.0, 1.0):
+                    leaf = QPainterPath()
+                    leaf.moveTo(bx, by)
+                    leaf.quadTo(bx + side * 4.5, by - 3.0, bx + side * 7.5, by + 0.8)
+                    leaf.quadTo(bx + side * 4.0, by + 3.5, bx, by)
+                    leaf.closeSubpath()
+                    painter.drawPath(leaf)
+                # Гроздь из трёх глянцевых ягодок.
+                for ox, oy, r in ((-1.7, 0.2, 1.8), (1.7, 0.5, 1.8), (0.0, 2.2, 1.7)):
+                    painter.setBrush(QColor("#C82222"))
+                    painter.drawEllipse(QPointF(bx + ox, by + oy), r, r)
+                    painter.setBrush(QColor(255, 255, 255, 170))
+                    painter.drawEllipse(QPointF(bx + ox - 0.5, by + oy - 0.5), 0.55, 0.55)
 
-            # Каплевидные лампочки вдоль гирлянды.
+                # Небольшая еловая шишка рядом с остролистом.
+                if index % 2 == 1:
+                    cx_c = bx + 9.5
+                    cy_c = self._wire_y(cx_c, seam, width) + 3.2
+                    painter.save()
+                    painter.translate(cx_c, cy_c)
+                    painter.rotate(16.0)
+                    painter.setBrush(QColor("#784822"))
+                    painter.drawEllipse(QPointF(0.0, 0.0), 2.3, 3.3)
+                    painter.setPen(QPen(QColor("#A36938"), 0.7, Qt.SolidLine, Qt.RoundCap))
+                    painter.drawLine(QPointF(-1.4, -1.0), QPointF(1.4, -1.0))
+                    painter.drawLine(QPointF(-1.6, 0.6), QPointF(1.6, 0.6))
+                    painter.restore()
+
+            # Праздничные красные бантики в точках крепления дуг гирлянды.
+            for ax in self._anchor_xs(seam, width):
+                ay = self._wire_y(ax, seam, width)
+                painter.setPen(Qt.NoPen)
+                for side in (-1.0, 1.0):
+                    loop = QPainterPath()
+                    loop.moveTo(ax, ay)
+                    loop.cubicTo(ax + side * 7.5, ay - 5.5, ax + side * 8.0, ay + 4.5, ax, ay + 1.2)
+                    loop.closeSubpath()
+                    painter.setBrush(QColor("#D92626"))
+                    painter.drawPath(loop)
+                    ribbon = QPainterPath()
+                    ribbon.moveTo(ax, ay + 1.0)
+                    ribbon.lineTo(ax + side * 4.8, ay + 7.5)
+                    ribbon.lineTo(ax + side * 2.2, ay + 7.8)
+                    ribbon.closeSubpath()
+                    painter.setBrush(QColor("#B31B1B"))
+                    painter.drawPath(ribbon)
+                painter.setBrush(QColor("#F4CA4E"))
+                painter.drawEllipse(QPointF(ax, ay + 0.5), 2.1, 2.1)
+
+            # Каплевидные лампочки с нитью накаливания, латунным патроном и мягким свечением.
             count = max(4, int(width / self.BULB_STEP))
             spacing = width / float(count)
             for index in range(count):
                 x = spacing * (index + 0.5)
-                y = self._wire_y(x, seam, width) + 1.2
+                y = self._wire_y(x, seam, width) + 1.0
                 brightness = 0.5 + 0.5 * math.sin(self._phase * 2.2 - index * 0.65)
                 brightness = max(0.24, brightness)
+                sway = math.sin(self._phase * 1.4 + index * 0.85) * 2.6
                 color = QColor(BULB_COLORS[index % len(BULB_COLORS)])
 
+                painter.save()
+                painter.translate(x, y + 1.0)
+                painter.rotate(sway)
+
                 # Многослойное свечение вокруг лампочки.
-                halo_r = 15.0 if dark else 12.0
+                halo_r = 16.0 if dark else 13.0
                 glow = QColor(color)
-                glow.setAlpha(int((48 if dark else 28) + (125 if dark else 95) * brightness))
-                gradient = QRadialGradient(QPointF(x, y + 8.5), halo_r)
+                glow.setAlpha(int((52 if dark else 30) + (135 if dark else 100) * brightness))
+                gradient = QRadialGradient(QPointF(0.0, 8.5), halo_r)
                 gradient.setColorAt(0.0, glow)
                 glow_edge = QColor(color)
                 glow_edge.setAlpha(0)
                 gradient.setColorAt(1.0, glow_edge)
                 painter.setPen(Qt.NoPen)
                 painter.setBrush(gradient)
-                painter.drawEllipse(QPointF(x, y + 8.5), halo_r, halo_r)
+                painter.drawEllipse(QPointF(0.0, 8.5), halo_r, halo_r)
 
-                # Золотистый/латунный патрон.
-                painter.setBrush(QColor("#5C6670"))
-                painter.drawRoundedRect(QRectF(x - 2.3, y + 0.6, 4.6, 4.4), 1.4, 1.4)
-                painter.setBrush(QColor("#B69249"))
-                painter.drawRect(QRectF(x - 2.5, y + 3.6, 5.0, 1.3))
+                # Латунный рифлёный патрон.
+                painter.setBrush(QColor("#4F5862"))
+                painter.drawRoundedRect(QRectF(-2.3, -0.4, 4.6, 4.5), 1.4, 1.4)
+                painter.setBrush(QColor("#C69E4B"))
+                painter.drawRoundedRect(QRectF(-2.6, 2.5, 5.2, 1.5), 0.6, 0.6)
 
-                # Каплевидная форма лампочки.
+                # Каплевидная стеклянная колба с градиентом.
                 bulb = QPainterPath()
-                bulb.moveTo(x - 2.2, y + 4.8)
-                bulb.cubicTo(x - 5.0, y + 7.6, x - 4.4, y + 13.4, x, y + 14.2)
-                bulb.cubicTo(x + 4.4, y + 13.4, x + 5.0, y + 7.6, x + 2.2, y + 4.8)
+                bulb.moveTo(-2.2, 4.0)
+                bulb.cubicTo(-5.2, 7.0, -4.6, 13.4, 0.0, 14.3)
+                bulb.cubicTo(4.6, 13.4, 5.2, 7.0, 2.2, 4.0)
                 bulb.closeSubpath()
 
                 lit = QColor(color)
-                lit.setAlpha(int(155 + 100 * brightness))
-                painter.setBrush(lit)
-                painter.setPen(QPen(QColor(255, 255, 255, 115), 0.7))
+                lit.setAlpha(int(160 + 95 * brightness))
+                bgrad = QRadialGradient(QPointF(-1.0, 7.2), 7.5)
+                bgrad.setColorAt(0.0, lit.lighter(130))
+                bgrad.setColorAt(0.7, lit)
+                bgrad.setColorAt(1.0, lit.darker(135))
+                painter.setBrush(bgrad)
+                painter.setPen(QPen(QColor(255, 255, 255, 125), 0.7))
                 painter.drawPath(bulb)
 
-                # Тёплое ядро и блик стекла.
+                # Светящаяся нить накаливания и блик стекла.
+                painter.setPen(QPen(QColor(255, 252, 224, int(115 + 140 * brightness)), 0.9, Qt.SolidLine, Qt.RoundCap))
+                painter.setBrush(Qt.NoBrush)
+                fil = QPainterPath()
+                fil.moveTo(-1.1, 6.2)
+                fil.quadTo(0.0, 10.6, 1.1, 6.2)
+                painter.drawPath(fil)
+
                 painter.setPen(Qt.NoPen)
-                core = QColor(255, 252, 230, int(90 + 140 * brightness))
+                core = QColor(255, 252, 232, int(80 + 135 * brightness))
                 painter.setBrush(core)
-                painter.drawEllipse(QPointF(x, y + 9.2), 1.7, 2.3)
-                painter.setBrush(QColor(255, 255, 255, int(90 + 115 * brightness)))
-                painter.drawEllipse(QPointF(x - 1.3, y + 7.4), 1.0, 1.6)
+                painter.drawEllipse(QPointF(0.0, 8.8), 1.8, 2.4)
+                painter.setBrush(QColor(255, 255, 255, int(105 + 125 * brightness)))
+                painter.drawEllipse(QPointF(-1.4, 7.0), 0.95, 1.7)
+                if brightness > 0.85:
+                    painter.setPen(QPen(QColor(255, 255, 235, int(130 * brightness)), 0.8, Qt.SolidLine, Qt.RoundCap))
+                    painter.drawLine(QPointF(-4.2, 8.8), QPointF(4.2, 8.8))
+                    painter.drawLine(QPointF(0.0, 4.6), QPointF(0.0, 13.0))
+                painter.restore()
         finally:
             painter.end()

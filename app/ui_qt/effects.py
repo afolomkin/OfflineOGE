@@ -24,7 +24,7 @@ import math
 import random
 from dataclasses import dataclass
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QLinearGradient,
@@ -33,10 +33,14 @@ from PySide6.QtGui import (
     QPen,
     QRadialGradient,
 )
-from PySide6.QtWidgets import QFrame, QWidget
+from PySide6.QtWidgets import QApplication, QFrame, QWidget
 
 from app.core import settings_repo
-from app.ui_qt.new_year_art import draw_santa_collecting, draw_snowflake
+from app.ui_qt.new_year_art import (
+    draw_santa_collecting,
+    draw_snowflake,
+    draw_sparkle_star,
+)
 from app.ui_qt.theme import Theme
 
 EFFECT_NONE = "none"
@@ -161,6 +165,21 @@ class _Heart:
     sparkle: bool
 
 
+@dataclass
+class _SnowBurst:
+    x: float
+    y: float
+    vx: float
+    vy: float
+    radius: float
+    angle: float
+    spin: float
+    life: float
+    max_life: float
+    kind: str
+    color: QColor
+
+
 def _heart_path(size: float) -> QPainterPath:
     """Сердечко размером примерно ``2 * size`` по высоте."""
     path = QPainterPath()
@@ -178,7 +197,8 @@ class EffectOverlay(QWidget):
 
     Слой не принимает мышь и не рисует фон: видны только частицы. Таймер
     работает лишь пока слой видим, поэтому переход на другую страницу не
-    тратит процессор.
+    тратит процессор. При клике по сугробу или снежной шапочке карточки
+    снег разлетается облачком снежинок (не блокируя обычные клики).
     """
 
     FRAME_MS = 40
@@ -207,12 +227,28 @@ class EffectOverlay(QWidget):
         self._snowman_active = False
         self._snowman_x = -0.12
         self._snowman_phase = 0.0
+        self._walker_hop = 0.0
+        self._bursts: list[_SnowBurst] = []
+        self._card_cleared: dict[int, float] = {}
+        self._filter_installed = False
         self._timer = QTimer(self)
         self._timer.setInterval(self.FRAME_MS)
         self._timer.timeout.connect(self._advance)
         self._seed()
         if self._effect != EFFECT_NONE and self.isVisible():
             self._timer.start()
+            self._set_filter_active(self._effect == "snow")
+
+    def _set_filter_active(self, active: bool) -> None:
+        app = QApplication.instance()
+        if app is None:
+            return
+        if active and not self._filter_installed:
+            app.installEventFilter(self)
+            self._filter_installed = True
+        elif not active and self._filter_installed:
+            app.removeEventFilter(self)
+            self._filter_installed = False
 
     def effect(self) -> str:
         return self._effect
@@ -244,8 +280,10 @@ class EffectOverlay(QWidget):
         self._seed()
         if effect == EFFECT_NONE:
             self._timer.stop()
+            self._set_filter_active(False)
         elif self.isVisible():
             self._timer.start()
+            self._set_filter_active(effect == "snow")
         self.update()
 
     def start(self) -> None:
@@ -258,10 +296,103 @@ class EffectOverlay(QWidget):
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
         self.start()
+        self._set_filter_active(self._effect == "snow")
 
     def hideEvent(self, event):  # noqa: N802
         self.stop()
+        self._set_filter_active(False)
         super().hideEvent(event)
+
+    def _spawn_snow_burst(
+        self, x: float, y: float, *, count: int = 18, sparkles: bool = False
+    ) -> None:
+        dark = Theme.is_dark()
+        base = QColor("#FFFFFF") if dark else QColor("#8BC0F0")
+        for idx in range(count):
+            ang = random.uniform(-math.pi * 0.94, -math.pi * 0.06)
+            spd = random.uniform(48.0, 148.0)
+            is_star = sparkles and idx % 4 == 0
+            col = QColor("#F4CA4E") if is_star else QColor(base)
+            max_life = random.uniform(0.55, 1.15)
+            self._bursts.append(
+                _SnowBurst(
+                    x=x + random.uniform(-10.0, 10.0),
+                    y=y + random.uniform(-3.0, 3.0),
+                    vx=math.cos(ang) * spd,
+                    vy=math.sin(ang) * spd - 14.0,
+                    radius=random.uniform(2.0, 4.6),
+                    angle=random.uniform(0.0, math.tau),
+                    spin=random.uniform(-4.5, 4.5),
+                    life=max_life,
+                    max_life=max_life,
+                    kind="star" if is_star else ("flake" if idx % 2 == 0 else "dot"),
+                    color=col,
+                )
+            )
+        if len(self._bursts) > 160:
+            self._bursts = self._bursts[-160:]
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        if (
+            self._effect == "snow"
+            and self.isVisible()
+            and event.type() == QEvent.MouseButtonPress
+            and getattr(event, "button", lambda: None)() == Qt.LeftButton
+        ):
+            try:
+                gpos = event.globalPosition().toPoint()
+                local = self.mapFromGlobal(gpos)
+            except Exception:
+                return False
+            width = self.width()
+            height = self.height()
+            if width <= 0 or height <= 0 or not self.rect().contains(local):
+                return False
+            mx, my = float(local.x()), float(local.y())
+
+            # 1. Клик по идущему Деду Морозу.
+            if self._snowman_active:
+                r = max(15.0, min(width, height) * 0.040)
+                sx = self._snowman_x * width
+                sy = height - r * 2.2
+                if (mx - sx) ** 2 + (my - sy) ** 2 <= (r * 2.5) ** 2:
+                    self._walker_hop = 0.44
+                    self._spawn_snow_burst(mx, my - r * 0.6, count=20, sparkles=True)
+                    self.update()
+                    return False
+
+            # 2. Клик по нижнему сугробу — образуется лунка и облачко снежинок.
+            shown = self._snow_shown
+            piles = self._snow_piles
+            if shown and piles and len(shown) == SNOW_COLUMNS:
+                col = min(SNOW_COLUMNS - 1, max(0, int(mx / float(width) * SNOW_COLUMNS)))
+                pile_h = shown[col] * height
+                if shown[col] > 0.004 and my >= height - pile_h - 18.0:
+                    for offset in range(-3, 4):
+                        c = col + offset
+                        if 0 <= c < SNOW_COLUMNS:
+                            dent = 0.026 * math.exp(-((offset / 2.0) ** 2))
+                            piles[c] = max(0.0, piles[c] - dent)
+                    self._spawn_snow_burst(mx, height - pile_h, count=22, sparkles=True)
+                    self.update()
+                    return False
+
+            # 3. Клик по снежной шапочке карточки — снег разлетается, шапочка постепенно наметается заново.
+            parent = self.parentWidget()
+            if parent is not None:
+                for card in parent.findChildren(QFrame, "card"):
+                    if not card.isVisible() or card.width() < 80:
+                        continue
+                    pos = self.mapFromGlobal(card.mapToGlobal(QPoint(0, 0)))
+                    if (
+                        pos.x() + 8.0 <= mx <= pos.x() + card.width() - 8.0
+                        and pos.y() - 12.0 <= my <= pos.y() + 18.0
+                    ):
+                        self._card_cleared[id(card)] = 1.0
+                        self._spawn_snow_burst(mx, float(pos.y()) + 1.0, count=18, sparkles=False)
+                        self.update()
+                        break
+        return False
 
     def _seed(self) -> None:
         rng = random.Random()
@@ -273,6 +404,9 @@ class EffectOverlay(QWidget):
         self._snowman_active = False
         self._snowman_x = -0.12
         self._snowman_phase = 0.0
+        self._walker_hop = 0.0
+        self._bursts = []
+        self._card_cleared = {}
         if effect == "snow":
             self._snow_piles = [0.0] * SNOW_COLUMNS
             self._snow_shown = [0.0] * SNOW_COLUMNS
@@ -415,6 +549,31 @@ class EffectOverlay(QWidget):
         for index in range(SNOW_COLUMNS):
             shown[index] += (piles[index] - shown[index]) * ease
 
+        if self._walker_hop > 0.0:
+            self._walker_hop = max(0.0, self._walker_hop - dt)
+
+        if self._card_cleared:
+            for cid in list(self._card_cleared):
+                nxt = self._card_cleared[cid] - dt * 0.25
+                if nxt <= 0.0:
+                    del self._card_cleared[cid]
+                else:
+                    self._card_cleared[cid] = nxt
+
+        if self._bursts:
+            alive: list[_SnowBurst] = []
+            for p in self._bursts:
+                p.life -= dt
+                if p.life <= 0.0:
+                    continue
+                p.vy += 155.0 * dt
+                p.vx *= 1.0 - min(0.8, dt * 1.4)
+                p.x += p.vx * dt
+                p.y += p.vy * dt
+                p.angle += p.spin * dt
+                alive.append(p)
+            self._bursts = alive
+
     def paintEvent(self, event):  # noqa: N802
         if self._effect == EFFECT_NONE or not self._particles:
             return
@@ -465,51 +624,108 @@ class EffectOverlay(QWidget):
                 painter.drawEllipse(QPointF(px, py), radius, radius)
         if self._snowman_active:
             self._paint_walker(painter, width, height, scale)
+        self._paint_snow_bursts(painter)
+
+    def _paint_snow_bursts(self, painter: QPainter) -> None:
+        if not self._bursts:
+            return
+        for p in self._bursts:
+            alpha = int(245 * max(0.0, min(1.0, p.life / max(0.01, p.max_life))))
+            col = QColor(p.color)
+            col.setAlpha(alpha)
+            if p.kind == "star":
+                draw_sparkle_star(
+                    painter,
+                    QPointF(p.x, p.y),
+                    p.radius * 1.15,
+                    p.radius * 0.48,
+                    col,
+                    points=4,
+                    glow=False,
+                    rotation=p.angle,
+                )
+            elif p.kind == "flake":
+                draw_snowflake(
+                    painter,
+                    QPointF(p.x, p.y),
+                    p.radius * 1.35,
+                    col,
+                    angle=p.angle,
+                    line_width=max(0.8, p.radius * 0.28),
+                )
+            else:
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(col)
+                painter.drawEllipse(QPointF(p.x, p.y), p.radius * 0.55, p.radius * 0.55)
 
     def _paint_card_frost(self, painter: QPainter, width: int, height: int) -> None:
-        """Лёгкая снежная кайма вдоль верхних кромок карточек дашборда."""
+        """Пышная снежная шапочка и маленькие сосульки вдоль верхних кромок карточек."""
         parent = self.parentWidget()
         if parent is None:
             return
         max_pile = max(self._snow_shown) if self._snow_shown else 0.0
-        strength = min(1.0, 0.28 + (max_pile / SNOW_PILE_CAP) * 0.72)
+        base_strength = min(1.0, 0.28 + (max_pile / SNOW_PILE_CAP) * 0.72)
         dark = Theme.is_dark()
-        snow_top = QColor(255, 255, 255, int((150 if dark else 190) * strength))
-        snow_edge = QColor(175, 212, 245, int((70 if dark else 110) * strength))
 
         for card in parent.findChildren(QFrame, "card"):
             if not card.isVisible() or card.width() < 80:
                 continue
-            pos = card.mapTo(self, QPoint(0, 0))
+            cleared = self._card_cleared.get(id(card), 0.0)
+            strength = base_strength * max(0.0, 1.0 - cleared)
+            if strength < 0.06:
+                continue
+            pos = self.mapFromGlobal(card.mapToGlobal(QPoint(0, 0)))
             if pos.y() > height or pos.y() + card.height() < 0:
                 continue
             if pos.x() > width or pos.x() + card.width() < 0:
                 continue
             x0 = float(pos.x()) + 12.0
             x1 = float(pos.x() + card.width()) - 12.0
-            if x1 <= x0 + 20.0:
+            span = x1 - x0
+            if span <= 20.0:
                 continue
             y0 = float(pos.y()) + 0.5
+            snow_top = QColor(255, 255, 255, int((160 if dark else 205) * strength))
+            snow_shade = QColor(200, 224, 248, int((95 if dark else 140) * strength))
+            snow_edge = QColor(170, 208, 245, int((80 if dark else 120) * strength))
             cap = QPainterPath()
             cap.moveTo(x0, y0)
-            mid = (x0 + x1) * 0.5
             cap.cubicTo(
-                x0 + (x1 - x0) * 0.25, y0 - 2.6 * strength,
-                mid, y0 + 1.2 * strength,
+                x0 + span * 0.25, y0 - 3.4 * strength,
+                x0 + span * 0.52, y0 + 0.8 * strength,
                 x1, y0,
             )
             cap.cubicTo(
-                x0 + (x1 - x0) * 0.72, y0 + 3.2 * strength,
-                x0 + (x1 - x0) * 0.28, y0 + 2.8 * strength,
+                x0 + span * 0.76, y0 + 3.8 * strength,
+                x0 + span * 0.24, y0 + 3.2 * strength,
                 x0, y0,
             )
             cap.closeSubpath()
+
+            cap_grad = QLinearGradient(0.0, y0 - 3.4 * strength, 0.0, y0 + 3.8 * strength)
+            cap_grad.setColorAt(0.0, snow_top)
+            cap_grad.setColorAt(1.0, snow_shade)
             painter.setPen(QPen(snow_edge, 0.8))
-            painter.setBrush(snow_top)
+            painter.setBrush(cap_grad)
             painter.drawPath(cap)
 
+            # Пара миниатюрных прозрачных сосулек у краёв карточки.
+            if strength > 0.42:
+                painter.setPen(Qt.NoPen)
+                icicle_grad = QLinearGradient(0.0, y0 + 1.0, 0.0, y0 + 9.0 * strength)
+                icicle_grad.setColorAt(0.0, QColor(235, 248, 255, int(190 * strength)))
+                icicle_grad.setColorAt(1.0, QColor(165, 215, 250, int(65 * strength)))
+                painter.setBrush(icicle_grad)
+                for ix, ih in ((x0 + 8.0, 7.5), (x0 + 15.0, 5.0), (x1 - 9.0, 6.8)):
+                    ic = QPainterPath()
+                    ic.moveTo(ix - 2.0, y0 + 1.2)
+                    ic.lineTo(ix + 2.0, y0 + 1.2)
+                    ic.lineTo(ix, y0 + 1.2 + ih * strength)
+                    ic.closeSubpath()
+                    painter.drawPath(ic)
+
     def _paint_snow_piles(self, painter: QPainter, width: int, height: int) -> None:
-        """Рисует сугробы вдоль нижнего края окна плавной волной."""
+        """Рисует двухслойные сугробы вдоль нижнего края окна плавной волной."""
         piles = self._snow_shown
         count = len(piles)
         if count < 2:
@@ -518,6 +734,32 @@ class EffectOverlay(QWidget):
             (index / (count - 1) * width, height - piles[index] * height)
             for index in range(count)
         ]
+
+        dark = Theme.is_dark()
+        max_pile = max(piles)
+        top_y = height - max_pile * height
+        if top_y >= height - 0.5:
+            return
+
+        # Дальний мягкий гребень сугроба для объёма.
+        back_path = QPainterPath()
+        back_path.moveTo(points[0][0], height)
+        back_path.lineTo(points[0][0], points[0][1] - 2.5)
+        for index in range(1, count - 1):
+            x, y = points[index]
+            next_x, next_y = points[index + 1]
+            offset = math.sin(index * 0.45) * 3.0 * min(1.0, max_pile / SNOW_PILE_CAP)
+            back_path.quadTo(
+                x, y - 3.5 + offset,
+                (x + next_x) / 2.0, (y + next_y) / 2.0 - 3.0 + offset,
+            )
+        back_path.lineTo(points[-1][0], points[-1][1] - 2.5)
+        back_path.lineTo(width, height)
+        back_path.closeSubpath()
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(214, 230, 248, 125 if dark else 145))
+        painter.drawPath(back_path)
+
         path = QPainterPath()
         path.moveTo(points[0][0], height)
         path.lineTo(points[0][0], points[0][1])
@@ -529,23 +771,16 @@ class EffectOverlay(QWidget):
         path.lineTo(width, height)
         path.closeSubpath()
 
-        dark = Theme.is_dark()
-        max_pile = max(piles)
-        top_y = height - max_pile * height
-        if top_y >= height - 0.5:
-            return
         ratio = min(1.0, max_pile / SNOW_PILE_CAP)
-        # Основание сугроба чуть серее, верх — белый. Оттенок светлый:
-        # снег должен читаться как снег, а не как серая тень.
-        shade = int(26 * ratio)
+        shade = int(28 * ratio)
         if dark:
-            bottom = QColor(235 - shade, 243 - shade, 253 - shade)
+            bottom = QColor(232 - shade, 241 - shade, 253 - shade)
         else:
-            bottom = QColor(242 - shade, 248 - shade, 255 - shade)
+            bottom = QColor(240 - shade, 247 - shade, 255 - shade)
         gradient = QLinearGradient(0.0, height, 0.0, top_y)
         gradient.setColorAt(0.0, bottom)
         gradient.setColorAt(
-            0.5,
+            0.55,
             QColor(
                 (bottom.red() + 255) // 2,
                 (bottom.green() + 255) // 2,
@@ -553,21 +788,26 @@ class EffectOverlay(QWidget):
             ),
         )
         gradient.setColorAt(1.0, QColor(255, 255, 255))
-        edge = QColor(196, 220, 244, 145) if dark else QColor(180, 206, 236, 155)
+        edge = QColor(196, 220, 244, 155) if dark else QColor(180, 206, 236, 165)
         painter.setPen(QPen(edge, 1.2))
         painter.setBrush(gradient)
         painter.drawPath(path)
 
-        # Мягкий искристый блеск на гребне сугроба.
+        # Искристые кристаллы на гребне сугроба.
         painter.setPen(Qt.NoPen)
-        for index in range(2, count - 2, 7):
+        for index in range(2, count - 2, 6):
             if piles[index] < 0.008:
                 continue
             sx, sy = points[index]
             twinkle = 0.5 + 0.5 * math.sin(self._elapsed * 2.4 + index * 1.1)
-            spark = QColor(255, 255, 255, int(90 + 140 * twinkle))
+            spark = QColor(255, 255, 255, int(95 + 150 * twinkle))
             painter.setBrush(spark)
-            painter.drawEllipse(QPointF(sx, sy + 2.5), 1.4, 1.4)
+            painter.drawEllipse(QPointF(sx, sy + 2.5), 1.5, 1.5)
+            if twinkle > 0.72:
+                painter.setPen(QPen(spark, 0.8))
+                painter.drawLine(QPointF(sx - 2.6, sy + 2.5), QPointF(sx + 2.6, sy + 2.5))
+                painter.drawLine(QPointF(sx, sy - 0.1), QPointF(sx, sy + 5.1))
+                painter.setPen(Qt.NoPen)
 
     def _paint_walker(self, painter: QPainter, width: int, height: int,
                       scale: float) -> None:
@@ -580,6 +820,9 @@ class EffectOverlay(QWidget):
         t = self._snowman_phase
         # Плавное покачивание на каждом шаге, без резкого «отскока» внизу.
         bob = (0.5 - 0.5 * math.cos(t * 4.4)) * 0.11 * r
+        if self._walker_hop > 0.0:
+            hk = 1.0 - self._walker_hop / 0.44
+            bob += math.sin(math.pi * hk) * r * 0.95
         # Насколько мешок полон: растёт по мере того, как Дед Мороз
         # проходит экран и подбирает снег. Немного снега есть сразу,
         # чтобы мешок не выглядел пустым на первых шагах.
