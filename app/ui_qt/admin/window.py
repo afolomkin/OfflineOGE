@@ -56,8 +56,8 @@ NAV_ITEMS = (
 
 # Пункты, открывающие отдельные Qt-окна (уже перенесены раньше).
 WINDOW_SECTIONS = {
-    "skill_labeler": ("Редактор навыков", "app.skills.skills_editor_qt", "SkillsEditorQt"),
-    "answers_editor": ("Редактор заданий", "app.editors.tasks_editor_qt", "TasksEditorQt"),
+    "skill_labeler": ("Редактор навыков", "app.ui_qt.editors.skills_editor", "SkillsEditorQt"),
+    "answers_editor": ("Редактор заданий", "app.ui_qt.editors.tasks_editor", "TasksEditorQt"),
 }
 
 # Перенесённые страницы: раздел → (модуль, класс). Здесь остаются только
@@ -90,8 +90,8 @@ PAGE_MODULES = {
 # поэтому в сборку страницы по-прежнему попадают.
 def _preload_pages_for_build() -> None:
     """Статические импорты страниц админки (нужны только упаковщику)."""
-    import app.editors.tasks_editor_qt  # noqa: F401
-    import app.skills.skills_editor_qt  # noqa: F401
+    import app.ui_qt.editors.tasks_editor  # noqa: F401
+    import app.ui_qt.editors.skills_editor  # noqa: F401
     import app.ui_qt.admin.deferred  # noqa: F401
     import app.ui_qt.admin.drafts  # noqa: F401
     import app.ui_qt.admin.health  # noqa: F401

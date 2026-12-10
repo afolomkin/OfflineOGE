@@ -7,17 +7,19 @@ PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PACKAGE_DIR not in sys.path:
     sys.path.insert(0, PACKAGE_DIR)
 
+os.environ.setdefault("MPLBACKEND", "QtAgg")
+
 from app import _state
 from app.core import db_guard, db_pool
-from app.core import settings_repo, tasks_repository, test_history_repo  # noqa: F401 — triggers _deps before Qt
+from app.core import settings_repo, tasks_repository, test_history_repo  # noqa: F401
 from app.core import settings_snapshot
 from app.core import single_instance
-from app.core import gui_metrics
 from app.core.app_paths import read_set_txt, resource_path
-from app.core.data_manager import read_students_from_db  # noqa: F401 — triggers _deps before Qt
+from app.core.data_manager import read_students_from_db  # noqa: F401
 from app.core.schema import DbBusy, ensure_full_schema
 from app.core.subject_profile import load_subject_profile
 from app.core.utils import Utils
+from app.ui_qt import gui_metrics
 from app.version import APP_VERSION
 
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -549,9 +551,9 @@ def _run_qt(app):
     # Импорт моста в Qt-потоке — QObject создаётся здесь
     from app.ui_qt.bridge import app_bridge  # noqa: F401
     # Импорт редакторов — подключает сигналы моста к слотам
-    from app.editors.tasks_editor_qt import _setup_bridge  # noqa: F401
+    from app.ui_qt.editors.tasks_editor import _setup_bridge  # noqa: F401
     _setup_bridge()
-    from app.skills.skills_editor_qt import _setup_bridge as _setup_skills_bridge  # noqa: F401
+    from app.ui_qt.editors.skills_editor import _setup_bridge as _setup_skills_bridge  # noqa: F401
     _setup_skills_bridge()
 
     win = MainWindow()

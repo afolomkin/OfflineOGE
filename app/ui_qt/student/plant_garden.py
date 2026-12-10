@@ -12,8 +12,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from app.core import plant_progress
-from app.ui import plant_images
-from app.ui_qt import plant_art
+from app.ui_qt import plant_art, plant_images
 from app.ui_qt.theme import Theme
 
 #: Размер картинки в кабинете ученика и в карточке учителя.

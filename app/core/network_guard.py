@@ -1,6 +1,11 @@
 """Auto-split from start.py (classes: NetworkGuard)."""
 
-from app._deps import *  # noqa: F401,F403
+import os
+import socket
+import subprocess
+import sys
+import time
+
 from app import _state
 from app.core import settings_repo
 

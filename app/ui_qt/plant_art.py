@@ -6,7 +6,7 @@
 всех видов, поэтому сад выглядит единым.
 
 Стадии те же, что в модели прогресса: ``0`` — семечко, ``1..7`` — рост.
-Названия стадий берутся из ``app.ui.plant_images``, чтобы подписи в
+Названия стадий берутся из ``app.ui_qt.plant_images``, чтобы подписи в
 кабинете и подсказки не разъехались с картинками.
 
 Готовые картинки кэшируются: сад пересобирается при каждом обновлении
@@ -29,7 +29,7 @@ from PySide6.QtGui import (
     QPixmap,
 )
 
-from app.ui import plant_images
+from app.ui_qt import plant_images
 from app.ui_qt.new_year_art import draw_sparkle_star
 from app.ui_qt.theme import Theme
 

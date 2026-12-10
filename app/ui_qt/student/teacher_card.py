@@ -34,7 +34,7 @@ from app.core.student_profile_repo import (
     StudentProfile,
     load_profile,
 )
-from app.ui import plant_images
+from app.ui_qt import plant_images
 from app.ui_qt.design.widgets import (
     Card,
     build_header,

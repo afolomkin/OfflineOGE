@@ -26,7 +26,7 @@ from app import _state
 from app.core.data_manager import read_students_from_db
 from app.core.db_pool import SCREEN_TIMEOUT, get_connection, read_connection
 from app.core.error_log import log_ui_error
-from app.core import gui_metrics
+from app.ui_qt import gui_metrics
 from app.core.subject_profile import current_profile
 from app.core.tasks_repository import count_tasks
 from app.core.test_history_repo import count_records
