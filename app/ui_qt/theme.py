@@ -418,6 +418,15 @@ class Theme:
         p.setColor(QPalette.ToolTipText, QColor(cls.TOOLTIP_TEXT))
         p.setColor(QPalette.PlaceholderText, QColor(cls.TEXT_MUTED))
         p.setColor(QPalette.Link, QColor(cls.PRIMARY))
+        p.setColor(QPalette.LinkVisited, QColor(cls.PRIMARY_HOVER))
+        # Светотени рамок и «3D»-элементов. Стиль Windows берёт их из
+        # системной палитры, и в тёмном режиме они остаются тёмными даже
+        # поверх светлой темы.
+        p.setColor(QPalette.Light, QColor(cls.BG_PANEL))
+        p.setColor(QPalette.Midlight, QColor(cls.BG_PANEL_SOFT))
+        p.setColor(QPalette.Mid, QColor(cls.BORDER))
+        p.setColor(QPalette.Dark, QColor(cls.BORDER))
+        p.setColor(QPalette.Shadow, QColor(cls.DIVIDER))
         for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
             p.setColor(QPalette.Disabled, role, QColor(cls.TEXT_MUTED))
         return p

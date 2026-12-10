@@ -22,6 +22,8 @@ _EXPORTS = {
     "truncate_label": "app.ui_qt.design.charts",
     "FlowLayout": "app.ui_qt.design.flow",
     "ResponsiveGrid": "app.ui_qt.design.flow",
+    "apply_native_theme": "app.ui_qt.design.native",
+    "install_window_title_filter": "app.ui_qt.design.native",
     "build_app_qss": "app.ui_qt.design.qss",
     "NavItem": "app.ui_qt.design.shell",
     "ShellWindow": "app.ui_qt.design.shell",

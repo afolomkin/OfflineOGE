@@ -37,6 +37,10 @@ from app.ui_qt.theme import Theme
 from app.ui_qt.main_window import MainWindow
 from app.ui_qt.design import tooltips
 from app.ui_qt.design.focus import remove_focus_rectangles
+from app.ui_qt.design.native import (
+    apply_native_theme,
+    install_window_title_filter,
+)
 from app.ui_qt.design.widgets import (
     install_window_fit_filter,
     maximize_window,
@@ -394,6 +398,12 @@ def _create_app():
     font.setPointSize(Theme.FONT_SIZE_NORMAL)
     app.setFont(font)
 
+    # Заголовок каждого окна и системные диалоги — в цвета темы программы.
+    # Здесь тема ещё светлая (по умолчанию): мастер первого запуска и его
+    # выбор папки должны выглядеть так же, как остальная программа.
+    # До палитры: смена системной схемы не должна её перебить.
+    install_window_title_filter(app)
+    apply_native_theme(app)
     app.setPalette(Theme.palette())
     # Окна (тест, статистика, админка) — отдельные top-level окна. Закрытие
     # любого из них не должно завершать приложение; выход выполняется явно.

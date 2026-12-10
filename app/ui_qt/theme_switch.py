@@ -6,15 +6,17 @@
 размер, заголовок, панель задач — остаётся тем же, меняется только то, что
 внутри. Визуально это перерисовка, а не перезапуск.
 
-Порядок важен: сначала переключаются токены :class:`Theme`, затем палитра,
-общий QSS и rcParams matplotlib, и только потом создаётся новое содержимое —
-иначе новые виджеты успеют прочитать старые цвета.
+Порядок важен: сначала переключаются токены :class:`Theme`, затем системное
+оформление (заголовки окон, диалоги) и палитра, общий QSS и rcParams
+matplotlib, и только потом создаётся новое содержимое — иначе новые виджеты
+успеют прочитать старые цвета.
 """
 
 from __future__ import annotations
 
 from PySide6.QtWidgets import QApplication
 
+from app.ui_qt.design.native import apply_native_theme
 from app.ui_qt.theme import Theme
 
 
@@ -26,6 +28,10 @@ def apply_theme(app: QApplication | None = None, mode: str | None = None) -> str
     app = app or QApplication.instance()
     name = Theme.apply(mode)
     if app is not None:
+        # Заголовки окон и системные диалоги Windows рисуются по своей схеме:
+        # приводим их к теме программы, иначе в светлой теме остаются тёмные.
+        # Делается до палитры: смена системной схемы не должна её перебить.
+        apply_native_theme(app)
         app.setPalette(Theme.palette())
         app.setStyleSheet(Theme.qss())
     try:
