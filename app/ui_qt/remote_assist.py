@@ -204,7 +204,7 @@ class _RemoteWorker(QObject):
         try:
             mtime = remote_assist.session_mtime(base_path, instance_id)
             live = self._session_is_live(mtime)
-            session = remote_assist.read_session(base_path, instance_id)
+            session = remote_assist.read_session(base_path, instance_id) if mtime else None
             command = remote_assist.read_command(base_path, instance_id)
             if session is None and live:
                 # Часы на компьютерах могут расходиться на минуты, и по
@@ -386,6 +386,8 @@ class RemoteAssistController(QObject):
     #: Пока просмотр не запрошен, папку проверяем чуть реже: сеть не дёргаем.
     IDLE_POLL_MS = 3000
     REPORT_MS = 2000
+    #: В простое (просмотр не идёт) не перезаписываем client.json каждые 3 с.
+    IDLE_REPORT_MS = 30_000
 
     #: Администратор попросил закрыть программу. Строка — кто именно.
     shutdown_requested = Signal(str)
@@ -588,7 +590,8 @@ class RemoteAssistController(QObject):
         if not base or not self.instance_id:
             return
         now = time.monotonic()
-        if now - self._last_report < self.REPORT_MS / 1000:
+        interval_ms = self.REPORT_MS if session_seen else self.IDLE_REPORT_MS
+        if now - self._last_report < interval_ms / 1000:
             return
         self._last_report = now
         self._report_now.emit(

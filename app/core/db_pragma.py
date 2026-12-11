@@ -14,6 +14,7 @@ SMB, единого буферного кэша между компьютера�
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import os
 import re
 import sqlite3
@@ -132,6 +133,14 @@ def _windows_path_is_remote(path: str) -> bool:
     return drive_type == 4
 
 
+@lru_cache(maxsize=64)
+def _is_local_dir(directory: str) -> bool:
+    """Кэшированная проверка локальности каталога (монтирования в рантайме не меняются)."""
+    if os.name == "nt":
+        return not _windows_path_is_remote(directory)
+    return not _linux_path_is_remote(directory)
+
+
 def is_local_path(filepath: str) -> bool:
     """Лежит ли база на локальном диске, а не на сетевой шаре.
 
@@ -144,12 +153,17 @@ def is_local_path(filepath: str) -> bool:
         # UNC-путь (\\server\share\...) — шара, еще до приведения к абсолютному.
         return False
     path = os.path.abspath(filepath)
-    if os.name == "nt":
-        return not _windows_path_is_remote(path)
-    return not _linux_path_is_remote(path)
+    directory = os.path.dirname(path) or path
+    return _is_local_dir(directory)
 
 
-def _apply_page_pragmas(connection: sqlite3.Connection, filepath: str) -> None:
+def _apply_page_pragmas(
+    connection: sqlite3.Connection,
+    filepath: str,
+    *,
+    local: bool | None = None,
+    read_only: bool = False,
+) -> None:
     """Кэш, временные таблицы и mmap: применимо и к чтению, и к записи.
 
     ``filepath`` нужен, чтобы отличить локальную базу от сетевой. На шаре
@@ -157,14 +171,14 @@ def _apply_page_pragmas(connection: sqlite3.Connection, filepath: str) -> None:
     подтверждается только после того, как запись дошла до сервера, даже если
     настройка соединения когда-то была изменена.
     """
-    remote = not is_local_path(filepath)
+    remote = not (is_local_path(filepath) if local is None else local)
     mmap_size = NETWORK_MMAP_SIZE_BYTES if remote else MMAP_SIZE_BYTES
     statements = [
         f"PRAGMA cache_size = {CACHE_SIZE_KIB}",
         "PRAGMA temp_store = MEMORY",
         f"PRAGMA mmap_size = {mmap_size}",
     ]
-    if remote:
+    if remote and not read_only:
         # На сетевом пути подтверждение транзакции должно означать, что
         # данные уже на сервере: иначе следующий клиент увидит старую версию.
         statements.append("PRAGMA synchronous = FULL")
@@ -187,7 +201,12 @@ def _current_journal_mode(connection: sqlite3.Connection) -> str:
     return str(row[0]).lower() if row else ""
 
 
-def _normalize_journal_mode(connection: sqlite3.Connection, filepath: str) -> None:
+def _normalize_journal_mode(
+    connection: sqlite3.Connection,
+    filepath: str,
+    *,
+    local: bool | None = None,
+) -> None:
     """Возвращает базу в DELETE, если она оказалась в WAL на сетевой папке.
 
     WAL живёт в заголовке файла базы, поэтому папка, побывавшая на локальном
@@ -195,7 +214,7 @@ def _normalize_journal_mode(connection: sqlite3.Connection, filepath: str) -> No
     рискует не открыться. Проверка сначала читает режим (это не меняет файл),
     и запись происходит только если режим действительно WAL.
     """
-    if is_local_path(filepath):
+    if is_local_path(filepath) if local is None else local:
         return
     if _current_journal_mode(connection) != "wal":
         return
@@ -255,13 +274,14 @@ def apply_open_pragmas(connection: sqlite3.Connection, filepath: str) -> None:
     другая копия программы. Лишние записи на SMB здесь дороже пользы от
     обновлённой статистики — база и так небольшая.
     """
+    local = is_local_path(filepath)
 
     def _open_actions() -> None:
-        _normalize_journal_mode(connection, filepath)
-        if is_local_path(filepath):
+        _normalize_journal_mode(connection, filepath, local=local)
+        if local:
             _run_optimize(connection)
 
-    _apply_page_pragmas(connection, filepath)
+    _apply_page_pragmas(connection, filepath, local=local, read_only=False)
     _with_short_busy(connection, _open_actions)
 
 
@@ -275,7 +295,7 @@ def apply_read_pragmas(connection: sqlite3.Connection, filepath: str = "") -> No
     Пустой путь считается сетевым (fail closed): неизвестная ФС не повод
     включать отображение файла в память.
     """
-    _apply_page_pragmas(connection, filepath)
+    _apply_page_pragmas(connection, filepath, read_only=True)
 
 
 __all__ = [

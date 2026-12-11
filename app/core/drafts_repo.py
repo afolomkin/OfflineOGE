@@ -162,6 +162,7 @@ def _ensure_drafts_schema(conn: sqlite3.Connection, db_path: str = "") -> bool:
     )
     cur.execute("CREATE INDEX IF NOT EXISTS idx_drafts_test_id ON test_drafts(test_id)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_drafts_student ON test_drafts(student_id, test_date)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_drafts_variant ON test_drafts(variant_num)")
     columns = {
         row[1] for row in cur.execute("PRAGMA table_info(test_drafts)").fetchall()
     }
@@ -174,10 +175,32 @@ def _ensure_drafts_schema(conn: sqlite3.Connection, db_path: str = "") -> bool:
     return True
 
 
+def _connect_drafts(
+    db_path: str, timeout: float = 15.0, *, immediate: bool = True
+) -> sqlite3.Connection:
+    """Открывает drafts.db с безопасными PRAGMA (mmap=0, synchronous=FULL на SMB)."""
+    from app.core.db_pragma import apply_open_pragmas
+
+    conn = sqlite3.connect(
+        db_path,
+        timeout=timeout,
+        isolation_level="IMMEDIATE" if immediate else None,
+    )
+    try:
+        conn.execute("PRAGMA busy_timeout = 100")
+        apply_open_pragmas(conn, db_path)
+    finally:
+        try:
+            conn.execute(f"PRAGMA busy_timeout = {int(max(0.0, timeout) * 1000)}")
+        except sqlite3.Error:
+            pass
+    return conn
+
+
 def init_drafts_db(filepath: str) -> str:
     """Инициализирует базу данных drafts.db и создаёт необходимые таблицы и индексы."""
     db_path = get_drafts_db_path(filepath)
-    conn = sqlite3.connect(db_path, timeout=15)
+    conn = _connect_drafts(db_path, timeout=15)
     try:
         if _ensure_drafts_schema(conn, db_path):
             conn.commit()
@@ -217,7 +240,7 @@ def save_test_drafts(
         return 0
 
     db_path = get_drafts_db_path(filepath)
-    conn = sqlite3.connect(db_path, timeout=15)
+    conn = _connect_drafts(db_path, timeout=15)
     try:
         _ensure_drafts_schema(conn, db_path)
         cur = conn.cursor()
@@ -284,7 +307,7 @@ def delete_drafts_for_test(filepath: str, test_id: int | str) -> int:
 
     conn = None
     try:
-        conn = sqlite3.connect(db_path, timeout=15)
+        conn = _connect_drafts(db_path, timeout=15)
         cur = conn.cursor()
         test_id_int = None
         try:
@@ -328,7 +351,7 @@ def delete_drafts_for_tests(filepath: str, test_ids: Any) -> int:
 
     conn = None
     try:
-        conn = sqlite3.connect(db_path, timeout=15)
+        conn = _connect_drafts(db_path, timeout=15)
         cur = conn.cursor()
         test_ids_set = set(test_ids)
         int_ids = []
@@ -400,7 +423,7 @@ def cleanup_orphan_drafts(filepath: str) -> int:
             main_cur.execute("SELECT id FROM test_history WHERE id IS NOT NULL")
             existing_ids = {int(row[0]) for row in main_cur.fetchall()}
 
-        drafts_conn = sqlite3.connect(drafts_path, timeout=15)
+        drafts_conn = _connect_drafts(drafts_path, timeout=15)
         drafts_cur = drafts_conn.cursor()
         drafts_cur.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='test_drafts'"
@@ -515,7 +538,7 @@ def purge_old_drafts(base_path: str, older_than_days: int) -> int:
 
     cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
     try:
-        conn = sqlite3.connect(db_path, timeout=15)
+        conn = _connect_drafts(db_path, timeout=15)
         try:
             cur = conn.cursor()
             cur.execute("SELECT id, variant_num, test_date FROM test_drafts")
@@ -560,7 +583,7 @@ def clear_all_drafts(base_path: str) -> int:
         return 0
     removed = 0
     try:
-        conn = sqlite3.connect(db_path, timeout=30)
+        conn = _connect_drafts(db_path, timeout=30)
         try:
             if _ensure_drafts_schema(conn, db_path):
                 conn.commit()
@@ -603,7 +626,7 @@ def compact_drafts_db(base_path: str) -> tuple[int, int]:
         return (0, 0)
     before = os.path.getsize(db_path)
     try:
-        conn = sqlite3.connect(db_path, timeout=60)
+        conn = _connect_drafts(db_path, timeout=60, immediate=False)
         try:
             conn.execute("VACUUM")
         finally:
@@ -641,7 +664,7 @@ def compress_stored_drafts(db_path: str) -> tuple[int, int]:
     """
     if not os.path.exists(db_path):
         return (0, 0)
-    conn = sqlite3.connect(db_path, timeout=60)
+    conn = _connect_drafts(db_path, timeout=60)
     try:
         cur = conn.cursor()
         cur.execute("SELECT id, strokes_json, erased_strokes_json FROM test_drafts")
@@ -678,7 +701,7 @@ def get_all_test_sessions_with_drafts(filepath: str) -> List[Dict[str, Any]]:
         return []
 
     try:
-        conn = sqlite3.connect(db_path, timeout=15)
+        conn = _connect_drafts(db_path, timeout=15)
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
         cur.execute(
@@ -720,7 +743,7 @@ def get_drafts_for_test(
         return {}
 
     try:
-        conn = sqlite3.connect(db_path, timeout=15)
+        conn = _connect_drafts(db_path, timeout=15)
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
 

@@ -1056,7 +1056,9 @@ class TestWindow(QMainWindow):
             color = Theme.WARNING
         else:
             color = Theme.TEXT_PRIMARY
-        self.timer_label.setStyleSheet(self._timer_qss(color))
+        if color != getattr(self, "_timer_color", None):
+            self._timer_color = color
+            self.timer_label.setStyleSheet(self._timer_qss(color))
 
     # -------------------------------------------------------------- autosave
     def _start_autosave(self) -> None:

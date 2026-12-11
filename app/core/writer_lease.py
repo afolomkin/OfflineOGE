@@ -167,13 +167,33 @@ def _read_holder() -> Holder | None:
     return holder if holder is not None and holder.token else None
 
 
+_observed_token = ""
+_observed_mtime = 0.0
+_observed_at = 0.0
+
+
 def _holder_age(holder: Holder) -> float:
     """Сколько секунд владелец не подавал признаков жизни (по серверу)."""
+    global _observed_token, _observed_mtime, _observed_at
     lease_m = _mtime(_lock_path())
     beat_m = _mtime(_heartbeat_path(holder.token))
     last = max(lease_m, beat_m)
     if last <= 0:
         return LEASE_TTL_SECONDS + 1.0
+    now_mono = time.monotonic()
+    if holder.token == _observed_token:
+        if last > _observed_mtime:
+            # Владелец обновил heartbeat на сервере с прошлой проверки —
+            # он точно жив, писать пробу .wnow.* на SMB не нужно.
+            _observed_mtime = last
+            _observed_at = now_mono
+            return 0.0
+        if (now_mono - _observed_at) < LEASE_TTL_SECONDS:
+            return now_mono - _observed_at
+    else:
+        _observed_token = holder.token
+        _observed_mtime = last
+        _observed_at = now_mono
     return max(0.0, _server_now() - last)
 
 

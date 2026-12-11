@@ -667,14 +667,23 @@ class EffectOverlay(QWidget):
         base_strength = min(1.0, 0.28 + (max_pile / SNOW_PILE_CAP) * 0.72)
         dark = Theme.is_dark()
 
-        for card in parent.findChildren(QFrame, "card"):
-            if not card.isVisible() or card.width() < 80:
+        cached_at = getattr(self, "_cards_cached_at", -1.0)
+        if cached_at < 0.0 or (self._elapsed - cached_at) >= 0.5:
+            self._cached_cards = parent.findChildren(QFrame, "card")
+            self._cards_cached_at = self._elapsed
+
+        for card in self._cached_cards:
+            try:
+                if not card.isVisible() or card.width() < 80:
+                    continue
+                cleared = self._card_cleared.get(id(card), 0.0)
+                strength = base_strength * max(0.0, 1.0 - cleared)
+                if strength < 0.06:
+                    continue
+                pos = self.mapFromGlobal(card.mapToGlobal(QPoint(0, 0)))
+            except RuntimeError:
+                self._cards_cached_at = -1.0
                 continue
-            cleared = self._card_cleared.get(id(card), 0.0)
-            strength = base_strength * max(0.0, 1.0 - cleared)
-            if strength < 0.06:
-                continue
-            pos = self.mapFromGlobal(card.mapToGlobal(QPoint(0, 0)))
             if pos.y() > height or pos.y() + card.height() < 0:
                 continue
             if pos.x() > width or pos.x() + card.width() < 0:

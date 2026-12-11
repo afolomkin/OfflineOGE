@@ -214,30 +214,52 @@ def _build_subject_profile(base_path: str) -> SubjectProfile:
         except (OSError, ValueError) as exc:
             print(f"[subject_profile] не удалось прочитать {path}: {exc}")
 
-    fallback = default_profile(base_path)
+    raw_thresholds = raw.get("grade_thresholds")
+    has_all_thresholds = isinstance(raw_thresholds, dict) and all(
+        key in raw_thresholds for key in settings_repo.DEFAULT_GRADE_THRESHOLDS
+    )
+    has_name = bool(raw.get("subject") or raw.get("name"))
+    if has_name and has_all_thresholds:
+        fallback_task_count = settings_repo.DEFAULT_TASK_COUNT
+        fallback_max_score = 1
+        fallback_answer_type = "short"
+        fallback_duration = 150
+        fallback_layout = "tasks"
+        fallback_name = ""
+        thresholds = {
+            key: _as_int(raw_thresholds.get(key), default_val)
+            for key, default_val in settings_repo.DEFAULT_GRADE_THRESHOLDS.items()
+        }
+    else:
+        fallback = default_profile(base_path)
+        fallback_task_count = fallback.task_count
+        fallback_max_score = fallback.max_score
+        fallback_answer_type = fallback.answer_type
+        fallback_duration = fallback.duration_minutes
+        fallback_layout = fallback.layout
+        fallback_name = fallback.name
+        thresholds = dict(fallback.grade_thresholds)
+        if isinstance(raw_thresholds, dict):
+            for key in thresholds:
+                thresholds[key] = _as_int(raw_thresholds.get(key), thresholds[key])
+
     task_count = max(
         settings_repo.MIN_TASK_COUNT,
         min(
             settings_repo.MAX_TASK_COUNT,
-            _as_int(raw.get("task_count"), fallback.task_count),
+            _as_int(raw.get("task_count"), fallback_task_count),
         ),
     )
-    max_score = max(1, _as_int(raw.get("max_score"), fallback.max_score))
-    answer_type = str(raw.get("answer_type") or fallback.answer_type)
+    max_score = max(1, _as_int(raw.get("max_score"), fallback_max_score))
+    answer_type = str(raw.get("answer_type") or fallback_answer_type)
     if answer_type not in ANSWER_TYPES:
-        answer_type = fallback.answer_type
+        answer_type = fallback_answer_type
 
-    thresholds = dict(fallback.grade_thresholds)
-    raw_thresholds = raw.get("grade_thresholds")
-    if isinstance(raw_thresholds, dict):
-        for key in thresholds:
-            thresholds[key] = _as_int(raw_thresholds.get(key), thresholds[key])
-
-    duration = max(1, _as_int(raw.get("duration_minutes"), fallback.duration_minutes))
-    layout = str(raw.get("layout") or fallback.layout)
+    duration = max(1, _as_int(raw.get("duration_minutes"), fallback_duration))
+    layout = str(raw.get("layout") or fallback_layout)
 
     return SubjectProfile(
-        name=str(raw.get("subject") or raw.get("name") or fallback.name),
+        name=str(raw.get("subject") or raw.get("name") or fallback_name),
         task_count=task_count,
         max_score=max_score,
         answer_type=answer_type,

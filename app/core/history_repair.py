@@ -171,11 +171,13 @@ def _draft_candidates(
     return [(str(row[0] or "").strip(), str(row[1] or "").strip()) for row in rows]
 
 
-def _log_candidates(
-    test_id: int, log_paths: list[str], timeout: float
-) -> list[tuple[str, str]]:
-    pattern = f"%№{int(test_id)}%"
-    found: list[tuple[str, str]] = []
+def _build_log_index(
+    target_ids: set[int], log_paths: list[str], timeout: float
+) -> dict[int, list[tuple[str, str]]]:
+    """За один проход по каждому файлу журнала собирает кандидатов для всех target_ids."""
+    index: dict[int, list[tuple[str, str]]] = {}
+    if not target_ids:
+        return index
     for path in log_paths:
         conn = _connect_read(path, timeout)
         if conn is None:
@@ -184,8 +186,7 @@ def _log_candidates(
             if not _table_exists(conn, "app_log"):
                 continue
             rows = conn.execute(
-                "SELECT action FROM app_log WHERE action LIKE ? ORDER BY id",
-                (pattern,),
+                "SELECT action FROM app_log WHERE action LIKE '%№%' ORDER BY id"
             ).fetchall()
         except sqlite3.Error:
             rows = []
@@ -193,12 +194,19 @@ def _log_candidates(
             conn.close()
         for row in rows:
             action = str(row[0] or "")
-            if not _VARIANT_RE.search(action):
+            match = _VARIANT_RE.search(action)
+            if not match:
+                continue
+            try:
+                tid = int(match.group(1))
+            except (TypeError, ValueError):
+                continue
+            if tid not in target_ids:
                 continue
             parsed = _parse_log_action(action)
             if parsed is not None:
-                found.append(parsed)
-    return found
+                index.setdefault(tid, []).append(parsed)
+    return index
 
 
 def _resolve_student(
@@ -206,8 +214,7 @@ def _resolve_student(
     test_id: int,
     academic_year: str,
     drafts_conn: sqlite3.Connection | None,
-    log_paths: list[str],
-    timeout: float,
+    log_index: dict[int, list[tuple[str, str]]],
 ) -> tuple[int, str, str] | None:
     """id ученика и его ФИО/класс, если запись определяется однозначно."""
     sources: list[set[int]] = []
@@ -220,7 +227,7 @@ def _resolve_student(
             for student_id in ids:
                 details.setdefault(student_id, (name, klass))
 
-    for name, klass in _log_candidates(test_id, log_paths, timeout):
+    for name, klass in log_index.get(int(test_id), ()):
         ids = _students_for_name(conn, name, klass, academic_year)
         if ids:
             sources.append(ids)
@@ -287,6 +294,12 @@ def repair_missing_students(
         conn = sqlite3.connect(db_path, timeout=timeout)
     except sqlite3.Error:
         return []
+    try:
+        from app.core.db_pragma import apply_open_pragmas
+
+        apply_open_pragmas(conn, db_path)
+    except sqlite3.Error:
+        pass
     drafts_conn = _connect_read(drafts_path, timeout)
     repaired: list[RepairedRecord] = []
     try:
@@ -294,10 +307,13 @@ def repair_missing_students(
         orphans = _orphan_records(conn, limit)
         if not orphans:
             return []
+        log_index = _build_log_index(
+            {test_id for test_id, _, _ in orphans}, log_paths, timeout
+        )
         resolved: list[tuple[int, int, str, str]] = []
         for test_id, academic_year, _finished in orphans:
             found = _resolve_student(
-                conn, test_id, academic_year, drafts_conn, log_paths, timeout
+                conn, test_id, academic_year, drafts_conn, log_index
             )
             if found is not None:
                 student_id, fio, klass = found

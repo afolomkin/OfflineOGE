@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 
 from app.core import test_history_repo
-from app.core.tasks_repository import list_tasks, update_task_level
+from app.core.tasks_repository import list_tasks, update_task_levels_batch
 
 # Не меняем уровень задания после одной случайной попытки.
 MIN_ATTEMPTS = 3
@@ -149,6 +149,7 @@ def recalculate_task_levels_after_test(
                 bucket["unsolved"] += 1
 
     changes = []
+    pending_updates: list[tuple[str, int]] = []
     for image_path, bucket in stats.items():
         total = bucket["solved"] + bucket["unsolved"]
         if total < max(1, int(min_attempts)):
@@ -168,11 +169,7 @@ def recalculate_task_levels_after_test(
         if new_level == old_level:
             continue
 
-        try:
-            update_task_level(base_path, image_path, new_level)
-        except Exception:
-            continue
-
+        pending_updates.append((image_path, new_level))
         changes.append(
             {
                 "image_path": image_path,
@@ -182,5 +179,11 @@ def recalculate_task_levels_after_test(
                 "total": total,
             }
         )
+
+    if pending_updates:
+        try:
+            update_task_levels_batch(base_path, pending_updates)
+        except Exception:
+            return []
 
     return changes

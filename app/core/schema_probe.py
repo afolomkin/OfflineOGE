@@ -33,6 +33,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 
 #: Смещение поля schema cookie в заголовке файла SQLite.
@@ -43,6 +44,11 @@ _SQLITE_MAGIC = b"SQLite format 3\x00"
 
 #: Сколько байт заголовка нужно прочитать: магия + schema cookie.
 _HEADER_BYTES = _SCHEMA_COOKIE_OFFSET + 4
+
+#: Сколько секунд доверять уже подтверждённому отпечатку без повторного
+#: ``open() + read(44) + fstat()`` по SMB. Подмена файла из бэкапа обнаружится
+#: не позже этого интервала (а при явном ``forget()`` — сразу).
+_FRESH_TTL_SECONDS = 5.0
 
 
 def schema_fingerprint(db_path: str) -> tuple[int, int, int] | None:
@@ -74,14 +80,26 @@ class SchemaCache:
 
     def __init__(self) -> None:
         self._entries: dict[str, tuple[int, int, int]] = {}
+        self._checked_at: dict[str, float] = {}
 
     def is_fresh(self, db_path: str) -> bool:
         """Проверена ли схема у файла, который лежит по этому пути сейчас."""
         key = os.path.abspath(db_path) if db_path else ""
         if not key:
             return False
+        cached = self._entries.get(key)
+        if cached is None:
+            return False
+        now = time.monotonic()
+        checked = self._checked_at.get(key, 0.0)
+        if checked and (now - checked) < _FRESH_TTL_SECONDS:
+            return True
         stamp = schema_fingerprint(key)
-        return stamp is not None and self._entries.get(key) == stamp
+        if stamp is not None and cached == stamp:
+            self._checked_at[key] = now
+            return True
+        self._checked_at.pop(key, None)
+        return False
 
     def remember(self, db_path: str) -> None:
         """Помечает схему этой базы проверенной.
@@ -96,9 +114,11 @@ class SchemaCache:
         stamp = schema_fingerprint(key)
         if stamp is not None:
             self._entries[key] = stamp
+            self._checked_at[key] = time.monotonic()
 
     def forget(self, db_path: str) -> None:
         """Сбрасывает отметку: следующая проверка схемы выполнится заново."""
         key = os.path.abspath(db_path) if db_path else ""
         if key:
             self._entries.pop(key, None)
+            self._checked_at.pop(key, None)

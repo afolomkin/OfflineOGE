@@ -155,6 +155,14 @@ _INDEXES = (
     # Справочник навыков: фильтр по типу задания и сортировка по названию.
     "CREATE INDEX IF NOT EXISTS idx_skills_task_type_skill_name "
     "ON skills(task_type, skill_name)",
+    # Списки классов и учеников за учебный год.
+    "CREATE INDEX IF NOT EXISTS idx_students_year_klass "
+    "ON students(academic_year, klass)",
+    # Фильтры записей по компьютеру и подсчёт заблокированных попыток.
+    "CREATE INDEX IF NOT EXISTS idx_test_history_computer_name "
+    "ON test_history(computer_name)",
+    "CREATE INDEX IF NOT EXISTS idx_test_history_blocked_student "
+    "ON test_history(blocked, student_id)",
 )
 
 

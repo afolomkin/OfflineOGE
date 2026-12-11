@@ -575,6 +575,29 @@ def update_task_level(base_path, image_path, level):
         raise
 
 
+def update_task_levels_batch(base_path, updates):
+    """Обновляет уровни нескольких заданий одной транзакцией."""
+    rows = [
+        (int(level), normalize_image_path(image_path))
+        for image_path, level in (updates or ())
+    ]
+    if not rows:
+        return 0
+    db_path = get_database_path(base_path)
+    ensure_tasks_table(db_path)
+    try:
+        conn = get_connection(db_path)
+        conn.executemany(
+            "UPDATE tasks SET level = ? WHERE image_path = ?",
+            rows,
+        )
+        conn.commit()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+    return len(rows)
+
+
 def list_tasks_with_level_diff(base_path):
     """Возвращает задания, у которых текущий уровень отличается от эталонного.
 

@@ -29,6 +29,8 @@ from __future__ import annotations
 import os
 import sqlite3
 import tempfile
+import threading
+import time
 from datetime import date, datetime
 
 from app.core.db_pool import (
@@ -53,6 +55,13 @@ CREATE TABLE IF NOT EXISTS settings (
 )
 """
 
+#: Короткий TTL-кэш таблицы ``settings`` (таблица крошечная — ~20 строк):
+#: убирает десятки повторных открытий ``database.db`` по SMB подряд
+#: (пороги оценок, профиль предмета, учебный год) без риска надолго отстать.
+_SETTINGS_TTL_SECONDS = 5.0
+_ttl_lock = threading.Lock()
+_ttl_cache: dict[str, tuple[float, dict[str, str]]] = {}
+
 
 def get_database_path(base_path: str) -> str:
     """Возвращает путь к ``database.db`` в каталоге ``base_path``."""
@@ -61,12 +70,48 @@ def get_database_path(base_path: str) -> str:
 
 def ensure_settings_table(db_path: str) -> None:
     """Создаёт таблицу ``settings``, если её ещё нет."""
-    conn = sqlite3.connect(db_path, timeout=15)
+    conn = get_connection(db_path, timeout=15.0)
+    conn.execute(SETTINGS_TABLE_SQL)
+    conn.commit()
+
+
+def _load_ttl_snapshot(
+    base_path: str, *, timeout: float = SCREEN_TIMEOUT
+) -> dict[str, str] | None:
+    """Читает всю таблицу ``settings`` с коротким TTL-кэшем в памяти."""
+    key = _cache_key(base_path)
+    if not key:
+        return None
+    now = time.monotonic()
+    with _ttl_lock:
+        entry = _ttl_cache.get(key)
+        if entry is not None and (now - entry[0]) < _SETTINGS_TTL_SECONDS:
+            return entry[1]
+    db_path = get_database_path(base_path)
+    if not os.path.exists(db_path):
+        return None
+    if is_degraded():
+        timeout = min(timeout, DEGRADED_TIMEOUT)
     try:
-        conn.execute(SETTINGS_TABLE_SQL)
-        conn.commit()
-    finally:
-        conn.close()
+        from app.core.db_pool import read_connection
+
+        with read_connection(db_path, timeout=timeout) as conn:
+            rows = conn.execute("SELECT key, value FROM settings").fetchall()
+    except sqlite3.Error:
+        return None
+    snapshot = {str(k): str(v) for k, v in rows if v is not None}
+    with _ttl_lock:
+        _ttl_cache[key] = (time.monotonic(), snapshot)
+    return snapshot
+
+
+def invalidate_settings_cache(base_path: str = "") -> None:
+    """Сбрасывает TTL-кэш настроек для указанной или всех папок."""
+    with _ttl_lock:
+        if base_path:
+            _ttl_cache.pop(_cache_key(base_path), None)
+        else:
+            _ttl_cache.clear()
 
 
 def get_settings(
@@ -78,26 +123,19 @@ def get_settings(
     самого SELECT, поэтому пакетное чтение ускоряет старт приложения.
     Возвращает только найденные непустые значения.
     """
-    db_path = get_database_path(base_path)
-    if not os.path.exists(db_path):
-        return {}
     key_list = [str(key) for key in keys]
     if not key_list:
         return {}
-    if is_degraded():
-        timeout = min(timeout, DEGRADED_TIMEOUT)
-    try:
-        from app.core.db_pool import read_connection
-
-        with read_connection(db_path, timeout=timeout) as conn:
-            placeholders = ",".join("?" for _ in key_list)
-            rows = conn.execute(
-                f"SELECT key, value FROM settings WHERE key IN ({placeholders})",
-                key_list,
-            ).fetchall()
-    except sqlite3.Error:
+    if _preloaded_base is not None and _cache_key(base_path) == _preloaded_base:
+        return {
+            key: _preloaded_values[key]
+            for key in key_list
+            if key in _preloaded_values
+        }
+    snapshot = _load_ttl_snapshot(base_path, timeout=timeout)
+    if snapshot is None:
         return {}
-    return {str(key): str(value) for key, value in rows if value is not None}
+    return {key: snapshot[key] for key in key_list if key in snapshot}
 
 
 #: Снимок таблицы ``settings`` на время старта. Приложение читает десятки
@@ -140,6 +178,8 @@ def preload_settings(base_path: str = "", *, timeout: float = 15.0) -> int:
         str(key): str(value) for key, value in rows if value is not None
     }
     _preloaded_base = _cache_key(path)
+    with _ttl_lock:
+        _ttl_cache[_preloaded_base] = (time.monotonic(), dict(_preloaded_values))
     return len(_preloaded_values)
 
 
@@ -175,22 +215,11 @@ def get_setting(
     from_cache, value = _cached_value(base_path, key)
     if from_cache:
         return default if value is None else value
-    db_path = get_database_path(base_path)
-    if not os.path.exists(db_path):
+    snapshot = _load_ttl_snapshot(base_path, timeout=timeout)
+    if snapshot is None:
         return default
-    try:
-        from app.core.db_pool import read_connection
-
-        with read_connection(db_path, timeout=timeout) as conn:
-            row = conn.execute(
-                "SELECT value FROM settings WHERE key = ?", (key,)
-            ).fetchone()
-    except sqlite3.Error:
-        return default
-    if row is None:
-        return default
-    value = row[0]
-    return default if value is None else str(value)
+    value = snapshot.get(key)
+    return default if value is None else value
 
 
 def set_settings(base_path: str, values: dict[str, str]) -> None:
@@ -203,22 +232,27 @@ def set_settings(base_path: str, values: dict[str, str]) -> None:
     if not values:
         return
     db_path = get_database_path(base_path)
-    # Схему создаём в том же соединении: отдельный connect под это — ровно
-    # та переплата, ради которой функция и заведена.
-    conn = sqlite3.connect(db_path, timeout=15)
-    try:
-        conn.execute(SETTINGS_TABLE_SQL)
-        conn.executemany(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
-            [(str(key), "" if value is None else str(value)) for key, value in values.items()],
-        )
-        conn.commit()
-    finally:
-        conn.close()
+    # Схему создаём в том же соединении пула (с безопасными SMB PRAGMA и
+    # BEGIN IMMEDIATE), чтобы не открывать отдельный голый sqlite3.connect.
+    conn = get_connection(db_path, timeout=15.0)
+    conn.execute(SETTINGS_TABLE_SQL)
+    conn.executemany(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+        [(str(key), "" if value is None else str(value)) for key, value in values.items()],
+    )
+    conn.commit()
     # Во время старта кэш обязан видеть только что записанные значения.
-    if _preloaded_base is not None and _cache_key(base_path) == _preloaded_base:
+    cache_k = _cache_key(base_path)
+    if _preloaded_base is not None and cache_k == _preloaded_base:
         for key, value in values.items():
             _preloaded_values[str(key)] = "" if value is None else str(value)
+    with _ttl_lock:
+        entry = _ttl_cache.get(cache_k)
+        if entry is not None:
+            updated = dict(entry[1])
+            for key, value in values.items():
+                updated[str(key)] = "" if value is None else str(value)
+            _ttl_cache[cache_k] = (time.monotonic(), updated)
     # Профиль предмета собирается из настроек — его кэш тоже устарел.
     try:
         from app.core.subject_profile import invalidate_profile_cache
@@ -520,12 +554,18 @@ def get_grade_thresholds(base_path: str = "") -> dict[str, int]:
             base_path = getattr(_state, "filepath", "")
         except Exception:
             base_path = ""
-    return {
-        "grade_2_min": get_int_setting(base_path, "grade_2_min", DEFAULT_GRADE_THRESHOLDS["grade_2_min"]),
-        "grade_3_min": get_int_setting(base_path, "grade_3_min", DEFAULT_GRADE_THRESHOLDS["grade_3_min"]),
-        "grade_4_min": get_int_setting(base_path, "grade_4_min", DEFAULT_GRADE_THRESHOLDS["grade_4_min"]),
-        "grade_5_min": get_int_setting(base_path, "grade_5_min", DEFAULT_GRADE_THRESHOLDS["grade_5_min"]),
-    }
+    raw = get_settings(base_path, DEFAULT_GRADE_THRESHOLDS.keys())
+    result: dict[str, int] = {}
+    for key, default_val in DEFAULT_GRADE_THRESHOLDS.items():
+        val = raw.get(key)
+        if val is None:
+            result[key] = default_val
+        else:
+            try:
+                result[key] = int(str(val).strip())
+            except (TypeError, ValueError):
+                result[key] = default_val
+    return result
 
 
 def set_grade_thresholds(

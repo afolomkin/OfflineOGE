@@ -39,6 +39,7 @@ from app.ui_qt.stats.common import (
     stats_table,
     summary_chip,
 )
+from app.ui_qt.stats.single_flight import SingleFlightLoader
 from app.ui_qt.theme import Theme
 
 
@@ -75,6 +76,36 @@ def _supports_remote_view(entry: presence.PresenceEntry) -> bool:
     return _version_parts(version) >= _version_parts(remote_assist.MIN_CLIENT_VERSION)
 
 
+def _load_presence_snapshot(
+    filepath: str,
+) -> tuple[list[presence.PresenceEntry], dict[str, str]]:
+    """Читает presence-файлы и имена ПК в фоновом потоке без блокировки GUI."""
+    if not filepath:
+        return [], {}
+    try:
+        raw_entries = presence.read_entries(filepath)
+        entries = presence.collapse_by_computer(raw_entries)
+    except Exception as exc:
+        print(f"[presence] не удалось прочитать активные записи: {exc}")
+        entries = []
+
+    # Копия имён рядом с базой читается с диска, а не запросом к базе:
+    # список обновляется каждые 5 секунд, и SELECT в database.db на каждом
+    # шаге — лишняя нагрузка на общую базу. Копию обновляет set_name,
+    # поэтому переименование с другого ПК видно сразу. В базу идём только
+    # если копии ещё нет (первый запуск/её удалили) — load_names заодно
+    # её и создаст.
+    names: dict[str, str] = {}
+    try:
+        if os.path.exists(computer_names.cache_path(filepath)):
+            names = computer_names.cached_names(filepath)
+        else:
+            names = computer_names.load_names(filepath)
+    except Exception:
+        names = {}
+    return list(entries), names
+
+
 class PresencePage(QWidget):
     """Список активных компьютеров и выбранных учеников."""
 
@@ -85,6 +116,8 @@ class PresencePage(QWidget):
         page_background(self)
         self._entries: list[presence.PresenceEntry] = []
         self._remote_window: RemoteViewWindow | None = None
+        self._loader = SingleFlightLoader(self)
+        self._refresh_seq = 0
         self._timer = QTimer(self)
         self._timer.setInterval(self.REFRESH_MS)
         self._timer.timeout.connect(self.refresh)
@@ -203,6 +236,7 @@ class PresencePage(QWidget):
 
     def hideEvent(self, event) -> None:  # noqa: N802
         self._timer.stop()
+        self._loader.invalidate()
         if self._remote_window is not None:
             try:
                 self._remote_window.close()
@@ -213,27 +247,25 @@ class PresencePage(QWidget):
 
     def refresh(self) -> None:
         filepath = getattr(_state, "filepath", "") or ""
+        if self._loader.is_busy:
+            return
+        self._refresh_seq += 1
+        self._loader.submit(
+            (filepath, self._refresh_seq),
+            lambda path=filepath: _load_presence_snapshot(path),
+            self._apply_snapshot,
+            self._on_refresh_error,
+        )
+
+    def _on_refresh_error(self, exc: Exception) -> None:
+        print(f"[presence] не удалось обновить список онлайн: {exc}")
+
+    def _apply_snapshot(
+        self, snapshot: tuple[list[presence.PresenceEntry], dict[str, str]]
+    ) -> None:
+        entries, names = snapshot
         selected = self._selected_entry()
         selected_id = selected.instance_id if selected is not None else ""
-        try:
-            raw_entries = presence.read_entries(filepath) if filepath else []
-            entries = presence.collapse_by_computer(raw_entries)
-        except Exception as exc:
-            print(f"[presence] не удалось прочитать активные записи: {exc}")
-            entries = []
-
-        # Копия имён рядом с базой читается с диска, а не запросом к базе:
-        # список обновляется каждые 5 секунд, и SELECT в database.db на каждом
-        # шаге — лишняя нагрузка на общую базу. Копию обновляет set_name,
-        # поэтому переименование с другого ПК видно сразу. В базу идём только
-        # если копии ещё нет (первый запуск/её удалили) — load_names заодно
-        # её и создаст.
-        names: dict[str, str] = {}
-        if filepath:
-            if os.path.exists(computer_names.cache_path(filepath)):
-                names = computer_names.cached_names(filepath)
-            else:
-                names = computer_names.load_names(filepath)
         self._entries = list(entries)
         self.table.blockSignals(True)
         self.table.setRowCount(0)

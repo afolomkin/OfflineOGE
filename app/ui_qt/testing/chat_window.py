@@ -290,8 +290,15 @@ class StudentChatWindow(QMainWindow):
 
     def _add_new_messages(self) -> None:
         """Автообновление: запрашивает только сообщения после последнего."""
-        # если лента пуста (плейсхолдер) — полная перезагрузка
+        # если лента пуста (плейсхолдер) — проверяем лёгкий max(id) до полного запроса
         if not self.loaded_message_ids:
+            try:
+                latest = self.msg_manager.latest_message_id()
+            except Exception:
+                return
+            if latest <= getattr(self, "_empty_check_latest_id", 0):
+                return
+            self._empty_check_latest_id = latest
             self._load_messages()
             return
         try:
