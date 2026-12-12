@@ -214,6 +214,7 @@ class TestingView(QWidget):
         super().showEvent(event)
         self._sync_santa()
         QTimer.singleShot(0, self._sync_santa)
+        self.selector.refresh_recent()
 
     def _load_classes(self):
         # Селектор только что прочитал учеников в конструкторе: повторное
@@ -260,13 +261,18 @@ class TestingView(QWidget):
         if self._preparing:
             return
         cn, sn, fn, pt = self.selector.current_fio()
-        if self.selector.current_student() is None:
+        student = self.selector.current_student()
+        if student is None:
             QMessageBox.warning(
                 self,
                 "Выберите ученика",
                 "Проверьте класс и ФИО: такого ученика нет в базе.",
             )
             return
+        from app.core.recent_students import remember_student
+
+        remember_student(student)
+        self.selector.refresh_recent()
         date_str = self.date_edit.date().toString("yyyy-MM-dd")
 
         _state.pending_test_data = None

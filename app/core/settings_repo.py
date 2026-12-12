@@ -586,3 +586,41 @@ def set_grade_thresholds(
         },
     )
 
+
+CALCULATOR_OFF = 0
+CALCULATOR_PRACTICE_ONLY = 1
+CALCULATOR_ALL = 2
+DEFAULT_CALCULATOR_MODE = CALCULATOR_PRACTICE_ONLY
+
+
+def get_calculator_mode(base_path: str = "") -> int:
+    """Режим встроенного калькулятора программиста (0=выкл, 1=тренировка, 2=везде)."""
+    if not base_path:
+        try:
+            from app import _state
+
+            base_path = getattr(_state, "filepath", "")
+        except Exception:
+            base_path = ""
+    raw = get_setting(base_path, "calculator_mode", None)
+    if raw is None:
+        return DEFAULT_CALCULATOR_MODE
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return DEFAULT_CALCULATOR_MODE
+    if value in (CALCULATOR_OFF, CALCULATOR_PRACTICE_ONLY, CALCULATOR_ALL):
+        return value
+    return DEFAULT_CALCULATOR_MODE
+
+
+def is_calculator_allowed(base_path: str = "", *, practice: bool = False) -> bool:
+    """Разрешён ли встроенный калькулятор для текущего режима теста."""
+    mode = get_calculator_mode(base_path)
+    if mode == CALCULATOR_ALL:
+        return True
+    if mode == CALCULATOR_PRACTICE_ONLY:
+        return bool(practice)
+    return False
+
+

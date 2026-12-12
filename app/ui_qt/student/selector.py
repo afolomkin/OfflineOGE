@@ -8,11 +8,15 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QStringListModel, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
+    QCompleter,
     QGridLayout,
+    QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -20,13 +24,17 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core.data_manager import read_students_from_db
 from app.core.error_log import log_ui_error
-from app.ui_qt.design.widgets import filter_label
+from app.core.recent_students import load_recent
+from app.ui_qt.design.widgets import filter_label, tint
 from app.ui_qt.stats.common import combo_style
 from app.ui_qt.theme import Theme
 
 
 class StudentSelector(QWidget):
-    """Четыре связанных списка. После любого изменения шлёт ``changed``."""
+    """Быстрый поиск, недавние ученики и четыре связанных списка.
+
+    После любого изменения шлёт ``changed``.
+    """
 
     changed = Signal()
 
@@ -35,6 +43,7 @@ class StudentSelector(QWidget):
         self.setStyleSheet("background: transparent;")
         self.classes: dict[str, dict[str, list[dict]]] = {}
         self._students: list[dict] = []
+        self._search_map: dict[str, dict] = {}
         self._loaded = False
         self._build_ui()
         self._connect()
@@ -42,7 +51,51 @@ class StudentSelector(QWidget):
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
-        grid = QGridLayout(self)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(10)
+
+        # Быстрый поиск по фамилии, имени или классу
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Быстрый поиск: введите фамилию или ФИО…")
+        self.search_input.setClearButtonEnabled(True)
+        self.search_input.setFixedHeight(Theme.CONTROL_HEIGHT)
+        self.search_input.setStyleSheet(
+            f"QLineEdit {{ background-color: {Theme.BG_PANEL};"
+            f"border: 1px solid {Theme.BORDER}; border-radius: {Theme.RADIUS_SM}px;"
+            f"padding: 4px 10px; font-size: {Theme.FONT_SIZE_BODY}px;"
+            f"color: {Theme.TEXT_PRIMARY}; }}"
+            f"QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
+        )
+        self._completer_model = QStringListModel(self)
+        self._completer = QCompleter(self._completer_model, self)
+        self._completer.setCaseSensitivity(Qt.CaseInsensitive)
+        self._completer.setFilterMode(Qt.MatchContains)
+        self._completer.setCompletionMode(QCompleter.PopupCompletion)
+        self._completer.setMaxVisibleItems(8)
+        self.search_input.setCompleter(self._completer)
+        root.addWidget(self.search_input)
+
+        # Полоска «Недавние на этом ПК» (показывается, если есть совпадения в базе)
+        self._recent_wrap = QWidget()
+        self._recent_wrap.setStyleSheet("background: transparent;")
+        recent_outer = QVBoxLayout(self._recent_wrap)
+        recent_outer.setContentsMargins(0, 0, 0, 0)
+        recent_outer.setSpacing(4)
+        recent_caption = QLabel("Недавние на этом компьютере:")
+        recent_caption.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
+        )
+        recent_outer.addWidget(recent_caption)
+        self._recent_row = QHBoxLayout()
+        self._recent_row.setContentsMargins(0, 0, 0, 0)
+        self._recent_row.setSpacing(6)
+        recent_outer.addLayout(self._recent_row)
+        self._recent_wrap.setVisible(False)
+        root.addWidget(self._recent_wrap)
+
+        grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(12)
@@ -66,6 +119,7 @@ class StudentSelector(QWidget):
             "background: transparent;"
         )
         grid.addWidget(self.status_label, 2, 0, 1, 2)
+        root.addLayout(grid)
 
     def _make_combo(self, label: str) -> QWidget:
         wrapper = QWidget()
@@ -86,6 +140,8 @@ class StudentSelector(QWidget):
         self.surname_combo.combo.currentTextChanged.connect(self._on_surname_changed)
         self.name_combo.combo.currentTextChanged.connect(self._on_name_changed)
         self.patronymic_combo.combo.currentTextChanged.connect(self._on_patronymic_changed)
+        self._completer.activated.connect(self._on_search_activated)
+        self.search_input.returnPressed.connect(self._on_search_return)
 
     # -------------------------------------------------------------- loading
     def reload(self, *, force: bool = True) -> None:
@@ -96,6 +152,7 @@ class StudentSelector(QWidget):
         второй точно такой запрос по сетевой папке ничего не меняет.
         """
         if not force and self._loaded:
+            self.refresh_recent()
             return
         db_path = os.path.join(_state.filepath, "database.db") if _state.filepath else ""
         self.classes = {}
@@ -173,7 +230,121 @@ class StudentSelector(QWidget):
                 "Проверьте, что папка с базой доступна, и обновите экран."
             )
             self.status_label.setVisible(True)
+        self._rebuild_search_index()
+        self.refresh_recent()
         self.changed.emit()
+
+    # --------------------------------------------------------- quick select
+    def _rebuild_search_index(self) -> None:
+        self._search_map = {}
+        labels: list[str] = []
+        for student in sorted(
+            self._students,
+            key=lambda s: (
+                s.get("lname") or "",
+                s.get("fname") or "",
+                s.get("och") or "",
+                s.get("klass") or "",
+            ),
+        ):
+            klass = student.get("klass") or ""
+            lname = student.get("lname") or ""
+            fname = student.get("fname") or ""
+            och = student.get("och") or ""
+            fio = " ".join(p for p in (lname, fname, och) if p)
+            star = " *" if int(student.get("is_exam", 0) or 0) == 1 else ""
+            label = f"{fio} ({klass}){star}"
+            if label not in self._search_map:
+                self._search_map[label] = student
+                labels.append(label)
+        self._completer_model.setStringList(labels)
+
+    def _on_search_activated(self, text: str) -> None:
+        student = self._search_map.get(text)
+        if student is not None:
+            self.select_student(student)
+            self.search_input.clear()
+
+    def _on_search_return(self) -> None:
+        query = self.search_input.text().strip().lower()
+        if not query:
+            return
+        exact = self._search_map.get(self.search_input.text().strip())
+        if exact is not None:
+            self.select_student(exact)
+            self.search_input.clear()
+            return
+        matches = [
+            student
+            for label, student in self._search_map.items()
+            if query in label.lower()
+        ]
+        if len(matches) == 1:
+            self.select_student(matches[0])
+            self.search_input.clear()
+
+    def _find_in_loaded(self, entry: dict) -> dict | None:
+        klass = entry.get("klass") or ""
+        lname = entry.get("lname") or ""
+        fname = entry.get("fname") or ""
+        och = entry.get("och") or ""
+        for student in self.classes.get(klass, {}).get(lname, []):
+            if student.get("fname") == fname and (
+                not och or student.get("och") == och
+            ):
+                return student
+        return None
+
+    def refresh_recent(self) -> None:
+        """Обновляет кнопки недавних учеников, присутствующих в текущей базе."""
+        while self._recent_row.count():
+            item = self._recent_row.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+        found: list[dict] = []
+        for entry in load_recent():
+            match = self._find_in_loaded(entry)
+            if match is not None:
+                found.append(match)
+
+        if not found:
+            self._recent_wrap.setVisible(False)
+            return
+
+        chip_qss = (
+            f"QPushButton {{ background-color: {tint(Theme.PRIMARY, 0.10)};"
+            f"color: {Theme.TEXT_PRIMARY};"
+            f"border: 1px solid {tint(Theme.PRIMARY, 0.32)};"
+            f"border-radius: {Theme.RADIUS_SM}px;"
+            f"padding: 4px 10px; font-size: {Theme.FONT_SIZE_CAPTION}px;"
+            "font-weight: 600; }}"
+            f"QPushButton:hover {{ background-color: {tint(Theme.PRIMARY, 0.20)};"
+            f"border-color: {Theme.PRIMARY}; }}"
+        )
+        for student in found:
+            lname = student.get("lname") or ""
+            fname = student.get("fname") or ""
+            och = student.get("och") or ""
+            klass = student.get("klass") or ""
+            short_name = f"{lname} {fname[0]}." if fname else lname
+            btn = QPushButton(f"{short_name} · {klass}")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setFixedHeight(28)
+            btn.setStyleSheet(chip_qss)
+            full_fio = " ".join(p for p in (lname, fname, och) if p)
+            btn.setToolTip(f"Выбрать: {full_fio} ({klass})")
+            btn.clicked.connect(
+                lambda checked=False, s=student: self._pick_recent(s)
+            )
+            self._recent_row.addWidget(btn)
+        self._recent_row.addStretch()
+        self._recent_wrap.setVisible(True)
+
+    def _pick_recent(self, student: dict) -> None:
+        self.select_student(student)
+        self.search_input.clear()
 
     # -------------------------------------------------------------- handlers
     def _on_class_changed(self, text: str) -> None:

@@ -98,6 +98,7 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
         ("theme", "Оформление", "fa5s.palette"),
         ("path", "Данные и импорт", "fa5s.folder-open"),
         ("theory", "Теория", "fa5s.book"),
+        ("calc", "Калькулятор", "fa5s.calculator"),
         ("internet", "Интернет", "fa5s.globe"),
         ("year", "Год и школа", "fa5s.graduation-cap"),
         ("subject", "Предмет", "fa5s.book-open"),
@@ -170,6 +171,7 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
             "theme": self._build_theme_page,
             "path": self._build_path_page,
             "theory": self._build_theory_page,
+            "calc": self._build_calc_page,
             "internet": self._build_internet_page,
             "year": self._build_year_page,
             "subject": self._build_subject_page,
@@ -691,6 +693,67 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
         layout.addStretch()
         return self._page_scroll(page)
 
+    def _build_calc_page(self) -> QWidget:
+        page, layout = _section("Калькулятор программиста")
+        caption = QLabel(
+            "Управление доступом к встроенному мини-калькулятору "
+            "(системы счисления 2 / 8 / 10 / 16 и степени двойки):"
+        )
+        caption.setWordWrap(True)
+        caption.setStyleSheet(caption_qss())
+        layout.addWidget(caption)
+
+        layout.addWidget(
+            _info_box(
+                "Встроенный калькулятор открывается прямо внутри программы и "
+                "не считается уходом из окна теста. Ученик может переводить "
+                "числа между BIN / OCT / DEC / HEX, выполнять побитовые "
+                "операции и смотреть таблицу степеней двойки."
+            )
+        )
+
+        calc_mode = settings_repo.get_calculator_mode(self.filepath)
+        mode_labels = {
+            settings_repo.CALCULATOR_OFF: "Выключен (недоступен ученикам)",
+            settings_repo.CALCULATOR_PRACTICE_ONLY: "Только в режиме тренировки и разбора",
+            settings_repo.CALCULATOR_ALL: "Во всех тестах и тренировках",
+        }
+        self.current_calc_label = QLabel(
+            f"Текущий режим: {mode_labels.get(calc_mode, mode_labels[settings_repo.CALCULATOR_PRACTICE_ONLY])}"
+        )
+        self.current_calc_label.setStyleSheet(
+            f"background-color: {Theme.PRIMARY_LIGHT};"
+            f" border: 1px solid {Theme.BORDER};"
+            f"border-radius: {Theme.RADIUS_SM}px; padding: 10px;"
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: bold;"
+            f" color: {Theme.TEXT_PRIMARY};"
+        )
+        layout.addWidget(self.current_calc_label)
+
+        self.calc_group = QButtonGroup(self)
+        self.calc_off = QRadioButton(
+            "Выключен — кнопка калькулятора скрыта во всех режимах"
+        )
+        self.calc_practice = QRadioButton(
+            "Только в режиме тренировки и разбора проблемных заданий (рекомендуется)"
+        )
+        self.calc_all = QRadioButton(
+            "Включён везде — доступен и в тренировке, и на обычных тестах"
+        )
+        for btn in (self.calc_off, self.calc_practice, self.calc_all):
+            self.calc_group.addButton(btn)
+            layout.addWidget(btn, 0, Qt.AlignLeft)
+
+        if calc_mode == settings_repo.CALCULATOR_OFF:
+            self.calc_off.setChecked(True)
+        elif calc_mode == settings_repo.CALCULATOR_ALL:
+            self.calc_all.setChecked(True)
+        else:
+            self.calc_practice.setChecked(True)
+
+        layout.addStretch()
+        return self._page_scroll(page)
+
     def _build_internet_page(self) -> QWidget:
         page, layout = _section("Интернет")
         caption = QLabel(
@@ -1170,6 +1233,7 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
             old_theory = settings_repo.get_int_setting(
                 self.filepath, "theory_perm_level", 0
             )
+            old_calc_mode = settings_repo.get_calculator_mode(self.filepath)
             old_internet = settings_repo.get_int_setting(
                 self.filepath, "internet_control", 0
             )
@@ -1220,6 +1284,12 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
             start_date = self.start_date.date().toString("yyyy-MM-dd")
             end_date = self.end_date.date().toString("yyyy-MM-dd")
             theory_level = self.theory_slider.value()
+            if self.calc_off.isChecked():
+                calc_mode = settings_repo.CALCULATOR_OFF
+            elif self.calc_all.isChecked():
+                calc_mode = settings_repo.CALCULATOR_ALL
+            else:
+                calc_mode = settings_repo.CALCULATOR_PRACTICE_ONLY
             internet_control = 1 if self.internet_on.isChecked() else 0
             theme = (
                 "pink" if self.theme_pink.isChecked()
@@ -1337,6 +1407,7 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
                 "graph_start_date": start_date,
                 "graph_end_date": end_date,
                 "theory_perm_level": theory_level,
+                "calculator_mode": calc_mode,
                 "internet_control": internet_control,
                 "current_academic_year": ay,
                 "current_school": school,
@@ -1458,6 +1529,24 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
                 changes.append(f"период {old_start} — {old_end} → {start_date} — {end_date}")
             if theory_level != old_theory:
                 changes.append(f"уровень доступа к теории {old_theory} → {theory_level}")
+            if hasattr(self, "current_calc_label"):
+                calc_labels = {
+                    settings_repo.CALCULATOR_OFF: "Выключен (недоступен ученикам)",
+                    settings_repo.CALCULATOR_PRACTICE_ONLY: "Только в режиме тренировки и разбора",
+                    settings_repo.CALCULATOR_ALL: "Во всех тестах и тренировках",
+                }
+                self.current_calc_label.setText(
+                    f"Текущий режим: {calc_labels.get(calc_mode, '')}"
+                )
+            if calc_mode != old_calc_mode:
+                calc_short = {
+                    settings_repo.CALCULATOR_OFF: "выключен",
+                    settings_repo.CALCULATOR_PRACTICE_ONLY: "только в тренировке",
+                    settings_repo.CALCULATOR_ALL: "везде",
+                }
+                changes.append(
+                    f"калькулятор программиста: {calc_short.get(calc_mode, calc_mode)}"
+                )
             if internet_control != old_internet:
                 changes.append(
                     "контроль интернета "

@@ -103,6 +103,9 @@ class StudentPickerDialog(QDialog):
             )
             self.error_label.show()
             return
+        from app.core.recent_students import remember_student
+
+        remember_student(student)
         self._student = student
         self.accept()
 
