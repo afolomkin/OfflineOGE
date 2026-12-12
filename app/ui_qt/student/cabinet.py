@@ -289,6 +289,7 @@ class StudentProfilePage(QWidget):
     start_test_requested = Signal()
     #: 0 — разминка из нескольких слабых заданий, >0 — тренировка номера задания.
     practice_requested = Signal(int)
+    practice_mistakes_requested = Signal(list)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -1174,6 +1175,9 @@ class StudentProfilePage(QWidget):
             self.window(),
         )
         dialog.practice_requested.connect(self.practice_requested.emit)
+        dialog.practice_mistakes_requested.connect(
+            self.practice_mistakes_requested.emit
+        )
         dialog.exec()
 
     def _open_mail(self) -> None:

@@ -188,6 +188,7 @@ class _ChartPlaceholder(QWidget):
     """
 
     profile_requested = Signal()
+    testing_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -587,10 +588,14 @@ class MainWindow(QMainWindow):
         self.stacked.setCurrentWidget(self.chart_panel)
 
         self.chart_panel.profile_requested.connect(self.open_cabinet)
+        self.chart_panel.testing_requested.connect(self._open_testing)
         self.cabinet_panel.logout_requested.connect(self._on_cabinet_logout)
         self.cabinet_panel.login_requested.connect(self._on_cabinet_login)
         self.cabinet_panel.start_test_requested.connect(self._start_test_from_cabinet)
         self.cabinet_panel.practice_requested.connect(self._start_practice)
+        self.cabinet_panel.practice_mistakes_requested.connect(
+            self._start_practice_types
+        )
         self._setup_cabinet_idle()
 
         from app.ui_qt.bridge import app_bridge
@@ -735,6 +740,7 @@ class MainWindow(QMainWindow):
             return
         self._chart_loaded = True
         panel.profile_requested.connect(self.open_cabinet)
+        panel.testing_requested.connect(self._open_testing)
         panel.theme_toggle_requested.connect(self._toggle_theme)
         placeholder = self.chart_panel
         was_current = self.stacked.currentWidget() is placeholder
@@ -821,6 +827,10 @@ class MainWindow(QMainWindow):
         )
         sidebar.selected.connect(self._nav_click)
         return sidebar
+
+    def _open_testing(self) -> None:
+        self.sidebar.set_current("testing")
+        self._nav_click("testing")
 
     def _nav_click(self, key: str):
         if key == "home":
@@ -1145,8 +1155,8 @@ class MainWindow(QMainWindow):
         frame.setObjectName("db-busy-banner")
         frame.setStyleSheet(
             "QFrame#db-busy-banner {"
-            " background-color: #FDECEF;"
-            " border-bottom: 1px solid #F5C2CB;"
+            f" background-color: {Theme.DANGER_LIGHT};"
+            f" border-bottom: 1px solid {Theme.DANGER};"
             " }"
         )
         row = QHBoxLayout(frame)
@@ -1173,7 +1183,7 @@ class MainWindow(QMainWindow):
             f"QPushButton {{ background: {Theme.DANGER}; color: white;"
             "border: none; border-radius: 6px; padding: 5px 12px;"
             f"font-size: {Theme.FONT_SIZE_BODY}px; font-weight: 600; }}"
-            "QPushButton:hover { background: #BE123C; }"
+            f"QPushButton:hover {{ background: {Theme.DANGER_DARK}; }}"
         )
         self._db_banner_btn.clicked.connect(self._open_admin_window)
         row.addWidget(self._db_banner_btn)
@@ -1223,6 +1233,12 @@ class MainWindow(QMainWindow):
         if not self.isMaximized():
             self.showMaximized()
         self._active_test = window
+        if hasattr(window, "practice_mistakes_requested"):
+            window.practice_mistakes_requested.connect(
+                lambda payload: QTimer.singleShot(
+                    0, lambda p=payload: self._start_practice_from_payload(p)
+                )
+            )
         self.sidebar.hide()
         window.embed_into(self.stacked)
         # Не ждём очередного heartbeat: админ должен сразу увидеть «Тестирование».
@@ -1424,6 +1440,114 @@ class MainWindow(QMainWindow):
         self.close_cabinet("practice")
         self.embed_test_window(window)
 
+    def _start_practice_types(self, task_types: list[int]) -> None:
+        """Запускает тренировку по списку ошибочных номеров из кабинета."""
+        profile = self.cabinet_panel.profile
+        if profile is None or self._active_test is not None:
+            return
+        cleaned = [int(n) for n in task_types if int(n) > 0]
+        if not cleaned:
+            self._start_practice(0)
+            return
+        self._launch_practice_variant(
+            student_id=int(profile.student_id or 0),
+            klass=profile.klass,
+            lname=profile.lname,
+            fname=profile.fname,
+            och=profile.och,
+            level=int(profile.task_level or 0),
+            raw_skills={str(key): value for key, value in profile.raw_skills.items()},
+            task_types=cleaned,
+            close_cabinet=True,
+        )
+
+    def _start_practice_from_payload(self, payload: dict) -> None:
+        """Запускает работу над ошибками сразу с экрана результата теста."""
+        if self._active_test is not None or not isinstance(payload, dict):
+            return
+        cleaned = [int(n) for n in (payload.get("task_types") or []) if int(n) > 0]
+        if not cleaned:
+            return
+        self._launch_practice_variant(
+            student_id=int(payload.get("student_id") or 0),
+            klass=str(payload.get("klass") or ""),
+            lname=str(payload.get("lname") or ""),
+            fname=str(payload.get("fname") or ""),
+            och=str(payload.get("och") or ""),
+            level=int(payload.get("level") or 0),
+            raw_skills={},
+            task_types=cleaned,
+            close_cabinet=False,
+        )
+
+    def _launch_practice_variant(
+        self,
+        *,
+        student_id: int,
+        klass: str,
+        lname: str,
+        fname: str,
+        och: str,
+        level: int,
+        raw_skills: dict,
+        task_types: list[int],
+        close_cabinet: bool,
+    ) -> None:
+        recent = (
+            test_history_repo.recent_task_filenames(
+                os.path.join(_state.filepath, "database.db"), student_id
+            )
+            if student_id > 0
+            else set()
+        )
+        count = max(PRACTICE_TASK_COUNT, len(task_types))
+        images = build_practice_images(
+            _state.filepath,
+            level,
+            raw_skills,
+            task_types,
+            count=count,
+            recent=recent,
+        )
+        if not images:
+            QMessageBox.information(
+                self,
+                "Тренировка недоступна",
+                "Не нашёл заданий для работы над ошибками. Проверьте папки с заданиями "
+                "в каталоге данных.",
+            )
+            return
+
+        variant = str(self.testing_panel._generate_variant_number())
+        _state.pending_test_data = {
+            "student": [
+                klass,
+                lname,
+                fname,
+                och,
+                variant,
+                datetime.now().strftime("%Y-%m-%d"),
+            ],
+            "images": list(images),
+            "practice": True,
+        }
+
+        from app.ui_qt.testing.test_window import TestWindow
+
+        try:
+            window = TestWindow()
+        except Exception as ex:  # noqa: BLE001
+            _state.pending_test_data = None
+            QMessageBox.critical(
+                self, "Не удалось начать тренировку", f"Ошибка запуска:\n{ex}"
+            )
+            return
+
+        window.closed.connect(lambda: self.release_test_window(window))
+        if close_cabinet:
+            self.close_cabinet("practice")
+        self.embed_test_window(window)
+
     def _restore_sidebar_selection(self) -> None:
         current = self.stacked.currentWidget()
         if current is self.testing_panel:
@@ -1469,9 +1593,12 @@ class MainWindow(QMainWindow):
     def _show_toast(self, text: str, timeout_ms: int = 4000) -> None:
         if self._toast_label is None:
             label = QLabel(self.centralWidget())
+            label.setWordWrap(True)
+            label.setMaximumWidth(520)
             label.setStyleSheet(
-                "background-color: rgba(15,23,42,0.92); color: white;"
-                "border-radius: 10px; padding: 9px 16px; font-size: 13px;"
+                f"background-color: {Theme.TOAST_BG}; color: {Theme.TOAST_TEXT};"
+                f"border: 1px solid {Theme.BORDER}; border-radius: 10px;"
+                "padding: 9px 16px; font-size: 13px;"
             )
             label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             label.hide()

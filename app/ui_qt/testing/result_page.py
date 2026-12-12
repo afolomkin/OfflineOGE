@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -29,6 +30,8 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -37,6 +40,7 @@ from app import _state
 from app.core import anti_cheat
 from app.core import pending_sessions
 from app.core.error_log import log_ui_error
+from app.core.subject_profile import current_profile
 from app.ui_qt.design.widgets import (
     Card,
     apply_card,
@@ -213,12 +217,103 @@ class ResultChart(QWidget):
 class ResultPage(QWidget):
     back_requested = Signal()
     review_requested = Signal(int)
+    retry_mistakes_requested = Signal(list)
 
     def __init__(self, result: TestResult, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.result = result
         page_background(self)
         self._build()
+
+    def _grade_scale_hint(self) -> str:
+        """Текст шкалы ОГЭ и остатка до следующей оценки (без запросов к БД)."""
+        try:
+            profile = current_profile(getattr(_state, "filepath", ""))
+            thresholds = profile.grade_thresholds or {}
+        except Exception:
+            return ""
+        t3 = thresholds.get("3")
+        t4 = thresholds.get("4")
+        t5 = thresholds.get("5")
+        parts: list[str] = []
+        if t3 is not None:
+            parts.append(f"«3» от {t3}")
+        if t4 is not None:
+            parts.append(f"«4» от {t4}")
+        if t5 is not None:
+            parts.append(f"«5» от {t5}")
+        if not parts:
+            return ""
+        scale = "Шкала: " + " · ".join(parts)
+        score = int(self.result.total_score)
+        next_target: tuple[str, int] | None = None
+        for label, threshold in (("3", t3), ("4", t4), ("5", t5)):
+            if threshold is not None and score < int(threshold):
+                next_target = (label, int(threshold) - score)
+                break
+        if next_target is not None:
+            grade_lbl, diff = next_target
+            return f"{scale} · До «{grade_lbl}» не хватило {diff} б."
+        return scale
+
+    def _wrong_task_numbers(self) -> list[int]:
+        wrong: list[int] = []
+        for idx, solved in enumerate(self.result.scores):
+            if not solved:
+                wrong.append(idx + 1)
+        return wrong
+
+    def _build_answers_table(self) -> QTableWidget:
+        table = QTableWidget(self.result.total_tasks, 4)
+        table.setHorizontalHeaderLabels(["№", "Мой ответ", "Правильный", "Итог"])
+        table.verticalHeader().setVisible(False)
+        table.setEditTriggers(QTableWidget.NoEditTriggers)
+        table.setSelectionBehavior(QTableWidget.SelectRows)
+        table.setSelectionMode(QTableWidget.SingleSelection)
+        table.setAlternatingRowColors(True)
+        table.setShowGrid(False)
+        table.setCursor(Qt.PointingHandCursor)
+
+        payload = self.result.tasks_payload or {}
+        correct_list = getattr(self.result, "correct_answers", None) or []
+
+        for idx in range(self.result.total_tasks):
+            slot = payload.get(str(idx + 1)) or {}
+            user_ans = str(slot.get("answer", "") or "").strip()
+            right_ans = (
+                str(correct_list[idx]).strip()
+                if idx < len(correct_list) and correct_list[idx] is not None
+                else ""
+            )
+            solved = bool(self.result.scores[idx]) if idx < len(self.result.scores) else False
+            values = (
+                str(idx + 1),
+                user_ans or "—",
+                right_ans or "—",
+                "Верно" if solved else "Ошибка",
+            )
+            for col, text_val in enumerate(values):
+                item = QTableWidgetItem(text_val)
+                item.setTextAlignment(
+                    Qt.AlignLeft | Qt.AlignVCenter
+                    if col in (1, 2)
+                    else Qt.AlignCenter
+                )
+                if col == 3:
+                    item.setForeground(
+                        QColor(Theme.SUCCESS if solved else Theme.DANGER)
+                    )
+                table.setItem(idx, col, item)
+
+        hdr = table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.Fixed)
+        hdr.setSectionResizeMode(1, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(3, QHeaderView.Fixed)
+        table.setColumnWidth(0, 38)
+        table.setColumnWidth(3, 76)
+        table.cellClicked.connect(lambda row, _col: self.review_requested.emit(row))
+        return table
 
     def _build(self) -> None:
         outer = QVBoxLayout(self)
@@ -231,7 +326,12 @@ class ResultPage(QWidget):
             color = Theme.PRIMARY
             grade_text = f"{self.result.total_score}/{self.result.total_tasks}"
         else:
-            color = Theme.SUCCESS if self.result.grade >= 4 else Theme.DANGER
+            if self.result.grade >= 4:
+                color = Theme.SUCCESS
+            elif self.result.grade == 3:
+                color = Theme.WARNING
+            else:
+                color = Theme.DANGER
             grade_text = str(self.result.grade)
         header = Card(margins=(20, 16, 20, 16), spacing=14)
         hl = QHBoxLayout()
@@ -281,6 +381,16 @@ class ResultPage(QWidget):
             "background: transparent;"
         )
         text.addWidget(subtitle)
+        if not practice and not no_save:
+            scale_text = self._grade_scale_hint()
+            if scale_text:
+                scale_lbl = QLabel(scale_text)
+                scale_lbl.setWordWrap(True)
+                scale_lbl.setStyleSheet(
+                    f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_SECONDARY};"
+                    "background: transparent;"
+                )
+                text.addWidget(scale_lbl)
         if getattr(self.result, "queued", False):
             # База была занята: результат уже сохранён, но в журнал попадёт
             # из очереди. Без подсказки это выглядит как «результата нет».
@@ -313,6 +423,21 @@ class ResultPage(QWidget):
         time_chip, _ = summary_chip("Время", self.result.time_str)
         hl.addWidget(score_chip)
         hl.addWidget(time_chip)
+
+        wrong_nums = self._wrong_task_numbers()
+        if wrong_nums and not no_save:
+            retry_btn = make_button(
+                f"Работа над ошибками ({len(wrong_nums)})",
+                "warning",
+                "fa5s.redo",
+            )
+            retry_btn.setToolTip(
+                "Запустить тренировку по всем ошибочным заданиям этого теста"
+            )
+            retry_btn.clicked.connect(
+                lambda _checked=False, nums=list(wrong_nums): self.retry_mistakes_requested.emit(nums)
+            )
+            hl.addWidget(retry_btn)
 
         back = make_button("Вернуться в меню", "primary", "fa5s.home")
         back.clicked.connect(self.back_requested.emit)
@@ -347,7 +472,7 @@ class ResultPage(QWidget):
         )
         chart_head.addWidget(chart_title)
         chart_head.addStretch()
-        chart_hint = QLabel("Клик по столбику — решение и черновик")
+        chart_hint = QLabel("Клик по столбику или строке — решение и черновик")
         chart_hint.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_MUTED};"
             "background: transparent;"
@@ -355,9 +480,16 @@ class ResultPage(QWidget):
         chart_head.addWidget(chart_hint)
         chart_card.body.addLayout(chart_head)
 
+        body_split = QHBoxLayout()
+        body_split.setContentsMargins(0, 0, 0, 0)
+        body_split.setSpacing(12)
         self.chart = ResultChart(self.result.scores, chart_card)
         self.chart.bar_clicked.connect(self.review_requested.emit)
-        chart_card.body.addWidget(self.chart, 1)
+        body_split.addWidget(self.chart, 3)
+
+        self.answers_table = self._build_answers_table()
+        body_split.addWidget(self.answers_table, 2)
+        chart_card.body.addLayout(body_split, 1)
         outer.addWidget(chart_card, 3)
 
         if self.result.compliment:

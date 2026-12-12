@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core import anti_cheat
 from app.core import pending_sessions
+from app.core import settings_repo
 from app.core.error_log import log_ui_error
 from app.ui_qt.design.widgets import (
     Card,
@@ -76,22 +77,32 @@ from app.ui_qt.testing.result_page import (
 
 # --------------------------------------------------------------------- helpers
 def _task_button_qss(state: str) -> str:
-    if state == "current":
+    flagged = state.endswith("_flagged")
+    base = state[:-8] if flagged else state
+    border_w = 2 if flagged else 1
+    if base == "current":
         bg, hover, fg = Theme.PRIMARY, Theme.PRIMARY_HOVER, "#FFFFFF"
-        border = Theme.PRIMARY
-    elif state == "filled":
+        border = Theme.WARNING if flagged else Theme.PRIMARY
+    elif base == "filled":
         bg, hover, fg = (
             tint(Theme.SUCCESS, 0.14),
             tint(Theme.SUCCESS, 0.22),
             Theme.SUCCESS_DARK,
         )
-        border = tint(Theme.SUCCESS, 0.45)
+        border = Theme.WARNING if flagged else tint(Theme.SUCCESS, 0.45)
+    elif flagged:
+        bg, hover, fg = (
+            tint(Theme.WARNING, 0.16),
+            tint(Theme.WARNING, 0.24),
+            Theme.TEXT_PRIMARY,
+        )
+        border = Theme.WARNING
     else:
         bg, hover, fg = Theme.BG_PANEL, Theme.BG_CARD, Theme.TEXT_PRIMARY
         border = Theme.BORDER
     return (
         f"QPushButton {{ background-color: {bg}; color: {fg};"
-        f"border: 1px solid {border}; border-radius: {Theme.RADIUS_SM}px;"
+        f"border: {border_w}px solid {border}; border-radius: {Theme.RADIUS_SM}px;"
         "font-weight: 600; padding: 0; }"
         f"QPushButton:hover {{ background-color: {hover}; }}"
     )
@@ -103,6 +114,7 @@ class TestWindow(QMainWindow):
     """Полноэкранное окно теста: задания, ответы, теория, черновики, результат."""
 
     closed = Signal()
+    practice_mistakes_requested = Signal(object)
 
     #: Период фонового автосохранения и пауза после последней правки.
     #: Автосохранение пишет на локальный диск, поэтому частые записи дешевы,
@@ -123,7 +135,14 @@ class TestWindow(QMainWindow):
         self._image_displayed = False
         self._task_button_styles = {
             state: _task_button_qss(state)
-            for state in ("current", "filled", "empty")
+            for state in (
+                "current",
+                "filled",
+                "empty",
+                "current_flagged",
+                "filled_flagged",
+                "empty_flagged",
+            )
         }
         self._task_button_states: list[str | None] = [None] * self.session.total_tasks
         self._drawing = False
@@ -137,6 +156,11 @@ class TestWindow(QMainWindow):
         self._result: TestResult | None = None
         self._review_win: DraftReviewWindow | None = None
         self._chat_win = None
+        self._calc_win = None
+        self._calculator_allowed = settings_repo.is_calculator_allowed(
+            self.session.filepath,
+            practice=bool(self.session.practice or self.session.no_save),
+        )
         # Счётчики уходов из окна продолжают восстановленные значения:
         # иначе после «Продолжить» они обнулялись и затирали старые при сдаче.
         self._focus_lost_count = int(
@@ -190,6 +214,10 @@ class TestWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+Z"), self, self._undo_drawing)
         QShortcut(QKeySequence("Ctrl+Y"), self, self._redo_drawing)
         QShortcut(QKeySequence("Ctrl+Shift+Z"), self, self._redo_drawing)
+        QShortcut(QKeySequence("Alt+Left"), self, self._prev_task)
+        QShortcut(QKeySequence("Alt+Right"), self, self._next_task)
+        QShortcut(QKeySequence("PgUp"), self, self._prev_task)
+        QShortcut(QKeySequence("PgDown"), self, self._next_task)
         try:
             app_bridge.effects_changed.connect(self._reload_newyear)
         except Exception:  # noqa: BLE001 — украшение не важнее запуска
@@ -418,13 +446,41 @@ class TestWindow(QMainWindow):
         hl.setContentsMargins(16, 8, 12, 8)
         hl.setSpacing(8)
 
+        self.prev_task_btn = make_button("", "secondary", "fa5s.chevron-left", height=34)
+        self.prev_task_btn.setFixedWidth(36)
+        self.prev_task_btn.setToolTip("Предыдущее задание (Alt+← / PgUp)")
+        self.prev_task_btn.clicked.connect(self._prev_task)
+        hl.addWidget(self.prev_task_btn)
+
         self.task_title = QLabel("Задание № 1")
         self.task_title.setStyleSheet(
             f"font-size: 18px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
             "background: transparent;"
         )
         hl.addWidget(self.task_title)
+
+        self.next_task_btn = make_button("", "secondary", "fa5s.chevron-right", height=34)
+        self.next_task_btn.setFixedWidth(36)
+        self.next_task_btn.setToolTip("Следующее задание (Alt+→ / PgDown)")
+        self.next_task_btn.clicked.connect(self._next_task)
+        hl.addWidget(self.next_task_btn)
+
+        self.flag_btn = make_button("Вернуться позже", "secondary", "fa5s.flag")
+        self.flag_btn.setToolTip(
+            "Отметить задание флажком, чтобы не забыть перепроверить его перед сдачей"
+        )
+        self.flag_btn.clicked.connect(self._toggle_flag)
+        hl.addWidget(self.flag_btn)
+
         hl.addStretch()
+
+        if self._calculator_allowed:
+            self.calc_btn = make_button("Калькулятор", "secondary", "fa5s.calculator")
+            self.calc_btn.setToolTip(
+                "Открыть встроенный калькулятор программиста (2 / 8 / 10 / 16 СС и степени 2ⁿ)"
+            )
+            self.calc_btn.clicked.connect(self._open_calculator)
+            hl.addWidget(self.calc_btn)
 
         if self.session.theory_available:
             self.theory_btn = make_button("Теория", "primary", "fa5s.book-open")
@@ -645,7 +701,26 @@ class TestWindow(QMainWindow):
         info.body.addWidget(meta)
         layout.addWidget(info)
 
+        self.flagged_summary_btn = QPushButton("")
+        self.flagged_summary_btn.setCursor(Qt.PointingHandCursor)
+        self.flagged_summary_btn.setVisible(False)
+        self.flagged_summary_btn.setToolTip(
+            "Нажмите, чтобы перейти к следующему отмеченному заданию"
+        )
+        self.flagged_summary_btn.setStyleSheet(
+            f"QPushButton {{ background-color: {tint(Theme.WARNING, 0.16)};"
+            f"color: {Theme.TEXT_PRIMARY};"
+            f"border: 1px solid {Theme.WARNING};"
+            f"border-radius: {Theme.RADIUS_SM}px;"
+            f"padding: 7px 10px; font-size: {Theme.FONT_SIZE_CAPTION}px;"
+            "font-weight: 600; text-align: left; }}"
+            f"QPushButton:hover {{ background-color: {tint(Theme.WARNING, 0.25)}; }}"
+        )
+        self.flagged_summary_btn.clicked.connect(self._jump_next_flagged)
+        layout.addWidget(self.flagged_summary_btn)
+
         scroll = QScrollArea()
+        self._answers_scroll = scroll
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setStyleSheet("background: transparent;")
@@ -666,7 +741,7 @@ class TestWindow(QMainWindow):
             rl.setSpacing(6)
 
             btn = QPushButton(str(i + 1))
-            btn.setFixedSize(40, 38)
+            btn.setFixedSize(46, 38)
             btn.setCursor(Qt.PointingHandCursor)
             btn.clicked.connect(lambda checked=False, i=i: self._switch_task(i))
             rl.addWidget(btn)
@@ -685,6 +760,7 @@ class TestWindow(QMainWindow):
             )
             entry.textChanged.connect(partial(self._on_answer_changed, i))
             entry.returnPressed.connect(partial(self._focus_next, i))
+            entry.installEventFilter(self)
             rl.addWidget(entry, 1)
             self.entries.append(entry)
 
@@ -783,10 +859,25 @@ class TestWindow(QMainWindow):
             self._position_plant()
         if obj is self.centralWidget() and event.type() == QEvent.Resize:
             self._sync_newyear()
+        if event.type() == QEvent.FocusIn and obj in self.entries:
+            idx = self.entries.index(obj)
+            if idx != self._current_index:
+                self._switch_task(idx, focus_entry=False)
         return super().eventFilter(obj, event)
 
     # ------------------------------------------------------------------ tasks
-    def _switch_task(self, index: int) -> None:
+    def _prev_task(self) -> None:
+        if self._current_index is not None and self._current_index > 0:
+            self._switch_task(self._current_index - 1)
+
+    def _next_task(self) -> None:
+        if (
+            self._current_index is not None
+            and self._current_index + 1 < self.session.total_tasks
+        ):
+            self._switch_task(self._current_index + 1)
+
+    def _switch_task(self, index: int, *, focus_entry: bool = True) -> None:
         if not (0 <= index < self.session.total_tasks):
             return
         if self._current_index is not None:
@@ -817,8 +908,20 @@ class TestWindow(QMainWindow):
         self.canvas.set_strokes(strokes, self.session.canvas_size)
 
         self.task_title.setText(f"Задание № {index + 1}")
+        if hasattr(self, "prev_task_btn"):
+            self.prev_task_btn.setEnabled(index > 0)
+        if hasattr(self, "next_task_btn"):
+            self.next_task_btn.setEnabled(index + 1 < self.session.total_tasks)
         self._update_zoom_button(compact)
+        self._update_flag_button()
         self._update_task_buttons()
+        if focus_entry and 0 <= index < len(self.entries):
+            entry = self.entries[index]
+            if not entry.hasFocus():
+                entry.setFocus()
+            scroll = getattr(self, "_answers_scroll", None)
+            if scroll is not None:
+                scroll.ensureWidgetVisible(entry)
 
     def _on_image_decoded(self, request_id: int, path: str, image: QImage) -> None:
         request = self._image_request
@@ -886,21 +989,119 @@ class TestWindow(QMainWindow):
 
     def _update_task_buttons(self) -> None:
         for i, btn in enumerate(self.task_buttons):
+            flagged = i in self.session.flagged_tasks
+            filled = self.session.answer_is_filled(i)
             if i == self._current_index:
-                state = "current"
-            elif self.session.answer_is_filled(i):
-                state = "filled"
+                base = "current"
+            elif filled:
+                base = "filled"
             else:
-                state = "empty"
+                base = "empty"
+            state = f"{base}_flagged" if flagged else base
+            label = f"{i + 1} ⚑" if flagged else str(i + 1)
+            if btn.text() != label:
+                btn.setText(label)
+            if flagged:
+                status = "ответ вписан" if filled else "без ответа"
+                btn.setToolTip(
+                    f"Задание №{i + 1} · отмечено «вернуться позже» ({status})"
+                )
+            else:
+                btn.setToolTip(f"Перейти к заданию №{i + 1}")
             if self._task_button_states[i] == state:
                 continue
             btn.setStyleSheet(self._task_button_styles[state])
             self._task_button_states[i] = state
+        self._update_flagged_summary()
+
+    def _update_flag_button(self) -> None:
+        btn = getattr(self, "flag_btn", None)
+        if btn is None:
+            return
+        flagged = (
+            self._current_index is not None
+            and self._current_index in self.session.flagged_tasks
+        )
+        compact = self.width() < 1180
+        restyle_button(
+            btn,
+            "warning" if flagged else "secondary",
+            "fa5s.flag",
+        )
+        text = "Отмечено" if flagged else "Вернуться позже"
+        btn.setText("" if compact else text)
+        btn.setToolTip(
+            "Снять флажок «вернуться позже»"
+            if flagged
+            else "Отметить задание флажком, чтобы не забыть перепроверить его перед сдачей"
+        )
+
+    def _update_flagged_summary(self) -> None:
+        banner = getattr(self, "flagged_summary_btn", None)
+        if banner is None:
+            return
+        flagged = sorted(self.session.flagged_tasks)
+        if not flagged:
+            banner.setVisible(False)
+            return
+        nums = ", ".join(f"№{i + 1}" for i in flagged[:6])
+        if len(flagged) > 6:
+            nums += "…"
+        banner.setText(f"⚑ Вернуться позже ({len(flagged)}): {nums}")
+        banner.setVisible(True)
+
+    def _toggle_flag(self) -> None:
+        if self._current_index is None:
+            return
+        idx = self._current_index
+        if idx in self.session.flagged_tasks:
+            self.session.flagged_tasks.discard(idx)
+        else:
+            self.session.flagged_tasks.add(idx)
+        self._update_flag_button()
+        self._update_task_buttons()
+        self._mark_dirty()
+
+    def _jump_next_flagged(self) -> None:
+        flagged = sorted(self.session.flagged_tasks)
+        if not flagged:
+            return
+        cur = -1 if self._current_index is None else self._current_index
+        for idx in flagged:
+            if idx > cur:
+                self._switch_task(idx)
+                return
+        self._switch_task(flagged[0])
+
+    def _open_calculator(self) -> None:
+        if not self._calculator_allowed:
+            return
+        if self._calc_win is not None:
+            self._calc_win.show()
+            self._calc_win.raise_()
+            self._calc_win.activateWindow()
+            return
+        from app.ui_qt.testing.calculator import ProgrammerCalculatorDialog
+
+        self._calc_win = ProgrammerCalculatorDialog(
+            self,
+            on_insert_answer=self._insert_calc_answer,
+        )
+        self._calc_win.show()
+        self._calc_win.raise_()
+        self._calc_win.activateWindow()
+
+    def _insert_calc_answer(self, text: str) -> None:
+        if self._current_index is None or not text:
+            return
+        if 0 <= self._current_index < len(self.entries):
+            self.entries[self._current_index].setText(text)
 
     def _update_toolbar_compact(self) -> None:
         """На узком окне оставляет у второстепенных кнопок только иконки."""
         compact = self.width() < 1180
         for button, text in (
+            (getattr(self, "calc_btn", None), "Калькулятор"),
             (getattr(self, "theory_btn", None), "Теория"),
             (getattr(self, "clear_btn", None), "Очистить"),
         ):
@@ -908,6 +1109,7 @@ class TestWindow(QMainWindow):
                 continue
             button.setText("" if compact else text)
             button.setToolTip(text)
+        self._update_flag_button()
         hint = getattr(self, "draft_hint", None)
         if hint is not None:
             hint.setVisible(not compact)
@@ -936,7 +1138,7 @@ class TestWindow(QMainWindow):
 
     def _focus_next(self, index: int) -> None:
         if index + 1 < len(self.entries):
-            self.entries[index + 1].setFocus()
+            self._switch_task(index + 1, focus_entry=True)
 
     def _toggle_drawing(self) -> None:
         self._drawing = not self._drawing
@@ -998,9 +1200,17 @@ class TestWindow(QMainWindow):
             )
 
     def _undo_drawing(self) -> None:
+        focused = QApplication.focusWidget()
+        if isinstance(focused, QLineEdit):
+            focused.undo()
+            return
         self.canvas.undo()
 
     def _redo_drawing(self) -> None:
+        focused = QApplication.focusWidget()
+        if isinstance(focused, QLineEdit):
+            focused.redo()
+            return
         self.canvas.redo()
 
     def _reset_view(self) -> None:
@@ -1050,9 +1260,14 @@ class TestWindow(QMainWindow):
         elapsed = self.session.elapsed_total()
         self.timer_label.setText(self.session.elapsed_text())
         total = max(1, int(self.session.duration_minutes) * 60)
-        if elapsed >= total / 3:
+        remaining = max(0, int(total - elapsed))
+        rem_m, rem_s = divmod(remaining, 60)
+        self.timer_label.setToolTip(
+            f"Прошло: {self.session.elapsed_text()} · Осталось: {rem_m:02d}:{rem_s:02d}"
+        )
+        if elapsed >= total * 0.85:
             color = Theme.DANGER
-        elif elapsed >= total / 5:
+        elif elapsed >= total * 0.70:
             color = Theme.WARNING
         else:
             color = Theme.TEXT_PRIMARY
@@ -1396,6 +1611,10 @@ class TestWindow(QMainWindow):
             dialog_title = "Завершение теста"
             question = "Сдать работу? После сдачи изменить ответы будет нельзя."
             yes_text = "Сдать"
+        flagged = sorted(self.session.flagged_tasks)
+        if flagged:
+            nums = ", ".join(f"№{i + 1}" for i in flagged)
+            question += f"\n\n⚑ Отмечены «вернуться позже»: {nums}."
         if not _ask_yes_no(
             self,
             dialog_title,
@@ -1447,9 +1666,25 @@ class TestWindow(QMainWindow):
         page = ResultPage(result, self)
         page.back_requested.connect(self._back_to_menu)
         page.review_requested.connect(self._open_review)
+        page.retry_mistakes_requested.connect(self._on_retry_mistakes)
         self.stack.addWidget(page)
         self.stack.setCurrentWidget(page)
         self._start_deferred_analytics()
+
+    def _on_retry_mistakes(self, wrong_types: list[int]) -> None:
+        if not wrong_types:
+            return
+        payload = {
+            "task_types": [int(n) for n in wrong_types if int(n) > 0],
+            "student_id": int(self.session.student_id or 0),
+            "klass": str(self.session.klass or ""),
+            "lname": str(self.session.lname or ""),
+            "fname": str(self.session.fname or ""),
+            "och": str(self.session.och or ""),
+            "level": int(self.session.level or 0),
+        }
+        self._back_to_menu()
+        self.practice_mistakes_requested.emit(payload)
 
     def _start_deferred_analytics(self) -> None:
         """Пересчёт уровней заданий — в фоне, не задерживая сдачу работы."""
@@ -1615,6 +1850,12 @@ class TestWindow(QMainWindow):
             except Exception:
                 pass
             self._chat_win = None
+        if self._calc_win is not None:
+            try:
+                self._calc_win.close()
+            except Exception:
+                pass
+            self._calc_win = None
         if not self._closed_emitted:
             self._closed_emitted = True
             self.closed.emit()

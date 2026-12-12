@@ -34,15 +34,45 @@ from app.testing.compliments import pick_compliment
 from app.testing.recommendations import generate_recommendations
 
 
+import re
+
+_HOMOGLYPHS = str.maketrans(
+    "abcehkmoptxy",
+    "авсенкмортху",
+)
+_DECIMAL_COMMA_RE = re.compile(r"^-?\d+,\d+$")
+
+
 def _normalize_answer(value: object) -> str:
     """Приводит ответ к сравнимому виду.
 
     Регистр и лишние пробелы не важны, а ``ё`` и ``е`` считаются одной буквой:
     в заданиях встречаются оба написания, и ученик не должен страдать из-за
-    того, что набрал слово без точек.
+    того, что набрал слово без точек. Десятичная запятая приводится к точке.
     """
     text = str(value).replace("ё", "е").replace("Ё", "Е")
-    return " ".join(text.split()).lower()
+    cleaned = " ".join(text.split()).lower()
+    if _DECIMAL_COMMA_RE.match(cleaned):
+        cleaned = cleaned.replace(",", ".")
+    return cleaned
+
+
+def _answers_match(user_value: object, right_value: object) -> bool:
+    """Сравнивает ответ ученика с эталоном, прощая типовые опечатки раскладки."""
+    right_norm = _normalize_answer(right_value)
+    if not right_norm:
+        return False
+    user_norm = _normalize_answer(user_value)
+    if user_norm == right_norm:
+        return True
+    # Пробелы внутри (например «1 0 1» vs «101») и латинские/кириллические двойники.
+    if " " not in right_norm:
+        user_compact = user_norm.replace(" ", "")
+        if user_compact == right_norm:
+            return True
+        if user_compact.translate(_HOMOGLYPHS) == right_norm.translate(_HOMOGLYPHS):
+            return True
+    return user_norm.translate(_HOMOGLYPHS) == right_norm.translate(_HOMOGLYPHS)
 
 
 class _ComboShim:
@@ -83,6 +113,7 @@ class TestResult:
     drawing_data: dict = field(default_factory=dict)
     per_task_seconds: list[float] = field(default_factory=list)
     theory_used: dict[int, int] = field(default_factory=dict)
+    correct_answers: list[str] = field(default_factory=list)
     #: Короткая тренировка: результат пишется с blocked=1 и не идёт в журнал.
     practice: bool = False
     #: Разбор проблемных заданий: ничего не пишется ни в базу, ни в черновики.
@@ -158,6 +189,7 @@ class TestSession:
         }
 
         self.answers = [""] * self.total_tasks
+        self.flagged_tasks: set[int] = set()
         self.scores = [0] * self.total_tasks
         self.per_task_seconds = [0.0] * self.total_tasks
         self.theory_used: dict[int, int] = {}
@@ -232,6 +264,15 @@ class TestSession:
 
         answers = list(saved.get("answers") or [])
         self.answers = [str(answers[i]) if i < len(answers) else "" for i in range(self.total_tasks)]
+        raw_flags = saved.get("flagged_tasks") or []
+        if isinstance(raw_flags, (list, tuple, set)):
+            self.flagged_tasks = {
+                int(idx)
+                for idx in raw_flags
+                if isinstance(idx, (int, str))
+                and str(idx).isdigit()
+                and 0 <= int(idx) < self.total_tasks
+            }
 
         self.theory_total = int(saved.get("theory_total", 0) or 0)
         theory_used = saved.get("theory_used") or {}
@@ -494,6 +535,7 @@ class TestSession:
             "date": self.test_date,
             "images": list(self.images),
             "answers": list(self.answers),
+            "flagged_tasks": sorted(self.flagged_tasks),
             "elapsed_times": {
                 str(i): self.per_task_seconds[i] for i in range(self.total_tasks)
             },
@@ -752,12 +794,13 @@ class TestSession:
             raise RuntimeError(f"Не удалось загрузить ответы к заданиям: {ex}") from ex
 
         task_results: list[tuple[int, str, bool]] = []
+        correct_list: list[str] = []
         self.scores = []
         for i in range(self.total_tasks):
-            user_ans = _normalize_answer(self.answers[i])
             img_name = image_names[i]
             right_ans = correct_answers.get(img_name)
-            is_solved = bool(right_ans) and user_ans == _normalize_answer(right_ans)
+            correct_list.append(str(right_ans).strip() if right_ans is not None else "")
+            is_solved = _answers_match(self.answers[i], right_ans)
             self.scores.append(1 if is_solved else 0)
             task_results.append(
                 (self._task_number_for_image(i, self.images[i]), img_name, is_solved)
@@ -774,7 +817,7 @@ class TestSession:
             grade_score = int(round(total_score * expected_tasks / actual_tasks))
         grade = self.utils.calculate_grade(grade_score)
 
-        user_ans_log = [ans.strip() if ans.strip() else "0" for ans in self.answers]
+        user_ans_log = [ans.strip() for ans in self.answers]
         computer_name = os.environ.get("COMPUTERNAME", socket.gethostname())
 
         per_task_times = [
@@ -935,6 +978,7 @@ class TestSession:
             images=list(self.images),
             drawing_data=self.drawing_data,
             per_task_seconds=self.per_task_seconds,
+            correct_answers=correct_list,
             practice=self.practice,
             no_save=self.no_save,
             mode_title=self.mode_title,
