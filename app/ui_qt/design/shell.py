@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QPushButton,
     QScrollArea,
@@ -53,6 +54,10 @@ class NavItem(QPushButton):
                 font-weight: 500;
             }}
             QPushButton:hover {{ background-color: {Theme.SIDEBAR_LIGHT_HOVER}; }}
+            QPushButton:focus {{
+                background-color: {Theme.SIDEBAR_LIGHT_HOVER};
+                border-left: 3px solid {Theme.PRIMARY};
+            }}
             QPushButton:checked {{
                 background-color: {Theme.SIDEBAR_LIGHT_ACTIVE};
                 color: {Theme.SIDEBAR_LIGHT_TEXT_ACTIVE};
@@ -93,6 +98,7 @@ class Sidebar(QFrame):
         width: int = 250,
         brand: str = "compact",
         item_height: int = 40,
+        searchable: bool = False,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -104,6 +110,8 @@ class Sidebar(QFrame):
             "QLabel { background: transparent; }"
         )
         self._buttons: dict[str, NavItem] = {}
+        self._groups: list[tuple[QLabel, list[NavItem]]] = []
+        self._ungrouped: list[NavItem] = []
         self._current = ""
 
         root = QVBoxLayout(self)
@@ -121,6 +129,26 @@ class Sidebar(QFrame):
         root.addWidget(brand_widget)
         root.addWidget(self._divider())
 
+        if searchable:
+            search_wrap = QWidget()
+            search_wrap.setStyleSheet("background: transparent;")
+            sl = QVBoxLayout(search_wrap)
+            sl.setContentsMargins(10, 8, 10, 4)
+            self._search_input = QLineEdit()
+            self._search_input.setPlaceholderText("Поиск раздела…")
+            self._search_input.setClearButtonEnabled(True)
+            self._search_input.setFixedHeight(32)
+            self._search_input.setStyleSheet(
+                f"QLineEdit {{ background-color: {Theme.BG_PANEL};"
+                f"color: {Theme.TEXT_PRIMARY};"
+                f"border: 1px solid {Theme.BORDER}; border-radius: {Theme.RADIUS_SM}px;"
+                f"padding: 3px 8px; font-size: {Theme.FONT_SIZE_CAPTION}px; }}"
+                f"QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}"
+            )
+            self._search_input.textChanged.connect(self._filter_items)
+            sl.addWidget(self._search_input)
+            root.addWidget(search_wrap)
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -134,17 +162,25 @@ class Sidebar(QFrame):
         nav = QVBoxLayout(content)
         nav.setContentsMargins(8, 8, 8, 8)
         nav.setSpacing(2)
+        current_group_items: list[NavItem] | None = None
         for section in sections:
             if not section:
                 continue
             if section[0] == "group":
-                nav.addWidget(self._group_label(str(section[1])))
+                lbl = self._group_label(str(section[1]))
+                current_group_items = []
+                self._groups.append((lbl, current_group_items))
+                nav.addWidget(lbl)
                 continue
             key, text, *rest = section
             icon = rest[0] if rest else None
             item = NavItem(str(text), icon, height=item_height)
             item.clicked.connect(lambda _checked=False, k=str(key): self._on_click(k))
             self._buttons[str(key)] = item
+            if current_group_items is not None:
+                current_group_items.append(item)
+            else:
+                self._ungrouped.append(item)
             nav.addWidget(item)
         nav.addStretch()
         scroll.setWidget(content)
@@ -166,6 +202,20 @@ class Sidebar(QFrame):
             exit_item.setCheckable(False)
             exit_item.clicked.connect(lambda _checked=False: on_exit())
             root.addWidget(exit_item)
+
+    def _filter_items(self, text: str) -> None:
+        query = (text or "").strip().lower()
+        for item in self._ungrouped:
+            item.setVisible(not query or query in item.text().lower())
+        for label, items in self._groups:
+            group_match = bool(query) and query in label.text().lower()
+            any_visible = False
+            for item in items:
+                visible = not query or group_match or query in item.text().lower()
+                item.setVisible(visible)
+                if visible:
+                    any_visible = True
+            label.setVisible(any_visible)
 
     # ------------------------------------------------------------------ UI
     def _build_brand(

@@ -311,10 +311,10 @@ def _button_kinds() -> dict[str, tuple[str, str, str, str, str]]:
         ),
         "warning": (
             Theme.WARNING,
-            "#EA580C",
-            Theme.TEXT_PRIMARY,
+            "#D97706",
+            "#0F172A",
             Theme.WARNING,
-            Theme.TEXT_PRIMARY,
+            "#FFFFFF",
         ),
         "danger": (
             Theme.DANGER,
@@ -326,7 +326,7 @@ def _button_kinds() -> dict[str, tuple[str, str, str, str, str]]:
         "soft": (
             Theme.PRIMARY_LIGHT,
             Theme.PRIMARY,
-            Theme.PRIMARY,
+            Theme.TEXT_PRIMARY if Theme.is_dark() else Theme.PRIMARY,
             Theme.PRIMARY,
             Theme.TEXT_ON_PRIMARY,
         ),
@@ -617,8 +617,8 @@ class SummaryStrip(QFrame):
     #: Пороги ширины сводки: полный / сокращённые подписи / только иконки
     #: и значения. Нужны, чтобы не задавать окну минимальную ширину больше
     #: экрана на нетбуках.
-    FULL_MIN_WIDTH = 1120
-    SHORT_MIN_WIDTH = 650
+    FULL_MIN_WIDTH = 900
+    SHORT_MIN_WIDTH = 620
 
     def __init__(
         self, version: str = "", parent: QWidget | None = None, *, computer_name: str = ""

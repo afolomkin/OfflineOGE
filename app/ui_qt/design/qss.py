@@ -159,6 +159,10 @@ def build_app_qss() -> str:
         font-size: {Theme.FONT_SIZE_BODY}px;
     }}
     QTabBar::tab:hover {{ color: {Theme.TEXT_PRIMARY}; }}
+    QTabBar::tab:focus {{
+        color: {Theme.TEXT_PRIMARY};
+        border-bottom: 2px solid {Theme.PRIMARY_LIGHT};
+    }}
     QTabBar::tab:selected {{
         color: {Theme.PRIMARY};
         border-bottom: 2px solid {Theme.PRIMARY};
@@ -170,6 +174,12 @@ def build_app_qss() -> str:
         font-size: 12px;
         spacing: 8px;
         background: transparent;
+    }}
+    QCheckBox:focus, QRadioButton:focus {{
+        color: {Theme.TEXT_PRIMARY};
+    }}
+    QCheckBox:focus::indicator, QRadioButton:focus::indicator {{
+        border: 2px solid {Theme.PRIMARY};
     }}
     QCheckBox::indicator, QRadioButton::indicator {{
         width: 18px;

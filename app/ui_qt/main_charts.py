@@ -15,6 +15,8 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
 from PySide6.QtWidgets import (
+    QFrame,
+    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -742,6 +744,7 @@ class _ChartData:
 
 class ChartPanel(QWidget):
     profile_requested = Signal()
+    testing_requested = Signal()
     #: Клик по значку луны/солнца в сводке — переключение темы.
     theme_toggle_requested = Signal()
     #: Данные графиков пересчитаны в фоновом потоке — можно обновить карточки.
@@ -938,8 +941,14 @@ class ChartPanel(QWidget):
         self.summary_strip = SummaryStrip(_state.vers or "")
         self.summary_strip.update_data(self.data)
         self.summary_strip.set_computer_name(self._current_computer_name())
+        self.start_test_btn = self.summary_strip.add_action(
+            "Начать тест", "fa5s.play", kind="primary"
+        )
+        self.start_test_btn.clicked.connect(
+            lambda _checked=False: self.testing_requested.emit()
+        )
         self.profile_btn = self.summary_strip.add_action(
-            "Мой прогресс", "fa5s.user-graduate"
+            "Мой прогресс", "fa5s.user-graduate", kind="soft"
         )
         self.profile_btn.clicked.connect(
             lambda _checked=False: self.profile_requested.emit()
@@ -965,15 +974,21 @@ class ChartPanel(QWidget):
         )
         root.addWidget(self.summary_strip)
 
-        # Сетка сама подбирает число колонок и по ширине, и по высоте:
-        # при нехватке места карточки ужимаются, а прокрутка не появляется.
+        # На школьных мониторах 1366×768 три ряда графиков без прокрутки
+        # сжимаются до нечитаемых 70px — держим минимальную высоту карточек
+        # и даём плавный вертикальный скролл при нехватке места.
+        self._grid_scroll = QScrollArea()
+        self._grid_scroll.setWidgetResizable(True)
+        self._grid_scroll.setFrameShape(QFrame.NoFrame)
+        self._grid_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         self.grid = ResponsiveGrid(
             min_column_width=380,
             spacing=18,
             max_columns=3,
-            min_row_height=120,
+            min_row_height=220,
         )
-        root.addWidget(self.grid, 1)
+        self._grid_scroll.setWidget(self.grid)
+        root.addWidget(self._grid_scroll, 1)
         if self._incremental:
             self._start_incremental_cards()
         else:
