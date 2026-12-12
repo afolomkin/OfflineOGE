@@ -16,6 +16,7 @@ from PySide6.QtCore import QDate, QTimer, Signal
 from PySide6.QtWidgets import QComboBox, QDateEdit, QHBoxLayout, QWidget
 
 from app import _state
+from app.stats import scope
 from app.ui_qt.stats.common import combo_style, filter_label
 
 MONTH_NAMES = (
@@ -186,9 +187,24 @@ class PeriodSelector(QWidget):
         self._set_custom_visible(False)
         self._last_preset_range = self._preset_period()
         self._update_range()
-        # Исходный диапазон (например, период из админ-настроек) показывается
-        # сразу, чтобы страница открывалась в уже выбранном промежутке.
-        if default_range is not None:
+        # Если учитель уже выбрал период на другом экране статистики,
+        # переносим его сюда, иначе используем исходный диапазон страницы.
+        saved = scope.remembered_period()
+        if saved is not None:
+            saved_key, saved_start, saved_end = saved
+            if saved_key == CUSTOM_KEY and self._allow_custom and saved_start and saved_end:
+                self.set_period(saved_start, saved_end)
+            else:
+                for idx, item in enumerate(self._presets):
+                    if item[1] == saved_key:
+                        self.combo.blockSignals(True)
+                        self.combo.setCurrentIndex(idx)
+                        self.combo.blockSignals(False)
+                        self._last_preset_range = self._preset_period()
+                        self._set_custom_visible(False)
+                        self._update_range()
+                        break
+        elif default_range is not None:
             self.set_period(*default_range)
 
     # ------------------------------------------------------------- API
@@ -285,6 +301,8 @@ class PeriodSelector(QWidget):
             self._last_preset_range = self._preset_period()
         self._set_custom_visible(self._is_custom())
         self._update_range()
+        start, end = self.period()
+        scope.remember_period(self.key(), start, end)
         self.changed.emit()
 
     def _on_date_changed(self, *, start: bool) -> None:
@@ -301,6 +319,7 @@ class PeriodSelector(QWidget):
             self._set_dates(start_date, end_date)
         self._custom_range = (start_date, end_date)
         self._update_range()
+        scope.remember_period(CUSTOM_KEY, start_date, end_date)
         self._changed_timer.start()
 
     def _update_range(self) -> None:

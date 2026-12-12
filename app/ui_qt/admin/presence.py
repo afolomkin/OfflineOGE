@@ -13,10 +13,12 @@ from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
+    QComboBox,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QTableWidgetItem,
     QVBoxLayout,
@@ -173,7 +175,24 @@ class PresencePage(QWidget):
         for chip in (self.chip_online, self.chip_students, self.chip_updated):
             chips.addWidget(chip)
         chips.addStretch()
+
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Поиск: ученик, класс, ПК…")
+        self.search_input.setClearButtonEnabled(True)
+        self.search_input.setFixedWidth(220)
+        self.search_input.setFixedHeight(30)
+        self.search_input.textChanged.connect(self._render_filtered)
+        chips.addWidget(self.search_input)
+
+        self.section_filter = QComboBox()
+        self.section_filter.setFixedHeight(30)
+        self.section_filter.addItems(["Все разделы", "Тестирование", "Кабинет", "Прочее"])
+        self.section_filter.currentIndexChanged.connect(self._render_filtered)
+        chips.addWidget(self.section_filter)
         layout.addLayout(chips)
+
+        self._all_entries: list[presence.PresenceEntry] = []
+        self._names_cache: dict[str, str] = {}
 
         card = Card(margins=(18, 14, 18, 14), spacing=8)
         self.table = stats_table(
@@ -188,6 +207,7 @@ class PresencePage(QWidget):
             ]
         )
         self.table.setMinimumHeight(240)
+        self.table.setSortingEnabled(True)
         fit_table_columns(self.table, min_width=90, max_width=320, fill_column=0)
         self.table.itemSelectionChanged.connect(self._update_view_button)
         self.table.doubleClicked.connect(lambda _index: self._open_remote())
@@ -204,23 +224,16 @@ class PresencePage(QWidget):
         layout.addWidget(card, 1)
 
         hint = QLabel(
-            f"Отметка обновляется каждые "
-            f"{presence.HEARTBEAT_INTERVAL_MS // 1000} секунд. Если компьютер "
-            f"не подавал признаков жизни "
-            f"{presence.STALE_AFTER_SECONDS} секунд, он пропадает из списка. "
-            "Для работы счётчика папка данных должна быть доступна всем "
-            "компьютерам по сети. Если на одном компьютере запущено несколько "
-            "копий программы, показывается одна — с активным тестом или "
-            "последней активностью. Кнопка «Смотреть экран» запрашивает "
-            "уменьшенный кадр выбранного компьютера примерно раз в секунду; "
-            "рисунок поверх кадра ученик видит прямо на окне теста. "
-            f"Кадры умеют присылать только версии {remote_assist.MIN_CLIENT_VERSION} и новее — "
-            "это видно в колонке «Версия» (прочерк — старая сборка). "
-            "В окне просмотра есть кнопка «Закрыть программу»: она завершает "
-            "OfflineOGE на компьютере ученика (не выключая компьютер), "
-            "активный тест по возможности сохраняется в черновики. "
-            "Кнопка «Переименовать» задаёт понятное имя вместо WIN-… — оно "
-            "сразу используется в этом списке и в журнале действий."
+            f"Обновление каждые {presence.HEARTBEAT_INTERVAL_MS // 1000} с · "
+            "двойной клик по строке открывает экран ученика · "
+            f"удалённый просмотр доступен с версии {remote_assist.MIN_CLIENT_VERSION}+"
+        )
+        hint.setToolTip(
+            f"Отметка обновляется каждые {presence.HEARTBEAT_INTERVAL_MS // 1000} с; "
+            f"через {presence.STALE_AFTER_SECONDS} с без активности компьютер скрывается.\n"
+            "Кнопка «Смотреть экран» запрашивает кадр примерно раз в секунду "
+            "и позволяет рисовать подсказки поверх теста или закрыть OfflineOGE.\n"
+            "Кнопка «Переименовать» задаёт понятное имя вместо WIN-…."
         )
         hint.setWordWrap(True)
         hint.setStyleSheet(
@@ -264,13 +277,57 @@ class PresencePage(QWidget):
         self, snapshot: tuple[list[presence.PresenceEntry], dict[str, str]]
     ) -> None:
         entries, names = snapshot
+        self._all_entries = list(entries)
+        self._names_cache = dict(names)
+        self.chip_online_val.setText(str(len(self._all_entries)))
+        self.chip_students_val.setText(
+            str(sum(1 for entry in self._all_entries if entry.student))
+        )
+        self.chip_updated_val.setText(datetime.now().strftime("%H:%M:%S"))
+        self._render_filtered()
+
+    def _render_filtered(self) -> None:
         selected = self._selected_entry()
         selected_id = selected.instance_id if selected is not None else ""
-        self._entries = list(entries)
+        query = (self.search_input.text() or "").strip().lower()
+        mode = self.section_filter.currentText()
+        names = self._names_cache
+
+        filtered: list[presence.PresenceEntry] = []
+        for entry in self._all_entries:
+            sec_title = _section_name(entry.section)
+            if mode == "Тестирование" and "тест" not in sec_title.lower():
+                continue
+            if mode == "Кабинет" and "прогресс" not in sec_title.lower() and "кабинет" not in sec_title.lower():
+                continue
+            if mode == "Прочее" and (
+                "тест" in sec_title.lower()
+                or "прогресс" in sec_title.lower()
+                or "кабинет" in sec_title.lower()
+            ):
+                continue
+            if query:
+                shown_name = computer_names.lookup(names, entry.computer_name or "") or ""
+                haystack = " ".join(
+                    (
+                        shown_name,
+                        entry.computer_name or "",
+                        entry.username or "",
+                        entry.student or "",
+                        sec_title,
+                    )
+                ).lower()
+                if query not in haystack:
+                    continue
+            filtered.append(entry)
+
+        self._entries = filtered
+        self._entries_by_id = {e.instance_id: e for e in filtered}
+        was_sorting = self.table.isSortingEnabled()
+        self.table.setSortingEnabled(False)
         self.table.blockSignals(True)
         self.table.setRowCount(0)
-        selected_row = -1
-        for entry in entries:
+        for entry in filtered:
             row = self.table.rowCount()
             self.table.insertRow(row)
             real_name = entry.computer_name or ""
@@ -285,26 +342,31 @@ class PresencePage(QWidget):
                 _format_time(entry.heartbeat_at or entry.updated_at),
             ]
             for column, text in enumerate(values):
-                item = self.table.item(row, column)
-                if item is None:
-                    item = QTableWidgetItem()
-                    self.table.setItem(row, column, item)
-                item.setText(str(text))
-                if column == 0 and real_name:
-                    item.setToolTip(
-                        f"Настоящее имя: {real_name}"
-                        if shown_name != real_name
-                        else real_name
-                    )
-                if column == 1:
+                item = QTableWidgetItem(str(text))
+                if column == 0:
+                    item.setData(Qt.UserRole, entry.instance_id)
+                    if real_name:
+                        item.setToolTip(
+                            f"Настоящее имя: {real_name}"
+                            if shown_name != real_name
+                            else real_name
+                        )
+                elif column == 1:
                     item.setToolTip(
                         f"Версия программы: {entry.version}"
                         if entry.version
                         else "Версия не определена — скорее всего, на компьютере "
                         f"сборка ниже {remote_assist.MIN_CLIENT_VERSION}. Удалённый просмотр не работает."
                     )
-            if selected_id and entry.instance_id == selected_id:
-                selected_row = row
+                self.table.setItem(row, column, item)
+        self.table.setSortingEnabled(was_sorting)
+        selected_row = -1
+        if selected_id:
+            for row in range(self.table.rowCount()):
+                it = self.table.item(row, 0)
+                if it is not None and it.data(Qt.UserRole) == selected_id:
+                    selected_row = row
+                    break
         if selected_row >= 0:
             self.table.selectRow(selected_row)
         else:
@@ -312,13 +374,7 @@ class PresencePage(QWidget):
         self.table.blockSignals(False)
         self._update_view_button()
 
-        self.chip_online_val.setText(str(len(entries)))
-        self.chip_students_val.setText(
-            str(sum(1 for entry in entries if entry.student))
-        )
-        self.chip_updated_val.setText(datetime.now().strftime("%H:%M:%S"))
-
-        has_rows = bool(entries)
+        has_rows = bool(filtered)
         self.table.setVisible(has_rows)
         self.empty.setVisible(not has_rows)
         if has_rows:
@@ -335,6 +391,11 @@ class PresencePage(QWidget):
         if not rows:
             return None
         row = rows[0].row()
+        item = self.table.item(row, 0)
+        if item is not None:
+            inst_id = item.data(Qt.UserRole)
+            if inst_id and inst_id in getattr(self, "_entries_by_id", {}):
+                return self._entries_by_id[inst_id]
         if 0 <= row < len(self._entries):
             return self._entries[row]
         return None

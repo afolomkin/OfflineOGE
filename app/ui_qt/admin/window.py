@@ -290,6 +290,7 @@ class AdminWindow(ShellWindow):
             logo_path=logo_path,
             on_exit=self.close,
             width=260,
+            searchable=True,
         )
         self.setup_shell(sidebar)
 

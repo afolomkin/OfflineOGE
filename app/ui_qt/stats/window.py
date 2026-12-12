@@ -74,6 +74,7 @@ class StatisticsWindow(ShellWindow):
             on_exit=self.close,
             on_brand_click=lambda: self.navigate("home"),
             brand_tooltip="На главную",
+            searchable=True,
         )
         self.setup_shell(sidebar)
 
@@ -93,6 +94,7 @@ class StatisticsWindow(ShellWindow):
         page = self.select(section)
         if page is None:
             return
+        self._bind_class_memory(page)
         if section == "home":
             self.setWindowTitle("Статистика — Обзор")
             return
@@ -100,6 +102,22 @@ class StatisticsWindow(ShellWindow):
             (item[1] for item in NAV_ITEMS if item[0] == section), "Статистика"
         )
         self.setWindowTitle(f"Статистика — {title}")
+
+    def _bind_class_memory(self, page: QWidget) -> None:
+        """Синхронизирует выбранный класс между отчётами (0 запросов к БД)."""
+        from app.stats import scope
+
+        combo = getattr(page, "class_combo", None)
+        if combo is None or not hasattr(combo, "currentTextChanged"):
+            return
+        if not getattr(page, "_class_memory_bound", False):
+            setattr(page, "_class_memory_bound", True)
+            combo.currentTextChanged.connect(scope.remember_class)
+        wanted = scope.remembered_class()
+        if wanted and combo.currentText() != wanted:
+            idx = combo.findText(wanted)
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
 
     def _show_group(self, group) -> None:
         """Открыть раздел обзора со всеми его отчётами."""

@@ -216,6 +216,11 @@ class RecordsPage(_RecordsActionsMixin, QWidget):
         self.year_filter.currentTextChanged.connect(lambda _t: self.apply_filter())
         frow.addWidget(self.year_filter)
 
+        self.today_check = QCheckBox("Только сегодня")
+        self.today_check.setToolTip("Показать только работы, сданные сегодня")
+        self.today_check.toggled.connect(lambda _v: self.apply_filter())
+        frow.addWidget(self.today_check)
+
         self.problem_check = QCheckBox("Только проблемные")
         self.problem_check.toggled.connect(lambda _v: self.apply_filter())
         frow.addWidget(self.problem_check)
@@ -878,12 +883,15 @@ class RecordsPage(_RecordsActionsMixin, QWidget):
         except Exception:
             return {"grade_3_min": 4, "grade_4_min": 6, "grade_5_min": 9}
 
-    def _current_filters(self) -> tuple[str | None, str | None, bool, bool, str]:
+    def _current_filters(
+        self,
+    ) -> tuple[str | None, str | None, bool, bool, bool, str]:
         klass = self.class_filter.currentText().strip()
         year = self.year_filter.currentText().strip()
         return (
             klass if klass and klass != "Все" else None,
             year if year and year != "Все" else None,
+            self.today_check.isChecked(),
             self.problem_check.isChecked(),
             self.practice_check.isChecked(),
             self.search_entry.text().strip(),
@@ -891,11 +899,16 @@ class RecordsPage(_RecordsActionsMixin, QWidget):
 
     def _reload_page(self) -> None:
         """Читает текущую страницу из БД и перерисовывает список."""
-        klass, year, only_problem, show_practice, query = self._current_filters()
+        klass, year, only_today, only_problem, show_practice, query = (
+            self._current_filters()
+        )
+        today_iso = datetime.now().strftime("%Y-%m-%d") if only_today else None
         if query:
             # Поиск идёт и по содержимому JSON (поля 48..53), в SQL его не
             # выразить — читаем суженный набор целиком и фильтруем в памяти.
-            self._reload_page_full(klass, year, only_problem, show_practice, query)
+            self._reload_page_full(
+                klass, year, today_iso, only_problem, show_practice, query
+            )
             return
         try:
             rows, total, avg, problems = db_retry.read_with_retry(
@@ -904,6 +917,8 @@ class RecordsPage(_RecordsActionsMixin, QWidget):
                     limit=PAGE_SIZE,
                     offset=self._page * PAGE_SIZE,
                     klass=klass,
+                    date_from=today_iso,
+                    date_to=today_iso,
                     academic_year=year,
                     include_blocked=True,
                     exclude_practice=not show_practice,
@@ -942,7 +957,7 @@ class RecordsPage(_RecordsActionsMixin, QWidget):
         self._record_finished = finished
 
     def _reload_page_full(
-        self, klass, year, only_problem, show_practice, query
+        self, klass, year, today_iso, only_problem, show_practice, query
     ) -> None:
         """Запасной путь: суженный SQL-фильтр читается целиком, фильтр в памяти.
 
@@ -979,6 +994,10 @@ class RecordsPage(_RecordsActionsMixin, QWidget):
                 continue
             if year is not None and self._record_academic_year(record) != year:
                 continue
+            if today_iso is not None:
+                rec_date = record[4].strip() if len(record) > 4 else ""
+                if not rec_date.startswith(today_iso):
+                    continue
             if only_problem and not self._is_problem_record(
                 record, self._grade_thresholds
             ):
@@ -1311,6 +1330,7 @@ class RecordsPage(_RecordsActionsMixin, QWidget):
         self.search_entry.clear()
         self.class_filter.setCurrentText("Все")
         self.year_filter.setCurrentText(self._default_year())
+        self.today_check.setChecked(False)
         self.problem_check.setChecked(False)
         self.practice_check.setChecked(False)
         self.filtered_indices = None

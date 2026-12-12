@@ -82,8 +82,37 @@ def split_admin_period() -> tuple[
     return (start, middle), (second_start, end)
 
 
+_LAST_CLASS: str = ""
+_LAST_PERIOD: tuple[str, object, object] | None = None
+
+
+def remember_class(klass: str) -> None:
+    """Запоминает выбранный класс в памяти сессии (без обращений к БД)."""
+    global _LAST_CLASS
+    text = str(klass or "").strip()
+    if text and text not in ("Нет данных", "Все", "Все классы"):
+        _LAST_CLASS = text
+
+
+def remembered_class() -> str:
+    """Последний выбранный учителем класс в текущей сессии."""
+    return _LAST_CLASS
+
+
+def remember_period(key: str, start, end) -> None:
+    """Запоминает выбранный период отчётов в памяти сессии."""
+    global _LAST_PERIOD
+    if key:
+        _LAST_PERIOD = (str(key), start, end)
+
+
+def remembered_period():
+    """Последний выбранный период ``(key, start, end)`` или ``None``."""
+    return _LAST_PERIOD
+
+
 def pick_default_class(classes) -> str:
-    """Выбрать класс по умолчанию: 9а, затем любой 9-й, иначе первый."""
+    """Выбрать класс по умолчанию: последний выбранный, затем 9а, 9*, иначе первый."""
     values = []
     for value in classes or []:
         text = str(value or "").strip()
@@ -91,6 +120,9 @@ def pick_default_class(classes) -> str:
             values.append(text)
     if not values:
         return ""
+
+    if _LAST_CLASS and _LAST_CLASS in values:
+        return _LAST_CLASS
 
     def normalized(value: str) -> str:
         return value.replace(" ", "").lower()
