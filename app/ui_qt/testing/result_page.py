@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -30,8 +29,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -263,58 +260,6 @@ class ResultPage(QWidget):
                 wrong.append(idx + 1)
         return wrong
 
-    def _build_answers_table(self) -> QTableWidget:
-        table = QTableWidget(self.result.total_tasks, 4)
-        table.setHorizontalHeaderLabels(["№", "Мой ответ", "Правильный", "Итог"])
-        table.verticalHeader().setVisible(False)
-        table.setEditTriggers(QTableWidget.NoEditTriggers)
-        table.setSelectionBehavior(QTableWidget.SelectRows)
-        table.setSelectionMode(QTableWidget.SingleSelection)
-        table.setAlternatingRowColors(True)
-        table.setShowGrid(False)
-        table.setCursor(Qt.PointingHandCursor)
-
-        payload = self.result.tasks_payload or {}
-        correct_list = getattr(self.result, "correct_answers", None) or []
-
-        for idx in range(self.result.total_tasks):
-            slot = payload.get(str(idx + 1)) or {}
-            user_ans = str(slot.get("answer", "") or "").strip()
-            right_ans = (
-                str(correct_list[idx]).strip()
-                if idx < len(correct_list) and correct_list[idx] is not None
-                else ""
-            )
-            solved = bool(self.result.scores[idx]) if idx < len(self.result.scores) else False
-            values = (
-                str(idx + 1),
-                user_ans or "—",
-                right_ans or "—",
-                "Верно" if solved else "Ошибка",
-            )
-            for col, text_val in enumerate(values):
-                item = QTableWidgetItem(text_val)
-                item.setTextAlignment(
-                    Qt.AlignLeft | Qt.AlignVCenter
-                    if col in (1, 2)
-                    else Qt.AlignCenter
-                )
-                if col == 3:
-                    item.setForeground(
-                        QColor(Theme.SUCCESS if solved else Theme.DANGER)
-                    )
-                table.setItem(idx, col, item)
-
-        hdr = table.horizontalHeader()
-        hdr.setSectionResizeMode(0, QHeaderView.Fixed)
-        hdr.setSectionResizeMode(1, QHeaderView.Stretch)
-        hdr.setSectionResizeMode(2, QHeaderView.Stretch)
-        hdr.setSectionResizeMode(3, QHeaderView.Fixed)
-        table.setColumnWidth(0, 38)
-        table.setColumnWidth(3, 76)
-        table.cellClicked.connect(lambda row, _col: self.review_requested.emit(row))
-        return table
-
     def _build(self) -> None:
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
@@ -472,7 +417,7 @@ class ResultPage(QWidget):
         )
         chart_head.addWidget(chart_title)
         chart_head.addStretch()
-        chart_hint = QLabel("Клик по столбику или строке — решение и черновик")
+        chart_hint = QLabel("Клик по столбику — решение и черновик")
         chart_hint.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_MUTED};"
             "background: transparent;"
@@ -480,16 +425,9 @@ class ResultPage(QWidget):
         chart_head.addWidget(chart_hint)
         chart_card.body.addLayout(chart_head)
 
-        body_split = QHBoxLayout()
-        body_split.setContentsMargins(0, 0, 0, 0)
-        body_split.setSpacing(12)
         self.chart = ResultChart(self.result.scores, chart_card)
         self.chart.bar_clicked.connect(self.review_requested.emit)
-        body_split.addWidget(self.chart, 3)
-
-        self.answers_table = self._build_answers_table()
-        body_split.addWidget(self.answers_table, 2)
-        chart_card.body.addLayout(body_split, 1)
+        chart_card.body.addWidget(self.chart, 1)
         outer.addWidget(chart_card, 3)
 
         if self.result.compliment:

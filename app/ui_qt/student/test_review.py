@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (
 from app.core import test_history_repo
 from app.core.error_log import log_ui_error
 from app.core.task_storage import TaskStorage
-from app.core.tasks_repository import get_answer_map
 from app.ui_qt.design.widgets import Card, build_header, make_button
 from app.ui_qt.stats.common import open_file, stats_table, summary_chip
 from app.ui_qt.theme import Theme
@@ -141,7 +140,7 @@ class TestReviewDialog(QDialog):
         chips.addStretch()
         outer.addLayout(chips)
 
-        self.table = stats_table(["№", "Результат", "Ответ", "Правильный", "Время", "Теория"])
+        self.table = stats_table(["№", "Результат", "Ответ", "Время", "Теория"])
         self.table.setMinimumHeight(190)
         self.table.itemSelectionChanged.connect(self._on_select)
         outer.addWidget(self.table, 3)
@@ -234,11 +233,6 @@ class TestReviewDialog(QDialog):
             self.mistakes_btn.setEnabled(False)
             return
 
-        try:
-            answer_map = get_answer_map(self._filepath)
-        except Exception:
-            answer_map = {}
-
         tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
         self._tasks = []
         for key in sorted(tasks, key=lambda item: int(item) if str(item).isdigit() else 999):
@@ -253,24 +247,16 @@ class TestReviewDialog(QDialog):
                 solved = bool(int(slot.get("is_solved", 0) or 0))
             except (TypeError, ValueError):
                 solved = False
-            image_name = str(slot.get("image", "") or "")
-            correct = (
-                answer_map.get(f"/{number}/{image_name}")
-                or answer_map.get(f"{number}/{image_name}")
-                or answer_map.get(image_name)
-                or ""
-            )
             self._tasks.append(
                 {
                     "number": number,
                     "solved": solved,
                     "answer": str(slot.get("answer", "") or ""),
-                    "correct": str(correct),
                     "time": slot.get("time", ""),
                     "theory": bool(int(slot.get("theory_used", 0) or 0))
                     if str(slot.get("theory_used", "0")).isdigit()
                     else bool(slot.get("theory_used")),
-                    "image": image_name,
+                    "image": str(slot.get("image", "") or ""),
                 }
             )
 
@@ -295,7 +281,6 @@ class TestReviewDialog(QDialog):
                 str(task["number"]),
                 "верно" if task["solved"] else "ошибка",
                 task["answer"] or "—",
-                task["correct"] or "—",
                 _format_seconds(task["time"]),
                 "да" if task["theory"] else "—",
             )
@@ -303,7 +288,7 @@ class TestReviewDialog(QDialog):
                 item = QTableWidgetItem(value)
                 item.setTextAlignment(
                     Qt.AlignLeft | Qt.AlignVCenter
-                    if column in (2, 3)
+                    if column == 2
                     else Qt.AlignCenter
                 )
                 if column == 1:
@@ -316,13 +301,11 @@ class TestReviewDialog(QDialog):
 
         self.table.setColumnWidth(0, 46)
         self.table.setColumnWidth(1, 90)
-        self.table.setColumnWidth(2, 180)
-        self.table.setColumnWidth(3, 180)
-        self.table.setColumnWidth(4, 80)
-        self.table.setColumnWidth(5, 70)
+        self.table.setColumnWidth(2, 260)
+        self.table.setColumnWidth(3, 80)
+        self.table.setColumnWidth(4, 70)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(2, QHeaderView.Stretch)
-        header.setSectionResizeMode(3, QHeaderView.Stretch)
 
         if self._tasks:
             self.table.selectRow(first_wrong if first_wrong is not None else 0)
@@ -370,7 +353,6 @@ class TestReviewDialog(QDialog):
 
         detail = [
             f"Ответ ученика: {task['answer'] or '—'}",
-            f"Правильный ответ: {task['correct'] or '—'}",
             f"Время: {_format_seconds(task['time'])}",
             f"Теория: {'открывал' if task['theory'] else 'не открывал'}",
         ]
