@@ -205,6 +205,15 @@ def _anonymize(conn: sqlite3.Connection) -> dict[str, int]:
             (f"DEMO-PC-{index + 1:02d}", title,
              time.strftime("%Y-%m-%dT%H:%M:%S")),
         )
+    # Верхняя сводка показывает имя этого компьютера. Машина, на которой
+    # собирают базу, в кадр попадать не должна — подменяем её на «Кабинет 1».
+    host = os.environ.get("COMPUTERNAME") or ""
+    if host:
+        conn.execute(
+            "insert or replace into computer_names("
+            "computer_name, display_name, updated_at) values (?, ?, ?)",
+            (host, COMPUTER_NAMES[0], time.strftime("%Y-%m-%dT%H:%M:%S")),
+        )
 
     conn.execute("delete from messages")
     conn.execute("delete from app_log")

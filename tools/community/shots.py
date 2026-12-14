@@ -28,6 +28,10 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 os.environ.setdefault("OFFLINEOGE_NO_UPDATE", "1")
+# В кадр не должно попасть имя рабочей машины: верхняя сводка показывает
+# системное имя, если для него нет переименования. В демо-базе DEMO-PC-01
+# назван «Кабинет 1», поэтому подменяем переменную до старта Qt.
+os.environ["COMPUTERNAME"] = "DEMO-PC-01"
 
 BASE = os.path.join(ROOT, "community", "demo", "base")
 OUT = os.path.join(ROOT, "community", "assets")
