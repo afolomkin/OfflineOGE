@@ -28,6 +28,22 @@ BUNDLED_ASSET_FILES = (
     ("logo.png", "logo.png"),
 )
 
+#: Оформление только что созданной базы: светлая тема и никаких новогодних
+#: эффектов. Ключи те же, что читают ``app/ui_qt/effects.py``,
+#: ``app/ui_qt/new_year.py`` и ``app/core/theme_state.py``. Пишутся только
+#: при создании базы — существующие установки не трогаем: если ключа нет,
+#: остаются их собственные значения по умолчанию.
+NEW_WORKSPACE_UI_DEFAULTS: dict[str, str | int] = {
+    "ui_theme": "light",
+    "ui_effect": "none",
+    "ui_snowman": 0,
+    "ui_test_newyear": 0,
+    "ui_test_santa": 0,
+    "ui_ny_garland": 0,
+    "ui_ny_tree": 0,
+    "ui_ny_result": 0,
+}
+
 
 def _pictures_dir() -> str:
     """Каталог с базовыми картинками программы (dev и frozen-сборка)."""
@@ -97,11 +113,19 @@ def seed_workspace_defaults(
     base_path: str,
     profile: SubjectProfile,
     admin_password: str | None = None,
+    *,
+    clean_ui: bool = False,
 ) -> None:
     """Добавляет в папку базовые каталоги, картинку и пресеты настроек.
 
     Существующие значения не перезаписываются, поэтому функция безопасна
     и для только что созданной, и для уже работающей папки предмета.
+
+    ``clean_ui=True`` — только для новой базы: вместе с обычными пресетами
+    записываются светлая тема и выключенные новогодние оформления
+    (:data:`NEW_WORKSPACE_UI_DEFAULTS`). При обычном открытии базы этот
+    набор не пишется, чтобы не отключать оформление там, где его уже
+    включали.
     """
     for name in BASE_DIRS:
         os.makedirs(os.path.join(base_path, name), exist_ok=True)
@@ -123,6 +147,8 @@ def seed_workspace_defaults(
         "voice_input": 0,
     }
     defaults.update(profile.grade_thresholds)
+    if clean_ui:
+        defaults.update(NEW_WORKSPACE_UI_DEFAULTS)
 
     # Одним SELECT проверяем все ключи: на сетевой папке это в разы быстрее
     # десятка отдельных соединений, а запись выполняется только для новых.
@@ -300,7 +326,9 @@ def create_subject_workspace(
     for number in profile.task_numbers():
         storage.ensure_task_dir(number)
 
-    seed_workspace_defaults(base_path, profile, admin_password=admin_password)
+    seed_workspace_defaults(
+        base_path, profile, admin_password=admin_password, clean_ui=True
+    )
     if copy_from:
         copy_subject_content(
             copy_from,
