@@ -8,7 +8,7 @@ manifest.json: сам себя обновляет папка ``<данные>/up
 
 from __future__ import annotations
 
-APP_VERSION = "4.3.9"
-APP_BUILD = 2026121001
+APP_VERSION = "4.3.10"
+APP_BUILD = 2026121401
 
 __all__ = ["APP_BUILD", "APP_VERSION"]
