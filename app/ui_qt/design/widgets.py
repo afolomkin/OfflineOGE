@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 
 from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -611,22 +611,85 @@ class KpiCard(QFrame):
         self.value_label.setText(value)
 
 
+class _SummaryValue(QLabel):
+    """Значение сводки в одну строку: длинный текст сокращается многоточием.
+
+    Обычный ``QLabel`` с ``wordWrap`` раздувал шапку: имя самого
+    трудолюбивого ломалось на несколько строк, и на экранах вроде 1024×768
+    диаграммы уезжали вниз. Здесь значение всегда занимает одну строку, а
+    лишнее обрезается — полный текст остаётся в подсказке.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._full_text = ""
+        self._color = Theme.TEXT_PRIMARY
+        # Preferred, а не Ignored: иначе сегмент «Заданий»/«Тестов» без
+        # растяжения получал нулевую ширину и число не было видно.
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.setStyleSheet("background: transparent;")
+
+    def set_value(self, text: str, color: str | None = None, *, bold: bool = True) -> None:
+        """Задаёт текст, цвет и насыщенность значения."""
+        self._full_text = str(text or "")
+        self._color = color or Theme.TEXT_PRIMARY
+        weight = "600" if bold else "400"
+        # Шрифт задаётся стилем: paintEvent берёт метрики уже с ним.
+        self.setStyleSheet(
+            f"background: transparent; color: {self._color};"
+            f" font-size: 12px; font-weight: {weight};"
+        )
+        self.update()
+
+    def full_text(self) -> str:
+        return self._full_text
+
+    def sizeHint(self) -> QSize:  # noqa: N802 — API Qt
+        metrics = self.fontMetrics()
+        # Запас по ширине: без него «964» уже не помещалось в свои 20 px
+        # и превращалось в «9…».
+        width = min(metrics.horizontalAdvance(self._full_text) + 8, 280)
+        return QSize(max(width, 16), metrics.height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 — API Qt
+        # Короткие значения (счётчики) не сжимаются; длинные имена лидера
+        # по-прежнему можно урезать многоточием.
+        metrics = self.fontMetrics()
+        width = min(metrics.horizontalAdvance(self._full_text) + 8, 44)
+        return QSize(width, metrics.height())
+
+    def paintEvent(self, event) -> None:  # noqa: N802 — API Qt
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.TextAntialiasing)
+        painter.setPen(QColor(self._color))
+        text = self.fontMetrics().elidedText(
+            self._full_text, Qt.ElideRight, max(0, self.width() - 2)
+        )
+        painter.drawText(self.rect(), int(self.alignment()), text)
+
+
 class SummaryStrip(QFrame):
-    """Горизонтальная сводка над графиками: задания, лидер, тесты, версия."""
+    """Горизонтальная сводка над графиками: задания, лидер, тесты, версия.
+
+    Верхняя строка — показатели и кнопки, вторая — мелкая подпись с именем
+    компьютера и версией. Так подписи показателей не сжимаются в столбик, а
+    шапка не растёт: на маленьких экранах графики остаются высокими.
+    """
 
     #: Пороги ширины сводки: полный / сокращённые подписи / только иконки
     #: и значения. Нужны, чтобы не задавать окну минимальную ширину больше
     #: экрана на нетбуках.
-    FULL_MIN_WIDTH = 900
-    SHORT_MIN_WIDTH = 620
+    FULL_MIN_WIDTH = 1050
+    SHORT_MIN_WIDTH = 640
 
     def __init__(
         self, version: str = "", parent: QWidget | None = None, *, computer_name: str = ""
     ) -> None:
         super().__init__(parent)
         self.setObjectName("summary-strip")
-        self.setMinimumHeight(58)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        self.setMinimumHeight(56)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setStyleSheet(
             "QFrame#summary-strip {"
             "background: qlineargradient(x1:0, y1:0, x2:1, y2:0,"
@@ -636,10 +699,15 @@ class SummaryStrip(QFrame):
             "}"
         )
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(16, 8, 16, 8)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 6, 16, 6)
+        root.setSpacing(1)
+
+        layout = QHBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
         self._layout = layout
+        root.addLayout(layout)
 
         self._caption_labels: list[tuple[QLabel, str, str]] = []
         self._action_buttons: list[tuple[QPushButton, str]] = []
@@ -648,9 +716,9 @@ class SummaryStrip(QFrame):
         self._computer_text = ""
         self._mode: str | None = None
 
-        self.tasks_value = QLabel()
-        self.top_value = QLabel()
-        self.tests_value = QLabel()
+        self.tasks_value = _SummaryValue()
+        self.top_value = _SummaryValue()
+        self.tests_value = _SummaryValue()
 
         layout.addWidget(
             self._segment(
@@ -677,27 +745,50 @@ class SummaryStrip(QFrame):
         )
         layout.addStretch()
 
-        # Имя текущего компьютера — рядом с версией, справа сверху. Так
-        # видно, с какого места сдаётся работа, не открывая админку.
+        # Вторая строка — служебная подпись мелким шрифтом. Раньше имя
+        # компьютера и версия стояли в общей строке и отнимали место у
+        # показателей: подписи ломались на несколько строк, а шапка росла.
+        meta = QHBoxLayout()
+        meta.setContentsMargins(0, 0, 0, 0)
+        meta.setSpacing(6)
+        meta.addStretch(1)
+        self._meta_layout = meta
+        root.addLayout(meta)
+
         computer_label = QLabel()
         computer_label.setTextFormat(Qt.RichText)
-        computer_label.setStyleSheet("background: transparent;")
+        computer_label.setStyleSheet("background: transparent; font-size: 10px;")
         self._computer_label = computer_label
-        layout.addWidget(computer_label)
-        self.set_computer_name(computer_name)
+        meta.addWidget(computer_label)
 
+        self._meta_dot = QLabel("·")
+        self._meta_dot.setStyleSheet(
+            f"color: {Theme.TEXT_MUTED}; font-size: 10px; background: transparent;"
+        )
+        self._meta_dot.setVisible(False)
+        meta.addWidget(self._meta_dot)
+
+        self._version_label = None
         if version:
-            version_label = QLabel(version)
+            # _state.vers уже содержит слово «Версия», но в тестах и в
+            # старых вызовах может прийти просто номер — не дублируем.
+            shown_version = " ".join(str(version).split())
+            if not shown_version.lower().startswith("версия"):
+                shown_version = f"Версия {shown_version}"
+            version_label = QLabel(shown_version)
             version_color = (
                 Theme.TEXT_TERTIARY if Theme.is_dark() else Theme.TEXT_MUTED
             )
             version_label.setStyleSheet(
-                f"color: {version_color}; font-size: {Theme.FONT_SIZE_CAPTION}px;"
+                f"color: {version_color}; font-size: 10px;"
                 "background: transparent;"
             )
+            version_label.setToolTip(shown_version)
             self._version_label = version_label
-            layout.addWidget(version_label)
+            meta.addWidget(version_label)
 
+        self.set_computer_name(computer_name)
+        self._refresh_meta_visibility()
         self._apply_mode("hidden")
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -723,17 +814,22 @@ class SummaryStrip(QFrame):
         for label, full, short in self._caption_labels:
             label.setVisible(mode != "hidden")
             label.setText(self._caption_html(short if mode == "short" else full))
-        if self._version_label is not None:
-            self._version_label.setVisible(not compact)
-        if self._computer_label is not None:
-            self._computer_label.setVisible(
-                bool(self._computer_text) and mode != "hidden"
-            )
+        self._refresh_meta_visibility()
         for button, full_text in self._action_buttons:
             # В компактном режиме кнопка остаётся иконкой с подсказкой —
             # текст «Мой прогресс» съедает ширину на узких экранах.
             button.setText("" if compact else full_text)
             button.setToolTip(full_text)
+
+    def _refresh_meta_visibility(self) -> None:
+        """Вторая строка видна, если есть что показать."""
+        computer = bool(self._computer_text)
+        if self._computer_label is not None:
+            self._computer_label.setVisible(computer)
+        version = self._version_label is not None
+        if self._version_label is not None:
+            self._version_label.setVisible(version)
+        self._meta_dot.setVisible(computer and version)
 
     @staticmethod
     def _caption_html(text: str) -> str:
@@ -746,7 +842,7 @@ class SummaryStrip(QFrame):
         )
 
     def set_computer_name(self, name: str) -> None:
-        """Показывает имя этого компьютера справа в сводке.
+        """Показывает имя этого компьютера во второй строке сводки.
 
         Пустое имя (папка данных ещё не задана) просто скрывает подпись.
         """
@@ -758,16 +854,16 @@ class SummaryStrip(QFrame):
         if not shown:
             label.setText("")
             label.setToolTip("")
-            label.setVisible(False)
+            self._refresh_meta_visibility()
             return
         label.setText(
-            f'<span style="color:{Theme.TEXT_MUTED}; font-size:11px;">'
+            f'<span style="color:{Theme.TEXT_MUTED}; font-size:10px;">'
             'Компьютер:</span> '
-            f'<span style="color:{Theme.TEXT_SECONDARY}; font-size:12px;'
+            f'<span style="color:{Theme.TEXT_SECONDARY}; font-size:10px;'
             f' font-weight:600;">{html.escape(shown)}</span>'
         )
         label.setToolTip(f"Этот компьютер: {shown}")
-        label.setVisible(self._mode != "hidden")
+        self._refresh_meta_visibility()
 
     def add_action(self, text: str, icon: str | None = None, kind: str = "primary"):
         """Добавляет кнопку в правую часть сводки."""
@@ -833,19 +929,15 @@ class SummaryStrip(QFrame):
 
         text = QLabel(self._caption_html(caption))
         text.setTextFormat(Qt.RichText)
-        # Подпись переносится, чтобы не задавать сводке минимальную ширину
-        # вроде 1500 px и не выталкивать графики за край экрана.
-        text.setWordWrap(True)
+        # Подпись всегда в одну строку: перенос превращал «Самый
+        # трудолюбивый» в столбик и растягивал шапку по высоте.
+        text.setWordWrap(False)
         text.setMinimumWidth(0)
         self._caption_labels.append((text, caption, short_caption))
         layout.addWidget(text)
 
-        value_label.setTextFormat(Qt.RichText)
-        value_label.setStyleSheet("background: transparent;")
-        value_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        value_label.setMinimumWidth(0)
-        value_label.setWordWrap(True)
-        layout.addWidget(value_label)
+        value_label.setTextFormat(Qt.PlainText)
+        layout.addWidget(value_label, 1)
         return segment
 
     def update_data(self, data) -> None:
@@ -854,30 +946,19 @@ class SummaryStrip(QFrame):
         student = str(getattr(data, "top_student", "") or "").strip()
         student_tests = int(getattr(data, "top_tests", 0) or 0)
 
-        self.tasks_value.setText(self._value(str(tasks)))
-        self.tests_value.setText(self._value(str(tests)))
+        self.tasks_value.set_value(str(tasks))
+        self.tests_value.set_value(str(tests))
         if not student or student == "Нет данных":
-            self.top_value.setText(
-                self._value("нет данных", Theme.TEXT_TERTIARY, bold=False)
+            self.top_value.set_value(
+                "нет данных", Theme.TEXT_TERTIARY, bold=False
             )
             self.top_value.setToolTip("")
         else:
             suffix = f" ({student_tests} шт)" if student_tests else ""
-            self.top_value.setText(self._value(student + suffix))
+            self.top_value.set_value(student + suffix)
             self.top_value.setToolTip(
                 f"{student} — {student_tests} тестов" if student_tests else student
             )
-
-    @staticmethod
-    def _value(text: str, color: str | None = None, bold: bool = True) -> str:
-        # Цвет берём в момент отрисовки: значение по умолчанию в сигнатуре
-        # запомнило бы светлый TEXT_PRIMARY ещё при импорте модуля.
-        color = color or Theme.TEXT_PRIMARY
-        weight = "600" if bold else "400"
-        return (
-            f'<span style="color:{color}; font-size:12px; font-weight:{weight};">'
-            f"{html.escape(text)}</span>"
-        )
 
 
 def summary_chip(
