@@ -11,3 +11,6 @@ wheels/
 .venv
 set.txt
 log.txt
+
+# Демонстрационная база для скриншотов сообщества
+community/demo/
