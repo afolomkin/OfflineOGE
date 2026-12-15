@@ -76,8 +76,43 @@ class _SetupWorker(QRunnable):
             db_pool.close_thread_resources()
 
 
-def _progress_dialog(parent: QWidget | None, title: str) -> QProgressDialog:
-    dialog = QProgressDialog("Формирование новой базы…", "", 0, 0, parent)
+class _SetupProgressDialog(QProgressDialog):
+    """Окно подготовки, которое нельзя закрыть крестиком или Esc.
+
+    Прервать создание базы на середине нельзя: часть файлов уже записана.
+    Поэтому ``reject`` пропускается, пока :meth:`allow_close` не разрешит
+    закрытие из кода.
+    """
+
+    def __init__(self, parent: QWidget | None) -> None:
+        super().__init__("Формирование новой базы…", "", 0, 0, parent)
+        self._allow_close = False
+
+    def allow_close(self) -> None:
+        """Разрешает закрытие: вызывается из кода, когда работа закончена."""
+        self._allow_close = True
+
+    def closeEvent(self, event) -> None:
+        """Крестик не закрывает окно, пока идёт подготовка."""
+        if self._allow_close:
+            super().closeEvent(event)
+        else:
+            event.ignore()
+
+    def keyPressEvent(self, event) -> None:
+        """Esc не закрывает окно, пока идёт подготовка."""
+        if not self._allow_close and event.key() == Qt.Key.Key_Escape:
+            return
+        super().keyPressEvent(event)
+
+    def reject(self) -> None:
+        """Кнопок «Отмена» и «Закрыть» в окне нет: отказ тоже блокируем."""
+        if self._allow_close:
+            super().reject()
+
+
+def _progress_dialog(parent: QWidget | None, title: str) -> _SetupProgressDialog:
+    dialog = _SetupProgressDialog(parent)
     dialog.setWindowTitle(title)
     dialog.setCancelButton(None)
     dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
@@ -100,7 +135,9 @@ def _progress_dialog(parent: QWidget | None, title: str) -> QProgressDialog:
     label = dialog.findChild(QLabel)
     if label is not None:
         label.setWordWrap(True)
-        label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
         label.setMinimumWidth(420)
     return dialog
 
@@ -196,6 +233,7 @@ def run_setup_with_progress(
         loop.exec()
     finally:
         ticker.stop()
+        dialog.allow_close()
         dialog.close()
         dialog.deleteLater()
 
