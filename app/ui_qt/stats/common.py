@@ -100,13 +100,16 @@ def combo_style() -> str:
             selection-color: {Theme.TEXT_PRIMARY};
         }}
         QComboBox QAbstractItemView::item {{
+            background-color: {Theme.BG_PANEL};
             min-height: 30px;
             padding: 2px 10px;
             border-radius: 6px;
             color: {Theme.TEXT_PRIMARY};
         }}
-        QComboBox QAbstractItemView::item:hover {{
+        QComboBox QAbstractItemView::item:hover,
+        QComboBox QAbstractItemView::item:selected {{
             background-color: {Theme.PRIMARY_LIGHT};
+            color: {Theme.TEXT_PRIMARY};
         }}
     """
 

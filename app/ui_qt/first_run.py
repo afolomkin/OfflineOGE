@@ -75,6 +75,15 @@ _DEFAULT_STUDENTS_HINT = (
     "окно добавления откроется при первом запуске в этой школе."
 )
 
+#: Как из локальной версии сделать сетевую. Показывается только при
+#: создании новой базы: у существующей путь уже прописан.
+_NETWORK_HINT = (
+    "Сетевая версия: перенесите папку base на сетевой диск и укажите "
+    "полный путь к ней в файле set.txt рядом с start.exe. В локальной "
+    "версии путь уже прописан. Пароль администратора по умолчанию — "
+    f"{DEFAULT_ADMIN_PASSWORD}, его можно изменить ниже."
+)
+
 FIELD_QSS = f"""
     QLineEdit {{
         background-color: {Theme.BG_PANEL};
@@ -344,6 +353,11 @@ class FirstRunWizard(QDialog):
         folder_hint.setWordWrap(True)
         folder_hint.setStyleSheet(HINT_QSS)
         card.addWidget(folder_hint)
+
+        self.network_hint = QLabel(_NETWORK_HINT)
+        self.network_hint.setWordWrap(True)
+        self.network_hint.setStyleSheet(NOTE_QSS)
+        card.addWidget(self.network_hint)
         card.addWidget(_separator())
 
         card.addWidget(
@@ -941,6 +955,10 @@ class FirstRunWizard(QDialog):
             if was_existing:
                 self._refresh_students_hint()
             self.create_btn.setText("Создать базу")
+
+        # Инструкция про сетевую версию нужна только при создании новой базы:
+        # у существующей set.txt уже настроен.
+        self.network_hint.setVisible(not existing)
 
         self._update_summary()
 

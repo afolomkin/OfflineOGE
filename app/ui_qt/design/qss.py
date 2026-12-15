@@ -80,6 +80,10 @@ def build_app_qss() -> str:
     }}
     QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ {arrow_up_qss} }}
     QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ {arrow_qss} }}
+    /* Попап списка — отдельное окно, и фон ему нужен и у самого попапа,
+       и у каждой строки. Если фон задать только попапу, а контейнер
+       страницы красит фон прозрачным, попап рисуется чёрным с тёмным
+       текстом (страницы со скроллом: ``background: transparent``). */
     QComboBox QAbstractItemView {{
         background-color: {Theme.BG_PANEL};
         border: 1px solid {Theme.BORDER};
@@ -90,8 +94,14 @@ def build_app_qss() -> str:
         selection-color: {Theme.TEXT_PRIMARY};
     }}
     QComboBox QAbstractItemView::item {{
+        background-color: {Theme.BG_PANEL};
         min-height: 28px;
         padding: 2px 8px;
+        color: {Theme.TEXT_PRIMARY};
+    }}
+    QComboBox QAbstractItemView::item:hover,
+    QComboBox QAbstractItemView::item:selected {{
+        background-color: {Theme.PRIMARY_LIGHT};
         color: {Theme.TEXT_PRIMARY};
     }}
 
