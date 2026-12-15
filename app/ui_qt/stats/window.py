@@ -65,6 +65,12 @@ class StatisticsWindow(ShellWindow):
         area = available_geometry(self)
         self.resize(min(1400, area.width()), min(900, area.height()))
 
+        self._build_shell()
+
+        self.navigate(DEFAULT_SECTION)
+
+    def _build_shell(self) -> None:
+        """Создаёт сайдбар и регистрирует страницы отчётов."""
         logo_path = workspace.logo_path_for(_state.filepath)
         sidebar = Sidebar(
             NAV_ITEMS,
@@ -83,7 +89,16 @@ class StatisticsWindow(ShellWindow):
             if item[0] != "group":
                 self.add_page(item[0], lambda section=item[0]: self._create_page(section))
 
-        self.navigate(DEFAULT_SECTION)
+    def rebuild_ui(self) -> None:
+        """Пересобирает содержимое под новую тему, не закрывая окно."""
+        section = self.current_key() or DEFAULT_SECTION
+        if section.startswith("group:"):
+            # Групповые страницы обзора создаются на лету: после пересборки
+            # возвращаемся на обзор, откуда их открывают.
+            section = "home"
+        self.reset_shell()
+        self._build_shell()
+        self.navigate(section)
 
     # ------------------------------------------------------------- sections
     def on_sidebar_selected(self, section: str) -> None:

@@ -280,6 +280,12 @@ class AdminWindow(ShellWindow):
         self._last_section = initial_section
         self._editor_windows: dict[str, QWidget] = {}
 
+        self._build_shell()
+
+        self.navigate(initial_section)
+
+    def _build_shell(self) -> None:
+        """Создаёт сайдбар и регистрирует страницы разделов."""
         from app.core import workspace  # noqa: PLC0415 — только для логотипа
 
         logo_path = workspace.logo_path_for(_state.filepath)
@@ -300,7 +306,18 @@ class AdminWindow(ShellWindow):
                     item[0], lambda section=item[0]: self._create_page(section)
                 )
 
-        self.navigate(initial_section)
+    def rebuild_ui(self) -> None:
+        """Пересобирает содержимое под новую тему, не закрывая окно.
+
+        Закрывать админку при смене темы нельзя: окно может быть родителем
+        модального диалога настроек, и закрытие из-под него роняет программу.
+        Поэтому страницы и сайдбар пересоздаются на месте, а раздел
+        остаётся тем же.
+        """
+        section = self._last_section
+        self.reset_shell()
+        self._build_shell()
+        self.navigate(section)
 
     # ------------------------------------------------------------- sections
     def on_sidebar_selected(self, section: str) -> None:

@@ -401,6 +401,28 @@ class ShellWindow(QMainWindow):
         self._root.addWidget(self.stack, 1)
         sidebar.selected.connect(self.on_sidebar_selected)
 
+    def reset_shell(self) -> None:
+        """Убирает содержимое, чтобы собрать его заново под новую тему.
+
+        Перекрасить готовые виджеты нельзя — цвета темы зашиты в их
+        ``setStyleSheet``. Поэтому окна с содержимым, зависящим от темы,
+        сначала зовут этот метод, затем собирают сайдбар и страницы заново
+        (см. ``AdminWindow.rebuild_ui`` и ``StatisticsWindow.rebuild_ui``).
+        """
+        old = self.takeCentralWidget()
+        if old is not None:
+            old.setParent(None)
+            old.deleteLater()
+        self._central = QWidget()
+        self.setCentralWidget(self._central)
+        self._root = QHBoxLayout(self._central)
+        self._root.setContentsMargins(0, 0, 0, 0)
+        self._root.setSpacing(0)
+        self.stack = QStackedWidget()
+        self._pages.clear()
+        self._factories.clear()
+        self.sidebar = None
+
     def showEvent(self, event) -> None:
         """Первое открытие — сразу на всю рабочую область экрана."""
         super().showEvent(event)

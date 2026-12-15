@@ -4,7 +4,9 @@
 поэтому перекрасить уже нарисованные виджеты нельзя. Смена темы пересобирает
 содержимое главного окна (:meth:`MainWindow.rebuild_ui`): само окно — рамка,
 размер, заголовок, панель задач — остаётся тем же, меняется только то, что
-внутри. Визуально это перерисовка, а не перезапуск.
+внутри. Визуально это перерисовка, а не перезапуск. Самостоятельные окна
+(админка, статистика, редактор заданий) тоже пересобираются на месте, а не
+закрываются: смена темы приходит изнутри админки.
 
 Порядок важен: сначала переключаются токены :class:`Theme`, затем системное
 оформление (заголовки окон, диалоги) и палитра, общий QSS и rcParams
@@ -14,6 +16,7 @@ matplotlib, и только потом создаётся новое содер�
 
 from __future__ import annotations
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from app.ui_qt.design.native import apply_native_theme
@@ -48,13 +51,21 @@ def switch_theme(window, mode: str):
 
     Окно не пересоздаётся: возвращается тот же объект, что передан.
     Вызывать через ``QTimer.singleShot(0, ...)`` — обработчик кнопки не
-    должен пересобирать виджеты из-под собственного сигнала.
+    должен пересобирать виджеты из-под собственного сигнала. Если открыт
+    модальный диалог, применение откладывается до его закрытия.
     """
     app = QApplication.instance()
     if app is None:
         return window
     target = Theme.normalize_mode(mode)
     if target == Theme.mode:
+        return window
+    if app.activeModalWidget() is not None:
+        # Под открытым модальным диалогом пересобирать окна нельзя: диалог
+        # может быть потомком пересобираемого окна и пропадёт вместе с ним,
+        # а его цикл событий так и не завершится — программа зависнет или
+        # закроется. Ждём, пока диалог закроют, и повторяем.
+        QTimer.singleShot(150, window, lambda: switch_theme(window, target))
         return window
     if getattr(window, "_active_test", None) is not None:
         window.show_toast("Сначала завершите тест — потом сменим тему", 5000)
@@ -80,7 +91,11 @@ def _rebuild_aux_windows(app: QApplication, main_window) -> None:
     for widget in app.topLevelWidgets():
         if widget is main_window:
             continue
-        rebuild = getattr(widget, "rebuild_ui", None)
+        try:
+            rebuild = getattr(widget, "rebuild_ui", None)
+        except RuntimeError:
+            # Окно уже закрыто и удалено из C++ — пересобирать нечего.
+            continue
         if not callable(rebuild):
             continue
         try:
@@ -90,10 +105,24 @@ def _rebuild_aux_windows(app: QApplication, main_window) -> None:
 
 
 def _close_aux_windows(window) -> None:
-    """Закрывает окна статистики и админки: они держат старые цвета."""
+    """Закрывает только те окна, которые не умеют пересобраться под тему.
+
+    Окна с ``rebuild_ui`` (админка, статистика, редактор заданий) остаются
+    открытыми: их пересоберёт :func:`_rebuild_aux_windows`. Закрывать их
+    нельзя — смена темы приходит изнутри админки, и её окно может быть
+    родителем модального диалога сохранения.
+    """
     for name in ("_stats_window", "_admin_window"):
         aux = getattr(window, name, None)
         if aux is None:
+            continue
+        try:
+            rebuild = getattr(aux, "rebuild_ui", None)
+        except RuntimeError:
+            # Окно уже закрыто и удалено из C++ — считать нечего.
+            setattr(window, name, None)
+            continue
+        if callable(rebuild):
             continue
         try:
             aux.close()

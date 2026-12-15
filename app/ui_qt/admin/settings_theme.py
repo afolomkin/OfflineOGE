@@ -106,9 +106,10 @@ class _SettingsThemeMixin:
         layout.addWidget(_info_box(
             "Тема хранится отдельно на каждом компьютере: переключение на "
             "главной странице больше не меняет оформление у всех в сети. "
-            "Администратор может назначить тему только этому компьютеру, "
-            "выбранному компьютеру или сразу всем, а также запретить "
-            "пользователям её менять."
+            "Быстрая кнопка на главной меняет только светлую и тёмную тему. "
+            "Зимнюю и розовую назначает администратор: только этому "
+            "компьютеру, выбранному компьютеру или сразу всем, — и может "
+            "запретить пользователям её менять."
         ))
 
         state = (
@@ -613,7 +614,6 @@ class _SettingsThemeMixin:
             + (" (смена запрещена)" if locked else "")
         )
         self._refresh_theme_page()
-        self._apply_theme_to_main_window_if_needed(target)
         QMessageBox.information(
             self,
             "Оформление",
@@ -624,6 +624,9 @@ class _SettingsThemeMixin:
                 else ""
             ),
         )
+        # Применяем тему только после диалога: пересборка окна с открытым
+        # модальным окном закрывала программу.
+        self._apply_theme_to_main_window_if_needed(target)
 
     def _clear_theme_override(self) -> None:
         if not self.filepath:
@@ -667,12 +670,13 @@ class _SettingsThemeMixin:
             )
         )
         self._refresh_theme_page()
-        self._apply_theme_to_main_window_if_needed(target)
         QMessageBox.information(
             self,
             "Оформление",
             "Назначение снято. Компьютер вернётся к своей локальной теме.",
         )
+        # Тему применяем после диалога — см. комментарий в _apply_theme_settings.
+        self._apply_theme_to_main_window_if_needed(target)
 
     def _apply_effect_setting(self) -> None:
         """Сохраняет эффект главной, прогулку Деда Мороза и режимы украшений."""
@@ -801,6 +805,13 @@ class _SettingsThemeMixin:
         QMessageBox.information(self, "Оформление", message)
 
     def _apply_theme_to_main_window_if_needed(self, target: str) -> None:
+        """Применяет назначенную тему к этому компьютеру без перезапуска.
+
+        Вызывать только после закрытия модальных диалогов: пересборка
+        главного окна и окна админки под открытым диалогом ломает его цикл
+        событий. Применение ещё раз откладывается на следующий цикл, потому
+        что страницу настроек нельзя удалять из-под собственного обработчика.
+        """
         if target not in (
             theme_state.ALL_TARGET,
             theme_state.current_computer(),
