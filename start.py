@@ -60,8 +60,8 @@ def _startup_update():
     if not getattr(sys, "frozen", False):
         return None
     try:
-        # Не обновляем файлы под работающей копией: второй запуск сначала
-        # предложит закрыть старые окна, а потом уже можно обновляться.
+        # Пока файлы программы заняты работающей копией, обновление
+        # откладываем: второй запуск не должен подменять exe «на лету».
         from app.core.single_instance import update_would_conflict
 
         if update_would_conflict():

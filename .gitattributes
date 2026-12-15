@@ -1,3 +1,5 @@
 # Bash-скрипты должны лежать с LF: иначе на Linux/Samba появится \r
 # в shebang и командах.
 *.sh text eol=lf
+# Серверный скрипт тоже запускается на Linux по shebang.
+tools/server/* text eol=lf
