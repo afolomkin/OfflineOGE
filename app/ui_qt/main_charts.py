@@ -15,8 +15,6 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from matplotlib.figure import Figure
 
 from PySide6.QtWidgets import (
-    QFrame,
-    QScrollArea,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -974,21 +972,17 @@ class ChartPanel(QWidget):
         )
         root.addWidget(self.summary_strip)
 
-        # На школьных мониторах 1366×768 три ряда графиков без прокрутки
-        # сжимаются до нечитаемых 70px — держим минимальную высоту карточек
-        # и даём плавный вертикальный скролл при нехватке места.
-        self._grid_scroll = QScrollArea()
-        self._grid_scroll.setWidgetResizable(True)
-        self._grid_scroll.setFrameShape(QFrame.NoFrame)
-        self._grid_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        # Сетка сама подбирает число колонок и по ширине, и по высоте:
+        # при нехватке места карточки ужимаются, а прокрутка не появляется.
+        # Прокрутку сюда не ставим: у главной страницы все графики должны
+        # быть видны сразу, без перемотки.
         self.grid = ResponsiveGrid(
             min_column_width=380,
             spacing=18,
             max_columns=3,
-            min_row_height=220,
+            min_row_height=120,
         )
-        self._grid_scroll.setWidget(self.grid)
-        root.addWidget(self._grid_scroll, 1)
+        root.addWidget(self.grid, 1)
         if self._incremental:
             self._start_incremental_cards()
         else:
