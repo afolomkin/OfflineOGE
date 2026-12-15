@@ -1299,6 +1299,7 @@ def apply_setup_config(
     config: SetupConfig,
     *,
     progress=None,
+    stage=None,
     write_current_pointer: bool = True,
 ) -> int:
     """Создаёт/подключает папку по настройкам мастера и пишет ``set.txt``.
@@ -1316,10 +1317,21 @@ def apply_setup_config(
     ``current_school`` и ``organization_name``, а ученики получают его в
     поле ``school``. Учеников можно взять из файла (``students_file``) и
     ввести вручную (``manual_students``) — оба списка попадают в базу.
+
+    ``stage(text)`` сообщает, что происходит сейчас: мастер показывает эти
+    строки в окне «Создание базы». На сетевом диске подготовка идёт минутами,
+    и без таких сообщений окно выглядит зависшим.
     """
+
+    def report(text: str) -> None:
+        if stage is not None:
+            stage(text)
+
+    report("Проверяем папку школы…")
     folder = validate_data_folder(config.folder)
     imported = 0
     if config.existing:
+        report("Открываем существующую базу…")
         open_existing_workspace(folder)
     else:
         profile = SubjectProfile(
@@ -1331,16 +1343,19 @@ def apply_setup_config(
             duration_minutes=config.duration_minutes,
             layout="tasks",
         )
+        report("Создаём базу, таблицы и папки заданий…")
         create_subject_workspace(
             folder,
             profile,
             admin_password=config.admin_password,
             copy_from=config.copy_from,
+            stage=report,
         )
         institution = config.institution_name.strip()
         if institution:
             # Название учреждения сразу попадает и в «Школу», и в
             # «Организацию», чтобы его не пришлось вводить повторно.
+            report("Записываем название учреждения…")
             settings_repo.set_settings(
                 folder,
                 {
@@ -1355,10 +1370,12 @@ def apply_setup_config(
                 else os.path.basename(os.path.dirname(folder))
             )
             if config.students_file:
+                report("Импортируем учеников из файла…")
                 imported += _import_students_into(
                     folder, config.students_file, school_name
                 )
             if config.manual_students:
+                report("Добавляем учеников, введённых вручную…")
                 imported += _insert_manual_students(
                     folder, config.manual_students, school_name
                 )
@@ -1366,17 +1383,22 @@ def apply_setup_config(
             # База создана без учеников — это нормальный вариант, когда школа
             # не отдаёт список файлом. Отметка в настройках базы заставит
             # главное окно открыть добавление учеников при первом запуске.
+            report("База создана без учеников.")
             students_onboarding.mark_pending(folder)
+        else:
+            report(f"Ученики добавлены: {imported}.")
         if config.deploy_program:
             program_folder = validate_program_folder(
                 config.program_folder, folder
             )
+            report("Копируем программу в папку школы…")
             deploy_program(
                 program_folder,
                 data_folder=folder,
                 progress=progress,
             )
     if write_current_pointer:
+        report("Записываем путь к базе в set.txt…")
         write_set_txt(folder)
     return imported
 
@@ -1387,41 +1409,26 @@ def apply_setup_config_with_progress(
     *,
     write_current_pointer: bool = True,
 ) -> int:
-    """То же, что :func:`apply_setup_config`, но с окном прогресса копирования."""
-    if config.existing or not config.deploy_program:
+    """То же, что :func:`apply_setup_config`, но с окном «Создание базы».
+
+    Окно нужно не только ради копирования программы: сама база на сетевом
+    диске создаётся минутами, а мастер в это время не перерисовывается и
+    Windows подписывает его «не отвечает». Поэтому создание новой базы
+    выполняется в фоновом потоке, а окно показывает шаги подготовки.
+    """
+    if config.existing:
         return apply_setup_config(
             config, write_current_pointer=write_current_pointer
         )
 
-    from PySide6.QtWidgets import QApplication, QProgressDialog
+    from app.ui_qt.setup_progress import run_setup_with_progress
 
-    application = QApplication.instance()
-    dialog = QProgressDialog(
-        "Копирование программы в папку школы…", "", 0, 0, parent
+    return run_setup_with_progress(
+        config,
+        parent,
+        write_current_pointer=write_current_pointer,
+        action=apply_setup_config,
     )
-    dialog.setWindowTitle("Подготовка программы")
-    dialog.setCancelButton(None)
-    dialog.setWindowModality(Qt.WindowModal)
-    dialog.setMinimumDuration(0)
-    dialog.setAutoClose(False)
-    dialog.show()
-
-    def on_progress(done: int, total: int, name: str) -> None:
-        if dialog.maximum() != total:
-            dialog.setMaximum(total)
-        dialog.setValue(done)
-        dialog.setLabelText(f"Копирование программы: {done} из {total}\n{name}")
-        if application is not None:
-            application.processEvents()
-
-    try:
-        return apply_setup_config(
-            config,
-            progress=on_progress,
-            write_current_pointer=write_current_pointer,
-        )
-    finally:
-        dialog.close()
 
 
 def _is_lock_error(exc: Exception) -> bool:

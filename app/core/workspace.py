@@ -295,15 +295,30 @@ def create_subject_workspace(
     profile: SubjectProfile,
     admin_password: str | None = None,
     copy_from: str = "",
+    *,
+    stage=None,
 ) -> str:
-    """Создаёт новую папку предмета со схемой, профилем и ``tasks/1..N``."""
+    """Создаёт новую папку предмета со схемой, профилем и ``tasks/1..N``.
+
+    ``stage(text)`` — необязательный отчёт о текущем шаге для окна прогресса:
+    на сетевом диске создание базы идёт минутами.
+    """
+
+    def report(text: str) -> None:
+        if stage is not None:
+            stage(text)
+
+    report("Проверяем папку данных…")
     base_path = validate_data_folder(base_path)
     os.makedirs(base_path, exist_ok=True)
 
+    report("Создаём таблицы базы…")
     ensure_full_schema(base_path)
+    report("Готовим базы черновиков и журнала…")
     drafts_repo.init_drafts_db(base_path)
     log_repo.init_logs_db(base_path)
 
+    report("Записываем настройки предмета…")
     settings_repo.set_subject_name(base_path, profile.name)
     settings_repo.set_task_count(base_path, profile.task_count)
     thresholds = profile.grade_thresholds
@@ -323,19 +338,25 @@ def create_subject_workspace(
         layout=LAYOUT_TASKS,
         task_numbers=profile.task_numbers(),
     )
-    for number in profile.task_numbers():
+    numbers = list(profile.task_numbers())
+    if numbers:
+        report(f"Создаём папки заданий: {numbers[0]}–{numbers[-1]}…")
+    for number in numbers:
         storage.ensure_task_dir(number)
 
+    report("Заполняем базу начальными данными…")
     seed_workspace_defaults(
         base_path, profile, admin_password=admin_password, clean_ui=True
     )
     if copy_from:
+        report("Копируем задания из выбранной папки…")
         copy_subject_content(
             copy_from,
             base_path,
             task_numbers=profile.task_numbers(),
         )
     # Папка обновления рядом с базой: памятка о том, что сюда класть сборку.
+    report("Готовим папку обновления программы…")
     program_sync.prepare_source_folder(base_path)
     return base_path
 
