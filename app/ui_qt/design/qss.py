@@ -188,7 +188,10 @@ def build_app_qss() -> str:
     QCheckBox:focus, QRadioButton:focus {{
         color: {Theme.TEXT_PRIMARY};
     }}
-    QCheckBox:focus::indicator, QRadioButton:focus::indicator {{
+    /* Фокус подсвечиваем самому индикатору: запись вида
+       ``QRadioButton:focus::indicator`` Qt понимает как рамку вокруг всего
+       виджета — получались синие прямоугольники у всех радио и чекбоксов. */
+    QCheckBox::indicator:focus, QRadioButton::indicator:focus {{
         border: 2px solid {Theme.PRIMARY};
     }}
     QCheckBox::indicator, QRadioButton::indicator {{
