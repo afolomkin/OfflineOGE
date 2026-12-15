@@ -883,9 +883,11 @@ class AddStudentsDialog(QDialog):
             f"color: {Theme.TEXT_PRIMARY};"
         )
         t2 = QLabel("Заполните анкету слева и добавьте учеников в список перед сохранением")
+        t2.setWordWrap(True)
         t2.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_TERTIARY};"
         )
+        self.subtitle = t2
         title_box.addWidget(t1)
         title_box.addWidget(t2)
         header.addLayout(title_box, 1)
@@ -911,13 +913,22 @@ class AddStudentsDialog(QDialog):
         )
         form.addWidget(ft)
 
+        existing_students = read_students_from_db(self.db_path)
         existing_classes = sorted(
             {
                 str(s.get("klass", "")).strip()
-                for s in read_students_from_db(self.db_path)
+                for s in existing_students
                 if str(s.get("klass", "")).strip()
             }
         )
+        if not existing_students:
+            # Новая школа может получить базу без списка учеников: тогда это
+            # окно открывается сразу при запуске и должно всё объяснить.
+            self.subtitle.setText(
+                "В базе пока нет учеников. Заполните анкету слева или "
+                "загрузите список кнопкой «Импорт из файла» — файл не "
+                "обязателен, учеников можно ввести вручную."
+            )
 
         self.class_combo = QComboBox()
         self.class_combo.setEditable(True)
@@ -984,6 +995,12 @@ class AddStudentsDialog(QDialog):
         import_btn = make_button("Импорт из файла", "primary", icon="fa5s.file-import")
         import_btn.clicked.connect(self._import_file)
         btns.addWidget(import_btn)
+        format_btn = make_button("Формат файла", "secondary", icon="fa5s.question-circle")
+        format_btn.setToolTip(
+            "Колонки, заголовки и разделитель: подробная инструкция"
+        )
+        format_btn.clicked.connect(self._show_format_help)
+        btns.addWidget(format_btn)
         del_one = make_button("Удалить выбранного", "secondary")
         del_one.clicked.connect(self._delete_pending)
         btns.addWidget(del_one)
@@ -1084,6 +1101,12 @@ class AddStudentsDialog(QDialog):
             self.pending.clear()
             self._refresh_pending()
 
+    def _show_format_help(self) -> None:
+        """Инструкция по формату файла со списком учеников."""
+        from app.ui_qt.students_help import show_students_help
+
+        show_students_help(self)
+
     def _import_file(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "Выберите файл с учениками для импорта", "",
@@ -1094,9 +1117,13 @@ class AddStudentsDialog(QDialog):
             return
         result = parse_file(path)
         if result.parse_errors and not result.students:
+            details = "\n".join(result.parse_errors[:5])
             QMessageBox.critical(
-                self, "Ошибка чтения",
-                "Не удалось прочитать файл:\n" + "\n".join(result.parse_errors[:5]),
+                self,
+                "Ошибка чтения",
+                f"Не удалось прочитать файл:\n{details}\n\n"
+                "Колонки: класс, фамилия, имя, отчество — без строки "
+                "заголовков. Подробности — кнопка «Формат файла».",
             )
             return
         if not result.students:

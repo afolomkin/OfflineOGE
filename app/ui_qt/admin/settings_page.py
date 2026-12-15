@@ -390,14 +390,17 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
             )
         if config.students_file or config.manual_students:
             message += f"Ученики добавлены в новую базу: {imported}.\n"
+        else:
+            message += (
+                "\nБаза создана без учеников — так тоже можно: не все школы "
+                "отдают список файлом. При первом запуске программы в этой "
+                "школе сразу откроется окно добавления учеников: там можно "
+                "ввести их вручную или импортировать файл "
+                "(класс, фамилия, имя, отчество — без заголовков).\n"
+            )
         if write_current:
             message += (
                 "Перезапустите программу, чтобы начать работу с новой базой."
-            )
-        if not (config.students_file or config.manual_students):
-            message += (
-                "\n\nУченика можно добавить кнопкой «+ Ученик» в разделе "
-                "«Подготовка базы» или загрузить список из файла."
             )
         QMessageBox.information(self, "Новая база", message)
 

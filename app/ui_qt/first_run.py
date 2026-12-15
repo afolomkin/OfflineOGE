@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.core import settings_repo
+from app.core import settings_repo, students_onboarding
 from app.core.db_pool import sqlite_uri
 from app.core.app_paths import (
     DATA_DIRNAME,
@@ -70,7 +70,9 @@ DEFAULT_ADMIN_PASSWORD = "12345678"
 
 _DEFAULT_STUDENTS_HINT = (
     "Можно выбрать файл .xlsx, .csv, .txt или .tsv — ученики сразу попадут "
-    "в новую базу. Если ученик один, нажмите «+ Ученик» и введите класс и ФИО."
+    "в новую базу. Если ученик один, нажмите «+ Ученик» и введите класс и "
+    "ФИО. Файла нет — оставьте поле пустым: база создастся без учеников, а "
+    "окно добавления откроется при первом запуске в этой школе."
 )
 
 FIELD_QSS = f"""
@@ -393,6 +395,21 @@ class FirstRunWizard(QDialog):
             Theme.TEXT_TERTIARY,
         )
         card.addWidget(self.students_hint)
+
+        help_row = QHBoxLayout()
+        help_row.setSpacing(10)
+        self.students_help = make_button(
+            "Формат файла: класс, фамилия, имя, отчество",
+            "ghost",
+            "fa5s.question-circle",
+        )
+        self.students_help.setToolTip(
+            "Подробная инструкция: колонки, заголовки, разделитель в txt"
+        )
+        self.students_help.clicked.connect(self._show_students_help)
+        help_row.addWidget(self.students_help)
+        help_row.addStretch()
+        card.addLayout(help_row)
         card.addWidget(_separator())
 
         card.addWidget(_section_header("fa5s.lock", "Пароль администратора"))
@@ -672,6 +689,12 @@ class FirstRunWizard(QDialog):
         except Exception:
             return []
 
+    def _show_students_help(self) -> None:
+        """Подробная инструкция по формату файла со списком учеников."""
+        from app.ui_qt.students_help import show_students_help
+
+        show_students_help(self)
+
     def _add_manual_student(self) -> None:
         """Вводит ученика вручную, без файла со списком."""
         from PySide6.QtWidgets import QApplication
@@ -771,7 +794,9 @@ class FirstRunWizard(QDialog):
 
         if error:
             self._set_students_hint(
-                f"Не удалось прочитать список: {error}", Theme.DANGER
+                f"Не удалось прочитать список: {error}. "
+                "Проверьте формат — кнопка «Формат файла» ниже.",
+                Theme.DANGER,
             )
             return
         text = f"Найдено учеников: {valid}."
@@ -1022,14 +1047,23 @@ class FirstRunWizard(QDialog):
 
         students_file = self._students_file()
         if not students_file and not self._manual_students:
-            QMessageBox.warning(
+            # Школа может не отдать персональные данные файлом — это нормально:
+            # база создаётся пустой, а окно добавления учеников откроется при
+            # первом запуске программы в этой школе.
+            reply = QMessageBox.question(
                 self,
                 "Список учеников",
-                "Выберите файл со списком учеников или введите учеников "
-                "вручную кнопкой «+ Ученик».",
+                "Список учеников не указан — база будет создана без учеников.\n\n"
+                "При первом запуске программы в этой школе сразу откроется "
+                "окно, где можно добавить учеников вручную или импортировать "
+                "список из файла.\n\n"
+                "Создать базу без учеников?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.Yes,
             )
-            self.students_edit.setFocus()
-            return
+            if reply != QMessageBox.Yes:
+                self.students_edit.setFocus()
+                return
         if students_file:
             if not os.path.isfile(students_file):
                 QMessageBox.warning(
@@ -1301,6 +1335,11 @@ def apply_setup_config(
                 imported += _insert_manual_students(
                     folder, config.manual_students, school_name
                 )
+        if not imported:
+            # База создана без учеников — это нормальный вариант, когда школа
+            # не отдаёт список файлом. Отметка в настройках базы заставит
+            # главное окно открыть добавление учеников при первом запуске.
+            students_onboarding.mark_pending(folder)
         if config.deploy_program:
             program_folder = validate_program_folder(
                 config.program_folder, folder

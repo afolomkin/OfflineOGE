@@ -941,6 +941,50 @@ class MainWindow(QMainWindow):
         }.get(target, "Светлая")
         self.show_toast(f"Тема: {name.lower()}", 3000)
 
+    def maybe_open_students_setup(self) -> None:
+        """Открывает добавление учеников, если база создана пустой.
+
+        Школа может не отдать список учеников файлом — это нормальный
+        вариант: тогда база создаётся с отметкой в настройках
+        (:mod:`app.core.students_onboarding`). Окно показываем сразу после
+        старта, чтобы список не искали по админке.
+        """
+        folder = str(getattr(_state, "filepath", "") or "")
+        try:
+            from app.core.students_onboarding import is_pending
+
+            if not is_pending(folder):
+                return
+        except Exception as exc:  # noqa: BLE001 — окно не важнее запуска
+            print(f"[MainWindow] отметка об учениках не прочитана: {exc}")
+            return
+
+        from app.ui_qt.admin.students import AddStudentsDialog
+
+        dialog = AddStudentsDialog(self)
+        dialog.setWindowTitle("Добавление учеников в новую базу")
+        dialog.exec()
+        if not dialog.inserted:
+            # Окно закрыли или ничего не внесли: отметка остаётся, при
+            # следующем запуске окно появится снова.
+            return
+
+        try:
+            from app.core.students_onboarding import clear_pending
+
+            clear_pending(folder)
+        except Exception as exc:  # noqa: BLE001 — ученики уже в базе
+            print(f"[MainWindow] отметка об учениках не снята: {exc}")
+        try:
+            self.testing_panel._load_students()
+        except Exception as exc:  # noqa: BLE001 — список обновится и позже
+            print(f"[MainWindow] не удалось обновить список учеников: {exc}")
+        try:
+            self.chart_panel.refresh()
+        except Exception as exc:  # noqa: BLE001 — графики обновятся и позже
+            print(f"[MainWindow] не удалось обновить графики: {exc}")
+        self.show_toast(f"Ученики добавлены: {dialog.inserted}", 4000)
+
     def _open_admin_window(self):
         """Открыть Qt-админку."""
         from app.ui_qt.admin.window import open_admin_window
