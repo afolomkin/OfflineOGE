@@ -84,6 +84,15 @@ _NETWORK_HINT = (
     f"{DEFAULT_ADMIN_PASSWORD}, его можно изменить ниже."
 )
 
+#: Куда класть пакет обновления программы. Показывается вместе с
+#: инструкцией про сетевую версию: место обновления — внутри папки данных.
+_UPDATE_HINT = (
+    f"Обновление программы: новую сборку (start.exe и папку _internal) "
+    f"положите в {DATA_DIRNAME}\\update\\program — при следующем запуске "
+    f"программа обновится сама. Если папка данных называется fle, место "
+    f"обновления то же: fle\\update\\program."
+)
+
 FIELD_QSS = f"""
     QLineEdit {{
         background-color: {Theme.BG_PANEL};
@@ -354,7 +363,7 @@ class FirstRunWizard(QDialog):
         folder_hint.setStyleSheet(HINT_QSS)
         card.addWidget(folder_hint)
 
-        self.network_hint = QLabel(_NETWORK_HINT)
+        self.network_hint = QLabel(f"{_NETWORK_HINT}\n\n{_UPDATE_HINT}")
         self.network_hint.setWordWrap(True)
         self.network_hint.setStyleSheet(NOTE_QSS)
         card.addWidget(self.network_hint)
