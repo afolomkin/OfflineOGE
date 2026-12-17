@@ -10,7 +10,7 @@ from __future__ import annotations
 from app import _state
 from app.core import help_repo
 from app.core.help_repo import HelpTopic
-from app.ui_qt.help.seed import SEED_TOPICS
+from app.ui_qt.help.seed import SEED_TOPICS, SEED_VERSION
 
 
 def base_path() -> str:
@@ -24,7 +24,7 @@ def topics() -> list[HelpTopic]:
     if not base:
         return list(SEED_TOPICS)
     try:
-        help_repo.ensure_database(base, SEED_TOPICS)
+        help_repo.ensure_database(base, SEED_TOPICS, seed_version=SEED_VERSION)
     except Exception:  # noqa: BLE001 — справка нужнее, чем ошибка диска
         pass
     if not help_repo.database_exists(base):
@@ -96,6 +96,10 @@ def save_image(source_path: str) -> str:
     return help_repo.save_image(base_path(), source_path)
 
 
+def save_image_bytes(data: bytes, extension: str = ".png") -> str:
+    return help_repo.save_image_bytes(base_path(), data, extension)
+
+
 def images_dir() -> str:
     return help_repo.images_dir(base_path())
 
@@ -107,6 +111,7 @@ __all__ = [
     "has_topic_for_window",
     "images_dir",
     "save_image",
+    "save_image_bytes",
     "save_topic",
     "search_topics",
     "topic_by_id",

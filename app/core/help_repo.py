@@ -34,6 +34,10 @@ CREATE TABLE IF NOT EXISTS help_topics (
     body_html  TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS help_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+);
 """
 
 
@@ -86,36 +90,78 @@ def database_exists(base_path: str) -> bool:
 
 
 def _ensure_schema(conn: sqlite3.Connection) -> None:
-    conn.execute(_SCHEMA)
+    # Схема состоит из нескольких CREATE: ``execute`` принимает только один
+    # запрос, а ``executescript`` молча пропускает уже созданные таблицы.
+    conn.executescript(_SCHEMA)
 
 
-def ensure_database(base_path: str, seed: tuple[HelpTopic, ...] = ()) -> bool:
-    """Создаёт ``help.db`` и, если он новый, кладёт в него темы-образцы.
+def ensure_database(
+    base_path: str,
+    seed: tuple[HelpTopic, ...] = (),
+    *,
+    seed_version: int = 0,
+) -> bool:
+    """Создаёт ``help.db`` и дополняет её темами-образцами.
 
-    Возвращает ``True``, когда база была создана этим вызовом. Если папка
-    данных недоступна для записи, возвращает ``False`` — справка тогда
-    работает по темам-образцам из памяти.
+    Возвращает ``True``, когда база была создана этим вызовом.
+
+    При первом создании в базу кладутся все темы-образцы. У существующей
+    базы набор пополняется только при смене ``seed_version`` — и только
+    недостающими темами: правки учителя не перезаписываются. Без версии
+    новые образцы никогда бы не дошли до уже открытой справки.
+
+    Если папка данных недоступна для записи, возвращает ``False`` —
+    справка тогда работает по темам-образцам из памяти.
     """
     path = help_db_path(base_path)
     if not str(base_path or "").strip():
         return False
-    if os.path.isfile(path):
-        try:
-            with _connect(base_path) as conn:
-                _ensure_schema(conn)
-        except sqlite3.Error:
-            return False
-        return False
+    created = not os.path.isfile(path)
     try:
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with _connect(base_path) as conn:
             _ensure_schema(conn)
-            for topic in seed:
-                _insert(conn, topic)
+            current_version = _seed_version(conn)
+            if created or int(seed_version) > current_version:
+                _apply_seed(conn, seed, int(seed_version))
         _invalidate_cache(base_path)
-        return True
+        return created
     except (OSError, sqlite3.Error):
         return False
+
+
+def _seed_version(conn: sqlite3.Connection) -> int:
+    """Версия уже применённого набора тем-образцов."""
+    try:
+        row = conn.execute(
+            "SELECT value FROM help_meta WHERE key = 'seed_version'"
+        ).fetchone()
+    except sqlite3.Error:
+        return 0
+    if row is None:
+        return 0
+    try:
+        return int(row["value"])
+    except (TypeError, ValueError):
+        return 0
+
+
+def _apply_seed(
+    conn: sqlite3.Connection, seed: tuple[HelpTopic, ...], version: int
+) -> None:
+    """Добавляет недостающие темы-образцы и запоминает версию набора."""
+    existing = {
+        str(row["id"]) for row in conn.execute("SELECT id FROM help_topics")
+    }
+    for topic in seed:
+        if topic.id in existing:
+            continue
+        _insert(conn, topic)
+    conn.execute(
+        "INSERT OR REPLACE INTO help_meta (key, value) VALUES "
+        "('seed_version', ?)",
+        (str(version),),
+    )
 
 
 # ------------------------------------------------------------------ чтение
@@ -266,6 +312,28 @@ def delete_topic(base_path: str, topic_id: str) -> bool:
 
 
 # --------------------------------------------------------------- картинки
+def save_image_bytes(
+    base_path: str, data: bytes, extension: str = ".png"
+) -> str:
+    """Сохраняет картинку из буфера обмена и возвращает имя файла.
+
+    Скриншот из буфера приходит уже готовыми байтами: файл на диске
+    не нужен, поэтому пишем его сразу в папку справки.
+    """
+    payload = bytes(data or b"")
+    if not payload:
+        raise ValueError("Пустая картинка")
+    suffix = str(extension or ".png").lower()
+    if suffix not in {".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"}:
+        suffix = ".png"
+    folder = images_dir(base_path)
+    os.makedirs(folder, exist_ok=True)
+    name = f"help_{uuid.uuid4().hex[:10]}{suffix}"
+    with open(os.path.join(folder, name), "wb") as stream:
+        stream.write(payload)
+    return name
+
+
 def save_image(base_path: str, source_path: str) -> str:
     """Копирует картинку в папку справки и возвращает имя файла.
 
@@ -294,6 +362,7 @@ __all__ = [
     "images_dir",
     "list_topics",
     "save_image",
+    "save_image_bytes",
     "save_topic",
     "topic_for_window",
 ]

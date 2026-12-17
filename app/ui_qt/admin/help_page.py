@@ -26,7 +26,7 @@ from app.ui_qt.admin.help_editor import HelpTopicDialog
 from app.ui_qt.common import ask_yes_no
 from app.ui_qt.design.widgets import fit_table_columns, make_button
 from app.ui_qt.help import service
-from app.ui_qt.help.links import open_help, refresh_help
+from app.ui_qt.help.links import help_button, open_help, refresh_help
 from app.ui_qt.help.targets import target_label
 from app.ui_qt.stats.common import (
     build_header,
@@ -62,6 +62,13 @@ class HelpPage(QWidget):
         )
         actions = header.layout()
         actions.setSpacing(8)
+        actions.addWidget(
+            help_button(
+                "help_admin",
+                "Справка: как пользоваться справочником",
+                parent=self,
+            )
+        )
         add_btn = make_button("Добавить тему", "primary", "fa5s.plus", height=32)
         add_btn.clicked.connect(self._add_topic)
         actions.addWidget(add_btn)

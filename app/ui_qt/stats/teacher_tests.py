@@ -32,6 +32,7 @@ from app.ui_qt.design.widgets import (
     page_background,
     remove_window_close_button,
 )
+from app.ui_qt.help.links import help_button
 from app.ui_qt.theme import Theme
 
 
@@ -64,7 +65,19 @@ class TeacherTestDialog(QDialog):
             f"font-size: 17px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
             "background: transparent;"
         )
-        layout.addWidget(title)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(8)
+        title_row.addWidget(title)
+        title_row.addStretch(1)
+        title_row.addWidget(
+            help_button(
+                "teacher_tests",
+                "Справка: как создать вариант и проверить решение",
+                parent=self,
+            )
+        )
+        layout.addLayout(title_row)
 
         hint = QLabel(
             "Варианты собираются в «Редакторе заданий» кнопкой "

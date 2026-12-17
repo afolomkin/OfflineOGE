@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 import re
 
-from PySide6.QtCore import QSize, Qt, QUrl
+from PySide6.QtCore import QBuffer, QIODevice, QSize, Qt, QUrl
 from PySide6.QtGui import (
     QFont,
     QImage,
@@ -21,6 +21,7 @@ from PySide6.QtGui import (
     QTextListFormat,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -75,6 +76,70 @@ def html_fragment(html: str) -> str:
     if match:
         return match.group(1).strip()
     return str(html or "").strip()
+
+
+def _image_size(image: QImage | None) -> tuple[int, int]:
+    """Ширина и высота картинки в тексте — не шире окна справки."""
+    if image is None or image.isNull():
+        return _IMAGE_MAX_WIDTH, 0
+    width = image.width() or _IMAGE_MAX_WIDTH
+    height = image.height() or 0
+    if width > _IMAGE_MAX_WIDTH and height:
+        height = max(1, int(height * _IMAGE_MAX_WIDTH / width))
+        width = _IMAGE_MAX_WIDTH
+    return width, height
+
+
+class HelpTextEdit(QTextEdit):
+    """Текст темы: скриншот из буфера вставляется обычным ``Ctrl+V``.
+
+    Qt по умолчанию не кладёт картинку из буфера в rich-text: ``Ctrl+V``
+    со скриншотом ничего не делает. Поэтому картинку сначала сохраняем
+    в папку справки, а в текст вставляем уже файлом — с масштабом под окно.
+    """
+
+    def __init__(self, saver, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._save_image = saver
+
+    def canInsertFromMimeData(self, source) -> bool:  # noqa: N802
+        return bool(source.hasImage()) or super().canInsertFromMimeData(source)
+
+    def insertFromMimeData(self, source) -> None:  # noqa: N802
+        if source.hasImage():
+            image = QImage(source.imageData())
+            if not image.isNull():
+                self.insert_image(image)
+                return
+        super().insertFromMimeData(source)
+
+    def insert_image(self, image: QImage) -> bool:
+        """Сохраняет картинку в папку справки и вставляет её в текст."""
+        try:
+            name = self._save_image(image)
+        except Exception as exc:  # noqa: BLE001 — диск/права
+            QMessageBox.critical(
+                self, "Ошибка", f"Не удалось сохранить картинку:\n{exc}"
+            )
+            return False
+        return self.insert_image_name(name, image)
+
+    def insert_image_name(self, name: str, image: QImage | None = None) -> bool:
+        """Вставляет в текст картинку, уже лежащую в папке справки."""
+        width, height = _image_size(image)
+        image_format = QTextImageFormat()
+        image_format.setName(name)
+        image_format.setWidth(width)
+        if height:
+            image_format.setHeight(height)
+        cursor = self.textCursor()
+        cursor.insertBlock()
+        cursor.insertImage(image_format)
+        cursor.insertBlock()
+        self.setTextCursor(cursor)
+        self.setFocus()
+        self.ensureCursorVisible()
+        return True
 
 
 class HelpTopicDialog(QDialog):
@@ -166,7 +231,8 @@ class HelpTopicDialog(QDialog):
             ("fa5s.underline", "Подчёркнутый", self._make_underline),
             ("fa5s.heading", "Заголовок раздела", self._make_heading),
             ("fa5s.list-ul", "Список", self._make_list),
-            ("fa5s.image", "Вставить картинку", self._insert_image),
+            ("fa5s.paste", "Вставить из буфера обмена", self._paste_image),
+            ("fa5s.image", "Вставить картинку из файла", self._insert_image),
             ("fa5s.eraser", "Очистить формат", self._clear_format),
         ):
             button = make_icon_button(
@@ -178,7 +244,7 @@ class HelpTopicDialog(QDialog):
         toolbar.addStretch(1)
         card.body.addLayout(toolbar)
 
-        self.editor = QTextEdit()
+        self.editor = HelpTextEdit(self._save_clipboard_image)
         self.editor.setAcceptRichText(True)
         self.editor.setMinimumHeight(280)
         self.editor.setPlaceholderText(
@@ -191,8 +257,9 @@ class HelpTopicDialog(QDialog):
         card.body.addWidget(self.editor, 1)
         card.body.addWidget(
             _hint(
-                "Картинка вставляется кнопкой с изображением: файл скопируется "
-                "в папку справки, оригинал останется на месте."
+                "Картинка из буфера: Win+Shift+S, выделите область и нажмите "
+                "Ctrl+V в тексте. Файл — кнопкой с картинкой. Всё копируется "
+                "в папку справки, оригинал остаётся на месте."
             )
         )
 
@@ -336,6 +403,27 @@ class HelpTopicDialog(QDialog):
         cursor.clearSelection()
         self.editor.setFocus()
 
+    def _save_clipboard_image(self, image: QImage) -> str:
+        """Сохраняет картинку из буфера в папку справки как PNG."""
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        if not image.save(buffer, "PNG"):
+            raise ValueError("Не удалось прочитать картинку из буфера обмена")
+        return service.save_image_bytes(bytes(buffer.data()), ".png")
+
+    def _paste_image(self) -> None:
+        mime = QApplication.clipboard().mimeData()
+        if mime is None or not mime.hasImage():
+            QMessageBox.information(
+                self,
+                "В буфере нет картинки",
+                "Скопируйте картинку: Win+Shift+S, выделите область на "
+                "экране — она попадёт в буфер. Затем нажмите Ctrl+V в тексте "
+                "темы или эту кнопку.",
+            )
+            return
+        self.editor.insertFromMimeData(mime)
+
     def _insert_image(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -358,24 +446,7 @@ class HelpTopicDialog(QDialog):
                 self, "Ошибка", f"Не удалось скопировать картинку:\n{exc}"
             )
             return
-
-        width = image.width() or _IMAGE_MAX_WIDTH
-        height = image.height() or 0
-        if width > _IMAGE_MAX_WIDTH and height:
-            height = max(1, int(height * _IMAGE_MAX_WIDTH / width))
-            width = _IMAGE_MAX_WIDTH
-        image_format = QTextImageFormat()
-        image_format.setName(name)
-        image_format.setWidth(width)
-        if height:
-            image_format.setHeight(height)
-
-        cursor = self.editor.textCursor()
-        cursor.insertBlock()
-        cursor.insertImage(image_format)
-        cursor.insertBlock()
-        self.editor.setFocus()
-        self.editor.ensureCursorVisible()
+        self.editor.insert_image_name(name, image)
 
     # --------------------------------------------------------------- window
     def sizeHint(self) -> QSize:  # noqa: N802

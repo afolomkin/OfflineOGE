@@ -58,19 +58,22 @@ def open_help(
 ) -> HelpWindow:
     """Показывает справку — с темой окна ``window_key`` или ``topic_id``."""
     global _window
+    # Тему находим до создания окна: иначе первое открытие показывало бы
+    # первую тему списка, а не тему нажатой кнопки «?».
+    topic = None
+    if topic_id:
+        topic = service.topic_by_id(topic_id)
+    elif window_key:
+        topic = service.topic_for_window(window_key)
     window = _live_window()
     if window is None:
-        window = HelpWindow(topic_id, _top_level(parent))
+        window = HelpWindow(
+            topic.id if topic is not None else None, _top_level(parent)
+        )
         window.finished.connect(_reset_window)
         _window = window
-    elif topic_id or window_key:
-        topic = (
-            service.topic_by_id(topic_id)
-            if topic_id
-            else service.topic_for_window(window_key or "")
-        )
-        if topic is not None:
-            window.show_topic(topic.id)
+    elif topic is not None:
+        window.show_topic(topic.id)
     window.show()
     window.raise_()
     window.activateWindow()

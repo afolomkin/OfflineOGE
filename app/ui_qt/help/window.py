@@ -145,13 +145,18 @@ class HelpWindow(QDialog):
         left.setMinimumWidth(230)
         left.setMaximumWidth(280)
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Поиск: подбор, черновик…")
+        self.search_input.setPlaceholderText("Поиск: подбор, буфер, черновик…")
         self.search_input.setClearButtonEnabled(True)
         self.search_input.textChanged.connect(self._on_search_changed)
         left.body.addWidget(self.search_input)
 
         self.topic_list = QListWidget()
         self.topic_list.setAlternatingRowColors(False)
+        # Заголовки тем бывают длинными: без переноса строка уезжает под
+        # край списка, и тему не узнать.
+        self.topic_list.setWordWrap(True)
+        self.topic_list.setTextElideMode(Qt.ElideNone)
+        self.topic_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.topic_list.currentRowChanged.connect(self._on_row_changed)
         left.body.addWidget(self.topic_list, 1)
         body.addWidget(left, 0)

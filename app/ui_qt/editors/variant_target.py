@@ -23,6 +23,7 @@ from app.ui_qt.design.widgets import (
     page_background,
     remove_window_close_button,
 )
+from app.ui_qt.help.links import help_button
 from app.ui_qt.student.selector import StudentSelector
 from app.ui_qt.theme import Theme
 
@@ -57,7 +58,19 @@ class VariantTargetDialog(QDialog):
             f"font-size: {Theme.FONT_SIZE_TITLE}px; font-weight: bold;"
             f"color: {Theme.TEXT_PRIMARY}; background: transparent;"
         )
-        card.body.addWidget(title)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(8)
+        title_row.addWidget(title)
+        title_row.addStretch(1)
+        title_row.addWidget(
+            help_button(
+                "teacher_tests",
+                "Справка: кому выдать вариант и что будет дальше",
+                parent=self,
+            )
+        )
+        card.body.addLayout(title_row)
 
         hint = QLabel(
             "Для класса вариант появится в списке «Статистика класса → "
