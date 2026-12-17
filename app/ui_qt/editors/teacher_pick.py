@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QSizePolicy,
     QSplitter,
     QTableWidgetItem,
@@ -60,6 +61,7 @@ from app.ui_qt.design.widgets import (
     page_background,
     remove_window_close_button,
     restyle_button,
+    show_message,
     tint,
 )
 from app.ui_qt.theme import Theme
@@ -110,10 +112,6 @@ class TeacherPickDialog(QDialog):
         self._similar_skills: set = set()
         self._similar_sources: set[str] = set()
 
-        self._toast_timer = QTimer(self)
-        self._toast_timer.setSingleShot(True)
-        self._toast_timer.setInterval(2800)
-        self._toast_timer.timeout.connect(self._hide_toast)
         self._filters_timer = QTimer(self)
         self._filters_timer.setSingleShot(True)
         self._filters_timer.setInterval(160)
@@ -226,17 +224,6 @@ class TeacherPickDialog(QDialog):
         splitter.setSizes([980, 440])
         self.splitter = splitter
         layout.addWidget(splitter, 1)
-
-        toast_row = QHBoxLayout()
-        toast_row.setContentsMargins(0, 0, 0, 0)
-        toast_row.addStretch()
-        self.toast = QLabel("")
-        self.toast.setObjectName("editorToast")
-        self.toast.setAlignment(Qt.AlignCenter)
-        self.toast.setVisible(False)
-        toast_row.addWidget(self.toast)
-        toast_row.addStretch()
-        layout.addLayout(toast_row)
 
     def _build_filter_bar(self) -> FilterBar:
         bar = FilterBar()
@@ -1108,8 +1095,7 @@ class TeacherPickDialog(QDialog):
             for skill_id in sorted(self._similar_skills)
         ]
         self.similar_banner.setText(
-            f"Похожие по микронавыкам: {len(names)} · "
-            f"найдено {len(self.tasks)} — выделены, нажмите «Добавить в подбор»"
+            f"Похожие по микронавыкам · найдено {len(self.tasks)}"
         )
         self.similar_banner.setToolTip(
             "Совпадающие микронавыки:\n" + "\n".join(names)
@@ -1119,9 +1105,6 @@ class TeacherPickDialog(QDialog):
     def _find_similar(self) -> None:
         selected = self._selected_tasks()
         if not selected:
-            self._show_toast(
-                "Выделите задание, для которого ищем подобные", error=True
-            )
             return
         selected_paths = {
             task.get("image_path", "")
@@ -1132,23 +1115,14 @@ class TeacherPickDialog(QDialog):
         for path in selected_paths:
             skills.update(self._task_skill_map.get(path, ()))
         if not skills:
-            self._show_toast(
-                "У выделенного задания не заданы микронавыки", error=True
-            )
             return
         self._similar_active = True
         self._similar_skills = skills
         self._similar_sources = selected_paths
         self._apply_filters()
-        found = len(self.tasks)
-        if found == 0:
-            self._show_toast("Похожих заданий не найдено", error=True)
+        if not self.tasks:
             return
         self.bank_table.selectAll()
-        self._show_toast(
-            f"Найдено похожих: {found} — они выделены, нажмите "
-            "«Добавить в подбор»"
-        )
 
     def _reset_similar(self) -> None:
         if not self._similar_active:
@@ -1157,7 +1131,6 @@ class TeacherPickDialog(QDialog):
         self._similar_skills = set()
         self._similar_sources = set()
         self._apply_filters()
-        self._show_toast("Показаны все задания по текущим фильтрам")
 
     # ------------------------------------------------------------------ pick
     def _refresh_pick_view(self) -> None:
@@ -1255,41 +1228,22 @@ class TeacherPickDialog(QDialog):
         if not tasks and 0 <= self.bank_table.currentRow() < len(self.tasks):
             tasks = [self.tasks[self.bank_table.currentRow()]]
         if not tasks:
-            self._show_toast("Выделите задания в списке", error=True)
             return
         self._add_paths_to_pick([t.get("image_path", "") for t in tasks])
 
     def _add_paths_to_pick(self, paths: list[str]) -> None:
         limit = self._pick_limit()
         existing = set(self.picked_paths)
-        added = 0
-        duplicates = 0
-        overflow = False
         for path in paths:
             if not path or path not in self._all_by_path:
                 continue
             if path in existing:
-                duplicates += 1
                 continue
             if len(self.picked_paths) >= limit:
-                overflow = True
                 break
             self.picked_paths.append(path)
             existing.add(path)
-            added += 1
         self._refresh_pick_view()
-        if overflow:
-            self._show_toast(
-                f"В варианте не больше {limit} заданий — остальные не добавлены",
-                error=True,
-            )
-        elif added:
-            self._show_toast(
-                f"В подбор добавлено: {added} "
-                f"(всего {len(self.picked_paths)})"
-            )
-        elif duplicates:
-            self._show_toast("Эти задания уже в подборе")
 
     def _remove_from_pick(self, path: str) -> None:
         if not path:
@@ -1305,12 +1259,10 @@ class TeacherPickDialog(QDialog):
             return
         self.picked_paths = []
         self._refresh_pick_view()
-        self._show_toast("Подбор очищен")
 
     # ------------------------------------------------------------------ save
     def _form_variant(self) -> None:
         if not self.picked_paths:
-            self._show_toast("Сначала добавьте задания в подбор", error=True)
             return
         tasks: list[dict] = []
         for path in self.picked_paths:
@@ -1324,7 +1276,6 @@ class TeacherPickDialog(QDialog):
             ]
             tasks.append(item)
         if not tasks:
-            self._show_toast("Отобранные задания не найдены в базе", error=True)
             return
         numbers = sorted(
             {p.split("/")[0] for p in self.picked_paths if "/" in p}
@@ -1343,28 +1294,15 @@ class TeacherPickDialog(QDialog):
                 _state.filepath, title, tasks
             )
         except Exception as exc:  # noqa: BLE001 — диск/права/занятость
-            self._show_toast(
-                f"Не удалось сохранить вариант: {exc}", error=True
+            show_message(
+                self,
+                QMessageBox.Warning,
+                "Не удалось сохранить вариант",
+                f"Вариант не записан: {exc}",
             )
             return
         log_action(
             f"Сохранён тест для учителя «{saved.get('title', '')}» "
             f"({len(saved.get('images') or [])} заданий)"
         )
-        self._show_toast(
-            f"Вариант «{saved.get('title', '')}» сохранён. "
-            "Открыть: Статистика класса → Тест для учителя"
-        )
 
-    # ----------------------------------------------------------------- toast
-    def _hide_toast(self) -> None:
-        if hasattr(self, "toast"):
-            self.toast.hide()
-
-    def _show_toast(self, text: str, error: bool = False) -> None:
-        self.toast.setText(text)
-        self.toast.setProperty("error", bool(error))
-        self.toast.style().unpolish(self.toast)
-        self.toast.style().polish(self.toast)
-        self.toast.setVisible(True)
-        self._toast_timer.start()
