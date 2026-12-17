@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import os
+from html import escape
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor, QTextFormat
@@ -27,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.ui_qt.design.image_viewer import ImageViewerDialog
 from app.ui_qt.design.widgets import Card, make_button, page_background
 from app.ui_qt.help import service
 from app.ui_qt.help.targets import target_label
@@ -34,6 +36,10 @@ from app.ui_qt.theme import Theme
 
 #: Отступ текста от края карточки — как у обычных подписей в окнах.
 _DOCUMENT_MARGIN = 2
+#: Ширина скриншота в тексте: по клику открывается целиком.
+_GALLERY_WIDTH = 640
+#: Схема ссылки на картинку: ``help-image:<имя файла>``.
+_IMAGE_SCHEME = "help-image:"
 
 
 def _header_qss() -> str:
@@ -174,6 +180,7 @@ class HelpWindow(QDialog):
         self.browser.setStyleSheet(_browser_qss())
         self.browser.document().setDocumentMargin(_DOCUMENT_MARGIN)
         self.browser.document().setDefaultStyleSheet(_document_stylesheet())
+        self.browser.anchorClicked.connect(self._on_anchor_clicked)
         right.body.addWidget(self.browser, 1)
         body.addWidget(right, 1)
         layout.addLayout(body, 1)
@@ -268,8 +275,40 @@ class HelpWindow(QDialog):
         if folder and os.path.isdir(folder):
             self.browser.setSearchPaths([folder])
             self.browser.document().setBaseUrl(QUrl.fromLocalFile(folder + os.sep))
-        self.browser.setHtml(topic.body_html or "<p>В этой теме пока нет текста.</p>")
+        body = topic.body_html or "<p>В этой теме пока нет текста.</p>"
+        body += self._gallery_html(topic.id)
+        self.browser.setHtml(body)
         self._style_headings()
+
+    def _gallery_html(self, topic_id: str) -> str:
+        """Скриншоты-образцы темы: миниатюра и подпись под ней.
+
+        В текст темы их не вписываем: учитель может править текст, а
+        картинки останутся. По клику миниатюра открывается целиком.
+        """
+        screenshots = service.screenshots(topic_id)
+        if not screenshots:
+            return ""
+        parts = ["<h2>Скриншоты</h2>"]
+        for name, caption in screenshots:
+            parts.append(
+                f'<p><a href="{_IMAGE_SCHEME}{name}">'
+                f'<img src="{name}" width="{_GALLERY_WIDTH}"></a></p>'
+                f"<p>{escape(caption)}</p>"
+            )
+        return "".join(parts)
+
+    def _on_anchor_clicked(self, url: QUrl) -> None:
+        """Ссылка на скриншот: показываем картинку в полном размере."""
+        value = url.toString()
+        if not value.startswith(_IMAGE_SCHEME):
+            return
+        name = value[len(_IMAGE_SCHEME):]
+        path = os.path.join(service.images_dir(), name)
+        if not os.path.isfile(path):
+            return
+        viewer = ImageViewerDialog(path, "Скриншот справки", self)
+        viewer.show()
 
     def _style_headings(self) -> None:
         """Выравнивает кегль заголовков под остальные подписи окон.

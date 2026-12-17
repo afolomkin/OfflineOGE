@@ -7,15 +7,24 @@
 
 from __future__ import annotations
 
+import os
+
 from app import _state
 from app.core import help_repo
+from app.core.app_paths import resource_path
 from app.core.help_repo import HelpTopic
 from app.ui_qt.help.seed import SEED_TOPICS, SEED_VERSION
+from app.ui_qt.help.seed_media import SCREENSHOTS
 
 
 def base_path() -> str:
     """Папка данных, в которой лежит ``help.db``."""
     return str(getattr(_state, "filepath", "") or "")
+
+
+def _seed_images_dir() -> str:
+    """Папка со скриншотами-образцами внутри программы."""
+    return resource_path(os.path.join("app", "ui_qt", "help", "seed_images"))
 
 
 def topics() -> list[HelpTopic]:
@@ -25,6 +34,10 @@ def topics() -> list[HelpTopic]:
         return list(SEED_TOPICS)
     try:
         help_repo.ensure_database(base, SEED_TOPICS, seed_version=SEED_VERSION)
+        if help_repo.database_exists(base):
+            # Картинки-образцы докладываем в папку справки: темы ссылаются
+            # на них по имени, а не на файлы внутри программы.
+            help_repo.copy_images(base, _seed_images_dir())
     except Exception:  # noqa: BLE001 — справка нужнее, чем ошибка диска
         pass
     if not help_repo.database_exists(base):
@@ -104,6 +117,20 @@ def images_dir() -> str:
     return help_repo.images_dir(base_path())
 
 
+def screenshots(topic_id: str) -> list[tuple[str, str]]:
+    """Скриншоты темы: имя файла в папке справки и подпись.
+
+    Берём только те картинки, которые уже лежат рядом с базой: если файл
+    удалили, галерея просто не покажет пустую рамку.
+    """
+    folder = images_dir()
+    result: list[tuple[str, str]] = []
+    for name, caption in SCREENSHOTS.get(str(topic_id or ""), ()):
+        if os.path.isfile(os.path.join(folder, name)):
+            result.append((name, caption))
+    return result
+
+
 __all__ = [
     "HelpTopic",
     "base_path",
@@ -113,6 +140,7 @@ __all__ = [
     "save_image",
     "save_image_bytes",
     "save_topic",
+    "screenshots",
     "search_topics",
     "topic_by_id",
     "topic_for_window",

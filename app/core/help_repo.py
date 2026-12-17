@@ -351,8 +351,34 @@ def save_image(base_path: str, source_path: str) -> str:
     return name
 
 
+def copy_images(base_path: str, source_dir: str) -> int:
+    """Докладывает картинки-образцы в папку справки.
+
+    Файлы с теми же именами не перезаписываются: учитель мог заменить
+    скриншот своим. Возвращает число добавленных файлов.
+    """
+    source_root = str(source_dir or "")
+    if not source_root or not os.path.isdir(source_root):
+        return 0
+    folder = images_dir(base_path)
+    copied = 0
+    try:
+        os.makedirs(folder, exist_ok=True)
+        for name in sorted(os.listdir(source_root)):
+            source = os.path.join(source_root, name)
+            target = os.path.join(folder, name)
+            if not os.path.isfile(source) or os.path.exists(target):
+                continue
+            shutil.copy2(source, target)
+            copied += 1
+    except OSError:
+        return copied
+    return copied
+
+
 __all__ = [
     "HelpTopic",
+    "copy_images",
     "delete_topic",
     "database_exists",
     "ensure_database",

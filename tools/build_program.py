@@ -24,11 +24,15 @@ import tempfile
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-#: (файл в репозитории, каталог внутри поставки).
+#: (файл или папка в репозитории, каталог внутри поставки).
 BUNDLED_DATA = (
     ("chart.ico", "."),
     (os.path.join(".any_files", "pictures", "logo-app.png"),
      os.path.join(".any_files", "pictures")),
+    # Скриншоты-образцы справки: темы ссылаются на них по имени, а
+    # программа докладывает их в папку справки при первом показе.
+    (os.path.join("app", "ui_qt", "help", "seed_images"),
+     os.path.join("app", "ui_qt", "help", "seed_images")),
 )
 
 
@@ -106,7 +110,7 @@ def build(clean: bool = False, keep_mtimes: bool = True) -> int:
         args.append("--clean")
     for source, target in BUNDLED_DATA:
         source_path = os.path.join(REPO_ROOT, source)
-        if not os.path.isfile(source_path):
+        if not os.path.exists(source_path):
             raise SystemExit(f"нет файла поставки: {source_path}")
         args += ["--add-data", f"{source_path};{target}"]
 
