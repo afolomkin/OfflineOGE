@@ -32,6 +32,10 @@ os.environ.setdefault("OFFLINEOGE_NO_UPDATE", "1")
 # системное имя, если для него нет переименования. В демо-базе DEMO-PC-01
 # назван «Кабинет 1», поэтому подменяем переменную до старта Qt.
 os.environ["COMPUTERNAME"] = "DEMO-PC-01"
+# Локальные данные (недавние ученики, тема оформления) тоже отдельные:
+# иначе в кадр попадут имена, набранные на рабочем компьютере.
+DEMO_LOCAL = os.path.join(ROOT, "community", "demo", "local")
+os.environ["LOCALAPPDATA"] = DEMO_LOCAL
 
 BASE = os.path.join(ROOT, "community", "demo", "base")
 OUT = os.path.join(ROOT, "community", "assets")
@@ -62,6 +66,43 @@ def _primary_class(conn: sqlite3.Connection) -> str:
         "group by klass order by n desc limit 1"
     ).fetchone()
     return row["klass"] if row else ""
+
+
+def _seed_recent_students(conn: sqlite3.Connection) -> None:
+    """Кладёт в локальную папку стенда двух демо-учеников.
+
+    Полоска «Недавние на этом компьютере» читает файл из ``LOCALAPPDATA``:
+    без подмены в кадр попадут имена с рабочего компьютера.
+    """
+    rows = conn.execute(
+        "select lname, fname, och, klass from students "
+        "where academic_year = "
+        "(select value from settings where key = 'current_academic_year') "
+        "order by lname limit 40"
+    ).fetchall()
+    recent: list[dict] = []
+    surnames: set[str] = set()
+    for row in rows:
+        surname = str(row["lname"] or "")
+        if surname in surnames:
+            continue
+        surnames.add(surname)
+        recent.append(
+            {
+                "klass": str(row["klass"] or ""),
+                "lname": surname,
+                "fname": str(row["fname"] or ""),
+                "och": str(row["och"] or ""),
+            }
+        )
+        if len(recent) >= 2:
+            break
+    folder = os.path.join(DEMO_LOCAL, "OfflineOGE")
+    os.makedirs(folder, exist_ok=True)
+    with open(
+        os.path.join(folder, "recent_students.json"), "w", encoding="utf-8"
+    ) as handle:
+        json.dump(recent, handle, ensure_ascii=False, indent=2)
 
 
 def _school_period(conn: sqlite3.Connection) -> tuple[str, str]:
@@ -345,6 +386,44 @@ def _shot_class_stats() -> None:
     _stats_section("class_stats", "class-stats")
 
 
+@shot("variants-pick", "Подбор варианта: банк заданий и отобранные задания")
+def _shot_variants_pick() -> None:
+    from app.ui_qt.editors.teacher_pick import TeacherPickDialog
+
+    dialog = TeacherPickDialog()
+    dialog.show()
+    _pump(3.0)
+    _fit(dialog)
+    _pump(1.0)
+
+    # Одно задание кладём в подбор и выделяем его же в банке: справа видно
+    # набор, слева — предпросмотр того, что только что добавили.
+    same = [
+        task for task in dialog.tasks if task.get("task_num_int") == 9
+    ] or list(dialog.tasks[:2])
+    if same:
+        task = same[-1]
+        dialog.picked_paths = [task.get("image_path", "")]
+        dialog._refresh_pick_view()
+        dialog.bank_table.setCurrentCell(dialog.tasks.index(task), 0)
+        _pump(1.5)
+    _save(dialog, "variants-pick")
+    dialog.close()
+    _pump(0.5)
+
+
+@shot("variants-target", "Кому предназначен вариант")
+def _shot_variants_target() -> None:
+    from app.ui_qt.editors.variant_target import VariantTargetDialog
+
+    dialog = VariantTargetDialog()
+    dialog.show()
+    _pump(2.0)
+    _save(dialog, "variants-target")
+    dialog.close()
+    _pump(0.5)
+
+
 @shot("review", "Разбор теста: задание с ошибкой")
 def _shot_review() -> None:
     from app.ui_qt.student.test_review import TestReviewDialog
@@ -463,6 +542,7 @@ def main(argv: list[str] | None = None) -> int:
 
     conn = _connect()
     _Env.student, _Env.test = _pick_case(conn)
+    _seed_recent_students(conn)
     conn.close()
     print(
         f"демо-ученик: {_Env.student['lname']} {_Env.student['fname']} "
