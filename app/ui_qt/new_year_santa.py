@@ -280,17 +280,18 @@ def draw_santa_collecting(
     _draw_valenok(painter, left_x, 0.18 * u, u * 1.12, pal)
     _draw_valenok(painter, right_x, 0.18 * u, u * 1.12, pal)
 
-    # Шуба: широкий круглый живот с мягкой драпировкой.
+    # Длинная шуба до земли с широким подолом: русский Дед Мороз, а не
+    # короткий кафтан Санта-Клауса, заканчивающийся выше колен.
     coat = QPainterPath()
     coat.moveTo(-1.32 * u, -7.55 * u)
-    coat.quadTo(-2.02 * u, -6.15 * u, -2.16 * u, -4.30 * u)
-    coat.quadTo(-2.08 * u, -2.35 * u, -1.64 * u, -1.58 * u)
-    coat.quadTo(0.0, -1.20 * u, 1.64 * u, -1.58 * u)
-    coat.quadTo(2.08 * u, -2.35 * u, 2.16 * u, -4.30 * u)
-    coat.quadTo(2.02 * u, -6.15 * u, 1.32 * u, -7.55 * u)
+    coat.quadTo(-2.02 * u, -6.10 * u, -2.14 * u, -4.30 * u)
+    coat.quadTo(-2.28 * u, -2.40 * u, -2.26 * u, -0.56 * u)
+    coat.quadTo(0.0, -0.04 * u, 2.26 * u, -0.56 * u)
+    coat.quadTo(2.28 * u, -2.40 * u, 2.14 * u, -4.30 * u)
+    coat.quadTo(2.02 * u, -6.10 * u, 1.32 * u, -7.55 * u)
     coat.quadTo(0.0, -8.05 * u, -1.32 * u, -7.55 * u)
     coat.closeSubpath()
-    coat_grad = QLinearGradient(-2.16 * u, 0.0, 2.16 * u, 0.0)
+    coat_grad = QLinearGradient(-2.26 * u, 0.0, 2.26 * u, 0.0)
     coat_grad.setColorAt(0.0, pal["red_dark"])
     coat_grad.setColorAt(0.30, pal["red"])
     coat_grad.setColorAt(0.50, pal["red_light"])
@@ -305,8 +306,8 @@ def draw_santa_collecting(
     painter.setBrush(Qt.NoBrush)
     for side in (-1.0, 1.0):
         fold = QPainterPath()
-        fold.moveTo(side * 0.85 * u, -3.95 * u)
-        fold.quadTo(side * 1.15 * u, -2.85 * u, side * 1.25 * u, -1.90 * u)
+        fold.moveTo(side * 0.82 * u, -4.05 * u)
+        fold.quadTo(side * 1.18 * u, -2.55 * u, side * 1.46 * u, -0.80 * u)
         painter.drawPath(fold)
     painter.setPen(Qt.NoPen)
     painter.setBrush(QColor(105, 12, 12, 55))
@@ -314,8 +315,8 @@ def draw_santa_collecting(
 
     # Золотой морозный узор по подолу.
     for idx in range(-3, 4):
-        ex = idx * 0.44 * u
-        ey = -2.05 * u + abs(idx) * 0.03 * u
+        ex = idx * 0.58 * u
+        ey = -1.00 * u + abs(idx) * 0.03 * u
         if idx % 2 == 0:
             draw_sparkle_star(painter, QPointF(ex, ey), 0.14 * u, 0.055 * u, pal["gold"], points=4, glow=False)
         else:
@@ -333,20 +334,29 @@ def draw_santa_collecting(
     placket = QPainterPath()
     placket.moveTo(-0.27 * u, -7.50 * u)
     placket.lineTo(0.27 * u, -7.50 * u)
-    placket.lineTo(0.35 * u, -1.52 * u)
-    placket.lineTo(-0.35 * u, -1.52 * u)
+    placket.lineTo(0.35 * u, -0.36 * u)
+    placket.lineTo(-0.35 * u, -0.36 * u)
     placket.closeSubpath()
     painter.drawPath(placket)
     painter.setBrush(pal["fur"])
     placket_in = QPainterPath()
     placket_in.moveTo(-0.23 * u, -7.50 * u)
     placket_in.lineTo(0.23 * u, -7.50 * u)
-    placket_in.lineTo(0.30 * u, -1.54 * u)
-    placket_in.lineTo(-0.30 * u, -1.54 * u)
+    placket_in.lineTo(0.30 * u, -0.38 * u)
+    placket_in.lineTo(-0.30 * u, -0.38 * u)
     placket_in.closeSubpath()
     painter.drawPath(placket_in)
 
-    _draw_fluffy_band(painter, -1.62 * u, 1.62 * u, -1.48 * u, 0.48 * u, 7, pal, arch=0.18 * u)
+    _draw_fluffy_band(
+        painter,
+        -2.12 * u,
+        2.12 * u,
+        -0.42 * u,
+        0.64 * u,
+        9,
+        pal,
+        arch=0.16 * u,
+    )
     _draw_fluffy_band(painter, -1.36 * u, 1.36 * u, -7.68 * u, 0.50 * u, 6, pal, arch=0.14 * u)
 
     # Пояс с большой золотой пряжкой поверх круглого живота.
@@ -395,7 +405,8 @@ def draw_santa_collecting(
     )
     _draw_mitten(painter, hand_r, u * 1.05, pal, thumb_dir=-1.0, angle=ang_r, draw_cuff=False)
 
-    # Голова чуть крупнее обычной — для добродушной полноты.
+    # Голова чуть крупнее обычной — для добродушной полноты; борода
+    # заметно длиннее, чем у Санта-Клауса.
     _draw_santa_head(
         painter,
         QPointF(0.0, -9.35 * u),
@@ -403,6 +414,7 @@ def draw_santa_collecting(
         phase,
         pal,
         pom_sway=pom_sway,
+        beard_grow=1.1,
     )
 
     # Морозный вихрь: мягкая дуга снежной пыли + снежинки, втягиваемые в мешок.

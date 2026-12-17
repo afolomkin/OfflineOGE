@@ -563,8 +563,13 @@ def _draw_santa_head(
     *,
     pom_sway: float = 0.0,
     look_down: bool = False,
+    beard_grow: float = 0.0,
 ) -> None:
-    """Голова Деда Мороза: кудрявая борода, усы, улыбка, живые глаза и шапка."""
+    """Голова Деда Мороза: кудрявая борода, усы, улыбка, живые глаза и шапка.
+
+    ``beard_grow`` (0..1) удлиняет и слегка расширяет бороду: у Деда Мороза
+    на главной она должна быть пышнее, чем у коротко стриженного Санты.
+    """
     head_r = 1.16 * u
     painter.setPen(Qt.NoPen)
 
@@ -595,29 +600,40 @@ def _draw_santa_head(
     painter.drawEllipse(QPointF(head_c.x(), head_c.y() - 0.92 * u), 1.28 * u, 0.36 * u)
     painter.restore()
 
-    # Многослойная кудрявая борода с объёмными завитками.
+    # Многослойная кудрявая борода с объёмными завитками. При
+    # ``beard_grow > 0`` борода вытягивается вниз и слегка вширь, а точка
+    # крепления у щёк остаётся на месте; при нуле всё как раньше.
+    bx_s = 1.0 + 0.14 * beard_grow
+    by_s = 1.0 + 0.36 * beard_grow
+
     def _beard_cloud(scale: float, dy: float) -> QPainterPath:
+        sx = bx_s * scale
+        sy = by_s * scale
+        top = head_c.y() - 0.04 * u + dy
         p = QPainterPath()
-        p.moveTo(head_c.x() - 1.12 * u * scale, head_c.y() - 0.04 * u + dy)
+        p.moveTo(head_c.x() - 1.12 * u * sx, top)
         p.cubicTo(
-            head_c.x() - 1.54 * u * scale, head_c.y() + 0.50 * u * scale + dy,
-            head_c.x() - 1.38 * u * scale, head_c.y() + 1.16 * u * scale + dy,
-            head_c.x() - 0.78 * u * scale, head_c.y() + 1.44 * u * scale + dy,
+            head_c.x() - 1.54 * u * sx, top + 0.54 * u * sy,
+            head_c.x() - 1.38 * u * sx, top + 1.20 * u * sy,
+            head_c.x() - 0.78 * u * sx, top + 1.48 * u * sy,
         )
         p.quadTo(
-            head_c.x() - 0.42 * u * scale, head_c.y() + 1.72 * u * scale + dy,
-            head_c.x(), head_c.y() + 1.66 * u * scale + dy,
+            head_c.x() - 0.42 * u * sx, top + 1.76 * u * sy,
+            head_c.x(), top + 1.70 * u * sy,
         )
         p.quadTo(
-            head_c.x() + 0.42 * u * scale, head_c.y() + 1.72 * u * scale + dy,
-            head_c.x() + 0.78 * u * scale, head_c.y() + 1.44 * u * scale + dy,
+            head_c.x() + 0.42 * u * sx, top + 1.76 * u * sy,
+            head_c.x() + 0.78 * u * sx, top + 1.48 * u * sy,
         )
         p.cubicTo(
-            head_c.x() + 1.38 * u * scale, head_c.y() + 1.16 * u * scale + dy,
-            head_c.x() + 1.54 * u * scale, head_c.y() + 0.50 * u * scale + dy,
-            head_c.x() + 1.12 * u * scale, head_c.y() - 0.04 * u + dy,
+            head_c.x() + 1.38 * u * sx, top + 1.20 * u * sy,
+            head_c.x() + 1.54 * u * sx, top + 0.54 * u * sy,
+            head_c.x() + 1.12 * u * sx, top,
         )
-        p.quadTo(head_c.x(), head_c.y() + 0.24 * u + dy, head_c.x() - 1.12 * u * scale, head_c.y() - 0.04 * u + dy)
+        p.quadTo(
+            head_c.x(), top + 0.28 * u * sy,
+            head_c.x() - 1.12 * u * sx, top,
+        )
         p.closeSubpath()
         return p
 
@@ -625,8 +641,8 @@ def _draw_santa_head(
     painter.drawPath(_beard_cloud(1.04, 0.08 * u))
 
     beard_grad = QRadialGradient(
-        QPointF(head_c.x() - 0.18 * u, head_c.y() + 0.45 * u),
-        1.75 * u,
+        QPointF(head_c.x() - 0.18 * u, head_c.y() + 0.45 * by_s * u),
+        1.75 * u * max(bx_s, by_s),
     )
     beard_grad.setColorAt(0.0, pal["fur"])
     beard_grad.setColorAt(0.72, pal["fur_mid"])
@@ -635,24 +651,44 @@ def _draw_santa_head(
     painter.drawPath(_beard_cloud(0.96, 0.02 * u))
 
     # Мягкие локоны внутри бороды для живости фактуры.
-    painter.setBrush(pal["fur"])
-    for sx, sy, rx, ry in (
+    curls = [
         (-0.92, 0.44, 0.34, 0.28),
         (0.92, 0.44, 0.34, 0.28),
         (-0.56, 1.00, 0.38, 0.31),
         (0.56, 1.00, 0.38, 0.31),
         (0.0, 1.20, 0.44, 0.34),
-    ):
-        painter.drawEllipse(QPointF(head_c.x() + sx * u, head_c.y() + sy * u), rx * u, ry * u)
+    ]
+    if beard_grow > 0.3:
+        curls.extend(
+            [
+                (-0.32, 1.52, 0.40, 0.32),
+                (0.32, 1.52, 0.40, 0.32),
+            ]
+        )
+    painter.setBrush(pal["fur"])
+    for sx, sy, rx, ry in curls:
+        painter.drawEllipse(
+            QPointF(
+                head_c.x() + sx * bx_s * u,
+                head_c.y() + sy * by_s * u,
+            ),
+            rx * u,
+            ry * u,
+        )
 
     painter.setPen(QPen(QColor(186, 208, 232, 130), max(0.65, 0.045 * u), Qt.SolidLine, Qt.RoundCap))
     painter.setBrush(Qt.NoBrush)
     for side in (-1.0, 1.0):
         curl = QPainterPath()
-        curl.moveTo(head_c.x() + side * 0.72 * u, head_c.y() + 0.48 * u)
+        curl.moveTo(
+            head_c.x() + side * 0.72 * bx_s * u,
+            head_c.y() + 0.48 * by_s * u,
+        )
         curl.quadTo(
-            head_c.x() + side * 0.88 * u, head_c.y() + 0.92 * u,
-            head_c.x() + side * 0.42 * u, head_c.y() + 1.24 * u,
+            head_c.x() + side * 0.88 * bx_s * u,
+            head_c.y() + 0.92 * by_s * u,
+            head_c.x() + side * 0.42 * bx_s * u,
+            head_c.y() + 1.24 * by_s * u,
         )
         painter.drawPath(curl)
 
