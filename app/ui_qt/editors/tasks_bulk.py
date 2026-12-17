@@ -309,6 +309,11 @@ class _TasksBulkMixin:
         menu.addAction("Выбрать все показанные", self._select_all_shown)
         menu.addAction("Снять выделение", self.task_table.clearSelection)
         menu.addSeparator()
+        menu.addAction(
+            f"Добавить в тест для учителя{plural}",
+            lambda: self._add_tasks_to_teacher_pick(tasks),
+        )
+        menu.addSeparator()
         move_menu = menu.addMenu("Переместить в номер")
         for num in current_profile().task_numbers():
             move_menu.addAction(

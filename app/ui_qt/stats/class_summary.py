@@ -193,6 +193,14 @@ class ClassSummaryPage(QWidget):
             "(без сохранения)"
         )
         variant_btn.clicked.connect(self._open_problem_review)
+        teacher_btn = make_button(
+            "Тест для учителя", "warning", "fa5s.clipboard-list", height=32
+        )
+        teacher_btn.setToolTip(
+            "Варианты, собранные в «Редакторе заданий» кнопкой "
+            "«Добавить в тест для учителя» (прохождение без сохранения)"
+        )
+        teacher_btn.clicked.connect(self._open_teacher_tests)
         full_btn = make_button("Все задания", "secondary", "fa5s.list-ol", height=32)
         full_btn.setToolTip(
             "Полный вариант из всех номеров заданий в окне теста (без сохранения)"
@@ -201,7 +209,10 @@ class ClassSummaryPage(QWidget):
         batch_btn = make_button("Подготовить вариант", "secondary", "fa5s.layer-group", height=32)
         batch_btn.setToolTip("Подбор варианта: пакет вариантов по заданиям")
         batch_btn.clicked.connect(self._open_batch_dialog)
-        for button in (refresh_btn, journal_btn, csv_btn, variant_btn, full_btn, batch_btn):
+        for button in (
+            refresh_btn, journal_btn, csv_btn, variant_btn, teacher_btn,
+            full_btn, batch_btn,
+        ):
             header_actions.addWidget(button)
 
         filter_card, filters = build_filter_card()
@@ -677,15 +688,43 @@ class ClassSummaryPage(QWidget):
             result_title="Тест завершён",
         )
 
+    def _open_teacher_tests(self) -> None:
+        """«Тест для учителя»: сохранённые варианты из редактора заданий."""
+        from app.core import teacher_tests_repo
+        from app.ui_qt.stats.teacher_tests import TeacherTestDialog
+
+        dialog = TeacherTestDialog(self)
+        if dialog.exec() != QDialog.Accepted or not dialog.chosen:
+            return
+        test = dialog.chosen
+        images = teacher_tests_repo.resolve_teacher_test_images(
+            _state.filepath, test
+        )
+        if not images:
+            QMessageBox.warning(
+                self,
+                "Файлы не найдены",
+                "Для этого варианта не осталось файлов заданий на диске.",
+            )
+            return
+        self._start_test_window(
+            images,
+            mode_title=str(test.get("title", "") or "Тест для учителя"),
+            result_title="Тест для учителя завершён",
+            require_class=False,
+        )
+
     def _start_test_window(
         self,
         images: list[str],
         mode_title: str,
         result_title: str,
+        *,
+        require_class: bool = True,
     ) -> None:
         """Открывает окно теста по готовому списку картинок (без сохранения)."""
-        klass = self.class_combo.currentText().strip()
-        if not klass or klass == "Нет данных":
+        klass = self.class_combo.currentText().strip() if require_class else ""
+        if require_class and (not klass or klass == "Нет данных"):
             QMessageBox.warning(self, "Внимание", "Выберите класс")
             return
 
@@ -698,15 +737,13 @@ class ClassSummaryPage(QWidget):
 
         from app.ui_qt.testing.test_window import TestWindow
 
+        today = datetime.datetime.now().strftime("%Y-%m-%d")
+        if require_class:
+            student = [klass, f"Класс {klass}", "", "", "", today]
+        else:
+            student = ["Учитель", "Тест для учителя", "", "", "", today]
         _state.pending_test_data = {
-            "student": [
-                klass,
-                f"Класс {klass}",
-                "",
-                "",
-                "",
-                datetime.datetime.now().strftime("%Y-%m-%d"),
-            ],
+            "student": student,
             "images": images,
             "no_save": True,
             "mode_title": mode_title,
