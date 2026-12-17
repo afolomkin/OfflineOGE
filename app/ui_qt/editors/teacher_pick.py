@@ -16,7 +16,7 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
 )
-from PySide6.QtGui import QColor, QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -43,13 +43,16 @@ from app.core.tasks_repository import (
     get_task_file_mtime,
     get_task_skill_map,
     list_skill_catalog,
+    list_task_skills,
     list_tasks,
     scan_task_files,
 )
 from app.ui_qt.design.flow import FlowLayout
+from app.ui_qt.design.image_viewer import ImageViewerDialog
 from app.ui_qt.design.widgets import (
     Card,
     FilterBar,
+    ImagePreviewLabel,
     PageHeader,
     filter_label,
     make_button,
@@ -60,6 +63,18 @@ from app.ui_qt.design.widgets import (
     tint,
 )
 from app.ui_qt.theme import Theme
+
+
+#: Приоритеты микронавыков и границы весов — как в редакторе заданий.
+_SKILL_PRIORITIES = ("низкий", "средний", "высокий")
+
+
+def _priority_from_weight(weight: float) -> str:
+    if float(weight) < 0.4:
+        return "низкий"
+    if float(weight) < 0.7:
+        return "средний"
+    return "высокий"
 
 
 class TeacherPickDialog(QDialog):
@@ -195,10 +210,12 @@ class TeacherPickDialog(QDialog):
         splitter.setHandleWidth(8)
         splitter.setChildrenCollapsible(False)
         splitter.addWidget(self._build_bank_card())
+        splitter.addWidget(self._build_preview_column())
         splitter.addWidget(self._build_pick_card())
         splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 2)
-        splitter.setSizes([820, 580])
+        splitter.setStretchFactor(1, 3)
+        splitter.setStretchFactor(2, 2)
+        splitter.setSizes([560, 540, 380])
         self.splitter = splitter
         layout.addWidget(splitter, 1)
 
@@ -540,6 +557,242 @@ class TeacherPickDialog(QDialog):
         card.body.addLayout(bottom)
         return card
 
+    def _build_preview_column(self) -> Card:
+        """Колонка просмотра: изображение задания и таблица микронавыков."""
+        card = Card(margins=(12, 10, 12, 10), spacing=8)
+        card.setMinimumWidth(320)
+
+        head = QHBoxLayout()
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(6)
+        title = QLabel("Просмотр задания")
+        title.setProperty("role", "cardTitle")
+        head.addWidget(title)
+        head.addStretch()
+        self.preview_num_badge = QLabel("—")
+        self.preview_num_badge.setProperty("role", "pill")
+        self.preview_num_badge.setToolTip("Номер задания")
+        head.addWidget(self.preview_num_badge)
+        card.body.addLayout(head)
+
+        self.preview_label = ImagePreviewLabel(min_size=(220, 190))
+        self.preview_label.clicked.connect(self._open_preview)
+        self.preview_label.show_message(
+            "Выберите задание в банке —\nздесь появится изображение"
+        )
+        card.body.addWidget(self.preview_label, 1)
+
+        self.preview_name_label = QLabel("Задание не выбрано")
+        self.preview_name_label.setWordWrap(True)
+        self.preview_name_label.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Preferred
+        )
+        self.preview_name_label.setStyleSheet(
+            f"font-size: 12px; color: {Theme.TEXT_PRIMARY};"
+            "background: transparent;"
+        )
+        card.body.addWidget(self.preview_name_label)
+
+        properties = QHBoxLayout()
+        properties.setContentsMargins(0, 0, 0, 0)
+        properties.setSpacing(10)
+        properties.addWidget(filter_label("Ответ"))
+        self.preview_answer_label = QLabel("—")
+        self.preview_answer_label.setProperty("role", "readonlyValue")
+        self.preview_answer_label.setToolTip("Ответ задания")
+        properties.addWidget(self.preview_answer_label)
+        properties.addWidget(filter_label("Уровень"))
+        self.preview_level_label = QLabel("—")
+        self.preview_level_label.setProperty("role", "readonlyValue")
+        self.preview_level_label.setToolTip("Уровень сложности задания")
+        properties.addWidget(self.preview_level_label)
+        properties.addWidget(filter_label("Статус"))
+        self.preview_status_label = QLabel("—")
+        self.preview_status_label.setProperty("role", "readonlyValue")
+        self.preview_status_label.setToolTip(
+            "Выключенные задания не попадают в новые варианты"
+        )
+        properties.addWidget(self.preview_status_label)
+        properties.addStretch(1)
+        card.body.addLayout(properties)
+
+        skills_head = QHBoxLayout()
+        skills_head.setContentsMargins(0, 0, 0, 0)
+        skills_head.setSpacing(6)
+        skills_title = QLabel("Микронавыки задания")
+        skills_title.setProperty("role", "cardTitle")
+        skills_head.addWidget(skills_title)
+        skills_head.addStretch()
+        self.preview_skills_badge = QLabel("0")
+        self.preview_skills_badge.setProperty("role", "pill")
+        self.preview_skills_badge.setToolTip(
+            "Сколько микронавыков отмечено у задания"
+        )
+        skills_head.addWidget(self.preview_skills_badge)
+        card.body.addLayout(skills_head)
+
+        self.preview_skills_table = make_table(
+            ["Микронавык", "Приоритет"], parent=self
+        )
+        self.preview_skills_table.setSelectionMode(
+            QAbstractItemView.NoSelection
+        )
+        self.preview_skills_table.setEditTriggers(
+            QAbstractItemView.NoEditTriggers
+        )
+        self.preview_skills_table.setShowGrid(False)
+        self.preview_skills_table.setWordWrap(False)
+        self.preview_skills_table.verticalHeader().setVisible(False)
+        self.preview_skills_table.verticalHeader().setDefaultSectionSize(30)
+        skills_header = self.preview_skills_table.horizontalHeader()
+        skills_header.setSectionResizeMode(0, QHeaderView.Stretch)
+        skills_header.setSectionResizeMode(1, QHeaderView.Fixed)
+        self.preview_skills_table.setColumnWidth(1, 100)
+        card.body.addWidget(self.preview_skills_table, 1)
+
+        self.preview_skills_empty = QLabel(
+            "У задания не отмечены микронавыки"
+        )
+        self.preview_skills_empty.setAlignment(Qt.AlignCenter)
+        self.preview_skills_empty.setWordWrap(True)
+        self.preview_skills_empty.setStyleSheet(
+            f"font-size: 12px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent; padding: 12px;"
+        )
+        self.preview_skills_empty.setVisible(False)
+        card.body.addWidget(self.preview_skills_empty, 1)
+
+        self._preview_path = ""
+        return card
+
+    # ------------------------------------------------------------ preview
+    def _open_preview(self) -> None:
+        if not self._preview_path or not os.path.exists(self._preview_path):
+            return
+        ImageViewerDialog(
+            self._preview_path,
+            f"Задание — {os.path.basename(self._preview_path)}",
+            self,
+        ).exec()
+
+    def _current_preview_task(self) -> dict | None:
+        table = getattr(self, "bank_table", None)
+        if table is None:
+            return None
+        row = table.currentRow()
+        if 0 <= row < len(self.tasks):
+            return self.tasks[row]
+        rows = self._selected_rows()
+        if rows and 0 <= rows[0] < len(self.tasks):
+            return self.tasks[rows[0]]
+        return None
+
+    def _sync_preview(self) -> None:
+        """Показывает изображение и микронавыки текущего задания банка."""
+        if not hasattr(self, "preview_label"):
+            return
+        task = self._current_preview_task()
+        if task is None:
+            self._preview_path = ""
+            self.preview_label.show_message(
+                "Выберите задание в банке —\nздесь появится изображение"
+            )
+            self.preview_name_label.setText("Задание не выбрано")
+            self.preview_name_label.setToolTip("")
+            self.preview_num_badge.setText("—")
+            self.preview_answer_label.setText("—")
+            self.preview_level_label.setText("—")
+            self.preview_status_label.setText("—")
+            self._fill_preview_skills("")
+            return
+
+        path = task.get("image_path", "")
+        full_path = (
+            TaskStorage(_state.filepath).resolve_abs(path)
+            if _state.filepath and path
+            else ""
+        ) or ""
+        if full_path and os.path.exists(full_path):
+            pix = QPixmap(full_path)
+            if not pix.isNull():
+                self._preview_path = full_path
+                self.preview_name_label.setText(
+                    task.get("filename", "") or os.path.basename(full_path)
+                )
+                self.preview_name_label.setToolTip(full_path)
+                self.preview_label.set_source(pix)
+            else:
+                self._preview_path = ""
+                self.preview_name_label.setText(
+                    task.get("filename", "") or os.path.basename(full_path)
+                )
+                self.preview_name_label.setToolTip(full_path)
+                self.preview_label.show_message(
+                    f"Не удалось загрузить:\n{full_path}"
+                )
+        else:
+            self._preview_path = ""
+            self.preview_name_label.setText(
+                task.get("filename", "") or "Файл не найден"
+            )
+            self.preview_name_label.setToolTip(full_path)
+            self.preview_label.show_message(
+                f"Файл не найден:\n{full_path or path}"
+            )
+
+        num = path.split("/")[0] if "/" in path else "?"
+        self.preview_num_badge.setText(f"№ {num}")
+        self.preview_num_badge.setToolTip(f"Номер задания: {num}")
+        self.preview_answer_label.setText(str(task.get("answer", "—")) or "—")
+        self.preview_level_label.setText(str(task.get("level", 0)))
+        active = bool(task.get("active", 1))
+        self.preview_status_label.setText(
+            "активно" if active else "выключено"
+        )
+        self.preview_status_label.setStyleSheet(
+            f"font-size: 12px; background: transparent;"
+            f"color: {Theme.PRIMARY if active else Theme.TEXT_TERTIARY};"
+        )
+        self._fill_preview_skills(path)
+
+    def _fill_preview_skills(self, path: str) -> None:
+        """Заполняет таблицу микронавыков задания с приоритетами."""
+        table = self.preview_skills_table
+        table.setRowCount(0)
+        rows: list[tuple[str, str, float]] = []
+        if path and _state.filepath:
+            try:
+                rows = list(
+                    list_task_skills(_state.filepath, path)
+                )
+            except Exception:  # noqa: BLE001 — база занята или недоступна
+                rows = []
+        rows = [(sid, name, float(weight)) for sid, name, weight in rows]
+        rows.sort(key=lambda row: (-row[2], row[1].lower()))
+
+        for skill_id, name, weight in rows:
+            row = table.rowCount()
+            table.insertRow(row)
+            name_cell = QTableWidgetItem(name)
+            name_cell.setData(Qt.UserRole, skill_id)
+            name_cell.setToolTip(f"{name} (ID {skill_id})")
+            priority = _priority_from_weight(weight)
+            priority_cell = QTableWidgetItem(priority.capitalize())
+            priority_cell.setTextAlignment(Qt.AlignCenter)
+            priority_cell.setToolTip(
+                f"Приоритет микронавыка: {priority} ({weight:g})"
+            )
+            table.setItem(row, 0, name_cell)
+            table.setItem(row, 1, priority_cell)
+
+        has_any = bool(rows)
+        table.setVisible(has_any)
+        self.preview_skills_empty.setVisible(not has_any)
+        self.preview_skills_badge.setText(str(len(rows)))
+        self.preview_skills_badge.setToolTip(
+            f"Отмечено микронавыков: {len(rows)}"
+        )
+
     # ------------------------------------------------------------ filters
     def _set_task_filter(self, value: str) -> None:
         self._task_filter = value
@@ -822,6 +1075,7 @@ class TeacherPickDialog(QDialog):
         self.add_btn.setEnabled(bool(self.tasks))
         self.similar_btn.setEnabled(has_selection)
         self.select_all_btn.setEnabled(bool(self.tasks))
+        self._sync_preview()
 
     def _update_similar_ui(self) -> None:
         self.show_all_btn.setVisible(self._similar_active)
