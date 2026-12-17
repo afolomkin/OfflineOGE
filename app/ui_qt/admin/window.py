@@ -135,9 +135,16 @@ def _try_import_page(section: str) -> QWidget | None:
 class PasswordDialog(QDialog):
     """Пароль администратора (из settings.admin_password), как в Тк-админке."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        window_title: str = "Панель администратора",
+        header_text: str = "🔐  Панель администратора",
+        hint_text: str = "Введите пароль для доступа:",
+    ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Панель администратора")
+        self.setWindowTitle(window_title)
         remove_window_close_button(self)
         self.setModal(True)
         self.setFixedSize(400, 214)
@@ -147,7 +154,7 @@ class PasswordDialog(QDialog):
         layout.setContentsMargins(28, 20, 28, 16)
         layout.setSpacing(0)
 
-        header = QLabel("🔐  Панель администратора")
+        header = QLabel(header_text)
         header.setAlignment(Qt.AlignCenter)
         header.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_TITLE}px; font-weight: bold;"
@@ -155,7 +162,8 @@ class PasswordDialog(QDialog):
         )
         layout.addWidget(header)
 
-        hint = QLabel("Введите пароль для доступа:")
+        hint = QLabel(hint_text)
+        hint.setWordWrap(True)
         hint.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_BODY}px; color: {Theme.TEXT_SECONDARY};"
         )

@@ -184,6 +184,11 @@ class TestSession:
         self.no_save = bool(pending.get("no_save", False))
         self.mode_title = str(pending.get("mode_title", "") or "")
         self.result_title = str(pending.get("result_title", "") or "")
+        #: Личный вариант учителя: его id нужен, чтобы отметить прохождение.
+        self.teacher_test_id = str(pending.get("teacher_test_id", "") or "")
+        self.teacher_test_title = str(
+            pending.get("teacher_test_title", "") or ""
+        )
         self.offline_answer_map: dict[str, str] = {
             str(k): str(v) for k, v in pending.get("answer_map", {}).items()
         }

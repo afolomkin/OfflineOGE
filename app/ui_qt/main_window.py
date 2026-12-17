@@ -592,6 +592,9 @@ class MainWindow(QMainWindow):
         self.cabinet_panel.logout_requested.connect(self._on_cabinet_logout)
         self.cabinet_panel.login_requested.connect(self._on_cabinet_login)
         self.cabinet_panel.start_test_requested.connect(self._start_test_from_cabinet)
+        self.cabinet_panel.teacher_test_requested.connect(
+            self._start_teacher_test_from_cabinet
+        )
         self.cabinet_panel.practice_requested.connect(self._start_practice)
         self.cabinet_panel.practice_mistakes_requested.connect(
             self._start_practice_types
@@ -1297,6 +1300,7 @@ class MainWindow(QMainWindow):
                 self.showMaximized()
             return
         self._active_test = None
+        self._mark_teacher_test_completed(window)
         self.stacked.removeWidget(window)
         window.hide()
         window.setParent(None)
@@ -1401,6 +1405,88 @@ class MainWindow(QMainWindow):
         self.stacked.setCurrentWidget(self.testing_panel)
         self.testing_panel._load_students()
         self.testing_panel.select_student(student)
+
+    def _start_teacher_test_from_cabinet(self, test: dict) -> None:
+        """Запускает личный вариант учителя из «Мой прогресс».
+
+        Результат сохраняется как у обычного теста: оценка, журнал и
+        микронавыки обновляются. Номер варианта генерируется автоматически,
+        чтобы запись не конфликтовала с адаптивными вариантами.
+        """
+        profile = self.cabinet_panel.profile
+        if profile is None or self._active_test is not None:
+            return
+        if not isinstance(test, dict):
+            return
+        from app.core import teacher_tests_repo
+
+        images = teacher_tests_repo.resolve_teacher_test_images(
+            _state.filepath, test
+        )
+        if not images:
+            QMessageBox.warning(
+                self,
+                "Файлы не найдены",
+                "Для этого варианта не осталось файлов заданий на диске.",
+            )
+            return
+
+        variant = str(self.testing_panel._generate_variant_number())
+        _state.pending_test_data = {
+            "student": [
+                profile.klass,
+                profile.lname,
+                profile.fname,
+                profile.och,
+                variant,
+                datetime.now().strftime("%Y-%m-%d"),
+            ],
+            "images": list(images),
+            "teacher_test_id": str(test.get("id", "")),
+            "teacher_test_title": str(test.get("title", "") or ""),
+        }
+
+        from app.ui_qt.testing.test_window import TestWindow
+
+        try:
+            window = TestWindow()
+        except Exception as ex:  # noqa: BLE001
+            _state.pending_test_data = None
+            QMessageBox.critical(
+                self, "Не удалось начать вариант", f"Ошибка запуска:\n{ex}"
+            )
+            return
+
+        window.closed.connect(lambda: self.release_test_window(window))
+        self.close_cabinet("teacher_test")
+        self.embed_test_window(window)
+
+    def _mark_teacher_test_completed(self, window) -> None:
+        """Отмечает в файле вариантов, что ученик прошёл личный вариант."""
+        session = getattr(window, "session", None)
+        test_id = str(getattr(session, "teacher_test_id", "") or "")
+        result = getattr(window, "_result", None)
+        if not test_id or result is None:
+            return
+        student_id = int(getattr(result, "student_id", 0) or 0)
+        if student_id <= 0:
+            return
+        try:
+            from app.core import teacher_tests_repo
+
+            teacher_tests_repo.mark_teacher_test_completed(
+                _state.filepath,
+                test_id,
+                student_id,
+                grade=int(getattr(result, "grade", 0) or 0),
+                score=int(getattr(result, "total_score", 0) or 0),
+                total=int(getattr(result, "total_tasks", 0) or 0),
+                date=str(getattr(result, "test_date", "") or ""),
+            )
+        except Exception as ex:  # noqa: BLE001 — отметка не важнее теста
+            from app.core.error_log import log_ui_error
+
+            log_ui_error("Не удалось отметить прохождение варианта учителя", ex)
 
     def _start_practice(self, task_type: int = 0) -> None:
         """Запускает короткую тренировку из кабинета.

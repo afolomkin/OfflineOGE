@@ -29,6 +29,7 @@ from app.ui_qt.design.widgets import (
     make_button,
     page_background,
 )
+from app.ui_qt.help.links import help_button
 from app.ui_qt.stats.common import combo_style
 from app.ui_qt.student.selector import StudentSelector
 from app.ui_qt.theme import Theme
@@ -78,13 +79,19 @@ class TestingView(QWidget):
         outer.setContentsMargins(20, 18, 20, 18)
         outer.setSpacing(12)
 
-        outer.addWidget(
-            build_header(
-                "Тестирование",
-                "Выберите ученика и дату — программа подберёт адаптивный вариант",
-                "fa5s.play-circle",
+        header = build_header(
+            "Тестирование",
+            "Выберите ученика и дату — программа подберёт адаптивный вариант",
+            "fa5s.play-circle",
+        )
+        header.layout().addWidget(
+            help_button(
+                "testing-start",
+                "Справка: как запустить тест",
+                parent=self,
             )
         )
+        outer.addWidget(header)
         outer.addStretch(1)
 
         center = QHBoxLayout()

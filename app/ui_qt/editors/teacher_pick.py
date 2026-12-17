@@ -1,9 +1,9 @@
-"""Окно «Подбор варианта»: выбор заданий для теста учителя.
+"""Окно «Подбор варианта»: выбор заданий для вариантов учителя.
 
 Открывается из «Редактора заданий» кнопкой «Подбор варианта» на весь экран.
 В окне можно фильтровать банк заданий (номер, микронавык, поиск, сортировка),
 добавлять задания в вариант, искать подобные по совпадающим микронавыкам,
-убирать лишние и сохранять готовый вариант.
+убирать лишние и сохранять готовый вариант — для класса или ученика.
 """
 
 from __future__ import annotations
@@ -64,6 +64,7 @@ from app.ui_qt.design.widgets import (
     show_message,
     tint,
 )
+from app.ui_qt.help.links import help_button
 from app.ui_qt.theme import Theme
 
 
@@ -88,7 +89,7 @@ class TeacherPickDialog(QDialog):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Подбор варианта — тест для учителя")
+        self.setWindowTitle("Подбор варианта — варианты учителя")
         remove_window_close_button(self)
         page_background(self)
         self.setMinimumSize(1100, 650)
@@ -172,14 +173,22 @@ class TeacherPickDialog(QDialog):
 
         header = PageHeader(
             "Подбор варианта",
-            "Тест для учителя: выделите задания с нужными микронавыками "
-            "и сформируйте вариант",
+            "Варианты учителя: выделите задания с нужными микронавыками "
+            "и сформируйте вариант для класса или ученика",
             "fa5s.clipboard-list",
         )
         header_row = header.layout()
         self.header_badge = QLabel("В подборе: 0")
         self.header_badge.setProperty("role", "pill")
         header_row.addWidget(self.header_badge)
+
+        header_row.addWidget(
+            help_button(
+                "pick-variant",
+                "Справка: как собрать вариант",
+                parent=self,
+            )
+        )
 
         self.form_btn = make_button(
             "Сформировать вариант",
@@ -188,8 +197,8 @@ class TeacherPickDialog(QDialog):
             parent=self,
         )
         self.form_btn.setToolTip(
-            "Сохранить набор как вариант — потом его можно пройти в "
-            "«Статистика класса → Тест для учителя»"
+            "Сохранить набор как вариант — для класса (список «Статистика "
+            "класса → Варианты учителя») или для ученика (его «Мой прогресс»)"
         )
         self.form_btn.clicked.connect(self._form_variant)
         header_row.addWidget(self.form_btn)
@@ -1283,15 +1292,35 @@ class TeacherPickDialog(QDialog):
         default_title = "Отработка: " + (", ".join(numbers) or "задания")
         title, ok = QInputDialog.getText(
             self,
-            "Тест для учителя",
+            "Вариант учителя",
             "Название варианта:",
             text=default_title,
         )
         if not ok:
             return
+        from app.ui_qt.editors.variant_target import VariantTargetDialog
+
+        target_dialog = VariantTargetDialog(self)
+        if target_dialog.exec() != QDialog.Accepted:
+            return
+        student = target_dialog.student or {}
         try:
             saved = teacher_tests_repo.save_teacher_test(
-                _state.filepath, title, tasks
+                _state.filepath,
+                title,
+                tasks,
+                target=target_dialog.target,
+                student_id=int(student.get("id") or 0),
+                student_fio=" ".join(
+                    part
+                    for part in (
+                        student.get("lname"),
+                        student.get("fname"),
+                        student.get("och"),
+                    )
+                    if part
+                ),
+                target_class=str(student.get("klass") or ""),
             )
         except Exception as exc:  # noqa: BLE001 — диск/права/занятость
             show_message(
@@ -1302,7 +1331,20 @@ class TeacherPickDialog(QDialog):
             )
             return
         log_action(
-            f"Сохранён тест для учителя «{saved.get('title', '')}» "
+            f"Сохранён вариант учителя «{saved.get('title', '')}» "
             f"({len(saved.get('images') or [])} заданий)"
+        )
+        if saved.get("target") == teacher_tests_repo.TARGET_STUDENT:
+            place = (
+                "«Мой прогресс» ученика "
+                f"{saved.get('target_student_fio', '')} "
+                f"({saved.get('target_class', '')})"
+            )
+        else:
+            place = "«Статистика класса → Варианты учителя»"
+        QMessageBox.information(
+            self,
+            "Вариант сохранён",
+            f"«{saved.get('title', '')}» появится в {place}.",
         )
 

@@ -194,11 +194,12 @@ class ClassSummaryPage(QWidget):
         )
         variant_btn.clicked.connect(self._open_problem_review)
         teacher_btn = make_button(
-            "Тест для учителя", "warning", "fa5s.clipboard-list", height=32
+            "Варианты учителя", "warning", "fa5s.clipboard-list", height=32
         )
         teacher_btn.setToolTip(
             "Варианты, собранные в «Редакторе заданий» кнопкой "
-            "«Подбор варианта» (прохождение без сохранения)"
+            "«Подбор варианта»: для класса — запуск здесь без сохранения, "
+            "для ученика — в его «Мой прогресс»"
         )
         teacher_btn.clicked.connect(self._open_teacher_tests)
         full_btn = make_button("Все задания", "secondary", "fa5s.list-ol", height=32)
@@ -689,7 +690,7 @@ class ClassSummaryPage(QWidget):
         )
 
     def _open_teacher_tests(self) -> None:
-        """«Тест для учителя»: сохранённые варианты из редактора заданий."""
+        """«Варианты учителя»: сохранённые варианты из редактора заданий."""
         from app.core import teacher_tests_repo
         from app.ui_qt.stats.teacher_tests import TeacherTestDialog
 
@@ -709,8 +710,8 @@ class ClassSummaryPage(QWidget):
             return
         self._start_test_window(
             images,
-            mode_title=str(test.get("title", "") or "Тест для учителя"),
-            result_title="Тест для учителя завершён",
+            mode_title=str(test.get("title", "") or "Вариант учителя"),
+            result_title="Вариант учителя завершён",
             require_class=False,
         )
 
@@ -741,7 +742,7 @@ class ClassSummaryPage(QWidget):
         if require_class:
             student = [klass, f"Класс {klass}", "", "", "", today]
         else:
-            student = ["Учитель", "Тест для учителя", "", "", "", today]
+            student = ["Учитель", "Вариант учителя", "", "", "", today]
         _state.pending_test_data = {
             "student": student,
             "images": images,

@@ -1,7 +1,9 @@
-"""Диалог «Тест для учителя»: сохранённые варианты и запуск прохождения.
+"""Диалог «Варианты учителя»: сохранённые варианты и запуск прохождения.
 
-Варианты собираются в «Редакторе заданий» (кнопка «Подбор варианта») и
-открываются здесь кнопкой «Пройти» в окне теста без сохранения результата.
+Варианты собираются в «Редакторе заданий» (кнопка «Подбор варианта»).
+Вариант для класса открывается здесь кнопкой «Пройти» в окне теста без
+сохранения результата. Вариант для конкретного ученика виден в его
+кабинете «Мой прогресс» и сохраняется как обычный тест.
 """
 
 from __future__ import annotations
@@ -23,7 +25,6 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core import teacher_tests_repo
-from app.ui_qt.common import ask_yes_no
 from app.ui_qt.design.widgets import (
     Card,
     make_button,
@@ -35,14 +36,14 @@ from app.ui_qt.theme import Theme
 
 
 class TeacherTestDialog(QDialog):
-    """Список сохранённых «тестов для учителя» с прохождением и удалением."""
+    """Список сохранённых вариантов учителя с прохождением и удалением."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Тест для учителя")
+        self.setWindowTitle("Варианты учителя")
         remove_window_close_button(self)
-        self.setMinimumSize(620, 420)
-        self.resize(720, 480)
+        self.setMinimumSize(700, 440)
+        self.resize(820, 500)
         page_background(self)
 
         #: Выбранный для прохождения вариант (заполняется перед ``accept()``).
@@ -58,7 +59,7 @@ class TeacherTestDialog(QDialog):
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(10)
 
-        title = QLabel("Тест для учителя")
+        title = QLabel("Варианты учителя")
         title.setStyleSheet(
             f"font-size: 17px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
             "background: transparent;"
@@ -67,8 +68,10 @@ class TeacherTestDialog(QDialog):
 
         hint = QLabel(
             "Варианты собираются в «Редакторе заданий» кнопкой "
-            "«Подбор варианта». Прохождение показывается без "
-            "сохранения в статистику."
+            "«Подбор варианта». Вариант для класса запускается здесь и "
+            "показывается без сохранения в статистику. Вариант для ученика "
+            "открывается только в его «Мой прогресс» и сохраняется как "
+            "обычный тест."
         )
         hint.setWordWrap(True)
         hint.setStyleSheet(
@@ -78,13 +81,13 @@ class TeacherTestDialog(QDialog):
 
         card = Card(margins=(12, 10, 12, 10), spacing=8)
         self.table = make_table(
-            ["Название", "Заданий", "Номера", "Создан"], parent=card
+            ["Название", "Кому", "Заданий", "Номера", "Создан"], parent=card
         )
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.verticalHeader().setVisible(False)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.Stretch)
-        for column in (1, 2, 3):
+        for column in (1, 2, 3, 4):
             header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
         self.table.itemSelectionChanged.connect(self._update_buttons)
         self.table.itemDoubleClicked.connect(self._on_double_click)
@@ -106,12 +109,16 @@ class TeacherTestDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         self.run_btn = make_button("Пройти", "primary", "fa5s.play-circle", height=34)
-        self.run_btn.setToolTip("Открыть выбранный вариант в окне теста (без сохранения)")
+        self.run_btn.setToolTip(
+            "Открыть выбранный вариант в окне теста (без сохранения)"
+        )
         self.run_btn.clicked.connect(self._run_selected)
         buttons.addWidget(self.run_btn)
 
         self.delete_btn = make_button("Удалить", "danger", "fa5s.trash-alt", height=34)
-        self.delete_btn.setToolTip("Удалить выбранный вариант из списка")
+        self.delete_btn.setToolTip(
+            "Удалить выбранный вариант (нужен пароль администратора)"
+        )
         self.delete_btn.clicked.connect(self._delete_selected)
         buttons.addWidget(self.delete_btn)
 
@@ -128,6 +135,14 @@ class TeacherTestDialog(QDialog):
         self._update_buttons()
 
     # ------------------------------------------------------------------ data
+    @staticmethod
+    def _target_text(test: dict) -> str:
+        if test.get("target") == teacher_tests_repo.TARGET_STUDENT:
+            fio = str(test.get("target_student_fio") or "").strip() or "Ученик"
+            klass = str(test.get("target_class") or "").strip()
+            return f"{fio} ({klass})" if klass else fio
+        return "Весь класс"
+
     def _reload(self) -> None:
         self._tests = teacher_tests_repo.list_teacher_tests(_state.filepath)
         table = self.table
@@ -152,15 +167,18 @@ class TeacherTestDialog(QDialog):
                 )
             )
             table.setItem(row, 0, name_cell)
+            target_cell = QTableWidgetItem(self._target_text(test))
+            target_cell.setTextAlignment(Qt.AlignCenter)
+            table.setItem(row, 1, target_cell)
             count_cell = QTableWidgetItem(str(len(test.get("images") or tasks)))
             count_cell.setTextAlignment(Qt.AlignCenter)
-            table.setItem(row, 1, count_cell)
+            table.setItem(row, 2, count_cell)
             nums_cell = QTableWidgetItem(nums_text or "—")
             nums_cell.setTextAlignment(Qt.AlignCenter)
-            table.setItem(row, 2, nums_cell)
+            table.setItem(row, 3, nums_cell)
             created_cell = QTableWidgetItem(str(test.get("created_at", "—")))
             created_cell.setTextAlignment(Qt.AlignCenter)
-            table.setItem(row, 3, created_cell)
+            table.setItem(row, 4, created_cell)
         table.blockSignals(False)
         has_tests = bool(self._tests)
         table.setVisible(has_tests)
@@ -203,13 +221,15 @@ class TeacherTestDialog(QDialog):
         test = self._selected_test()
         if test is None:
             return
-        if not ask_yes_no(
+        from app.ui_qt.admin.window import PasswordDialog
+
+        password = PasswordDialog(
             self,
-            "Удалить вариант",
-            f"Удалить «{test.get('title', '—')}» из списка тестов для учителя?",
-            yes_text="Удалить",
-            no_text="Отмена",
-        ):
+            window_title="Удаление варианта",
+            header_text="🔐  Удаление варианта",
+            hint_text="Введите пароль администратора для удаления варианта:",
+        )
+        if password.exec() != QDialog.Accepted:
             return
         try:
             teacher_tests_repo.delete_teacher_test(

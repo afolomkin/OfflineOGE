@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import cabinet_rewards, plant_progress
+from app.core import cabinet_rewards, plant_progress, teacher_tests_repo
 from app.core.student_profile_repo import (
     SkillGroup,
     StudentProfile,
@@ -287,6 +287,8 @@ class StudentProfilePage(QWidget):
     logout_requested = Signal()
     login_requested = Signal()
     start_test_requested = Signal()
+    #: Личный вариант учителя: словарь варианта из teacher_tests.json.
+    teacher_test_requested = Signal(dict)
     #: 0 — разминка из нескольких слабых заданий, >0 — тренировка номера задания.
     practice_requested = Signal(int)
     practice_mistakes_requested = Signal(list)
@@ -400,6 +402,9 @@ class StudentProfilePage(QWidget):
         layout.addWidget(self._build_level(profile))
         layout.addWidget(self._build_growth(profile))
         layout.addWidget(self._build_today(profile))
+        teacher_card = self._build_teacher_variants(profile)
+        if teacher_card is not None:
+            layout.addWidget(teacher_card)
         layout.addWidget(self._build_cta(profile))
 
         columns = QHBoxLayout()
@@ -654,6 +659,96 @@ class StudentProfilePage(QWidget):
             seen.add(action[1])
             unique.append(action)
         return unique[:3]
+
+    def _build_teacher_variants(self, profile: StudentProfile) -> QWidget | None:
+        """Личные варианты учителя: ученик решает их как обычный тест."""
+        try:
+            tests = teacher_tests_repo.list_student_teacher_tests(
+                getattr(_state, "filepath", ""), profile.student_id
+            )
+        except Exception:  # noqa: BLE001 — файл вариантов не важнее кабинета
+            tests = []
+        if not tests:
+            return None
+
+        card = Card(margins=(18, 14, 18, 14), spacing=10)
+        card.body.addWidget(
+            _card_heading(
+                "Варианты от учителя",
+                "fa5s.clipboard-list",
+                "Личные задания: оценка и микронавыки сохранятся как в обычном тесте",
+            )
+        )
+        for test in tests:
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(10)
+
+            text = QVBoxLayout()
+            text.setContentsMargins(0, 0, 0, 0)
+            text.setSpacing(3)
+            text.addWidget(
+                _body(
+                    str(test.get("title") or "Вариант учителя"),
+                    Theme.TEXT_PRIMARY,
+                    bold=True,
+                )
+            )
+
+            count = len(test.get("images") or test.get("tasks") or [])
+            completion = teacher_tests_repo.student_completion(
+                test, profile.student_id
+            )
+            if completion:
+                score = int(completion.get("score") or 0)
+                total = int(completion.get("total") or 0)
+                grade = completion.get("grade") or "—"
+                details = f"Пройден {_fmt_date(completion.get('date'))} · "
+                details += f"оценка {grade}"
+                if total:
+                    details += f" · {score} из {total}"
+                text.addWidget(_caption(details, Theme.SUCCESS))
+            else:
+                created = str(test.get("created_at") or "")[:10]
+                text.addWidget(
+                    _caption(
+                        f"{count} заданий"
+                        + (f" · от {_fmt_date(created)}" if created else "")
+                    )
+                )
+            row.addLayout(text, 1)
+
+            if completion:
+                done = QLabel("✓ Пройден")
+                done.setStyleSheet(
+                    f"font-size: {Theme.FONT_SIZE_CAPTION}px; font-weight: 600;"
+                    f"color: {Theme.SUCCESS}; background: transparent;"
+                )
+                row.addWidget(done, alignment=Qt.AlignRight | Qt.AlignVCenter)
+            else:
+                run_btn = make_button(
+                    "Пройти", "primary", "fa5s.play", height=32
+                )
+                run_btn.setMinimumWidth(120)
+                run_btn.setToolTip(
+                    "Открыть вариант учителя. После сдачи оценка и "
+                    "микронавыки сохранятся как у обычного теста."
+                )
+                run_btn.clicked.connect(
+                    lambda _checked=False, item=dict(test): (
+                        self.teacher_test_requested.emit(item)
+                    )
+                )
+                row.addWidget(run_btn)
+
+            card.body.addLayout(row)
+        card.body.addWidget(
+            _caption(
+                "Этот вариант выдал учитель. Его задания не подбираются "
+                "автоматически, а результат попадает в журнал."
+            )
+        )
+        return card
 
     def _build_cta(self, profile: StudentProfile) -> QWidget:
         card = Card(margins=(20, 16, 20, 16), spacing=10)
