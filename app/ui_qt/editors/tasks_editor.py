@@ -61,6 +61,7 @@ from app.ui_qt.theme import Theme
 from app.ui_qt.bridge import app_bridge
 from app.ui_qt.db_write_progress import run_db_write
 from app.ui_qt.editors.task_dialogs import show_add_task_dialog, show_error_management_dialog
+from app.ui_qt.help.links import help_button
 
 
 #: Приоритеты микронавыков в задании и их веса (как в редакторе навыков).
@@ -170,6 +171,14 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
             "fa5s.book-open",
         )
         header_row = header.layout()
+
+        header_row.addWidget(
+            help_button(
+                "tasks_editor",
+                "Справка: как устроен редактор заданий",
+                parent=self,
+            )
+        )
 
         self.save_text_btn = make_button(
             "Применить текст", "primary", "fa5s.save", parent=self

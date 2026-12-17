@@ -45,6 +45,7 @@ from app.ui_qt.design.widgets import (
     page_background,
     summary_chip,
 )
+from app.ui_qt.help.links import help_button
 from app.ui_qt.stats.common import combo_style
 from app.ui_qt.student.plant_garden import build_garden, tests_left_text
 from app.ui_qt.theme import Theme
@@ -460,6 +461,14 @@ class StudentProfilePage(QWidget):
         header.layout().addWidget(xp_frame)
         header.layout().addWidget(tests_frame)
         header.layout().addWidget(solved_frame)
+
+        header.layout().addWidget(
+            help_button(
+                "cabinet",
+                "Справка: как читать «Мой прогресс»",
+                parent=self,
+            )
+        )
 
         refresh = make_button("Обновить", "ghost", "fa5s.sync-alt")
         refresh.clicked.connect(self.refresh)

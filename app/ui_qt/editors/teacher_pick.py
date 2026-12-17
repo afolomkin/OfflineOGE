@@ -184,7 +184,7 @@ class TeacherPickDialog(QDialog):
 
         header_row.addWidget(
             help_button(
-                "pick-variant",
+                "teacher_pick",
                 "Справка: как собрать вариант",
                 parent=self,
             )

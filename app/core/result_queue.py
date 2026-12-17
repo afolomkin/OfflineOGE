@@ -45,6 +45,7 @@ from app.core import (
     writer_lease,
 )
 from app.core.app_paths import atomic_write_text
+from app.core.messaging import insert_teacher_result_notice
 from app.core.self_update import log_update
 from app.core.utils import Utils
 
@@ -595,6 +596,27 @@ def apply_job(
 
             if plant:
                 _best_effort(conn, "стадия растения", _do_plant)
+
+            teacher_test = dict(job.get("teacher_test") or {})
+            if teacher_test and test_id:
+
+                def _send_teacher_notice() -> None:
+                    notice_student_id = int(record.get("student_id") or 0)
+                    if notice_student_id <= 0:
+                        return
+                    tasks_count = len(record.get("tasks") or {})
+                    insert_teacher_result_notice(
+                        conn,
+                        student_id=notice_student_id,
+                        test_id=test_id,
+                        title=str(teacher_test.get("title") or ""),
+                        score=int(record.get("total_score") or 0),
+                        total=tasks_count
+                        or int(record.get("total_score") or 0),
+                        grade=int(record.get("grade") or 0),
+                    )
+
+                _best_effort(conn, "письмо учителю", _send_teacher_notice)
 
             text = str(job.get("log") or "")
             conn.commit()

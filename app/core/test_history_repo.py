@@ -392,6 +392,41 @@ def find_by_client_uid(db_path: str, client_uid: str) -> int | None:
     return int(row[0]) if row else None
 
 
+def get_record(db_path: str, test_id: int) -> dict | None:
+    """Одна запись истории теста по id — для окна разбора из «Переписки».
+
+    Возвращает тот же набор полей, что :func:`iter_records`: задачи, балл,
+    оценку, ФИО и класс ученика из JOIN. ``None`` — записи нет.
+    """
+    try:
+        rid = int(test_id)
+    except (TypeError, ValueError):
+        return None
+    if rid <= 0 or not os.path.exists(db_path):
+        return None
+    conn = _connect(db_path)
+    try:
+        if not _table_exists(conn, db_path):
+            return None
+        row = conn.execute(
+            "SELECT th.id, th.student_id, th.test_date, th.duration, "
+            "th.total_score, th.grade, th.theory_total, th.computer_name, "
+            "th.tasks, COALESCE(s.klass,''), COALESCE(s.lname,''), "
+            "COALESCE(s.fname,''), COALESCE(s.och,''), "
+            "COALESCE(NULLIF(th.academic_year, ''), s.academic_year, ''), "
+            "COALESCE(th.blocked, 0), COALESCE(th.anti_cheat, ''), "
+            "COALESCE(th.finished_at, '') "
+            "FROM test_history th "
+            "LEFT JOIN students s ON s.id = th.student_id "
+            "WHERE th.id = ?",
+            (rid,),
+        ).fetchone()
+    except sqlite3.Error:
+        _reset_connection(db_path)
+        raise
+    return _row_to_record(row) if row is not None else None
+
+
 def _row_to_record(row: tuple) -> dict:
     (
         rid,

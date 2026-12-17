@@ -48,6 +48,7 @@ class MessageManager:
         """Сохраняет путь к SQLite-базе и инициализирует подключение."""
         self.db_path = db_path
         self._has_reply_column: bool | None = None
+        self._has_review_column: bool | None = None
 
     def get_connection(self):
         """Соединение из общего пула.
@@ -70,7 +71,16 @@ class MessageManager:
             }
         return self._has_reply_column
 
-    def send_message(self, student_id, sender_type, message_text, sender_id=None, task_image=None, reply_to_message_id=None):
+    def _review_column_exists(self, cursor) -> bool:
+        """Наличие колонки review_test_id (один PRAGMA на экземпляр)."""
+        if self._has_review_column is None:
+            cursor.execute("PRAGMA table_info(messages)")
+            self._has_review_column = "review_test_id" in {
+                column[1] for column in cursor.fetchall()
+            }
+        return self._has_review_column
+
+    def send_message(self, student_id, sender_type, message_text, sender_id=None, task_image=None, reply_to_message_id=None, review_test_id=None):
         """
         Отправка сообщения.
 
@@ -81,6 +91,8 @@ class MessageManager:
             sender_id: ID отправителя (для ученика)
             task_image: Относительный путь к изображению задания (например, "1/1_1234567.jpg")
             reply_to_message_id: ID сообщения, на которое отвечают (опционально)
+            review_test_id: id записи test_history для кнопки «Открыть решение»
+                (используется письмом о решённом варианте учителя)
 
         Returns:
             ID созданного сообщения
@@ -95,11 +107,15 @@ class MessageManager:
                 cursor.execute("ALTER TABLE messages ADD COLUMN reply_to_message_id INTEGER")
                 conn.commit()
                 self._has_reply_column = True
+            if not self._review_column_exists(cursor):
+                cursor.execute("ALTER TABLE messages ADD COLUMN review_test_id INTEGER")
+                conn.commit()
+                self._has_review_column = True
 
             cursor.execute("""
-                INSERT INTO messages (sender_type, sender_id, student_id, message_text, timestamp, is_read, task_image, reply_to_message_id)
-                VALUES (?, ?, ?, ?, ?, 0, ?, ?)
-            """, (sender_type, sender_id, student_id, message_text, timestamp, task_image, reply_to_message_id))
+                INSERT INTO messages (sender_type, sender_id, student_id, message_text, timestamp, is_read, task_image, reply_to_message_id, review_test_id)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
+            """, (sender_type, sender_id, student_id, message_text, timestamp, task_image, reply_to_message_id, review_test_id))
 
             message_id = cursor.lastrowid
             conn.commit()
@@ -127,15 +143,22 @@ class MessageManager:
             cursor = conn.cursor()
 
             has_reply = self._reply_column_exists(cursor)
+            has_review = self._review_column_exists(cursor)
+            review_m = (
+                "m.review_test_id" if has_review else "NULL AS review_test_id"
+            )
+            review_plain = (
+                "review_test_id" if has_review else "NULL AS review_test_id"
+            )
 
             if after_id is None:
                 # Без after_id нужны последние `limit` сообщений, а не первые:
                 # иначе в длинной переписке новые сообщения никогда не подгружаются.
                 if has_reply:
-                    cursor.execute("""
+                    cursor.execute(f"""
                         SELECT m.message_id, m.sender_type, m.sender_id, m.student_id,
                                m.message_text, m.timestamp, m.is_read, m.task_image,
-                               m.reply_to_message_id,
+                               m.reply_to_message_id, {review_m},
                                r.message_text as reply_to_text,
                                r.sender_type as reply_to_sender_type,
                                r.task_image as reply_to_task_image
@@ -150,9 +173,10 @@ class MessageManager:
                         ORDER BY m.timestamp ASC, m.message_id ASC
                     """, (student_id, limit))
                 else:
-                    cursor.execute("""
+                    cursor.execute(f"""
                         SELECT message_id, sender_type, sender_id, student_id,
-                               message_text, timestamp, is_read, task_image
+                               message_text, timestamp, is_read, task_image,
+                               {review_plain}
                         FROM (
                             SELECT message_id, sender_type, sender_id, student_id,
                                    message_text, timestamp, is_read, task_image
@@ -171,7 +195,7 @@ class MessageManager:
                     cursor.execute(f"""
                         SELECT m.message_id, m.sender_type, m.sender_id, m.student_id,
                                m.message_text, m.timestamp, m.is_read, m.task_image,
-                               m.reply_to_message_id,
+                               m.reply_to_message_id, {review_m},
                                r.message_text as reply_to_text,
                                r.sender_type as reply_to_sender_type,
                                r.task_image as reply_to_task_image
@@ -184,7 +208,8 @@ class MessageManager:
                 else:
                     cursor.execute(f"""
                         SELECT message_id, sender_type, sender_id, student_id,
-                               message_text, timestamp, is_read, task_image
+                               message_text, timestamp, is_read, task_image,
+                               {review_plain}
                         FROM messages
                         WHERE student_id = ?{after_sql}
                         ORDER BY timestamp ASC, message_id ASC
@@ -419,4 +444,74 @@ class MessageManager:
         except Exception:
             _rollback(conn)
             raise
+
+
+def insert_teacher_result_notice(
+    conn,
+    *,
+    student_id: int,
+    test_id: int,
+    title: str,
+    score: int,
+    total: int,
+    grade: int,
+) -> int:
+    """Пишет учителю письмо о решённом личном варианте.
+
+    Вызывается внутри транзакции сохранения результата: письмо и запись
+    теста появляются вместе. ``review_test_id`` ссылается на ``test_history``
+    — по нему в «Переписке» открывается окно разбора, как из журнала.
+
+    ``sender_type='student'`` выбран намеренно: письмо приходит в чат этого
+    ученика и показывает учителю счётчик непрочитанных. В кабинете ученика
+    такое письмо рисуется нейтральной заметкой (см. ``StudentChatWindow``).
+    """
+    title = (title or "").strip() or "Вариант учителя"
+    text = f"📬 Вариант «{title}» решён: {int(score)} из {int(total)}"
+    if int(grade):
+        text += f", оценка {int(grade)}"
+    text += "."
+
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    columns = {
+        str(row[1]) for row in conn.execute("PRAGMA table_info(messages)")
+    }
+    if "review_test_id" in columns:
+        # Повторная досылка того же результата не должна плодить письма.
+        row = conn.execute(
+            "SELECT message_id FROM messages WHERE review_test_id = ? LIMIT 1",
+            (int(test_id),),
+        ).fetchone()
+        if row is not None:
+            return int(row[0] or 0)
+    names = [
+        "sender_type",
+        "sender_id",
+        "student_id",
+        "message_text",
+        "timestamp",
+        "is_read",
+        "task_image",
+    ]
+    values: list[object] = [
+        "student",
+        int(student_id),
+        int(student_id),
+        text,
+        timestamp,
+        0,
+        None,
+    ]
+    if "reply_to_message_id" in columns:
+        names.append("reply_to_message_id")
+        values.append(None)
+    if "review_test_id" in columns:
+        names.append("review_test_id")
+        values.append(int(test_id))
+    placeholders = ", ".join("?" for _ in names)
+    cursor = conn.execute(
+        f"INSERT INTO messages ({', '.join(names)}) VALUES ({placeholders})",
+        tuple(values),
+    )
+    return int(cursor.lastrowid or 0)
 

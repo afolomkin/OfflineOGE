@@ -1,18 +1,21 @@
 """Справочная система для учителя.
 
-Текст справки живёт отдельно от интерфейса: темы лежат в ``topics``, окно
-умеет только показать выбранную. Кнопка «?» рядом с формой открывает тему
-по ``id`` — формулировки можно переписать, не задевая интерфейс.
+Тексты живут в отдельной базе ``help.db`` (см. ``app.core.help_repo``):
+правятся в «Администратор» → «Справка», а окна только спрашивают тему по
+ключу окна. Кнопка «?» появляется сама, когда для окна есть тема.
 """
 
-from app.ui_qt.help.links import help_button, open_help
-from app.ui_qt.help.topics import TOPICS, HelpTopic, find_topics, topic_by_id
+from app.ui_qt.help.links import help_button, open_help, refresh_help
+from app.ui_qt.help.service import topic_by_id, topic_for_window, topics
+from app.ui_qt.help.targets import TARGETS, HelpTarget
 
 __all__ = [
-    "TOPICS",
-    "HelpTopic",
-    "find_topics",
+    "TARGETS",
+    "HelpTarget",
     "help_button",
     "open_help",
+    "refresh_help",
     "topic_by_id",
+    "topic_for_window",
+    "topics",
 ]

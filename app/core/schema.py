@@ -13,10 +13,11 @@ import sqlite3
 
 #: 2 — добавлена колонка test_history.finished_at (момент сдачи);
 #: 3 — добавлена колонка tasks.active (задание участвует в тестах).
+#: 4 — добавлена колонка messages.review_test_id (ссылка на разбор теста).
 #: Под индексы версию не поднимаем: быстрый путь ``ensure_full_schema`` уже
 #: сверяет их имена по ``sqlite_master``, поэтому недособранная база уйдёт в
 #: полную миграцию сама, а готовая не заплатит ни одного лишнего запроса.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 #: Сколько ждать быструю проверку схемы. Если база занята, ждать 15 секунд
 #: на каждую таблицу бессмысленно: приложение должно открыться и показать
@@ -77,7 +78,8 @@ _MAIN_SCHEMA = (
         timestamp TEXT NOT NULL,
         is_read INTEGER DEFAULT 0,
         task_image TEXT,
-        reply_to_message_id INTEGER
+        reply_to_message_id INTEGER,
+        review_test_id INTEGER
     )
     """,
     """
@@ -411,6 +413,7 @@ def ensure_full_schema(base_path: str, *, timeout: float = 15.0) -> str:
             {
                 "task_image": "TEXT",
                 "reply_to_message_id": "INTEGER",
+                "review_test_id": "INTEGER",
             },
         )
 

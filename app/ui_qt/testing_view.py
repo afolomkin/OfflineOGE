@@ -86,7 +86,7 @@ class TestingView(QWidget):
         )
         header.layout().addWidget(
             help_button(
-                "testing-start",
+                "testing",
                 "Справка: как запустить тест",
                 parent=self,
             )

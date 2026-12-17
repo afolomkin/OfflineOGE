@@ -52,6 +52,7 @@ from app.ui_qt.design.widgets import (
     page_background,
     remove_window_close_button,
 )
+from app.ui_qt.help.links import help_button
 from app.ui_qt.stats.common import (
     build_filter_card,
     open_file,
@@ -179,6 +180,13 @@ class ClassSummaryPage(QWidget):
         # строкой, и таблица получает больше высоты.
         header_actions = header.layout()
         header_actions.setSpacing(8)
+        header_actions.addWidget(
+            help_button(
+                "class_stats",
+                "Справка: как читать статистику класса",
+                parent=self,
+            )
+        )
         refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt", height=32)
         refresh_btn.clicked.connect(self.refresh)
         journal_btn = make_button("Журнал", "primary", "fa5s.table", height=32)

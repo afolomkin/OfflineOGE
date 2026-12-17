@@ -1081,6 +1081,13 @@ class TestSession:
         if drafts:
             job["drafts"] = {str(k): v for k, v in drafts.items()}
             job["drafts_meta"] = dict(student_meta)
+        # Личный вариант учителя: писатель при сохранении запишет письмо
+        # учителю со ссылкой на разбор этого теста.
+        if self.teacher_test_id:
+            job["teacher_test"] = {
+                "id": self.teacher_test_id,
+                "title": self.teacher_test_title,
+            }
         return job
 
     def _save_result(self, job: dict) -> int | None:

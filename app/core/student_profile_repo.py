@@ -1199,6 +1199,16 @@ def _load_message_stats(
         " AND (TRIM(COALESCE(m.message_text, '')) <> ''"
         " OR COALESCE(m.task_image, '') <> '')"
     )
+    try:
+        message_columns = {
+            str(row[1]) for row in conn.execute("PRAGMA table_info(messages)")
+        }
+    except sqlite3.Error:
+        message_columns = set()
+    if "review_test_id" in message_columns:
+        # Письма о решённых вариантах учителя — служебные: они не должны
+        # засчитываться ученику как «отправленное сообщение» или «ответ».
+        where += " AND COALESCE(m.review_test_id, 0) = 0"
     year_range = _year_date_range(academic_year)
     params: list = []
     if year_range is not None:

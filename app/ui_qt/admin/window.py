@@ -51,6 +51,7 @@ NAV_ITEMS = (
     ("messages", "Переписка", "fa5s.envelope"),
     ("level_recalc", "Корректировка уровней", "fa5s.sliders-h"),
     ("level_reset", "Сброс к эталону", "fa5s.undo"),
+    ("help", "Справка", "fa5s.question-circle"),
     ("settings", "Настройка", "fa5s.cog"),
 )
 
@@ -75,6 +76,7 @@ PAGE_MODULES = {
     "messages": ("app.ui_qt.admin.messages", "MessagesPage"),
     "level_recalc": ("app.ui_qt.admin.level_recalc", "LevelRecalcPage"),
     "level_reset": ("app.ui_qt.admin.level_reset", "LevelResetPage"),
+    "help": ("app.ui_qt.admin.help_page", "HelpPage"),
     "settings": ("app.ui_qt.admin.settings_page", "SettingsPage"),
 }
 
@@ -95,6 +97,7 @@ def _preload_pages_for_build() -> None:
     import app.ui_qt.admin.deferred  # noqa: F401
     import app.ui_qt.admin.drafts  # noqa: F401
     import app.ui_qt.admin.health  # noqa: F401
+    import app.ui_qt.admin.help_page  # noqa: F401
     import app.ui_qt.admin.level_recalc  # noqa: F401
     import app.ui_qt.admin.level_reset  # noqa: F401
     import app.ui_qt.admin.logs  # noqa: F401

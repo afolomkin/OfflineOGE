@@ -3,11 +3,17 @@
 Окно немодальное: учитель может держать его рядом с формой и повторять
 шаги, а не закрывать справку при каждом действии. Поэтому здесь нет
 ``exec()`` — только ``show()``.
+
+Текст темы — HTML из базы справки: учитель форматирует его в админке и
+вставляет картинки. Картинки лежат в папке справки, поэтому документ
+получает базовый адрес этой папки.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+import os
+
+from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QDialog,
@@ -22,7 +28,8 @@ from PySide6.QtWidgets import (
 )
 
 from app.ui_qt.design.widgets import Card, make_button, page_background
-from app.ui_qt.help.topics import TOPICS, HelpTopic, find_topics, topic_by_id
+from app.ui_qt.help import service
+from app.ui_qt.help.targets import target_label
 from app.ui_qt.theme import Theme
 
 #: Отступ текста от края карточки — как у обычных подписей в окнах.
@@ -57,6 +64,27 @@ def _browser_qss() -> str:
     )
 
 
+def _document_stylesheet() -> str:
+    """Кегли и цвета текста темы; учитель задаёт только структуру и картинки."""
+    return (
+        f"h1 {{ font-size: {Theme.FONT_SIZE_XLARGE}px; font-weight: bold;"
+        f" color: {Theme.TEXT_PRIMARY}; margin: 2px 0 8px 0; }}"
+        f"h2 {{ font-size: {Theme.FONT_SIZE_BODY}px; font-weight: bold;"
+        f" color: {Theme.TEXT_PRIMARY}; margin: 12px 0 4px 0; }}"
+        f"h3 {{ font-size: {Theme.FONT_SIZE_NORMAL}px; font-weight: bold;"
+        f" color: {Theme.TEXT_PRIMARY}; margin: 10px 0 2px 0; }}"
+        f"p {{ font-size: {Theme.FONT_SIZE_BODY}px;"
+        f" color: {Theme.TEXT_SECONDARY}; margin: 4px 0; }}"
+        f"li {{ font-size: {Theme.FONT_SIZE_BODY}px;"
+        f" color: {Theme.TEXT_SECONDARY}; margin: 2px 0; }}"
+        f"b, strong {{ color: {Theme.TEXT_PRIMARY}; }}"
+        f"code {{ font-size: {Theme.FONT_SIZE_NORMAL}px;"
+        f" color: {Theme.TEXT_PRIMARY}; }}"
+        f"a {{ color: {Theme.PRIMARY}; }}"
+        f"img {{ margin: 6px 0; }}"
+    )
+
+
 def _drop_layout(layout) -> None:
     """Отпускает виджеты раскладки перед пересборкой окна."""
     while layout.count():
@@ -71,19 +99,8 @@ def _drop_layout(layout) -> None:
             _drop_layout(child)
 
 
-def _document_stylesheet() -> str:
-    """Кегли абзацев и списков; заголовки правит :meth:`HelpWindow._style_headings`."""
-    return (
-        f"p {{ font-size: {Theme.FONT_SIZE_BODY}px;"
-        f" color: {Theme.TEXT_SECONDARY}; margin: 4px 0; }}"
-        f"li {{ font-size: {Theme.FONT_SIZE_BODY}px;"
-        f" color: {Theme.TEXT_SECONDARY}; margin: 2px 0; }}"
-        f"strong {{ color: {Theme.TEXT_PRIMARY}; }}"
-    )
-
-
 class HelpWindow(QDialog):
-    """Справка: поиск и список тем, справа — текст выбранной темы."""
+    """Список тем и текст выбранной; живёт отдельно от формы."""
 
     def __init__(
         self,
@@ -97,10 +114,10 @@ class HelpWindow(QDialog):
         self.resize(860, 640)
         page_background(self)
 
+        self._topics: list = []
         self._topic_ids: list[str] = []
         self._build_ui()
-        self._fill_list(list(TOPICS))
-        self.show_topic(topic_id or TOPICS[0].id)
+        self.reload_topics(topic_id)
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
@@ -161,7 +178,6 @@ class HelpWindow(QDialog):
         close_btn.clicked.connect(self.close)
         layout.addWidget(close_btn, 0, Qt.AlignRight)
 
-    # -------------------------------------------------------------- topics
     def rebuild_ui(self) -> None:
         """Пересобирает окно под новую тему, сохраняя открытую тему.
 
@@ -179,10 +195,24 @@ class HelpWindow(QDialog):
         page_background(self)
         self._topic_ids = []
         self._build_ui()
-        self._fill_list(list(TOPICS))
-        self.show_topic(topic_id or TOPICS[0].id)
+        self.reload_topics(topic_id or None)
 
-    def _fill_list(self, topics: list[HelpTopic]) -> None:
+    # -------------------------------------------------------------- topics
+    def reload_topics(self, topic_id: str | None = None) -> None:
+        """Перечитывает базу справки: после правок в админке или смены темы."""
+        current = topic_id or self._selected_topic_id()
+        self._topics = service.topics()
+        self._fill_list(self._topics)
+        if not self._topics:
+            self.topic_title.setText("Справка пуста")
+            self.browser.setHtml(
+                "<p>Тем пока нет. Добавьте их в «Администратор» → «Справка».</p>"
+            )
+            return
+        wanted = current if current in self._topic_ids else self._topics[0].id
+        self.show_topic(wanted)
+
+    def _fill_list(self, topics: list) -> None:
         self.topic_list.blockSignals(True)
         self.topic_list.clear()
         self._topic_ids = []
@@ -190,6 +220,8 @@ class HelpWindow(QDialog):
             item = QListWidgetItem(topic.title)
             if topic.summary:
                 item.setToolTip(topic.summary)
+            elif topic.window_key:
+                item.setToolTip(target_label(topic.window_key))
             self.topic_list.addItem(item)
             self._topic_ids.append(topic.id)
         self.topic_list.blockSignals(False)
@@ -200,14 +232,24 @@ class HelpWindow(QDialog):
             return self._topic_ids[row]
         return ""
 
+    def _topic(self, topic_id: str):
+        for topic in self._topics:
+            if topic.id == str(topic_id or ""):
+                return topic
+        return None
+
     def show_topic(self, topic_id: str) -> bool:
         """Показывает тему по идентификатору; ``False`` — такой нет."""
-        topic = topic_by_id(topic_id)
+        topic = self._topic(topic_id)
         if topic is None:
             return False
-        row = self._topic_ids.index(topic.id) if topic.id in self._topic_ids else -1
+        row = (
+            self._topic_ids.index(topic.id)
+            if topic.id in self._topic_ids
+            else -1
+        )
         if row < 0:
-            self._fill_list(list(TOPICS))
+            self._fill_list(self._topics)
             row = self._topic_ids.index(topic.id)
         if self.topic_list.currentRow() != row:
             self.topic_list.setCurrentRow(row)
@@ -215,18 +257,22 @@ class HelpWindow(QDialog):
             self._render(topic)
         return True
 
-    def _render(self, topic: HelpTopic) -> None:
+    def _render(self, topic) -> None:
         self.topic_title.setText(topic.title)
-        self.browser.setMarkdown(topic.body)
+        folder = service.images_dir()
+        if folder and os.path.isdir(folder):
+            self.browser.setSearchPaths([folder])
+            self.browser.document().setBaseUrl(QUrl.fromLocalFile(folder + os.sep))
+        self.browser.setHtml(topic.body_html or "<p>В этой теме пока нет текста.</p>")
         self._style_headings()
 
     def _style_headings(self) -> None:
-        """Выравнивает кегль заголовков Markdown под остальные подписи окон.
+        """Выравнивает кегль заголовков под остальные подписи окон.
 
-        Импортёр Markdown задаёт заголовкам уровень блока, а размер считает
-        сам при отрисовке — в 1,4–1,8 раза крупнее текста. Уровень снимаем и
-        ставим размер и отступы явно, иначе разделы справки выглядят как
-        заголовки страницы.
+        Импортёр HTML задаёт заголовкам уровень блока и множитель кегля:
+        простое правило ``h2 {font-size}`` его не перебивает, а размер
+        выходит в 1,5–2 раза крупнее текста. Уровень снимаем и ставим
+        размер и отступы явно.
         """
         document = self.browser.document()
         cursor = QTextCursor(document)
@@ -237,16 +283,18 @@ class HelpWindow(QDialog):
             if level:
                 block_format = block.blockFormat()
                 block_format.setHeadingLevel(0)
-                block_format.setTopMargin(12 if level == 1 else 10)
-                block_format.setBottomMargin(2)
+                block_format.setTopMargin(12 if level <= 2 else 8)
+                block_format.setBottomMargin(4)
                 format = QTextCharFormat()
                 font = QFont(self.browser.font())
-                font.setPointSizeF((18 if level == 1 else 15) * 0.75)
+                font.setPixelSize(
+                    Theme.FONT_SIZE_XLARGE if level == 1 else Theme.FONT_SIZE_LARGE
+                )
                 font.setBold(True)
                 format.setFont(font)
                 format.setForeground(QColor(Theme.TEXT_PRIMARY))
-                # Импортёр Markdown держит множитель кегля заголовка отдельным
-                # свойством: без него размер умножается поверх нашего.
+                # Множитель кегля заголовка: без него размер умножается
+                # поверх нашего.
                 format.clearProperty(QTextFormat.FontSizeAdjustment)
                 cursor.setBlockFormat(block_format)
                 cursor.setBlockCharFormat(format)
@@ -259,19 +307,20 @@ class HelpWindow(QDialog):
     def _on_row_changed(self, row: int) -> None:
         if not (0 <= row < len(self._topic_ids)):
             return
-        topic = topic_by_id(self._topic_ids[row])
+        topic = self._topic(self._topic_ids[row])
         if topic is not None:
             self._render(topic)
 
     def _on_search_changed(self, text: str) -> None:
-        found = find_topics(text)
+        found = service.search_topics(text)
         current = self._selected_topic_id()
+        self._topics = found
         self._fill_list(found)
         if not found:
             self.topic_title.setText("Ничего не найдено")
-            self.browser.setMarkdown(
-                "Попробуйте другое слово: например, «подбор», «вариант» "
-                "или «черновик»."
+            self.browser.setHtml(
+                "<p>Попробуйте другое слово: например, «подбор», «вариант» "
+                "или «черновик».</p>"
             )
             return
         wanted = current if current in self._topic_ids else found[0].id

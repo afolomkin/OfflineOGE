@@ -657,6 +657,21 @@ class MessagesPage(QWidget):
             )
             bl.addWidget(text)
 
+        review_test_id = msg.get("review_test_id")
+        if review_test_id:
+            review_btn = make_button(
+                "Открыть решение", "success", "fa5s.search", height=30
+            )
+            review_btn.setToolTip(
+                "Открыть окно проверки: задания, ответы и черновики ученика"
+            )
+            review_btn.clicked.connect(
+                lambda _checked=False, tid=int(review_test_id): self._open_review(
+                    tid
+                )
+            )
+            bl.addWidget(review_btn, 0, Qt.AlignLeft)
+
         timestamp = str(msg.get("timestamp", ""))
         try:
             time_str = datetime.strptime(timestamp, "%Y-%m-%d %H:%M:%S").strftime("%H:%M")
@@ -711,6 +726,55 @@ class MessagesPage(QWidget):
         viewer.show()
         viewer.raise_()
         viewer.activateWindow()
+
+    def _open_review(self, test_id: int) -> None:
+        """Открывает окно проверки по ссылке из письма о варианте.
+
+        Окно то же, что из журнала: задания, ответы, черновики и заметки
+        учителя поверх решения.
+        """
+        from app.core import test_history_repo
+
+        try:
+            record = test_history_repo.get_record(self.db_path, int(test_id))
+        except sqlite3.Error as exc:
+            QMessageBox.warning(
+                self,
+                "Не удалось открыть решение",
+                f"База недоступна:\n{exc}",
+            )
+            return
+        if record is None:
+            QMessageBox.information(
+                self,
+                "Решение не найдено",
+                "Запись теста ещё не сохранена в базу или была удалена.",
+            )
+            return
+
+        student_name = " ".join(
+            part
+            for part in (
+                record.get("lname"),
+                record.get("fname"),
+                record.get("och"),
+            )
+            if part
+        ).strip()
+        test_info = {
+            "test_id": record.get("id"),
+            "student_id": record.get("student_id"),
+            "variant_num": str(record.get("id") or ""),
+            "student_name": student_name,
+            "klass": record.get("klass") or "",
+            "test_date": record.get("test_date") or "",
+            "total_score": record.get("total_score") or 0,
+            "grade": record.get("grade") or 0,
+            "tasks": record.get("tasks") or {},
+        }
+        from app.ui_qt.bridge import app_bridge
+
+        app_bridge.open_draft_review.emit(test_info, 0)
 
     def _scroll_to_bottom(self) -> None:
         def _do() -> None:

@@ -281,7 +281,12 @@ class StudentChatWindow(QMainWindow):
         for idx, msg in enumerate(messages):
             if first_unread_idx is not None and idx == first_unread_idx:
                 self._messages_layout.addWidget(self._make_unread_separator())
-            self._messages_layout.addWidget(self._make_bubble(msg))
+            widget = (
+                self._make_review_notice(msg)
+                if msg.get("review_test_id")
+                else self._make_bubble(msg)
+            )
+            self._messages_layout.addWidget(widget)
             message_id = int(msg["message_id"])
             self.loaded_message_ids.add(message_id)
             self._last_message_id = max(self._last_message_id, message_id)
@@ -317,7 +322,12 @@ class StudentChatWindow(QMainWindow):
             message_id = int(msg["message_id"])
             if message_id in self.loaded_message_ids:
                 continue
-            self._messages_layout.addWidget(self._make_bubble(msg))
+            widget = (
+                self._make_review_notice(msg)
+                if msg.get("review_test_id")
+                else self._make_bubble(msg)
+            )
+            self._messages_layout.addWidget(widget)
             self.loaded_message_ids.add(message_id)
             self._last_message_id = max(self._last_message_id, message_id)
         self._scroll_to_bottom()
@@ -334,6 +344,66 @@ class StudentChatWindow(QMainWindow):
             "background: transparent;"
         )
         vl.addWidget(label)
+        return container
+
+    def _make_review_notice(self, msg: dict) -> QWidget:
+        """Служебная заметка о том, что результат варианта ушёл учителю.
+
+        Письмо хранится как сообщение ученика (так учитель видит его в своём
+        чате и в счётчике непрочитанных), но ученику показывается нейтральной
+        плашкой, а не его собственным пузырём.
+        """
+        container = QFrame()
+        container.setStyleSheet("background: transparent;")
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(10, 6, 10, 6)
+        layout.addStretch(1)
+
+        notice = QFrame()
+        notice.setMaximumWidth(520)
+        notice.setStyleSheet(
+            f"QFrame {{ background-color: {Theme.BG_PANEL};"
+            f" border: 1px solid {Theme.BORDER};"
+            f" border-radius: {Theme.RADIUS_MD}px; }}"
+            "QLabel { background: transparent; }"
+        )
+        inner = QVBoxLayout(notice)
+        inner.setContentsMargins(12, 8, 12, 8)
+        inner.setSpacing(2)
+
+        text = QLabel(
+            str(
+                msg.get("message_text")
+                or "Результат варианта отправлен учителю."
+            )
+        )
+        text.setWordWrap(True)
+        text.setAlignment(Qt.AlignCenter)
+        text.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px;"
+            f" color: {Theme.TEXT_SECONDARY};"
+        )
+        inner.addWidget(text)
+
+        timestamp = str(msg.get("timestamp", ""))
+        try:
+            from datetime import datetime
+
+            time_str = datetime.strptime(
+                timestamp, "%Y-%m-%d %H:%M:%S"
+            ).strftime("%H:%M")
+        except Exception:
+            time_str = ""
+        if time_str:
+            time_label = QLabel(time_str)
+            time_label.setAlignment(Qt.AlignCenter)
+            time_label.setStyleSheet(
+                f"font-size: 10px; color: {Theme.TEXT_TERTIARY};"
+            )
+            inner.addWidget(time_label)
+
+        layout.addWidget(notice)
+        layout.addStretch(1)
         return container
 
     def _make_bubble(self, msg: dict) -> QWidget:
