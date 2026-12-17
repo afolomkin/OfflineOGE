@@ -17,6 +17,7 @@ from html import escape
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QHBoxLayout,
     QLabel,
@@ -116,14 +117,42 @@ class HelpWindow(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Справка")
         self.setModal(False)
-        self.setMinimumSize(560, 380)
-        self.resize(860, 640)
+        self.setMinimumSize(720, 480)
         page_background(self)
 
         self._topics: list = []
         self._topic_ids: list[str] = []
         self._build_ui()
+        self._fit_to_screen(parent)
         self.reload_topics(topic_id)
+
+    def _fit_to_screen(self, parent: QWidget | None = None) -> None:
+        """Разворачивает справку почти на весь экран — 95% доступной области.
+
+        Текст тем длинный, с картинками и списками: в окне 860×640 его
+        приходится листать в двух местах сразу. Размер считается от экрана,
+        на котором открыта форма, а не от её собственного окна, иначе
+        маленькая форма тянула бы справку за собой.
+        """
+        screen = None
+        if parent is not None:
+            try:
+                screen = parent.screen()
+            except RuntimeError:  # родитель уже удалён
+                screen = None
+        if screen is None:
+            screen = QApplication.primaryScreen()
+        if screen is None:
+            self.resize(1100, 760)
+            return
+        area = screen.availableGeometry()
+        width = min(area.width(), max(720, int(area.width() * 0.95)))
+        height = min(area.height(), max(480, int(area.height() * 0.95)))
+        self.resize(width, height)
+        self.move(
+            area.x() + max(0, (area.width() - width) // 2),
+            area.y() + max(0, (area.height() - height) // 2),
+        )
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
@@ -148,8 +177,8 @@ class HelpWindow(QDialog):
         body.setSpacing(10)
 
         left = Card(margins=(12, 10, 12, 10), spacing=8)
-        left.setMinimumWidth(230)
-        left.setMaximumWidth(280)
+        left.setMinimumWidth(260)
+        left.setMaximumWidth(340)
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("Поиск: подбор, буфер, черновик…")
         self.search_input.setClearButtonEnabled(True)

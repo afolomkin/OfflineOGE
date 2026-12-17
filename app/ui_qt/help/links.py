@@ -12,7 +12,7 @@ from __future__ import annotations
 import weakref
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 from app.ui_qt.design.widgets import make_icon_button
 from app.ui_qt.help import service
@@ -30,6 +30,37 @@ def _top_level(widget: QWidget | None) -> QWidget | None:
     while widget is not None and widget.parentWidget() is not None:
         widget = widget.parentWidget()
     return widget
+
+
+def _desired_parent(parent: QWidget | None) -> QWidget | None:
+    """Кому подчинить справку: активной модальной форме, если она есть.
+
+    Немодальное окно, открытое из модальной формы, Qt считает чужим и
+    блокирует: оно уходит за форму и не принимает щелчки. Ребёнок модальной
+    формы входит в её группу окон — остаётся сверху и работает.
+    """
+    modal = QApplication.activeModalWidget()
+    if modal is not None:
+        return modal
+    return _top_level(parent)
+
+
+def _current_parent(window: HelpWindow) -> QWidget | None:
+    try:
+        return window.parentWidget()
+    except RuntimeError:  # окно уже удалено
+        return None
+
+
+def _discard_window(window: HelpWindow) -> None:
+    """Прячет справку, открытую при другом родителе, и готовит её к удалению."""
+    global _window
+    _window = None
+    try:
+        window.hide()
+        window.deleteLater()
+    except RuntimeError:
+        pass
 
 
 def _reset_window(*_args) -> None:
@@ -65,10 +96,17 @@ def open_help(
         topic = service.topic_by_id(topic_id)
     elif window_key:
         topic = service.topic_for_window(window_key)
+    parent_widget = _desired_parent(parent)
     window = _live_window()
+    if window is not None and _current_parent(window) is not parent_widget:
+        # Справка была открыта из главного окна, а теперь нажата в модальной
+        # форме. Пересоздаём её внутри этой формы: иначе модальность держит
+        # справку за формой и не пропускает к ней щелчки.
+        _discard_window(window)
+        window = None
     if window is None:
         window = HelpWindow(
-            topic.id if topic is not None else None, _top_level(parent)
+            topic.id if topic is not None else None, parent_widget
         )
         window.finished.connect(_reset_window)
         _window = window
