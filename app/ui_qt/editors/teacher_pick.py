@@ -206,16 +206,24 @@ class TeacherPickDialog(QDialog):
 
         layout.addWidget(self._build_filter_bar())
 
+        left_splitter = QSplitter(Qt.Vertical)
+        left_splitter.setHandleWidth(8)
+        left_splitter.setChildrenCollapsible(False)
+        left_splitter.addWidget(self._build_bank_card())
+        left_splitter.addWidget(self._build_preview_column())
+        left_splitter.setStretchFactor(0, 3)
+        left_splitter.setStretchFactor(1, 2)
+        left_splitter.setSizes([520, 300])
+        self.left_splitter = left_splitter
+
         splitter = QSplitter(Qt.Horizontal)
         splitter.setHandleWidth(8)
         splitter.setChildrenCollapsible(False)
-        splitter.addWidget(self._build_bank_card())
-        splitter.addWidget(self._build_preview_column())
+        splitter.addWidget(left_splitter)
         splitter.addWidget(self._build_pick_card())
         splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 3)
-        splitter.setStretchFactor(2, 2)
-        splitter.setSizes([560, 540, 380])
+        splitter.setStretchFactor(1, 2)
+        splitter.setSizes([980, 440])
         self.splitter = splitter
         layout.addWidget(splitter, 1)
 
@@ -560,7 +568,7 @@ class TeacherPickDialog(QDialog):
     def _build_preview_column(self) -> Card:
         """Колонка просмотра: изображение задания и таблица микронавыков."""
         card = Card(margins=(12, 10, 12, 10), spacing=8)
-        card.setMinimumWidth(320)
+        card.setMinimumHeight(220)
 
         head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
@@ -575,12 +583,19 @@ class TeacherPickDialog(QDialog):
         head.addWidget(self.preview_num_badge)
         card.body.addLayout(head)
 
-        self.preview_label = ImagePreviewLabel(min_size=(220, 190))
+        body_row = QHBoxLayout()
+        body_row.setContentsMargins(0, 0, 0, 0)
+        body_row.setSpacing(12)
+
+        left_col = QVBoxLayout()
+        left_col.setContentsMargins(0, 0, 0, 0)
+        left_col.setSpacing(6)
+        self.preview_label = ImagePreviewLabel(min_size=(220, 150))
         self.preview_label.clicked.connect(self._open_preview)
         self.preview_label.show_message(
             "Выберите задание в банке —\nздесь появится изображение"
         )
-        card.body.addWidget(self.preview_label, 1)
+        left_col.addWidget(self.preview_label, 1)
 
         self.preview_name_label = QLabel("Задание не выбрано")
         self.preview_name_label.setWordWrap(True)
@@ -591,7 +606,7 @@ class TeacherPickDialog(QDialog):
             f"font-size: 12px; color: {Theme.TEXT_PRIMARY};"
             "background: transparent;"
         )
-        card.body.addWidget(self.preview_name_label)
+        left_col.addWidget(self.preview_name_label)
 
         properties = QHBoxLayout()
         properties.setContentsMargins(0, 0, 0, 0)
@@ -614,8 +629,12 @@ class TeacherPickDialog(QDialog):
         )
         properties.addWidget(self.preview_status_label)
         properties.addStretch(1)
-        card.body.addLayout(properties)
+        left_col.addLayout(properties)
+        body_row.addLayout(left_col, 4)
 
+        right_col = QVBoxLayout()
+        right_col.setContentsMargins(0, 0, 0, 0)
+        right_col.setSpacing(6)
         skills_head = QHBoxLayout()
         skills_head.setContentsMargins(0, 0, 0, 0)
         skills_head.setSpacing(6)
@@ -629,7 +648,7 @@ class TeacherPickDialog(QDialog):
             "Сколько микронавыков отмечено у задания"
         )
         skills_head.addWidget(self.preview_skills_badge)
-        card.body.addLayout(skills_head)
+        right_col.addLayout(skills_head)
 
         self.preview_skills_table = make_table(
             ["Микронавык", "Приоритет"], parent=self
@@ -648,7 +667,7 @@ class TeacherPickDialog(QDialog):
         skills_header.setSectionResizeMode(0, QHeaderView.Stretch)
         skills_header.setSectionResizeMode(1, QHeaderView.Fixed)
         self.preview_skills_table.setColumnWidth(1, 100)
-        card.body.addWidget(self.preview_skills_table, 1)
+        right_col.addWidget(self.preview_skills_table, 1)
 
         self.preview_skills_empty = QLabel(
             "У задания не отмечены микронавыки"
@@ -660,7 +679,10 @@ class TeacherPickDialog(QDialog):
             "background: transparent; padding: 12px;"
         )
         self.preview_skills_empty.setVisible(False)
-        card.body.addWidget(self.preview_skills_empty, 1)
+        right_col.addWidget(self.preview_skills_empty, 1)
+        body_row.addLayout(right_col, 3)
+
+        card.body.addLayout(body_row, 1)
 
         self._preview_path = ""
         return card
