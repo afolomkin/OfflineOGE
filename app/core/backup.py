@@ -91,6 +91,12 @@ KEEP_LOGS = 4
 #: Файлы, которые имеет смысл сохранять: основная база, черновики и журнал.
 DATABASES = ("database.db", "drafts.db", "logs.db")
 
+#: Свежая копия ``database.db`` годится как страховка перед миграцией:
+#: содержимое базы за эти минуты не меняется настолько, чтобы копировать её
+#: ещё раз. Так соседние компьютеры, стартующие одновременно, не снимают
+#: одну и ту же копию по очереди.
+MIGRATION_BACKUP_FRESH_SECONDS = 10 * 60.0
+
 
 @dataclass(frozen=True)
 class BackupResult:
@@ -195,13 +201,25 @@ def verify_backup(path: str) -> tuple[bool, str]:
     return True, "ok"
 
 
-def _copy_sqlite(source: str, target: str) -> None:
+def _copy_sqlite(
+    source: str,
+    target: str,
+    *,
+    pages: int = 100,
+    sleep: float = 0.05,
+) -> None:
     """Копирует базу через backup API, проверяет её и только потом публикует.
 
     Копия пишется в ``<target>.part``; после ``PRAGMA quick_check`` файл
     атомарно переименовывается в ``target``. При любой ошибке (включая
     прерывание) ``.part`` удаляется, поэтому оборванная копия не остаётся
     в папке ``backup`` и не считается валидной.
+
+    ``pages``/``sleep`` — размер шага backup API. Для небольшой
+    ``database.db`` перед миграцией копия снимается одним шагом
+    (``pages=0``): исходная база остаётся занятой на чтение минимальное
+    время. Большие базы по расписанию копируются порциями, чтобы не
+    держать блокировку всё время передачи по сети.
     """
     os.makedirs(os.path.dirname(target), exist_ok=True)
     part = target + PART_SUFFIX
@@ -216,7 +234,7 @@ def _copy_sqlite(source: str, target: str) -> None:
         try:
             dst = sqlite3.connect(part)
             try:
-                src.backup(dst, pages=100, sleep=0.05)
+                src.backup(dst, pages=pages, sleep=sleep)
             finally:
                 dst.close()
         finally:
@@ -519,6 +537,68 @@ def create_backup(
             _release_lock(lock_path)
 
 
+def create_migration_backup(
+    base_path: str, *, keep: int = KEEP_BACKUPS
+) -> BackupResult:
+    """Страховочная копия только ``database.db`` перед сменой схемы.
+
+    Миграция схемы меняет только основную базу. Копировать перед ней
+    ``drafts.db`` и ``logs.db`` нельзя: черновики бывают в сотни мегабайт, и
+    на сетевой папке их копирование с ``quick_check`` занимало минуты, всё
+    это время удерживая базу и не показывая окна. Здесь снимается один файл,
+    одним шагом backup API: исходная база занята только на чтение и только
+    на время копирования.
+
+    Свежая копия (моложе :data:`MIGRATION_BACKUP_FRESH_SECONDS`) не
+    дублируется: если её только что сделал соседний компьютер, она уже
+    защищает те же данные. Ошибка копии не отменяет миграцию — сама
+    миграция выполняется одной транзакцией и откатывается при сбое; но
+    ошибка возвращается в :class:`BackupResult`, чтобы её записали в журнал.
+    """
+    if not base_path:
+        return BackupResult(skipped="папка данных не задана")
+    if not os.path.isdir(base_path):
+        return BackupResult(error=f"папка данных недоступна: {base_path}")
+    source = _database_path(base_path)
+    if not os.path.isfile(source):
+        return BackupResult(skipped="база не найдена")
+
+    directory = backup_dir(base_path)
+    try:
+        os.makedirs(directory, exist_ok=True)
+    except OSError as exc:
+        return BackupResult(error=f"не удалось создать папку backup: {exc}")
+    _cleanup_stale_parts(directory)
+
+    previous = latest_backup(base_path)
+    if previous is not None:
+        age = time.time() - previous.modified
+        if 0 <= age < MIGRATION_BACKUP_FRESH_SECONDS:
+            return BackupResult(skipped="свежая копия базы уже есть")
+
+    lock_path = _acquire_lock(directory)
+    if lock_path is None:
+        return BackupResult(skipped="копия уже создаётся другим запуском")
+
+    created: list[str] = []
+    removed: list[str] = []
+    try:
+        target = _unique_target(directory, "database", _stamp())
+        try:
+            # Один шаг без пауз: копия основной базы (единицы мегабайт)
+            # снимается быстро, и блокировка чтения не растягивается.
+            _copy_sqlite(source, target, pages=0, sleep=0.0)
+        except (sqlite3.Error, OSError) as exc:
+            return BackupResult(
+                error=f"не удалось скопировать database.db: {exc}"
+            )
+        created.append(target)
+        removed.extend(_prune(directory, "database", keep))
+        return BackupResult(created=tuple(created), removed=tuple(removed))
+    finally:
+        _release_lock(lock_path)
+
+
 #: Разброс старта обслуживания (секунды): копии класса не лезут в базу разом.
 STARTUP_JITTER_SECONDS = 8.0
 
@@ -792,6 +872,7 @@ __all__ = [
     "DRAFTS_MAX_BACKUP_BYTES",
     "KEEP_BACKUPS",
     "KEEP_DRAFTS",
+    "MIGRATION_BACKUP_FRESH_SECONDS",
     "MIN_INTERVAL_HOURS",
     "PART_STALE_SECONDS",
     "PART_SUFFIX",
@@ -802,6 +883,7 @@ __all__ = [
     "check_integrity",
     "cleanup_stale_parts",
     "create_backup",
+    "create_migration_backup",
     "latest_backup",
     "list_backups",
     "restore_from_backup",

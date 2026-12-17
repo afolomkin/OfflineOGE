@@ -6,11 +6,12 @@ import os
 import shutil
 import sqlite3
 import sys
+import time
 from datetime import date, datetime
 
 from app.core import db_guard, drafts_repo, log_repo, program_sync, settings_repo
 from app.core.app_paths import app_base_dir, validate_data_folder
-from app.core.backup import create_backup
+from app.core.backup import create_migration_backup
 from app.core.db_pool import sqlite_uri
 from app.core.schema import SCHEMA_VERSION, ensure_full_schema, schema_version
 from app.core.subject_profile import (
@@ -362,26 +363,35 @@ def create_subject_workspace(
 
 
 def _maintain_before_migration(base_path: str) -> None:
-    """Резервная копия базы только перед реальной миграцией схемы.
+    """Резервная копия основной базы только перед реальной миграцией схемы.
 
     При обычном запуске ничего не копируется и не проверяется: на сетевой
     папке суточная копия и ``quick_check`` читали всю базу (замер — 2,2 с)
     на каждом старте у каждого компьютера. Копию вручную можно сделать в
     «Админка → Здоровье базы»; обязательная страховка остаётся только перед
     сменой версии схемы, когда база действительно будет изменена.
+
+    Копируется только ``database.db``: миграция не трогает ``drafts.db`` и
+    ``logs.db``, а их копирование на сетевой папке занимало минуты и всё это
+    время удерживало базу. Свежая копия не дублируется (см.
+    :func:`app.core.backup.create_migration_backup`).
     """
     try:
         if schema_version(base_path) >= SCHEMA_VERSION:
             return
-        result = create_backup(base_path, force=True)
+        started = time.monotonic()
+        result = create_migration_backup(base_path)
+        elapsed = time.monotonic() - started
     except Exception as exc:
         print(f"[workspace] копия перед миграцией: {exc}")
         return
     if result.created:
         names = ", ".join(os.path.basename(path) for path in result.created)
-        print(f"[backup] созданы копии: {names}")
+        print(f"[backup] копия перед миграцией за {elapsed:.1f} с: {names}")
     elif result.error:
         print(f"[backup] {result.error}")
+    elif result.skipped:
+        print(f"[backup] копия перед миграцией пропущена: {result.skipped}")
 
 
 

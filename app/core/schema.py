@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import time
 
 #: 2 — добавлена колонка test_history.finished_at (момент сдачи);
 #: 3 — добавлена колонка tasks.active (задание участвует в тестах).
@@ -314,6 +315,11 @@ def ensure_full_schema(base_path: str, *, timeout: float = 15.0) -> str:
 
     ``DbBusy`` — база занята другой копией: полную миграцию не начинаем,
     иначе каждый ``CREATE TABLE IF NOT EXISTS`` ждёт весь ``timeout``.
+
+    Вся миграция идёт одной транзакцией ``BEGIN IMMEDIATE``: при сбое
+    откатываются и изменения схемы, и ``user_version``. База не остаётся
+    наполовину обновлённой, поэтому следующая попытка начинает с чистого
+    состояния, а не повторяет половину работы.
     """
     os.makedirs(base_path, exist_ok=True)
     db_path = database_path(base_path)
@@ -356,15 +362,10 @@ def ensure_full_schema(base_path: str, *, timeout: float = 15.0) -> str:
                         except sqlite3.Error:
                             pass
                     return db_path
-                # Схема устарела: сейчас начнётся полная миграция. Проверяем,
-                # можно ли вообще начать запись, иначе первый же CREATE будет
-                # ждать весь ``timeout`` (15 с) — а база занята надолго.
-                try:
-                    probe.execute("BEGIN IMMEDIATE")
-                    probe.execute("ROLLBACK")
-                except sqlite3.OperationalError as exc:
-                    if _is_busy_error(exc):
-                        raise DbBusy(str(exc)) from exc
+                # Схема устарела. Миграция ниже сама возьмёт блокировку
+                # записи и дождётся соседнюю копию: предварительная проба
+                # ``BEGIN IMMEDIATE`` с коротким таймаутом обрывала запуск,
+                # если другая копия как раз завершала миграцию.
             finally:
                 probe.close()
         except sqlite3.OperationalError as exc:
@@ -372,65 +373,99 @@ def ensure_full_schema(base_path: str, *, timeout: float = 15.0) -> str:
                 raise DbBusy(str(exc)) from exc
         except (sqlite3.Error, TypeError, ValueError):
             pass
-    conn = sqlite3.connect(db_path, timeout=timeout)
+
+    started = time.monotonic()
+    before_version = 0
+    conn = sqlite3.connect(db_path, timeout=timeout, isolation_level=None)
     try:
-        for statement in _MAIN_SCHEMA:
-            conn.execute(statement)
-
-        students_added = _add_columns(conn, "students", _STUDENTS_COLUMNS)
-        if "plant_stage" in students_added:
-            conn.execute(
-                """
-                UPDATE students SET plant_stage = (
-                    SELECT CASE WHEN COUNT(*) > 28 THEN 28 ELSE COUNT(*) END
-                    FROM test_history
-                    WHERE test_history.student_id = students.id
-                    AND test_history.grade > 2
+        try:
+            # Одна явная транзакция на всю миграцию: DDL и обновления данных
+            # либо применяются все вместе, либо откатываются. Так сбой на
+            # середине не оставляет базу с наполовину новой схемой и старым
+            # ``user_version`` — именно это раньше заставляло миграцию
+            # повторяться при каждом запуске.
+            conn.execute("BEGIN IMMEDIATE")
+            before_version = int(
+                conn.execute("PRAGMA user_version").fetchone()[0]
+            )
+            # Пока ждали блокировку, соседняя копия могла уже обновить схему.
+            # Повторно проверяем версию под записью: тогда полная миграция не
+            # выполняется второй раз и блокировка отпускается сразу.
+            if before_version >= SCHEMA_VERSION:
+                conn.execute("ROLLBACK")
+                print(
+                    f"[schema] миграцию выполнила другая копия: "
+                    f"версия {before_version}"
                 )
-                """
+                return db_path
+
+            for statement in _MAIN_SCHEMA:
+                conn.execute(statement)
+
+            students_added = _add_columns(conn, "students", _STUDENTS_COLUMNS)
+            if "plant_stage" in students_added:
+                conn.execute(
+                    """
+                    UPDATE students SET plant_stage = (
+                        SELECT CASE WHEN COUNT(*) > 28 THEN 28 ELSE COUNT(*) END
+                        FROM test_history
+                        WHERE test_history.student_id = students.id
+                        AND test_history.grade > 2
+                    )
+                    """
+                )
+
+            history_added = _add_columns(conn, "test_history", _TEST_HISTORY_COLUMNS)
+            if "finished_at" in history_added:
+                _backfill_finished_at(conn, base_path)
+            if "academic_year" in history_added:
+                conn.execute(
+                    """
+                    UPDATE test_history
+                    SET academic_year = COALESCE(
+                        (SELECT students.academic_year FROM students
+                         WHERE students.id = test_history.student_id),
+                        ''
+                    )
+                    WHERE academic_year = '' OR academic_year IS NULL
+                    """
+                )
+
+            _add_columns(conn, "tasks", _TASKS_COLUMNS)
+            _add_columns(
+                conn,
+                "messages",
+                {
+                    "task_image": "TEXT",
+                    "reply_to_message_id": "INTEGER",
+                    "review_test_id": "INTEGER",
+                },
             )
 
-        history_added = _add_columns(conn, "test_history", _TEST_HISTORY_COLUMNS)
-        if "finished_at" in history_added:
-            _backfill_finished_at(conn, base_path)
-        if "academic_year" in history_added:
-            conn.execute(
-                """
-                UPDATE test_history
-                SET academic_year = COALESCE(
-                    (SELECT students.academic_year FROM students
-                     WHERE students.id = test_history.student_id),
-                    ''
-                )
-                WHERE academic_year = '' OR academic_year IS NULL
-                """
-            )
+            # Индексы создаёт общая идемпотентная функция: её же зовёт
+            # tools/ensure_indexes.py на живой базе без полной миграции.
+            ensure_indexes(conn)
 
-        _add_columns(conn, "tasks", _TASKS_COLUMNS)
-        _add_columns(
-            conn,
-            "messages",
-            {
-                "task_image": "TEXT",
-                "reply_to_message_id": "INTEGER",
-                "review_test_id": "INTEGER",
-            },
-        )
-
-        # Индексы создаёт общая идемпотентная функция: её же зовёт
-        # tools/ensure_indexes.py на живой базе без полной миграции.
-        ensure_indexes(conn)
-
-        # Версию поднимаем только после индексов: при их отсутствии быстрый
-        # путь на следующем запуске снова пойдёт полной миграцией.
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        conn.commit()
+            # Версию поднимаем только после индексов: при их отсутствии
+            # быстрый путь на следующем запуске снова пойдёт полной миграцией.
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            conn.execute("COMMIT")
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
     except sqlite3.OperationalError as exc:
         if _is_busy_error(exc):
             raise DbBusy(str(exc)) from exc
         raise
     finally:
         conn.close()
+    print(
+        f"[schema] миграция {before_version}→{SCHEMA_VERSION}: "
+        f"{time.monotonic() - started:.1f} с"
+    )
     return db_path
 
 
