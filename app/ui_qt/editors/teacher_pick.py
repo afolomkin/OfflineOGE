@@ -212,8 +212,8 @@ class TeacherPickDialog(QDialog):
         left_splitter.addWidget(self._build_bank_card())
         left_splitter.addWidget(self._build_preview_column())
         left_splitter.setStretchFactor(0, 3)
-        left_splitter.setStretchFactor(1, 2)
-        left_splitter.setSizes([520, 300])
+        left_splitter.setStretchFactor(1, 3)
+        left_splitter.setSizes([480, 340])
         self.left_splitter = left_splitter
 
         splitter = QSplitter(Qt.Horizontal)
@@ -368,6 +368,21 @@ class TeacherPickDialog(QDialog):
         self.bank_count_badge.setProperty("role", "pill")
         self.bank_count_badge.setToolTip("Сколько заданий показано")
         head.addWidget(self.bank_count_badge)
+
+        self.select_all_btn = make_button(
+            "Выделить все",
+            "ghost",
+            "fa5s.check-square",
+            height=Theme.CONTROL_HEIGHT_SM,
+            parent=self,
+            padding="0 6px",
+        )
+        self.select_all_btn.setToolTip(
+            "Выделить все показанные задания (Ctrl+A). Двойной щелчок по "
+            "строке добавляет задание в подбор; Ctrl+клик / Shift+клик — "
+            "несколько заданий."
+        )
+        head.addWidget(self.select_all_btn)
         card.body.addLayout(head)
 
         card.body.addWidget(self._build_action_block())
@@ -384,6 +399,10 @@ class TeacherPickDialog(QDialog):
 
         self.bank_table = make_table(
             ["№", "Файл", "Ответ", "Ур.", "Микронавыки"], parent=self
+        )
+        self.bank_table.setToolTip(
+            "Двойной щелчок по строке добавляет задание в подбор. "
+            "Ctrl+клик / Shift+клик — несколько заданий."
         )
         self.bank_table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.bank_table.setShowGrid(False)
@@ -409,17 +428,6 @@ class TeacherPickDialog(QDialog):
         select_all_sc.activated.connect(self.bank_table.selectAll)
         self.select_all_btn.clicked.connect(self.bank_table.selectAll)
         card.body.addWidget(self.bank_table, 1)
-
-        hint = QLabel(
-            "Двойной щелчок по строке добавляет задание в подбор. "
-            "Ctrl+клик / Shift+клик — несколько заданий."
-        )
-        hint.setWordWrap(True)
-        hint.setStyleSheet(
-            f"font-size: 11px; color: {Theme.TEXT_TERTIARY};"
-            "background: transparent;"
-        )
-        card.body.addWidget(hint)
         return card
 
     def _build_action_block(self) -> QFrame:
@@ -488,17 +496,6 @@ class TeacherPickDialog(QDialog):
         self.show_all_btn.clicked.connect(self._reset_similar)
         self.show_all_btn.setVisible(False)
         flow.addWidget(self.show_all_btn)
-
-        self.select_all_btn = make_button(
-            "Выделить все",
-            "ghost",
-            "fa5s.check-square",
-            height=Theme.CONTROL_HEIGHT_SM,
-            parent=block,
-            padding="0 6px",
-        )
-        self.select_all_btn.setToolTip("Выделить все показанные задания (Ctrl+A)")
-        flow.addWidget(self.select_all_btn)
         return block
 
     def _build_pick_card(self) -> Card:
@@ -568,7 +565,7 @@ class TeacherPickDialog(QDialog):
     def _build_preview_column(self) -> Card:
         """Колонка просмотра: изображение задания и таблица микронавыков."""
         card = Card(margins=(12, 10, 12, 10), spacing=8)
-        card.setMinimumHeight(220)
+        card.setMinimumHeight(300)
 
         head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
@@ -630,7 +627,7 @@ class TeacherPickDialog(QDialog):
         properties.addWidget(self.preview_status_label)
         properties.addStretch(1)
         left_col.addLayout(properties)
-        body_row.addLayout(left_col, 4)
+        body_row.addLayout(left_col, 5)
 
         right_col = QVBoxLayout()
         right_col.setContentsMargins(0, 0, 0, 0)
@@ -660,13 +657,13 @@ class TeacherPickDialog(QDialog):
             QAbstractItemView.NoEditTriggers
         )
         self.preview_skills_table.setShowGrid(False)
-        self.preview_skills_table.setWordWrap(False)
+        self.preview_skills_table.setWordWrap(True)
         self.preview_skills_table.verticalHeader().setVisible(False)
         self.preview_skills_table.verticalHeader().setDefaultSectionSize(30)
         skills_header = self.preview_skills_table.horizontalHeader()
         skills_header.setSectionResizeMode(0, QHeaderView.Stretch)
         skills_header.setSectionResizeMode(1, QHeaderView.Fixed)
-        self.preview_skills_table.setColumnWidth(1, 100)
+        self.preview_skills_table.setColumnWidth(1, 90)
         right_col.addWidget(self.preview_skills_table, 1)
 
         self.preview_skills_empty = QLabel(
@@ -680,7 +677,7 @@ class TeacherPickDialog(QDialog):
         )
         self.preview_skills_empty.setVisible(False)
         right_col.addWidget(self.preview_skills_empty, 1)
-        body_row.addLayout(right_col, 3)
+        body_row.addLayout(right_col, 2)
 
         card.body.addLayout(body_row, 1)
 
@@ -810,6 +807,8 @@ class TeacherPickDialog(QDialog):
         has_any = bool(rows)
         table.setVisible(has_any)
         self.preview_skills_empty.setVisible(not has_any)
+        if has_any:
+            table.resizeRowsToContents()
         self.preview_skills_badge.setText(str(len(rows)))
         self.preview_skills_badge.setToolTip(
             f"Отмечено микронавыков: {len(rows)}"
@@ -1109,9 +1108,11 @@ class TeacherPickDialog(QDialog):
             for skill_id in sorted(self._similar_skills)
         ]
         self.similar_banner.setText(
-            "Похожие по совпадающим микронавыкам: "
-            + "; ".join(names)
-            + f" · найдено: {len(self.tasks)}"
+            f"Похожие по микронавыкам: {len(names)} · "
+            f"найдено {len(self.tasks)} — выделены, нажмите «Добавить в подбор»"
+        )
+        self.similar_banner.setToolTip(
+            "Совпадающие микронавыки:\n" + "\n".join(names)
         )
 
     # --------------------------------------------------------------- similar
