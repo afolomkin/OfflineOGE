@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
     QSplitter, QSpinBox, QComboBox, QTextEdit, QTabWidget,
     QLineEdit, QMenu, QSizePolicy, QDialog,
-    QListWidget, QListWidgetItem, QInputDialog,
+    QInputDialog,
 )
 from PySide6.QtCore import (
     Qt, QTimer, QItemSelection, QItemSelectionModel, QEvent,
@@ -134,6 +134,10 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         self._text_ready = True
         #: Логические пути заданий, отобранных в «Тест для учителя».
         self._teacher_pick: list[str] = []
+        #: Открыт отдельный режим подбора заданий (вместо списка/просмотра).
+        self._teacher_mode = False
+        #: Размеры сплиттера обычного режима, чтобы вернуть их из подбора.
+        self._normal_splitter_sizes: list[int] | None = None
 
         self.setMinimumSize(980, 640)
         self.resize(1320, 860)
@@ -217,12 +221,11 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
 
         self.pick_toggle_btn = make_icon_button(
             "fa5s.clipboard-list",
-            "Показать/скрыть панель «Тест для учителя»",
+            "Режим подбора: тест для учителя",
             parent=self,
         )
         self.pick_toggle_btn.setCheckable(True)
-        self.pick_toggle_btn.setChecked(True)
-        self.pick_toggle_btn.toggled.connect(self._toggle_teacher_panel)
+        self.pick_toggle_btn.toggled.connect(self._on_teacher_mode_toggled)
         header_row.addWidget(self.pick_toggle_btn)
 
         close_btn = make_button(
@@ -377,17 +380,33 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
             "fa5s.clipboard-list",
             height=Theme.CONTROL_HEIGHT_SM,
             parent=self,
-            padding="0 8px",
+            padding="0 6px",
         )
         self.add_teacher_btn.setToolTip(
-            "Добавить выделенные задания в панель «Тест для учителя» "
+            "Добавить выделенные задания в подбор для теста учителя "
             "(без выделения — текущее задание)"
         )
         self.add_teacher_btn.clicked.connect(self._add_selected_to_teacher_test)
         self.add_teacher_btn.setSizePolicy(
             QSizePolicy.Expanding, QSizePolicy.Fixed
         )
-        teacher_row.addWidget(self.add_teacher_btn)
+        teacher_row.addWidget(self.add_teacher_btn, 1)
+
+        self.pick_open_btn = make_button(
+            "Подбор: 0",
+            "secondary",
+            height=Theme.CONTROL_HEIGHT_SM,
+            parent=self,
+            padding="0 6px",
+        )
+        self.pick_open_btn.setToolTip(
+            "Открыть режим подбора: посмотреть и убрать задания, "
+            "сформировать вариант"
+        )
+        self.pick_open_btn.clicked.connect(
+            lambda: self.pick_toggle_btn.setChecked(True)
+        )
+        teacher_row.addWidget(self.pick_open_btn)
         actions_layout.addLayout(teacher_row)
 
         filter_row = QHBoxLayout()
@@ -539,15 +558,14 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
 
-        self.teacher_panel = self._build_teacher_panel()
-        self.teacher_panel.setMinimumWidth(240)
-        self.teacher_panel.setMaximumWidth(360)
-        splitter.addWidget(self.teacher_panel)
-        splitter.setStretchFactor(2, 0)
-
         self.splitter = splitter
         QTimer.singleShot(0, self._set_initial_splitter_sizes)
         layout.addWidget(splitter, 1)
+
+        # Отдельный режим подбора: вместо списка и просмотра показывается
+        # одна широкая страница с отобранными заданиями.
+        self.teacher_page = self._build_teacher_page()
+        layout.addWidget(self.teacher_page, 1)
 
         toast_row = QHBoxLayout()
         toast_row.setContentsMargins(0, 0, 0, 0)
@@ -559,7 +577,7 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         toast_row.addWidget(self.toast)
         toast_row.addStretch()
         layout.addLayout(toast_row)
-        self._refresh_teacher_panel()
+        self._set_teacher_mode(self._teacher_mode)
 
     def _set_initial_splitter_sizes(self) -> None:
         if not hasattr(self, "splitter"):
@@ -573,7 +591,7 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
                 pass
             return
         try:
-            self.splitter.setSizes([380, 660, 280])
+            self.splitter.setSizes([400, 920])
         except RuntimeError:
             pass
 
@@ -632,9 +650,10 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         splitter_sizes = (
             list(self.splitter.sizes()) if hasattr(self, "splitter") else None
         )
-        teacher_panel_visible = not (
-            hasattr(self, "teacher_panel") and self.teacher_panel.isHidden()
-        )
+        if getattr(self, "_teacher_mode", False):
+            saved_sizes = getattr(self, "_normal_splitter_sizes", None)
+            if saved_sizes:
+                splitter_sizes = list(saved_sizes)
         column_widths = (
             [self.task_table.columnWidth(i) for i in range(self.task_table.columnCount())]
             if hasattr(self, "task_table")
@@ -684,8 +703,6 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         self._style_show_inactive_button()
         self._sync_level_sort_button()
         self._skill_filter_id = skill_filter
-        if not teacher_panel_visible:
-            self.pick_toggle_btn.setChecked(False)
         self._load_tasks(selected_path=selected_path, selected_paths=selected_paths)
         for column, width in enumerate(column_widths):
             if column in (1, self.ACTIVE_COLUMN, self.DATE_COLUMN):
@@ -1134,7 +1151,7 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
             )
 
         self.tasks = filtered
-        self._refresh_teacher_panel()
+        self._refresh_teacher_page()
 
         # Обновление счетчика
         self._update_count_badge()
@@ -1302,81 +1319,52 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         ]
 
     # ------------------------------------------------- «Тест для учителя»
-    def _build_teacher_panel(self) -> Card:
-        panel = Card(margins=(12, 10, 12, 10), spacing=8)
+    def _build_teacher_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+
+        card = Card(margins=(20, 16, 20, 16), spacing=10)
 
         head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
-        title = QLabel("Тест для учителя")
+        head.setSpacing(8)
+        title = QLabel("Подобранные задания для теста")
         title.setProperty("role", "cardTitle")
         head.addWidget(title)
-        head.addStretch()
         self.teacher_count_badge = QLabel("0")
         self.teacher_count_badge.setProperty("role", "pill")
         head.addWidget(self.teacher_count_badge)
-        panel.body.addLayout(head)
+        head.addStretch()
 
-        hint = QLabel(
-            "Выделите задания в списке и нажмите "
-            "«Добавить в тест для учителя»."
-        )
-        hint.setWordWrap(True)
-        hint.setStyleSheet(
-            f"font-size: 11px; color: {Theme.TEXT_TERTIARY};"
-            "background: transparent;"
-        )
-        panel.body.addWidget(hint)
-
-        self.teacher_pick_list = QListWidget()
-        self.teacher_pick_list.setSelectionMode(
-            QAbstractItemView.ExtendedSelection
-        )
-        self.teacher_pick_list.setToolTip(
-            "Отобранные задания. Двойной щелчок — показать задание в списке"
-        )
-        self.teacher_pick_list.itemDoubleClicked.connect(
-            self._on_teacher_pick_activated
-        )
-        self.teacher_pick_list.itemSelectionChanged.connect(
-            self._update_teacher_pick_buttons
-        )
-        panel.body.addWidget(self.teacher_pick_list, 1)
-
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(6)
-        self.teacher_remove_btn = make_button(
-            "Убрать",
+        self.teacher_back_btn = make_button(
+            "К списку заданий",
             "secondary",
-            "fa5s.times",
-            height=Theme.CONTROL_HEIGHT_SM,
+            "fa5s.arrow-left",
+            height=Theme.CONTROL_HEIGHT,
             parent=self,
-            padding="0 6px",
         )
-        self.teacher_remove_btn.setToolTip(
-            "Убрать выбранные задания из набора"
-        )
-        self.teacher_remove_btn.clicked.connect(self._remove_teacher_pick)
-        row.addWidget(self.teacher_remove_btn)
+        self.teacher_back_btn.setToolTip("Вернуться к списку заданий")
+        self.teacher_back_btn.clicked.connect(self._leave_teacher_mode)
+        head.addWidget(self.teacher_back_btn)
+
         self.teacher_clear_btn = make_button(
             "Очистить",
             "ghost",
             "fa5s.broom",
-            height=Theme.CONTROL_HEIGHT_SM,
+            height=Theme.CONTROL_HEIGHT,
             parent=self,
-            padding="0 6px",
         )
-        self.teacher_clear_btn.setToolTip("Очистить весь набор")
+        self.teacher_clear_btn.setToolTip("Убрать все задания из подбора")
         self.teacher_clear_btn.clicked.connect(self._clear_teacher_pick)
-        row.addWidget(self.teacher_clear_btn)
-        row.addStretch(1)
-        panel.body.addLayout(row)
+        head.addWidget(self.teacher_clear_btn)
 
         self.teacher_form_btn = make_button(
             "Сформировать вариант",
             "primary",
             "fa5s.clipboard-check",
-            height=Theme.CONTROL_HEIGHT_SM,
+            height=Theme.CONTROL_HEIGHT,
             parent=self,
         )
         self.teacher_form_btn.setToolTip(
@@ -1384,20 +1372,115 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
             "«Статистика класса → Тест для учителя»"
         )
         self.teacher_form_btn.clicked.connect(self._form_teacher_variant)
-        panel.body.addWidget(self.teacher_form_btn)
-        return panel
+        head.addWidget(self.teacher_form_btn)
+        card.body.addLayout(head)
 
-    def _toggle_teacher_panel(self, visible: bool) -> None:
-        panel = getattr(self, "teacher_panel", None)
-        if panel is not None:
-            panel.setVisible(bool(visible))
+        hint = QLabel(
+            "Здесь собраны задания, отмеченные кнопкой «Добавить в тест "
+            "для учителя». Уберите лишние кнопкой «Убрать»; двойной щелчок "
+            "по строке вернёт к заданию в списке."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(
+            f"font-size: 12px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent;"
+        )
+        card.body.addWidget(hint)
+
+        self.teacher_table = make_table(
+            ["№", "Файл", "Ответ", "Ур.", "Микронавыки", ""],
+            parent=self,
+        )
+        self.teacher_table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.teacher_table.verticalHeader().setVisible(False)
+        self.teacher_table.setShowGrid(False)
+        table_header = self.teacher_table.horizontalHeader()
+        table_header.setSectionResizeMode(0, QHeaderView.Fixed)
+        table_header.setSectionResizeMode(1, QHeaderView.Stretch)
+        table_header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        table_header.setSectionResizeMode(3, QHeaderView.Fixed)
+        table_header.setSectionResizeMode(4, QHeaderView.Stretch)
+        table_header.setSectionResizeMode(5, QHeaderView.Fixed)
+        self.teacher_table.setColumnWidth(0, 56)
+        self.teacher_table.setColumnWidth(3, 52)
+        self.teacher_table.setColumnWidth(5, 112)
+        self.teacher_table.itemDoubleClicked.connect(
+            self._on_teacher_row_double_clicked
+        )
+        card.body.addWidget(self.teacher_table, 1)
+
+        self.teacher_empty_label = QLabel(
+            "Пока ничего не подобрано.\n"
+            "Вернитесь к списку заданий и нажмите "
+            "«Добавить в тест для учителя»."
+        )
+        self.teacher_empty_label.setAlignment(Qt.AlignCenter)
+        self.teacher_empty_label.setWordWrap(True)
+        self.teacher_empty_label.setStyleSheet(
+            f"font-size: 13px; color: {Theme.TEXT_TERTIARY};"
+            "background: transparent; padding: 32px;"
+        )
+        card.body.addWidget(self.teacher_empty_label, 1)
+
+        layout.addWidget(card, 1)
+        return page
+
+    def _on_teacher_mode_toggled(self, checked: bool) -> None:
+        self._set_teacher_mode(bool(checked))
+
+    def _leave_teacher_mode(self) -> None:
+        if hasattr(self, "pick_toggle_btn"):
+            self.pick_toggle_btn.setChecked(False)
+
+    def _set_teacher_mode(self, enabled: bool) -> None:
+        """Переключает редактор между обычным режимом и режимом подбора."""
+        enabled = bool(enabled)
+        was = getattr(self, "_teacher_mode", False)
+        splitter = getattr(self, "splitter", None)
+        if (
+            enabled
+            and not was
+            and splitter is not None
+            and not splitter.isHidden()
+        ):
+            sizes = list(splitter.sizes())
+            if len(sizes) == 2 and sum(sizes) > 0:
+                self._normal_splitter_sizes = sizes
+        self._teacher_mode = enabled
         btn = getattr(self, "pick_toggle_btn", None)
         if btn is not None:
+            btn.blockSignals(True)
+            btn.setChecked(enabled)
+            btn.blockSignals(False)
             restyle_button(
                 btn,
-                "soft" if visible else "secondary",
+                "soft" if enabled else "secondary",
                 "fa5s.clipboard-list",
             )
+        if splitter is not None:
+            splitter.setVisible(not enabled)
+        page = getattr(self, "teacher_page", None)
+        if page is not None:
+            page.setVisible(enabled)
+        if not enabled and splitter is not None:
+            sizes = getattr(self, "_normal_splitter_sizes", None)
+            if sizes and len(sizes) == 2:
+                QTimer.singleShot(
+                    0,
+                    lambda values=list(sizes): self._apply_splitter_sizes(
+                        values
+                    ),
+                )
+        self._refresh_teacher_page()
+
+    def _apply_splitter_sizes(self, sizes: list[int]) -> None:
+        splitter = getattr(self, "splitter", None)
+        if splitter is None or getattr(self, "_teacher_mode", False):
+            return
+        try:
+            splitter.setSizes(sizes)
+        except RuntimeError:
+            pass
 
     def _teacher_pick_limit(self) -> int:
         try:
@@ -1412,23 +1495,21 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
             if t.get("image_path")
         }
 
-    def _refresh_teacher_panel(self) -> None:
-        """Перестраивает боковую панель; убирает пропавшие из базы задания."""
+    def _refresh_teacher_page(self) -> None:
+        """Перестраивает страницу подбора; убирает пропавшие из базы задания."""
         by_path = self._task_by_path_map()
         self._teacher_pick = [p for p in self._teacher_pick if p in by_path]
         limit = self._teacher_pick_limit()
         skill_names = {sid: name for sid, name, _num in self._skill_catalog}
-        widget = getattr(self, "teacher_pick_list", None)
-        if widget is not None:
-            widget.blockSignals(True)
-            widget.clear()
-            for path in self._teacher_pick:
+        table = getattr(self, "teacher_table", None)
+        if table is not None:
+            table.setRowCount(0)
+            table.setRowCount(len(self._teacher_pick))
+            for row, path in enumerate(self._teacher_pick):
                 task = by_path[path]
                 num = path.split("/")[0] if "/" in path else "?"
                 filename = task.get("filename", "") or os.path.basename(path)
                 level = task.get("level", 0)
-                item = QListWidgetItem(f"№{num} · {filename} · ур.{level}")
-                item.setData(Qt.UserRole, path)
                 skills = [
                     skill_names.get(sid, f"ID {sid}")
                     for sid in sorted(self._task_skill_map.get(path, ()))
@@ -1438,9 +1519,56 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
                     tip += f"\nОтвет: {task.get('answer')}"
                 if skills:
                     tip += "\nМикронавыки: " + ", ".join(skills)
-                item.setToolTip(tip)
-                widget.addItem(item)
-            widget.blockSignals(False)
+
+                num_cell = QTableWidgetItem(num)
+                num_cell.setData(Qt.UserRole, path)
+                num_cell.setTextAlignment(Qt.AlignCenter)
+                name_cell = QTableWidgetItem(filename)
+                name_cell.setToolTip(tip)
+                answer_cell = QTableWidgetItem(
+                    str(task.get("answer", "—")) or "—"
+                )
+                answer_cell.setTextAlignment(Qt.AlignCenter)
+                level_cell = QTableWidgetItem(str(level))
+                level_cell.setTextAlignment(Qt.AlignCenter)
+                skills_cell = QTableWidgetItem(
+                    ", ".join(skills) if skills else "—"
+                )
+                skills_cell.setToolTip("\n".join(skills))
+                for column, cell in enumerate(
+                    (
+                        num_cell,
+                        name_cell,
+                        answer_cell,
+                        level_cell,
+                        skills_cell,
+                    )
+                ):
+                    cell.setFlags(Qt.ItemIsEnabled)
+                    table.setItem(row, column, cell)
+
+                holder = QWidget()
+                holder_layout = QHBoxLayout(holder)
+                holder_layout.setContentsMargins(4, 2, 4, 2)
+                remove_btn = make_button(
+                    "Убрать",
+                    "ghost",
+                    "fa5s.times",
+                    height=26,
+                    parent=holder,
+                    padding="0 6px",
+                )
+                remove_btn.setToolTip("Убрать задание из подбора")
+                remove_btn.clicked.connect(
+                    lambda checked=False, p=path: self._remove_teacher_pick(p)
+                )
+                holder_layout.addWidget(remove_btn)
+                table.setCellWidget(row, 5, holder)
+                table.setRowHeight(row, 38)
+            table.setVisible(bool(self._teacher_pick))
+        empty = getattr(self, "teacher_empty_label", None)
+        if empty is not None:
+            empty.setVisible(not self._teacher_pick)
         badge = getattr(self, "teacher_count_badge", None)
         if badge is not None:
             badge.setText(f"{len(self._teacher_pick)}/{limit}")
@@ -1448,18 +1576,18 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
                 f"Отобрано заданий: {len(self._teacher_pick)} из {limit} "
                 "(не больше, чем заданий в варианте)"
             )
-        self._update_teacher_pick_buttons()
-
-    def _update_teacher_pick_buttons(self) -> None:
-        widget = getattr(self, "teacher_pick_list", None)
-        selected = bool(widget is not None and widget.selectedItems())
-        if hasattr(self, "teacher_remove_btn"):
-            self.teacher_remove_btn.setEnabled(selected)
         has_any = bool(self._teacher_pick)
         if hasattr(self, "teacher_clear_btn"):
             self.teacher_clear_btn.setEnabled(has_any)
         if hasattr(self, "teacher_form_btn"):
             self.teacher_form_btn.setEnabled(has_any)
+        if hasattr(self, "pick_open_btn"):
+            self.pick_open_btn.setText(f"Подбор: {len(self._teacher_pick)}")
+        if hasattr(self, "pick_toggle_btn"):
+            self.pick_toggle_btn.setToolTip(
+                "Режим подбора: тест для учителя "
+                f"({len(self._teacher_pick)} заданий)"
+            )
 
     def _add_selected_to_teacher_test(self) -> None:
         tasks = self._selected_tasks()
@@ -1489,7 +1617,7 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
             self._teacher_pick.append(path)
             existing.add(path)
             added += 1
-        self._refresh_teacher_panel()
+        self._refresh_teacher_page()
         if overflow:
             self._show_toast(
                 f"В варианте не больше {limit} заданий — остальные не добавлены",
@@ -1503,40 +1631,42 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         elif duplicates:
             self._show_toast("Эти задания уже в наборе")
 
-    def _on_teacher_pick_activated(self, item) -> None:
-        path = item.data(Qt.UserRole) if item is not None else ""
+    def _on_teacher_row_double_clicked(self, cell) -> None:
+        if cell is None:
+            return
+        row = cell.row()
+        if 0 <= row < len(self._teacher_pick):
+            self._show_picked_task_in_list(self._teacher_pick[row])
+
+    def _show_picked_task_in_list(self, path: str) -> None:
+        self._set_teacher_mode(False)
         for row, task in enumerate(self.tasks):
             if task.get("image_path", "") == path:
                 self.task_table.setCurrentCell(row, 0)
-                cell = self.task_table.item(row, 0)
-                if cell is not None:
+                item = self.task_table.item(row, 0)
+                if item is not None:
                     self.task_table.scrollToItem(
-                        cell, QAbstractItemView.PositionAtCenter
+                        item, QAbstractItemView.PositionAtCenter
                     )
                 return
         self._show_toast(
             "Задание скрыто фильтрами — сбросьте фильтр, чтобы его увидеть"
         )
 
-    def _remove_teacher_pick(self) -> None:
-        widget = getattr(self, "teacher_pick_list", None)
-        if widget is None:
+    def _remove_teacher_pick(self, path: str) -> None:
+        if not path:
             return
-        paths = {
-            str(item.data(Qt.UserRole))
-            for item in widget.selectedItems()
-            if item is not None
-        }
-        if not paths:
+        before = len(self._teacher_pick)
+        self._teacher_pick = [p for p in self._teacher_pick if p != path]
+        if len(self._teacher_pick) == before:
             return
-        self._teacher_pick = [p for p in self._teacher_pick if p not in paths]
-        self._refresh_teacher_panel()
+        self._refresh_teacher_page()
 
     def _clear_teacher_pick(self) -> None:
         if not self._teacher_pick:
             return
         self._teacher_pick = []
-        self._refresh_teacher_panel()
+        self._refresh_teacher_page()
         self._show_toast("Набор для теста очищен")
 
     def _form_teacher_variant(self) -> None:
