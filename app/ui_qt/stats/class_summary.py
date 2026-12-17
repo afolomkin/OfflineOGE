@@ -198,7 +198,7 @@ class ClassSummaryPage(QWidget):
         )
         teacher_btn.setToolTip(
             "Варианты, собранные в «Редакторе заданий» кнопкой "
-            "«Добавить в тест для учителя» (прохождение без сохранения)"
+            "«Подбор варианта» (прохождение без сохранения)"
         )
         teacher_btn.clicked.connect(self._open_teacher_tests)
         full_btn = make_button("Все задания", "secondary", "fa5s.list-ol", height=32)
