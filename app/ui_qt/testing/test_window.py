@@ -61,7 +61,11 @@ from app.ui_qt.testing.common import (
     ask_yes_no as _ask_yes_no,
 )
 from app.ui_qt.testing.draft_review import DraftReviewWindow
-from app.ui_qt.testing.grinch import GrinchThief
+from app.ui_qt.testing.grinch import (
+    GRINCH_BOTTOM_OVERHANG,
+    GrinchThief,
+    overlay_height,
+)
 from app.ui_qt.testing.image_cache import TaskImageCache
 from app.ui_qt.testing.session import TestResult, TestSession
 from app.core.offline_exchange import (
@@ -1592,9 +1596,11 @@ class TestWindow(QMainWindow):
         if overlay is not None:
             overlay.dismiss_santa()
         grinch = GrinchThief(
-            central, text=button.text(), base_width=float(button.width())
+            central,
+            text=button.text(),
+            base_width=float(button.width()),
+            base_height=float(button.height()),
         )
-        grinch.setFixedHeight(button.height())
         grinch.setToolTip(
             f"Гринч украл кнопку «{button.text()}». Нажмите на него, чтобы вернуть."
         )
@@ -1612,7 +1618,7 @@ class TestWindow(QMainWindow):
         self._grinch_shown = True
 
     def _position_grinch(self) -> None:
-        """Растягивает Гринча от кнопки до правого края окна."""
+        """Растягивает Гринча от кнопки до правого края и вверх во весь рост."""
         grinch = self._grinch
         button = getattr(self, "finish_btn", None)
         central = self.centralWidget()
@@ -1623,7 +1629,16 @@ class TestWindow(QMainWindow):
         except RuntimeError:  # окно уже закрыто
             return
         width = max(button.width(), central.width() - top_left.x())
-        grinch.setGeometry(top_left.x(), top_left.y(), width, button.height())
+        desired_h = max(float(button.height()), overlay_height(button.height()))
+        bottom = min(
+            float(central.height()),
+            float(top_left.y()) + button.height() + GRINCH_BOTTOM_OVERHANG,
+        )
+        top = max(0.0, bottom - desired_h)
+        height = max(float(button.height()), bottom - top)
+        grinch.setGeometry(
+            int(top_left.x()), int(round(top)), int(round(width)), int(round(height))
+        )
         if grinch.isVisible():
             grinch.raise_()
 
