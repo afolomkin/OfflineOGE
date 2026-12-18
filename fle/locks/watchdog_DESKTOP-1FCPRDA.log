@@ -1,0 +1,89 @@
+2026-12-03T15:27:37 [pid 5732] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-03T15:35:00 [pid 5732] длительная операция начата: обновление микронавыков после теста
+2026-12-03T15:35:00 [pid 5732] длительная операция начата: обновление среднего балла и уровня ученика
+2026-12-03T15:35:08 [pid 5732] длительная операция начата: обновление микронавыков после теста
+2026-12-03T15:35:08 [pid 5732] длительная операция начата: обновление среднего балла и уровня ученика
+2026-12-03T15:35:14 [pid 5732] длительная операция начата: обновление микронавыков после теста
+2026-12-03T15:35:14 [pid 5732] длительная операция начата: обновление среднего балла и уровня ученика
+2026-12-03T15:35:20 [pid 5732] длительная операция начата: обновление микронавыков после теста
+2026-12-03T15:35:20 [pid 5732] длительная операция начата: обновление среднего балла и уровня ученика
+2026-12-03T15:35:26 [pid 5732] длительная операция начата: обновление микронавыков после теста
+2026-12-03T15:35:27 [pid 5732] длительная операция начата: обновление среднего балла и уровня ученика
+2026-12-03T15:35:35 [pid 5732] длительная операция начата: обновление микронавыков после теста
+2026-12-03T15:35:35 [pid 5732] длительная операция начата: обновление среднего балла и уровня ученика
+2026-12-03T15:35:42 [pid 5732] длительная операция начата: обновление микронавыков после теста
+2026-12-03T15:35:42 [pid 5732] длительная операция начата: обновление среднего балла и уровня ученика
+2026-12-03T15:36:11 [pid 5732] запись длится 21 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:36:51 [pid 5732] ЗАВИСЛА запись 61 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?). Если она не очнётся за 180 с, программа завершится, чтобы отпустить базу.
+2026-12-03T15:36:51 [pid 5732] мягко прерываю запись 61 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:37:21 [pid 5732] мягко прерываю запись 91 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:37:51 [pid 5732] мягко прерываю запись 121 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:38:21 [pid 5732] мягко прерываю запись 151 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:38:42 [pid 5224] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-03T15:38:52 [pid 1872] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-03T15:39:11 [pid 12176] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-03T15:39:28 [pid 12176] длительная операция начата: обновление микронавыков после теста
+2026-12-03T15:39:28 [pid 12176] длительная операция начата: обновление среднего балла и уровня ученика
+2026-12-03T15:39:36 [pid 12176] длительная операция начата: обновление микронавыков после теста
+2026-12-03T15:39:36 [pid 12176] длительная операция начата: обновление среднего балла и уровня ученика
+2026-12-03T15:40:00 [pid 12176] запись длится 21 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:40:40 [pid 12176] ЗАВИСЛА запись 61 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?). Если она не очнётся за 180 с, программа завершится, чтобы отпустить базу.
+2026-12-03T15:40:40 [pid 12176] мягко прерываю запись 61 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:41:10 [pid 12176] мягко прерываю запись 91 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:41:40 [pid 12176] мягко прерываю запись 121 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:42:10 [pid 12176] мягко прерываю запись 151 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:42:40 [pid 12176] мягко прерываю запись 181 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:42:46 [pid 12176] клинч: письменная транзакция молчит 187 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:43:10 [pid 12176] мягко прерываю запись 211 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:43:40 [pid 12176] мягко прерываю запись 241 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:44:10 [pid 12176] мягко прерываю запись 271 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:44:40 [pid 12176] мягко прерываю запись 301 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:45:10 [pid 12176] мягко прерываю запись 331 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:45:40 [pid 12176] мягко прерываю запись 361 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:46:10 [pid 12176] мягко прерываю запись 391 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:46:40 [pid 12176] мягко прерываю запись 421 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:47:10 [pid 12176] мягко прерываю запись 451 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:47:40 [pid 12176] мягко прерываю запись 481 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:48:10 [pid 12176] мягко прерываю запись 511 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:48:40 [pid 12176] мягко прерываю запись 541 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:49:10 [pid 12176] мягко прерываю запись 571 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:49:40 [pid 12176] мягко прерываю запись 601 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:50:10 [pid 12176] мягко прерываю запись 631 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:50:40 [pid 12176] мягко прерываю запись 661 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:51:10 [pid 12176] мягко прерываю запись 691 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:51:40 [pid 12176] мягко прерываю запись 721 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:52:10 [pid 12176] мягко прерываю запись 751 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:52:40 [pid 12176] мягко прерываю запись 781 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:53:10 [pid 12176] мягко прерываю запись 811 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:53:40 [pid 12176] мягко прерываю запись 841 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:54:10 [pid 12176] мягко прерываю запись 871 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:54:40 [pid 12176] мягко прерываю запись 901 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:55:10 [pid 12176] мягко прерываю запись 931 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:55:40 [pid 12176] мягко прерываю запись 961 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:56:10 [pid 12176] мягко прерываю запись 991 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:56:40 [pid 12176] мягко прерываю запись 1021 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:57:10 [pid 12176] мягко прерываю запись 1051 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:57:40 [pid 12176] мягко прерываю запись 1081 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T15:58:10 [pid 12176] мягко прерываю запись 1111 с: INSERT INTO app_log (created_at, action, computer_name, hostname, ip_address, username) VALUES (?, ?, ?, ?, ?, ?)
+2026-12-03T16:20:42 [pid 5848] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-03T16:20:50 [pid 5848] длительная операция начата: обновление микронавыков после теста
+2026-12-03T16:20:50 [pid 5848] длительная операция начата: обновление среднего балла и уровня ученика
+2026-12-03T16:23:01 [pid 4440] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-03T16:28:07 [pid 8232] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-04T10:41:17 [pid 7776] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-04T10:55:17 [pid 1804] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-04T12:35:12 [pid 10388] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-04T12:35:19 [pid 8944] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-04T13:54:46 [pid 4460] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-04T13:54:55 [pid 6724] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-04T16:19:52 [pid 3256] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-04T16:20:01 [pid 12160] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-10T11:06:23 [pid 9732] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-10T11:06:36 [pid 2868] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-10T14:10:14 [pid 4836] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-10T14:10:25 [pid 4540] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-10T15:48:25 [pid 3660] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-17T11:41:43 [pid 5280] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-17T11:41:53 [pid 8780] сторож запущен: порог 60 с, режим — мягкое вмешательство
+2026-12-18T10:44:59 [pid 8400] сторож запущен: порог 60 с, режим — мягкое вмешательство
+
