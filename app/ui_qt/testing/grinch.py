@@ -1,13 +1,16 @@
 """Гринч-воришка в окне теста: раз за сессию уносит кнопку «Завершить».
 
 Виджет встаёт на место кнопки внутри той же раскладки, поэтому остальные
-кнопки не сдвигаются. Сначала Гринч легонько отталкивает кнопку лапой —
-пилюля уезжает влево и наклоняется. Щелчок по Гринчу возвращает кнопку
-сразу, а если ученик не заметил пропажу — она вернётся сама через две
-секунды (таймер живёт в :class:`TestWindow`).
+кнопки не сдвигаются. Сначала Гринч вылезает из-под кнопки и поднимает
+её, потом перебегает к началу кнопки и толкает её вправо — за край
+экрана. Щелчок по Гринчу возвращает кнопку сразу, а если ученик не
+заметил пропажу — она вернётся сама через три секунды после толчка
+(таймер живёт в :class:`TestWindow`).
 """
 
 from __future__ import annotations
+
+import math
 
 from PySide6.QtCore import (
     QPointF,
@@ -23,6 +26,16 @@ from PySide6.QtWidgets import QWidget
 
 from app.ui_qt.theme import Theme
 
+#: Длительности этапов представления, мс.
+APPEAR_END = 650
+LIFT_START = 600
+LIFT_END = 1500
+WALK_START = 1450
+WALK_END = 2600
+PUSH_START = 2600
+PUSH_END = 3400
+ANIM_MS = PUSH_END
+
 #: Цвета меха и шапки: от темы не зависят — Гринч всегда узнаваем.
 FUR = QColor("#5FA83C")
 FUR_DARK = QColor("#3D7A26")
@@ -37,12 +50,17 @@ WHITE = QColor("#FFFFFF")
 
 
 class GrinchThief(QWidget):
-    """Кнопка-обманка: зелёный Гринч держит украденное «Завершить»."""
+    """Кнопка-обманка: зелёный Гринч уносит украденное «Завершить»."""
 
     clicked = Signal()
+    #: Толчок завершён, кнопка улетела за экран — можно запускать автовозврат.
+    pushed_off = Signal()
 
     def __init__(
-        self, parent: QWidget | None = None, text: str = "Завершить"
+        self,
+        parent: QWidget | None = None,
+        text: str = "Завершить",
+        base_width: float = 0.0,
     ) -> None:
         super().__init__(parent)
         self.setCursor(Qt.PointingHandCursor)
@@ -51,34 +69,54 @@ class GrinchThief(QWidget):
         self.setMinimumWidth(120)
         self._hover = False
         self._text = text or "Завершить"
-        #: 0 — кнопка на месте, 1 — Гринч уже столкнул её в сторону.
+        #: Ширина исходной кнопки: справа от неё остаётся запас, чтобы
+        #: пилюля уезжала за край экрана, а не обрезалась о край ячейки.
+        self._base_width = float(base_width or 0.0)
+        # Фазы представления в диапазоне 0..1.
+        self._appear = 0.0
+        self._lift = 0.0
+        self._walk = 0.0
         self._push = 0.0
         self._push_started = False
         self._push_anim = QVariantAnimation(self)
-        self._push_anim.setDuration(1550)
-        # Толчок неспешный: короткий замах, заметный толчок, потом
-        # кнопка чуть проскакивает и доворачивается на месте.
-        for position, value in (
-            (0.0, 0.0),
-            (0.27, -0.10),
-            (0.62, 1.06),
-            (0.76, 0.96),
-            (0.88, 1.0),
-            (1.0, 1.0),
-        ):
-            self._push_anim.setKeyValueAt(position, value)
-        self._push_anim.valueChanged.connect(self._on_push)
+        self._push_anim.setDuration(ANIM_MS)
+        self._push_anim.setStartValue(0.0)
+        self._push_anim.setEndValue(1.0)
+        self._push_anim.valueChanged.connect(self._on_progress)
+        self._push_anim.finished.connect(self._on_anim_finished)
 
-    def _on_push(self, value) -> None:
-        self._push = float(value)
+    @staticmethod
+    def _phase(now: float, start: float, end: float) -> float:
+        if end <= start:
+            return 1.0 if now >= end else 0.0
+        return max(0.0, min(1.0, (now - start) / (end - start)))
+
+    @staticmethod
+    def _ease_in_out(value: float) -> float:
+        return value * value * (3.0 - 2.0 * value)
+
+    @staticmethod
+    def _ease_out(value: float) -> float:
+        return 1.0 - (1.0 - value) ** 3
+
+    def _on_progress(self, value) -> None:
+        now = float(value) * ANIM_MS
+        self._appear = self._ease_out(self._phase(now, 0.0, APPEAR_END))
+        self._lift = self._ease_in_out(self._phase(now, LIFT_START, LIFT_END))
+        self._walk = self._ease_in_out(self._phase(now, WALK_START, WALK_END))
+        push = self._phase(now, PUSH_START, PUSH_END)
+        self._push = push * push
         self.update()
+
+    def _on_anim_finished(self) -> None:
+        self.pushed_off.emit()
 
     def showEvent(self, event) -> None:  # noqa: N802 — API Qt
         super().showEvent(event)
         if not self._push_started:
             self._push_started = True
-            # Короткая пауза, чтобы ученик успел увидеть кнопку до толчка.
-            QTimer.singleShot(100, self._start_push)
+            # Небольшая пауза, чтобы окно успело отрисоваться.
+            QTimer.singleShot(60, self._start_push)
 
     def _start_push(self) -> None:
         if self._push_anim.state() != QVariantAnimation.Running:
@@ -112,29 +150,31 @@ class GrinchThief(QWidget):
         height = float(self.height())
 
         # Украденная кнопка: та же «успешная» зелёная пилюля, только темнее.
-        # Гринч толкает её влево, поэтому пилюля уезжает и наклоняется.
-        shift = min(40.0, width * 0.13) * self._push
-        tilt = -6.0 * self._push
-        pill = QRectF(1.5, height * 0.10, max(40.0, width - 3.0), height * 0.80)
-        radius = min(Theme.RADIUS_SM + 2, pill.height() / 2.0)
+        # Гринч сначала поднимает её, а потом толкает вправо за край экрана.
+        base = width
+        if self._base_width > 0.0:
+            base = max(40.0, min(width, self._base_width))
+        lift = -5.0 * self._lift
+        shift = (width + 24.0) * self._push
+        tilt = 8.0 * self._push
+        pill_w = max(40.0, base - 3.0)
+        pill_h = height * 0.80
+        radius = min(Theme.RADIUS_SM + 2, pill_h / 2.0)
 
         painter.save()
-        painter.translate(pill.center())
-        painter.translate(-shift, 0.0)
+        painter.translate(1.5 + pill_w / 2.0 + shift, height / 2.0 + lift)
         painter.rotate(tilt)
-        local = QRectF(
-            -pill.width() / 2.0, -pill.height() / 2.0, pill.width(), pill.height()
-        )
+        local = QRectF(-pill_w / 2.0, -pill_h / 2.0, pill_w, pill_h)
         painter.setPen(QPen(PILL_DARK, 2.0))
         painter.setBrush(PILL_HOVER if self._hover else PILL)
         painter.drawRoundedRect(local, radius, radius)
 
         # Надпись украденной кнопки — её Гринч и утащил.
         text_rect = QRectF(
-            -pill.width() / 2.0 + 8.0,
-            -pill.height() / 2.0,
-            max(10.0, pill.width() - 78.0),
-            pill.height(),
+            -pill_w / 2.0 + 8.0,
+            -pill_h / 2.0,
+            max(10.0, pill_w - 78.0),
+            pill_h,
         )
         font = QFont(self.font())
         font.setFamily(Theme.FONT_FAMILY)
@@ -145,19 +185,32 @@ class GrinchThief(QWidget):
         painter.drawText(text_rect, Qt.AlignCenter, self._text)
         painter.restore()
 
-        # Гринч выглядывает справа и упирается лапой в край кнопки.
-        cx = width - 34.0
-        cy = height * 0.68
+        # Гринч вылезает справа, поднимает кнопку, перебегает к её началу
+        # и оттуда толкает пилюлю вправо — за край экрана.
+        appear_off = (1.0 - self._appear) * height * 1.35
+        bob = 0.0
+        if 0.0 < self._walk < 1.0:
+            bob = -abs(math.sin(self._walk * math.pi * 4.0)) * 2.0
+        cx = (base - 34.0) + (34.0 - (base - 34.0)) * self._walk
+        cx += 22.0 * self._push
+        cy = height * 0.68 + appear_off + bob
 
+        # Лапа упёрта в кнопку со стороны Гринча.
         painter.setPen(QPen(FUR_DARK, 1.2))
         painter.setBrush(FUR)
-        paw = QRectF(width - 66.0, cy - 9.0, 30.0, 15.0)
+        toward = 1.0 if cx < base / 2.0 else -1.0
+        if toward > 0:
+            paw = QRectF(cx + 10.0, cy - 9.0, 30.0, 15.0)
+            claw_x = cx + 31.0
+        else:
+            paw = QRectF(cx - 40.0, cy - 9.0, 30.0, 15.0)
+            claw_x = cx - 38.0
         painter.drawRoundedRect(paw, 7.0, 7.0)
         painter.setPen(QPen(FUR_DARK, 1.0))
         for offset in (0.0, 7.0):
             painter.drawLine(
-                QPointF(width - 60.0 + offset, cy - 3.0),
-                QPointF(width - 60.0 + offset, cy + 4.0),
+                QPointF(claw_x + offset, cy - 3.0),
+                QPointF(claw_x + offset, cy + 4.0),
             )
 
         self._paint_grinch(painter, cx, cy, height)

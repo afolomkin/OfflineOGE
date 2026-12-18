@@ -162,6 +162,7 @@ class TestWindow(QMainWindow):
         self._grinch_shown = False
         self._grinch: GrinchThief | None = None
         self._grinch_timer: QTimer | None = None
+        self._grinch_delay_timer: QTimer | None = None
         #: Нажатия «Теории» и уходы из окна — условия прихода Гринча.
         self._theory_presses = 0
         self._grinch_focus_baseline = 0
@@ -220,11 +221,16 @@ class TestWindow(QMainWindow):
         self.resize(1400, 900)
 
         self._build_ui()
-        #: Через 2 секунды украденная кнопка возвращается сама.
+        #: После толчка украденная кнопка возвращается через 3 секунды.
         self._grinch_timer = QTimer(self)
         self._grinch_timer.setSingleShot(True)
-        self._grinch_timer.setInterval(2000)
+        self._grinch_timer.setInterval(3000)
         self._grinch_timer.timeout.connect(self._restore_finish_button)
+        #: После возвращения в окно Гринч выходит не сразу, а через 5 секунд.
+        self._grinch_delay_timer = QTimer(self)
+        self._grinch_delay_timer.setSingleShot(True)
+        self._grinch_delay_timer.setInterval(5000)
+        self._grinch_delay_timer.timeout.connect(self._summon_grinch)
         QShortcut(QKeySequence("Ctrl+Z"), self, self._undo_drawing)
         QShortcut(QKeySequence("Ctrl+Y"), self, self._redo_drawing)
         QShortcut(QKeySequence("Ctrl+Shift+Z"), self, self._redo_drawing)
@@ -859,6 +865,7 @@ class TestWindow(QMainWindow):
             self._position_plant()
         if obj is self.centralWidget() and event.type() == QEvent.Resize:
             self._sync_newyear()
+            self._position_grinch()
         if event.type() == QEvent.FocusIn and obj in self.entries:
             idx = self.entries.index(obj)
             if idx != self._current_index:
@@ -1486,6 +1493,10 @@ class TestWindow(QMainWindow):
                 # Гринч появляется, когда ученик вернулся, а не пока его нет.
                 self._maybe_summon_grinch()
             return
+        # Ушёл из окна — отложенный выход Гринча отменяем: после возвращения
+        # он снова должен подождать несколько секунд.
+        if self._grinch_delay_timer is not None and self._grinch_delay_timer.isActive():
+            self._grinch_delay_timer.stop()
         if self._focus_away_since is None:
             self._focus_away_since = time.monotonic()
             self._focus_lost_count += 1
@@ -1535,41 +1546,83 @@ class TestWindow(QMainWindow):
 
     # ------------------------------------------------------------------ grinch
     def _maybe_summon_grinch(self) -> None:
-        """Раз за сессию выпускает Гринча после «Теории» или уходов из окна."""
+        """Раз за сессию заказывает выход Гринча после «Теории» или уходов."""
         if self._grinch_shown or self._finished or self._closing:
             return
         if self.stack.currentWidget() is not self.test_page:
             return
+        delay = getattr(self, "_grinch_delay_timer", None)
+        if delay is not None and delay.isActive():
+            return
         away = self._focus_lost_count - self._grinch_focus_baseline
         if self._theory_presses < 3 and away < 2:
             return
-        self._summon_grinch()
+        if delay is not None:
+            # Даём ученику вернуться и осмотреться, прежде чем Гринч выйдет.
+            delay.start()
+        else:
+            self._summon_grinch()
 
     def _summon_grinch(self) -> None:
-        """Прячет «Завершить», подменяя её Гринчем в той же ячейке."""
+        """Прячет «Завершить» и пускает Гринча поверх неё до края окна."""
+        if self._finished or self._closing:
+            return
+        if self.stack.currentWidget() is not self.test_page:
+            return
         button = getattr(self, "finish_btn", None)
-        if button is None or not button.isVisible() or not button.isEnabled():
+        central = self.centralWidget()
+        if (
+            button is None
+            or central is None
+            or not button.isVisible()
+            or not button.isEnabled()
+        ):
             return
-        parent = button.parentWidget()
-        layout = parent.layout() if parent is not None else None
-        if parent is None or layout is None:
-            return
-        grinch = GrinchThief(parent, text=button.text())
+        grinch = GrinchThief(
+            central, text=button.text(), base_width=float(button.width())
+        )
         grinch.setFixedHeight(button.height())
         grinch.setToolTip(
             f"Гринч украл кнопку «{button.text()}». Нажмите на него, чтобы вернуть."
         )
         grinch.clicked.connect(self._restore_finish_button)
-        layout.replaceWidget(button, grinch)
+        grinch.pushed_off.connect(self._on_grinch_pushed_off)
+        # Кнопка остаётся в раскладке, чтобы соседние элементы не прыгали.
+        policy = button.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        button.setSizePolicy(policy)
         button.hide()
-        grinch.show()
         self._grinch = grinch
+        self._position_grinch()
+        grinch.show()
+        grinch.raise_()
         self._grinch_shown = True
+
+    def _position_grinch(self) -> None:
+        """Растягивает Гринча от кнопки до правого края окна."""
+        grinch = self._grinch
+        button = getattr(self, "finish_btn", None)
+        central = self.centralWidget()
+        if grinch is None or button is None or central is None:
+            return
+        try:
+            top_left = button.mapTo(central, button.rect().topLeft())
+        except RuntimeError:  # окно уже закрыто
+            return
+        width = max(button.width(), central.width() - top_left.x())
+        grinch.setGeometry(top_left.x(), top_left.y(), width, button.height())
+        if grinch.isVisible():
+            grinch.raise_()
+
+    def _on_grinch_pushed_off(self) -> None:
+        """Кнопка улетела за экран — запускаем таймер её возвращения."""
+        if self._grinch is None or self._finished or self._closing:
+            return
         if self._grinch_timer is not None:
             self._grinch_timer.start()
 
     def _restore_finish_button(self) -> None:
-        """Возвращает «Завершить»: по щелчку на Гринче или через 2 секунды."""
+        """Возвращает «Завершить»: по щелчку на Гринче или через 3 секунды."""
         if self._grinch_timer is not None and self._grinch_timer.isActive():
             self._grinch_timer.stop()
         grinch = self._grinch
@@ -1577,16 +1630,16 @@ class TestWindow(QMainWindow):
         button = getattr(self, "finish_btn", None)
         if grinch is not None:
             try:
-                parent = grinch.parentWidget()
-                layout = parent.layout() if parent is not None else None
-                if layout is not None and button is not None:
-                    layout.replaceWidget(grinch, button)
                 grinch.hide()
                 grinch.deleteLater()
             except RuntimeError:  # окно уже закрыто
                 pass
         if button is not None:
             button.show()
+            # Возвращаем обычное поведение скрытия (без резерва места).
+            policy = button.sizePolicy()
+            policy.setRetainSizeWhenHidden(False)
+            button.setSizePolicy(policy)
 
     # ------------------------------------------------------------------ finish
     def _store_for_later(self) -> bool:
@@ -1876,6 +1929,8 @@ class TestWindow(QMainWindow):
         self._stop_autosave()
         self._timer.stop()
         self._persist_canvas()
+        if self._grinch_delay_timer is not None:
+            self._grinch_delay_timer.stop()
         if self._grinch_timer is not None:
             self._grinch_timer.stop()
         if self._grinch is not None:
@@ -1916,4 +1971,5 @@ class TestWindow(QMainWindow):
         super().resizeEvent(event)
         self._position_plant()
         self._sync_newyear()
+        self._position_grinch()
         self._update_toolbar_compact()
