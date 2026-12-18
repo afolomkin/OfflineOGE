@@ -1092,9 +1092,9 @@ class JournalDialog(QDialog):
         self.table.setHorizontalHeaderLabels(headers)
         self.table.setRowCount(len(rows))
         header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(0, QHeaderView.Interactive)
         header.setSectionResizeMode(1, QHeaderView.Fixed)
-        self.table.setColumnWidth(1, 64)
+        self.table.setColumnWidth(1, 48)
         avg_header = self.table.horizontalHeaderItem(1)
         if avg_header is not None:
             avg_header.setToolTip("Средний балл ученика за период")
@@ -1137,6 +1137,20 @@ class JournalDialog(QDialog):
         else:
             self.avg_label.setText("Средний балл класса: -")
         self.table.resizeRowsToContents()
+        self._compact_columns()
+
+    def _compact_columns(self) -> None:
+        """Колонки по содержимому, без растягивания ФИО на всю таблицу."""
+        columns = self.table.columnCount()
+        name_width = self.table.sizeHintForColumn(0)
+        self.table.setColumnWidth(0, max(200, min(name_width, 320)))
+        if columns <= 2:
+            return
+        for column in range(2, columns):
+            width = self.table.sizeHintForColumn(column)
+            self.table.setColumnWidth(column, max(46, min(width, 84)))
+        # Средний балл — тоже узкая колонка, её ширину не трогаем содержимым.
+        self.table.setColumnWidth(1, 48)
 
     def _toggle_fullscreen(self) -> None:
         if self.isFullScreen():

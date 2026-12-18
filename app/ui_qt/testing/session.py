@@ -557,6 +557,10 @@ class TestSession:
                 for task, slot in sorted(self.focus_by_task.items())
                 if isinstance(slot, dict)
             },
+            # Личный вариант учителя: без этих полей продолженная сессия
+            # стала бы обычным тестом — без письма учителю.
+            "teacher_test_id": self.teacher_test_id,
+            "teacher_test_title": self.teacher_test_title,
             "canvas_size": list(self.canvas_size),
             "drawings": {},
             "backup_drafts": {},

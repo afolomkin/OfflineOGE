@@ -343,7 +343,7 @@ class TestingView(QWidget):
                             f"Возобновлён отложенный тест: {sn} {fn} ({cn}), "
                             f"вариант №{saved['variant']}"
                         )
-                        return {
+                        resumed = {
                             "student": [
                                 cn,
                                 sn,
@@ -354,6 +354,14 @@ class TestingView(QWidget):
                             ],
                             "images": list(saved["images"]),
                         }
+                        # Личный вариант учителя: сохраняем его метаданные,
+                        # иначе после «Продолжить» результат стал бы обычным
+                        # тестом — без письма учителю и без отметки о сдаче.
+                        for key in ("teacher_test_id", "teacher_test_title"):
+                            value = str(saved.get(key) or "")
+                            if value:
+                                resumed[key] = value
+                        return resumed
                     pending_sessions.delete_session_anywhere(
                         _state.filepath, student_key
                     )
