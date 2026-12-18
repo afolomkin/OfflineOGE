@@ -49,9 +49,16 @@ def _fmt_created(raw: str) -> str:
 
 
 class TeacherTestDialog(QDialog):
-    """Список сохранённых вариантов учителя с прохождением и удалением."""
+    """Список сохранённых вариантов учителя с прохождением и удалением.
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    ``only_class`` оставляет только варианты для класса: из статистики
+    класса персональные варианты учеников не нужны, они открываются в
+    «Мой прогресс» самого ученика.
+    """
+
+    def __init__(
+        self, parent: QWidget | None = None, *, only_class: bool = False
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Варианты учителя")
         remove_window_close_button(self)
@@ -62,6 +69,7 @@ class TeacherTestDialog(QDialog):
         #: Выбранный для прохождения вариант (заполняется перед ``accept()``).
         self.chosen: dict | None = None
         self._tests: list[dict] = []
+        self._only_class = only_class
 
         self._build_ui()
         self._reload()
@@ -99,6 +107,12 @@ class TeacherTestDialog(QDialog):
             "«Пройти» и сохраняется как обычный тест — тогда приходит письмо "
             "и появляется отметка о сдаче. Кнопка «Отложить» помечает "
             "прохождение — вариант остаётся в списке со статусом."
+            + (
+                " Здесь показаны только варианты для класса: персональные "
+                "варианты учеников открываются в их «Мой прогресс»."
+                if self._only_class
+                else ""
+            )
         )
         hint.setWordWrap(True)
         hint.setStyleSheet(
@@ -122,8 +136,15 @@ class TeacherTestDialog(QDialog):
         card.body.addWidget(self.table, 1)
 
         self.empty_label = QLabel(
-            "Сохранённых вариантов пока нет.\n"
-            "Откройте «Редактор заданий» и нажмите «Подбор варианта»."
+            (
+                "Сохранённых вариантов для класса пока нет.\n"
+                "Откройте «Редактор заданий» и нажмите «Подбор варианта»."
+            )
+            if self._only_class
+            else (
+                "Сохранённых вариантов пока нет.\n"
+                "Откройте «Редактор заданий» и нажмите «Подбор варианта»."
+            )
         )
         self.empty_label.setAlignment(Qt.AlignCenter)
         self.empty_label.setWordWrap(True)
@@ -180,7 +201,14 @@ class TeacherTestDialog(QDialog):
         return "Весь класс"
 
     def _reload(self, select_id: str | None = None) -> None:
-        self._tests = teacher_tests_repo.list_teacher_tests(_state.filepath)
+        tests = teacher_tests_repo.list_teacher_tests(_state.filepath)
+        if self._only_class:
+            tests = [
+                test
+                for test in tests
+                if str(test.get("target") or "") != teacher_tests_repo.TARGET_STUDENT
+            ]
+        self._tests = tests
         table = self.table
         table.blockSignals(True)
         table.clearContents()

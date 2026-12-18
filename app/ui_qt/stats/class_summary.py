@@ -30,7 +30,6 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QScrollArea,
     QSpinBox,
-    QSplitter,
     QTabWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -48,12 +47,11 @@ from app.stats.data.class_summary import (
     load_journal,
 )
 from app.ui_qt.common import apply_card
-from app.ui_qt.design.charts import ChartCard, polish_axes
+from app.ui_qt.design.charts import ChartCard, chart_color, polish_axes
 from app.ui_qt.design.widgets import (
     make_button,
     page_background,
     remove_window_close_button,
-    restyle_button,
 )
 from app.ui_qt.help.links import help_button
 from app.ui_qt.stats.common import (
@@ -208,12 +206,12 @@ class ClassSummaryPage(QWidget):
         refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt", height=32)
         refresh_btn.clicked.connect(self.refresh)
         journal_btn = make_button("Журнал", "primary", "fa5s.table", height=32)
-        journal_btn.setToolTip("Открыть журнал класса")
+        journal_btn.setToolTip("Открыть вкладку «Журнал»")
         journal_btn.clicked.connect(self._open_journal)
-        csv_btn = make_button("Экспорт CSV", "secondary", height=32)
+        csv_btn = make_button("CSV", "secondary", height=32)
         csv_btn.setToolTip("Экспорт таблицы в CSV")
         csv_btn.clicked.connect(self._export_csv)
-        variant_btn = make_button("Разбор проблемных заданий", "warning", "fa5s.play-circle", height=32)
+        variant_btn = make_button("Разбор проблем", "warning", "fa5s.play-circle", height=32)
         variant_btn.setToolTip(
             "Открыть задания 0 уровня по проблемным номерам в окне теста "
             "(без сохранения)"
@@ -289,29 +287,43 @@ class ClassSummaryPage(QWidget):
 
         outer.addWidget(filter_card)
 
-        splitter = QSplitter(Qt.Vertical)
-        splitter.setHandleWidth(8)
-        splitter.setStyleSheet(
-            "QSplitter::handle { background: transparent; }"
-        )
+        # Панель отчётов: после фильтров сразу вкладки, каждая занимает
+        # всю доступную высоту страницы. Варианты и график суммы — вместе.
+        self.page_tabs = QTabWidget()
+        self.page_tabs.setDocumentMode(True)
+        self.page_tabs.setStyleSheet("QTabWidget { background: transparent; }")
+
+        main_page = QWidget()
+        main_page.setStyleSheet("background: transparent;")
+        main_layout = QVBoxLayout(main_page)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(8)
 
         table_card = QFrame()
         apply_card(table_card, 12)
         table_layout = QVBoxLayout(table_card)
         table_layout.setContentsMargins(8, 8, 8, 8)
+        filter_row = QHBoxLayout()
+        filter_row.setContentsMargins(0, 0, 0, 0)
+        filter_row.setSpacing(8)
+        filter_row.addWidget(filter_label("Фамилия:"))
+        self.surname_filter = QLineEdit()
+        self.surname_filter.setPlaceholderText("Фильтр по фамилии ученика")
+        self.surname_filter.setToolTip("Показать только подходящих учеников")
+        self.surname_filter.setClearButtonEnabled(True)
+        self.surname_filter.setFixedWidth(220)
+        self.surname_filter.setFixedHeight(32)
+        self.surname_filter.setStyleSheet(_filter_entry_style())
+        filter_row.addWidget(self.surname_filter)
+        filter_row.addStretch()
+        table_layout.addLayout(filter_row)
         self.table = stats_table(_table_headers(self._num_tasks))
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.doubleClicked.connect(self._on_row_double_click)
         self._apply_table_layout()
+        self.surname_filter.textChanged.connect(self._fill_table)
         table_layout.addWidget(self.table)
-        splitter.addWidget(table_card)
-
-        chart_card = ChartCard(
-            "Анализ класса", "fa5s.chart-bar", "Сумма баллов и карта ошибок"
-        )
-        self.chart_tabs = QTabWidget()
-        self.chart_tabs.setDocumentMode(True)
-        self.chart_tabs.setStyleSheet("QTabWidget { background: transparent; }")
+        main_layout.addWidget(table_card, 1)
 
         self.chart_holder = QWidget()
         self.chart_holder.setStyleSheet("background: transparent;")
@@ -322,19 +334,24 @@ class ClassSummaryPage(QWidget):
         self.chart_layout.addWidget(self._chart_empty)
         self.chart_layout.addStretch()
 
-        heat_page, self.heatmap_layout = self._build_heatmap_page()
-        self.chart_tabs.addTab(self.chart_holder, "Сумма баллов")
-        self.chart_tabs.addTab(heat_page, "Карта ошибок")
-        chart_card.addWidget(self.chart_tabs)
-        # График — компактная полоса внизу: фиксированная высота, чтобы
-        # всё оставшееся место досталось таблице. Карта ошибок при большом
-        # классе прокручивается внутри вкладки.
-        chart_card.setFixedHeight(380)
-        splitter.addWidget(chart_card)
+        chart_card = ChartCard(
+            "Сумма баллов", "fa5s.chart-bar", "Баллы класса по заданиям"
+        )
+        chart_card.addWidget(self.chart_holder)
+        # Высота — шапка карточки + сам график (170 px) + отступы: пустой
+        # полосы под диаграммой не остаётся, а таблица получает её место.
+        chart_card.setFixedHeight(232)
+        main_layout.addWidget(chart_card, 0)
+        self.page_tabs.addTab(main_page, "Варианты")
 
-        splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 0)
-        outer.addWidget(splitter, 1)
+        heat_page, self.heatmap_layout = self._build_heatmap_page()
+        self.journal_page = JournalPanel()
+        self.compare_page = PeriodComparePanel()
+        self.page_tabs.addTab(heat_page, "Карта ошибок")
+        self.page_tabs.addTab(self.journal_page, "Журнал")
+        self.page_tabs.addTab(self.compare_page, "Сравнение периодов")
+        self.page_tabs.currentChanged.connect(self._on_page_tab_changed)
+        outer.addWidget(self.page_tabs, 1)
 
     def _build_heatmap_page(self) -> tuple[QWidget, QVBoxLayout]:
         """Вкладка с тепловой картой: при большом классе прокручивается."""
@@ -434,6 +451,12 @@ class ClassSummaryPage(QWidget):
             partial(self._on_summary_loaded, query),
             partial(self._on_summary_error, query),
         )
+        # Открытые вкладки живут по тем же фильтрам класса и периода.
+        current = self.page_tabs.currentWidget()
+        if current is self.journal_page:
+            self._load_journal()
+        elif current is self.compare_page:
+            self._load_comparison()
 
     def _on_summary_loaded(
         self, query: _SummaryQuery, records: list[ClassSummaryRecord]
@@ -499,13 +522,21 @@ class ClassSummaryPage(QWidget):
         table.setColumnWidth(5 + self._num_tasks + 1, 64)  # Теория
         self._table_num_tasks = self._num_tasks
 
+    def _visible_records(self) -> list[ClassSummaryRecord]:
+        """Строки таблицы вариантов под фильтр по фамилии."""
+        query = self.surname_filter.text().strip().lower()
+        if not query:
+            return self._records
+        return [record for record in self._records if query in record.fio.lower()]
+
     def _fill_table(self) -> None:
         table = self.table
+        records = self._visible_records()
         updates_enabled = table.updatesEnabled()
         table.setUpdatesEnabled(False)
         try:
-            table.setRowCount(len(self._records))
-            for row_index, record in enumerate(self._records):
+            table.setRowCount(len(records))
+            for row_index, record in enumerate(records):
                 values = (
                     str(row_index + 1),
                     str(record.test_id),
@@ -530,9 +561,10 @@ class ClassSummaryPage(QWidget):
 
     def _on_row_double_click(self, index) -> None:
         row = index.row() if hasattr(index, "row") else int(index)
-        if not 0 <= row < len(self._records):
+        records = self._visible_records()
+        if not 0 <= row < len(records):
             return
-        record = self._records[row]
+        record = records[row]
 
         from app.ui_qt.testing.draft_review import DraftReviewWindow
 
@@ -648,8 +680,11 @@ class ClassSummaryPage(QWidget):
 
     # -------------------------------------------------------------- exports
     def _export_csv(self) -> None:
-        if not self._records:
-            QMessageBox.warning(self, "Внимание", "Сначала загрузите данные")
+        records = self._visible_records()
+        if not records:
+            QMessageBox.warning(
+                self, "Внимание", "Сначала загрузите данные или измените фильтр"
+            )
             return
         path, _ = QFileDialog.getSaveFileName(
             self, "Сохранить CSV", "statistica_classa.csv", "CSV files (*.csv)"
@@ -662,7 +697,7 @@ class ClassSummaryPage(QWidget):
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 writer = csv.writer(f)
                 writer.writerow(_table_headers(self._num_tasks))
-                for index, record in enumerate(self._records, 1):
+                for index, record in enumerate(records, 1):
                     writer.writerow(
                         [
                             index,
@@ -716,11 +751,11 @@ class ClassSummaryPage(QWidget):
         )
 
     def _open_teacher_tests(self) -> None:
-        """«Варианты учителя»: сохранённые варианты из редактора заданий."""
+        """«Варианты учителя»: только варианты для класса из редактора."""
         from app.core import teacher_tests_repo
         from app.ui_qt.stats.teacher_tests import TeacherTestDialog
 
-        dialog = TeacherTestDialog(self)
+        dialog = TeacherTestDialog(self, only_class=True)
         if dialog.exec() != QDialog.Accepted or not dialog.chosen:
             return
         test = dialog.chosen
@@ -930,12 +965,21 @@ class ClassSummaryPage(QWidget):
         dialog.exec()
 
     # -------------------------------------------------------------- journal
-    def _open_journal(self) -> None:
+    def _journal_query(self) -> tuple[str, datetime.date, datetime.date] | None:
         klass = self.class_combo.currentText().strip()
         if not klass or klass == "Нет данных":
-            QMessageBox.warning(self, "Внимание", "Выберите класс")
-            return
+            return None
         start, end = self.period.period()
+        if start > end:
+            return None
+        return klass, start, end
+
+    def _load_journal(self) -> bool:
+        """Загружает журнал во вкладку «Журнал» под фильтры страницы."""
+        query = self._journal_query()
+        if query is None:
+            return False
+        klass, start, end = query
         try:
             data = load_journal(
                 db_path(),
@@ -945,51 +989,62 @@ class ClassSummaryPage(QWidget):
                 academic_year=scope.current_academic_year() or None,
             )
         except Exception as exc:
-            QMessageBox.critical(self, "Ошибка", f"Не удалось загрузить журнал:\n{exc}")
-            return
-        if not data.rows or not data.dates:
-            QMessageBox.information(
-                self, "Информация", "Нет данных за выбранный период"
+            QMessageBox.critical(
+                self, "Ошибка", f"Не удалось загрузить журнал:\n{exc}"
+            )
+            return False
+        self.journal_page.set_data(klass, start, end, data)
+        return True
+
+    def _open_journal(self) -> None:
+        """Показывает журнал вкладкой на странице, не открывая новое окно."""
+        if self._journal_query() is None:
+            QMessageBox.warning(
+                self, "Внимание", "Выберите класс и корректный период"
             )
             return
-        dialog = JournalDialog(self.window(), klass, start, end, data)
-        dialog.exec()
+        if not self._load_journal():
+            return
+        self.page_tabs.setCurrentWidget(self.journal_page)
 
-
-class JournalDialog(QDialog):
-    """Журнал класса: оценки учеников по датам периода (без экспорта)."""
-
-    def __init__(
-        self,
-        parent: QWidget | None,
-        klass: str,
-        start: datetime.date,
-        end: datetime.date,
-        data: JournalData,
-    ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle(
-            f"Журнал: {klass} ({start.strftime('%d.%m')} - {end.strftime('%d.%m')})"
+    def _load_comparison(self) -> None:
+        """Передаёт класс на вкладку сравнения периодов под текущий учебный год."""
+        klass = self.class_combo.currentText().strip()
+        if not klass or klass == "Нет данных":
+            return
+        self.compare_page.load(
+            klass, scope.current_academic_year() or None
         )
-        remove_window_close_button(self)
-        self.resize(1100, 600)
-        page_background(self)
 
-        self._data = data
-        self._klass = klass
-        self._start = start
-        self._end = end
+    def _on_page_tab_changed(self, _index: int) -> None:
+        current = self.page_tabs.currentWidget()
+        if current is self.compare_page:
+            self._load_comparison()
+            return
+        if current is not self.journal_page:
+            return
+        query = self._journal_query()
+        if query is not None and self.journal_page.query != query:
+            self._load_journal()
 
+
+class JournalPanel(QWidget):
+    """Вкладка «Журнал»: оценки учеников по датам периода."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._data: JournalData | None = None
+        self._klass = ""
+        self._start: datetime.date | None = None
+        self._end: datetime.date | None = None
+        self._query: tuple[str, datetime.date, datetime.date] | None = None
         # День недели урока: как в legacy — 8-е классы чт, 9-е вт.
-        self._lesson_day = None
-        if "8" in klass:
-            self._lesson_day = 4
-        elif "9" in klass:
-            self._lesson_day = 2
+        self._lesson_day: int | None = None
+        self.setStyleSheet("background: transparent;")
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(10, 4, 10, 4)
+        layout.setSpacing(8)
 
         toolbar = QHBoxLayout()
         self.filter_edit = QLineEdit()
@@ -1005,6 +1060,30 @@ class JournalDialog(QDialog):
         self.only_exam.setStyleSheet(checkbox_style())
         self.only_exam.toggled.connect(self._fill)
         toolbar.addWidget(self.only_exam)
+        self.hide_empty = QCheckBox("Убрать пустые строки")
+        self.hide_empty.setToolTip(
+            "Скрыть учеников, у которых нет оценок за период"
+        )
+        self.hide_empty.setStyleSheet(checkbox_style())
+        self.hide_empty.setChecked(True)
+        self.hide_empty.toggled.connect(self._fill)
+        toolbar.addWidget(self.hide_empty)
+        self.hide_empty_cols = QCheckBox("Убрать пустые столбцы")
+        self.hide_empty_cols.setToolTip(
+            "Скрыть даты, за которые ни у кого нет оценок"
+        )
+        self.hide_empty_cols.setStyleSheet(checkbox_style())
+        self.hide_empty_cols.setChecked(True)
+        self.hide_empty_cols.toggled.connect(self._fill)
+        toolbar.addWidget(self.hide_empty_cols)
+        self.low_grades = QCheckBox("Меньше 5 оценок")
+        self.low_grades.setToolTip(
+            "Подсветить учеников, у которых меньше 5 оценок за период"
+        )
+        self.low_grades.setStyleSheet(checkbox_style())
+        self.low_grades.setChecked(True)
+        self.low_grades.toggled.connect(self._fill)
+        toolbar.addWidget(self.low_grades)
         self.avg_label = QLabel("Средний балл класса: -")
         self.avg_label.setStyleSheet(
             f"font-size: 13px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
@@ -1012,46 +1091,42 @@ class JournalDialog(QDialog):
         )
         toolbar.addWidget(self.avg_label)
         toolbar.addStretch()
-        layout.addLayout(toolbar)
-
-        actions = QHBoxLayout()
-        actions.setSpacing(8)
-        self.hide_empty = QCheckBox("Убрать пустые строки")
-        self.hide_empty.setToolTip(
-            "Скрыть учеников, у которых нет оценок за период"
-        )
-        self.hide_empty.setStyleSheet(checkbox_style())
-        self.hide_empty.toggled.connect(self._fill)
-        actions.addWidget(self.hide_empty)
-        self.hide_empty_cols = QCheckBox("Убрать пустые столбцы")
-        self.hide_empty_cols.setToolTip(
-            "Скрыть даты, за которые ни у кого нет оценок"
-        )
-        self.hide_empty_cols.setStyleSheet(checkbox_style())
-        self.hide_empty_cols.toggled.connect(self._fill)
-        actions.addWidget(self.hide_empty_cols)
-        actions.addStretch()
-        self.fullscreen_btn = make_button(
-            "На весь экран", "secondary", "fa5s.expand", height=32
-        )
-        self.fullscreen_btn.setToolTip("Развернуть журнал на весь экран")
-        self.fullscreen_btn.clicked.connect(self._toggle_fullscreen)
-        actions.addWidget(self.fullscreen_btn)
-
         excel_btn = make_button("Скачать Excel", "success", "fa5s.file-excel", 32)
         excel_btn.clicked.connect(self._export_excel)
-        actions.addWidget(excel_btn)
-
-        close_btn = make_button("Закрыть", "secondary", height=32)
-        close_btn.clicked.connect(self.accept)
-        actions.addWidget(close_btn)
-        layout.addLayout(actions)
+        toolbar.addWidget(excel_btn)
+        layout.addLayout(toolbar)
 
         self.table = stats_table([])
         layout.addWidget(self.table, 1)
         self._fill()
 
+    def set_data(
+        self,
+        klass: str,
+        start: datetime.date,
+        end: datetime.date,
+        data: JournalData,
+    ) -> None:
+        """Показывает снимок журнала, загруженный для фильтров страницы."""
+        self._klass = klass
+        self._start = start
+        self._end = end
+        self._data = data
+        self._query = (klass, start, end)
+        self._lesson_day = None
+        if "8" in klass:
+            self._lesson_day = 4
+        elif "9" in klass:
+            self._lesson_day = 2
+        self._fill()
+
+    @property
+    def query(self) -> tuple[str, datetime.date, datetime.date] | None:
+        return self._query
+
     def _visible_rows(self) -> list:
+        if self._data is None:
+            return []
         only_exam = self.only_exam.isChecked()
         hide_empty = self.hide_empty.isChecked()
         query = self.filter_edit.text().strip().lower()
@@ -1084,6 +1159,14 @@ class JournalDialog(QDialog):
         return f"{day.strftime('%d.%m')}{lesson}"
 
     def _fill(self) -> None:
+        if self._data is None:
+            self.table.clearContents()
+            self.table.setRowCount(0)
+            self.table.setColumnCount(2)
+            self.table.setHorizontalHeaderLabels(["ФИО", "Ср."])
+            self.table.setColumnWidth(1, 48)
+            self.avg_label.setText("Средний балл класса: -")
+            return
         rows = self._visible_rows()
         dates = self._visible_dates(rows)
         headers = ["ФИО", "Ср."] + [self._date_header(day) for day in dates]
@@ -1107,12 +1190,14 @@ class JournalDialog(QDialog):
             name_item = QTableWidgetItem(name)
             name_item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
             self.table.setItem(row_index, 0, name_item)
+            row_items = [name_item]
             for date_index, record_date in enumerate(dates, 2):
                 grades = row.grades.get(record_date, [])
                 text = ", ".join(str(g) for g in grades)
                 item = QTableWidgetItem(text)
                 item.setTextAlignment(Qt.AlignCenter)
                 self.table.setItem(row_index, date_index, item)
+                row_items.append(item)
                 for grade in grades:
                     try:
                         total_sum += int(grade)
@@ -1128,6 +1213,11 @@ class JournalDialog(QDialog):
                 avg_item.setFont(font)
                 avg_item.setForeground(QColor(Theme.PRIMARY))
             self.table.setItem(row_index, 1, avg_item)
+            row_items.append(avg_item)
+            if self.low_grades.isChecked() and total_count < 5:
+                background = QColor(DANGER_SOFT)
+                for item in row_items:
+                    item.setBackground(background)
             class_sum += total_sum
             class_count += total_count
         if class_count:
@@ -1151,25 +1241,6 @@ class JournalDialog(QDialog):
             self.table.setColumnWidth(column, max(46, min(width, 84)))
         # Средний балл — тоже узкая колонка, её ширину не трогаем содержимым.
         self.table.setColumnWidth(1, 48)
-
-    def _toggle_fullscreen(self) -> None:
-        if self.isFullScreen():
-            self.showNormal()
-            self.fullscreen_btn.setText("На весь экран")
-            self.fullscreen_btn.setToolTip("Развернуть журнал на весь экран")
-            restyle_button(self.fullscreen_btn, "secondary", "fa5s.expand")
-        else:
-            self.showFullScreen()
-            self.fullscreen_btn.setText("Свернуть окно")
-            self.fullscreen_btn.setToolTip("Вернуть обычный размер окна")
-            restyle_button(self.fullscreen_btn, "secondary", "fa5s.compress")
-
-    def keyPressEvent(self, event) -> None:  # noqa: N802 — API Qt
-        # Esc в полноэкранном журнале только сворачивает окно, не закрывает.
-        if event.key() == Qt.Key_Escape and self.isFullScreen():
-            self._toggle_fullscreen()
-            return
-        super().keyPressEvent(event)
 
     def _export_excel(self) -> None:
         import pandas as pd
@@ -1222,6 +1293,222 @@ class JournalDialog(QDialog):
             QMessageBox.information(self, "Успех", f"Файл сохранен:\n{path}")
         except Exception as exc:
             QMessageBox.critical(self, "Ошибка", f"Ошибка Excel:\n{exc}")
+
+
+class PeriodComparePanel(QWidget):
+    """Сравнение двух периодов: две линии суммы баллов на одних осях."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._klass = ""
+        self._academic_year: str | None = None
+        self.setStyleSheet("background: transparent;")
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 4, 10, 4)
+        layout.setSpacing(8)
+
+        controls = QHBoxLayout()
+        controls.setContentsMargins(0, 0, 0, 0)
+        controls.setSpacing(8)
+        controls.addWidget(filter_label("Период 1:"))
+        self.period_a = PeriodSelector(default_key="last_week", allow_custom=True)
+        controls.addWidget(self.period_a)
+        controls.addSpacing(8)
+        controls.addWidget(filter_label("Период 2:"))
+        self.period_b = PeriodSelector(default_key="week", allow_custom=True)
+        controls.addWidget(self.period_b)
+        controls.addStretch()
+        layout.addLayout(controls)
+
+        self._chart_host = QWidget()
+        self._chart_host.setStyleSheet("background: transparent;")
+        self._chart_layout = QVBoxLayout(self._chart_host)
+        self._chart_layout.setContentsMargins(0, 0, 0, 0)
+        self._chart_layout.setSpacing(0)
+        layout.addWidget(self._chart_host, 1)
+
+        # По умолчанию — прошлая и текущая неделя. Периоды страницы и других
+        # отчётов при этом не переносим: у сравнения свои две шкалы.
+        today = datetime.date.today()
+        monday = today - datetime.timedelta(days=today.weekday())
+        self.period_a.set_period(
+            monday - datetime.timedelta(days=7),
+            monday - datetime.timedelta(days=1),
+        )
+        self.period_b.set_period(
+            monday, monday + datetime.timedelta(days=6)
+        )
+        self.period_a.changed.connect(self._reload)
+        self.period_b.changed.connect(self._reload)
+        self._show_empty("Выберите класс")
+
+    def load(self, klass: str, academic_year: str | None = None) -> None:
+        """Загружает сравнение для класса из фильтров страницы."""
+        self._klass = klass
+        self._academic_year = academic_year
+        self._reload()
+
+    def _reload(self) -> None:
+        if not self._klass:
+            self._show_empty("Выберите класс")
+            return
+        start_a, end_a = self.period_a.period()
+        start_b, end_b = self.period_b.period()
+        try:
+            records_a = load_class_summary(
+                db_path(),
+                self._klass,
+                start_a,
+                end_a,
+                academic_year=self._academic_year,
+            )
+            records_b = load_class_summary(
+                db_path(),
+                self._klass,
+                start_b,
+                end_b,
+                academic_year=self._academic_year,
+            )
+        except Exception as exc:
+            QMessageBox.critical(
+                self, "Ошибка", f"Не удалось сравнить периоды:\n{exc}"
+            )
+            self._show_empty("Не удалось загрузить сравнение")
+            return
+        self._draw(
+            records_a,
+            records_b,
+            (_legend_text(self.period_a), _legend_text(self.period_b)),
+        )
+
+    def _clear_chart(self) -> None:
+        while self._chart_layout.count():
+            item = self._chart_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+    def _show_empty(self, text: str) -> None:
+        self._clear_chart()
+        self._chart_layout.addWidget(empty_state(text))
+        self._chart_layout.addStretch()
+
+    def _draw(
+        self,
+        records_a: list,
+        records_b: list,
+        legends: tuple[str, str],
+    ) -> None:
+        if not records_a and not records_b:
+            self._show_empty("Нет данных за выбранные периоды")
+            return
+
+        all_records = records_a + records_b
+        num_tasks = max(
+            [len(record.scores) for record in all_records]
+            + [current_profile().task_count, 1]
+        )
+        sums_a = [0] * num_tasks
+        sums_b = [0] * num_tasks
+        for sums, records in ((sums_a, records_a), (sums_b, records_b)):
+            for record in records:
+                for index in range(min(num_tasks, len(record.scores))):
+                    try:
+                        sums[index] += int(record.scores[index])
+                    except (TypeError, ValueError):
+                        pass
+
+        figure, canvas = make_figure(expanding=True)
+        figure.set_size_inches(12, 4)
+        ax = figure.add_subplot(111)
+        positions = list(range(1, num_tasks + 1))
+        color_a = chart_color(0)
+        color_b = chart_color(1)
+        # Парные столбики: у каждого задания рядом стоят два периода — так
+        # разницу видно сразу, без наложения линий друг на друга.
+        width = 0.38
+        left_positions = [position - width / 2 for position in positions]
+        right_positions = [position + width / 2 for position in positions]
+        ax.bar(
+            left_positions,
+            sums_a,
+            width=width,
+            color=color_a,
+            label=f"{legends[0]} · Σ{sum(sums_a)}",
+            zorder=3,
+        )
+        ax.bar(
+            right_positions,
+            sums_b,
+            width=width,
+            color=color_b,
+            label=f"{legends[1]} · Σ{sum(sums_b)}",
+            zorder=3,
+        )
+        for x, value in zip(left_positions, sums_a):
+            ax.text(
+                x,
+                value,
+                str(int(value)),
+                ha="center",
+                va="bottom",
+                fontsize=8,
+                color=color_a,
+            )
+        for x, value in zip(right_positions, sums_b):
+            ax.text(
+                x,
+                value,
+                str(int(value)),
+                ha="center",
+                va="bottom",
+                fontsize=8,
+                color=color_b,
+            )
+        for position, value_a, value_b in zip(positions, sums_a, sums_b):
+            delta = int(value_b) - int(value_a)
+            if delta == 0:
+                continue
+            ax.annotate(
+                f"Δ {delta:+d}",
+                (position, max(value_a, value_b)),
+                textcoords="offset points",
+                xytext=(0, 16),
+                ha="center",
+                fontsize=8,
+                fontweight="bold",
+                color=Theme.TEXT_SECONDARY,
+            )
+
+        top = max(max(sums_a, default=0), max(sums_b, default=0), 1)
+        ax.set_ylim(0, top * 1.22)
+        ax.set_xticks(positions)
+        ax.set_xlabel("Задание", fontsize=11, labelpad=8)
+        ax.set_ylabel("Сумма баллов", fontsize=11, labelpad=8)
+        ax.legend(loc="upper right", fontsize=10, framealpha=0.9)
+        polish_axes(ax, grid_axis="y", labelsize=9, left_spine=True)
+        figure.subplots_adjust(left=0.075, right=0.985, top=0.9, bottom=0.16)
+
+        card = ChartCard(
+            "Сравнение периодов",
+            "fa5s.chart-bar",
+            f"{legends[0]} / {legends[1]}",
+        )
+        card.addWidget(canvas, 1)
+        self._clear_chart()
+        self._chart_layout.addWidget(card, 1)
+        canvas.draw_idle()
+
+
+def _legend_text(selector: PeriodSelector) -> str:
+    """Короткая подпись периода для легенды и подзаголовка карточки."""
+    start, end = selector.period()
+    if start.year != end.year:
+        dates = f"{start:%d.%m.%y}–{end:%d.%m.%y}"
+    else:
+        dates = f"{start:%d.%m}–{end:%d.%m}"
+    return f"{selector.combo.currentText()} ({dates})"
 
 
 class BatchVariantDialog(QDialog):
