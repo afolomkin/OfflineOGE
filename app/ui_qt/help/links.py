@@ -14,7 +14,7 @@ import weakref
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
-from app.ui_qt.design.widgets import make_icon_button
+from app.ui_qt.design.widgets import make_icon_button, tint
 from app.ui_qt.help import service
 from app.ui_qt.help.window import HelpWindow
 from app.ui_qt.theme import Theme
@@ -156,6 +156,14 @@ def help_button(
 ) -> QPushButton:
     """Маленькая кнопка «?»: видна, только если для окна есть тема."""
     button = make_icon_button("fa5s.question-circle", tooltip, "ghost", size, parent)
+    # Рамка «?» раздражала: ghost-стиль оставлял рамку фокуса после нажатия.
+    # Оставляем только мягкий круг при наведении, без границ.
+    button.setStyleSheet(
+        "QPushButton { background: transparent; border: none; padding: 0; }"
+        f"QPushButton:hover {{ background-color: {tint(Theme.PRIMARY, 0.12)};"
+        f" border: none; border-radius: {size // 2}px; }}"
+        "QPushButton:pressed, QPushButton:focus { border: none; }"
+    )
     button.setCursor(Qt.PointingHandCursor)
     button.setAccessibleName(tooltip)
     button.setVisible(service.has_topic_for_window(window_key))

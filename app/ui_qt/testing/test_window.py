@@ -61,6 +61,7 @@ from app.ui_qt.testing.common import (
     ask_yes_no as _ask_yes_no,
 )
 from app.ui_qt.testing.draft_review import DraftReviewWindow
+from app.ui_qt.testing.grinch import GrinchThief
 from app.ui_qt.testing.image_cache import TaskImageCache
 from app.ui_qt.testing.session import TestResult, TestSession
 from app.core.offline_exchange import (
@@ -157,6 +158,13 @@ class TestWindow(QMainWindow):
         self._review_win: DraftReviewWindow | None = None
         self._chat_win = None
         self._calc_win = None
+        #: Гринч-воришка: за сессию приходит один раз и уносит «Завершить».
+        self._grinch_shown = False
+        self._grinch: GrinchThief | None = None
+        self._grinch_timer: QTimer | None = None
+        #: Нажатия «Теории» и уходы из окна — условия прихода Гринча.
+        self._theory_presses = 0
+        self._grinch_focus_baseline = 0
         self._calculator_allowed = settings_repo.is_calculator_allowed(
             self.session.filepath,
             practice=bool(self.session.practice or self.session.no_save),
@@ -166,6 +174,7 @@ class TestWindow(QMainWindow):
         self._focus_lost_count = int(
             getattr(self.session, "focus_lost_count", 0) or 0
         )
+        self._grinch_focus_baseline = self._focus_lost_count
         self._focus_away_seconds = float(
             getattr(self.session, "focus_away_seconds", 0.0) or 0.0
         )
@@ -211,6 +220,11 @@ class TestWindow(QMainWindow):
         self.resize(1400, 900)
 
         self._build_ui()
+        #: Через 2 секунды украденная кнопка возвращается сама.
+        self._grinch_timer = QTimer(self)
+        self._grinch_timer.setSingleShot(True)
+        self._grinch_timer.setInterval(2000)
+        self._grinch_timer.timeout.connect(self._restore_finish_button)
         QShortcut(QKeySequence("Ctrl+Z"), self, self._undo_drawing)
         QShortcut(QKeySequence("Ctrl+Y"), self, self._redo_drawing)
         QShortcut(QKeySequence("Ctrl+Shift+Z"), self, self._redo_drawing)
@@ -237,10 +251,8 @@ class TestWindow(QMainWindow):
         self._start_timer()
         self._start_autosave()
 
-        self._focus_banner_timer = QTimer(self)
-        self._focus_banner_timer.setSingleShot(True)
-        self._focus_banner_timer.setInterval(7000)
-        self._focus_banner_timer.timeout.connect(self.focus_banner.hide)
+        # Уходы из окна только считаются: баннер-предупреждение двигал
+        # раскладку и мешал ученику, поэтому на экран он не выводится.
         if self._app is not None:
             self._app.applicationStateChanged.connect(self._on_app_state_changed)
 
@@ -507,18 +519,6 @@ class TestWindow(QMainWindow):
 
         ll.addWidget(header)
         ll.addWidget(self._build_draft_bar())
-
-        self.focus_banner = QLabel("")
-        self.focus_banner.setWordWrap(True)
-        self.focus_banner.setVisible(False)
-        self.focus_banner.setStyleSheet(
-            f"background-color: {tint(Theme.WARNING, 0.16)};"
-            f"color: {Theme.TEXT_PRIMARY};"
-            f"border: 1px solid {tint(Theme.WARNING, 0.45)};"
-            f"border-radius: {Theme.RADIUS_MD}px; padding: 8px 12px;"
-            "font-size: 13px; font-weight: bold;"
-        )
-        ll.addWidget(self.focus_banner)
 
         # Полоса о сбое сохранения: автосохранение повторяется часто, поэтому
         # окно на каждый сбой не показываем — только этот баннер.
@@ -1406,9 +1406,11 @@ class TestWindow(QMainWindow):
                 f"Теоретический материал для задания №{index + 1} пока отсутствует.",
             )
             return
+        self._theory_presses += 1
         self.session.count_theory_open(index)
         self._mark_dirty()
         dialog = TheoryDialog(path, index + 1, self)
+        dialog.finished.connect(self._maybe_summon_grinch)
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()
@@ -1481,7 +1483,8 @@ class TestWindow(QMainWindow):
                 self._focus_away_seconds += away
                 self._account_focus_away(away)
                 self._focus_away_since = None
-                self._show_focus_banner()
+                # Гринч появляется, когда ученик вернулся, а не пока его нет.
+                self._maybe_summon_grinch()
             return
         if self._focus_away_since is None:
             self._focus_away_since = time.monotonic()
@@ -1530,16 +1533,60 @@ class TestWindow(QMainWindow):
             )
         return stats
 
-    def _show_focus_banner(self) -> None:
-        count, away = self._focus_stats()
-        minutes, seconds = divmod(int(round(away)), 60)
-        away_text = f"{minutes} мин {seconds} с" if minutes else f"{seconds} с"
-        self.focus_banner.setText(
-            f"Вы отлучались из окна теста: {count}. Вне окна — {away_text}. "
-            "Это будет отмечено в результате."
+    # ------------------------------------------------------------------ grinch
+    def _maybe_summon_grinch(self) -> None:
+        """Раз за сессию выпускает Гринча после «Теории» или уходов из окна."""
+        if self._grinch_shown or self._finished or self._closing:
+            return
+        if self.stack.currentWidget() is not self.test_page:
+            return
+        away = self._focus_lost_count - self._grinch_focus_baseline
+        if self._theory_presses < 3 and away < 2:
+            return
+        self._summon_grinch()
+
+    def _summon_grinch(self) -> None:
+        """Прячет «Завершить», подменяя её Гринчем в той же ячейке."""
+        button = getattr(self, "finish_btn", None)
+        if button is None or not button.isVisible() or not button.isEnabled():
+            return
+        parent = button.parentWidget()
+        layout = parent.layout() if parent is not None else None
+        if parent is None or layout is None:
+            return
+        grinch = GrinchThief(parent, text=button.text())
+        grinch.setFixedHeight(button.height())
+        grinch.setToolTip(
+            f"Гринч украл кнопку «{button.text()}». Нажмите на него, чтобы вернуть."
         )
-        self.focus_banner.show()
-        self._focus_banner_timer.start()
+        grinch.clicked.connect(self._restore_finish_button)
+        layout.replaceWidget(button, grinch)
+        button.hide()
+        grinch.show()
+        self._grinch = grinch
+        self._grinch_shown = True
+        if self._grinch_timer is not None:
+            self._grinch_timer.start()
+
+    def _restore_finish_button(self) -> None:
+        """Возвращает «Завершить»: по щелчку на Гринче или через 2 секунды."""
+        if self._grinch_timer is not None and self._grinch_timer.isActive():
+            self._grinch_timer.stop()
+        grinch = self._grinch
+        self._grinch = None
+        button = getattr(self, "finish_btn", None)
+        if grinch is not None:
+            try:
+                parent = grinch.parentWidget()
+                layout = parent.layout() if parent is not None else None
+                if layout is not None and button is not None:
+                    layout.replaceWidget(grinch, button)
+                grinch.hide()
+                grinch.deleteLater()
+            except RuntimeError:  # окно уже закрыто
+                pass
+        if button is not None:
+            button.show()
 
     # ------------------------------------------------------------------ finish
     def _store_for_later(self) -> bool:
@@ -1829,8 +1876,12 @@ class TestWindow(QMainWindow):
         self._stop_autosave()
         self._timer.stop()
         self._persist_canvas()
-        if getattr(self, "_focus_banner_timer", None) is not None:
-            self._focus_banner_timer.stop()
+        if self._grinch_timer is not None:
+            self._grinch_timer.stop()
+        if self._grinch is not None:
+            self._grinch.hide()
+            self._grinch.deleteLater()
+            self._grinch = None
         if self._app is not None:
             try:
                 self._app.applicationStateChanged.disconnect(

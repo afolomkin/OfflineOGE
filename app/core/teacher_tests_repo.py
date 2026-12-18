@@ -50,6 +50,8 @@ def _read_all(base_path: str) -> dict:
             test["target"] = TARGET_CLASS
         if not isinstance(test.get("completions"), list):
             test["completions"] = []
+        #: Отложенное прохождение: вариант остаётся в списках, но помечен.
+        test["postponed"] = bool(test.get("postponed"))
         tests.append(test)
     return {"version": _FORMAT_VERSION, "tests": tests}
 
@@ -166,6 +168,8 @@ def save_teacher_test(
         "target_student_fio": (student_fio or "").strip() if personal else "",
         "target_class": (target_class or "").strip() if personal else "",
         "completions": [],
+        "postponed": False,
+        "postponed_at": "",
         "images": images,
         "tasks": clean,
     }
@@ -219,6 +223,35 @@ def mark_teacher_test_completed(
             completions.append(entry)
         test["completions"] = completions
         changed = True
+        break
+    if changed:
+        _write_all(base_path, data)
+    return changed
+
+
+def set_teacher_test_postponed(
+    base_path: str, test_id: str, postponed: bool
+) -> bool:
+    """Помечает вариант как отложенный или возвращает его в работу.
+
+    Отложенный вариант остаётся в списках: учитель и ученик видят, что
+    прохождение можно отложить на потом. Возвращает ``True``, если вариант
+    найден и флаг изменился.
+    """
+    data = _read_all(base_path)
+    flag = bool(postponed)
+    changed = False
+    for test in data["tests"]:
+        if str(test.get("id")) != str(test_id):
+            continue
+        if bool(test.get("postponed")) != flag:
+            test["postponed"] = flag
+            test["postponed_at"] = (
+                datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                if flag
+                else ""
+            )
+            changed = True
         break
     if changed:
         _write_all(base_path, data)

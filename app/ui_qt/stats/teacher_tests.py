@@ -9,8 +9,10 @@
 from __future__ import annotations
 
 from collections import Counter
+from datetime import date
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -31,9 +33,18 @@ from app.ui_qt.design.widgets import (
     make_table,
     page_background,
     remove_window_close_button,
+    restyle_button,
 )
 from app.ui_qt.help.links import help_button
 from app.ui_qt.theme import Theme
+
+
+def _fmt_created(raw: str) -> str:
+    """Дата создания без времени: так столбец «Создан» не съедает ширину."""
+    try:
+        return date.fromisoformat(str(raw)[:10]).strftime("%d.%m.%Y")
+    except ValueError:
+        return str(raw or "—")
 
 
 class TeacherTestDialog(QDialog):
@@ -43,8 +54,8 @@ class TeacherTestDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Варианты учителя")
         remove_window_close_button(self)
-        self.setMinimumSize(700, 440)
-        self.resize(820, 500)
+        self.setMinimumSize(820, 440)
+        self.resize(980, 520)
         page_background(self)
 
         #: Выбранный для прохождения вариант (заполняется перед ``accept()``).
@@ -84,7 +95,8 @@ class TeacherTestDialog(QDialog):
             "«Подбор варианта». Вариант для класса запускается здесь и "
             "показывается без сохранения в статистику. Вариант для ученика "
             "открывается только в его «Мой прогресс» и сохраняется как "
-            "обычный тест."
+            "обычный тест. Кнопка «Отложить» помечает прохождение — вариант "
+            "остаётся в списке со статусом."
         )
         hint.setWordWrap(True)
         hint.setStyleSheet(
@@ -94,13 +106,14 @@ class TeacherTestDialog(QDialog):
 
         card = Card(margins=(12, 10, 12, 10), spacing=8)
         self.table = make_table(
-            ["Название", "Кому", "Заданий", "Номера", "Создан"], parent=card
+            ["Название", "Кому", "Заданий", "Номера", "Создан", "Статус"],
+            parent=card,
         )
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.verticalHeader().setVisible(False)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.Stretch)
-        for column in (1, 2, 3, 4):
+        for column in (1, 2, 3, 4, 5):
             header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
         self.table.itemSelectionChanged.connect(self._update_buttons)
         self.table.itemDoubleClicked.connect(self._on_double_click)
@@ -128,6 +141,13 @@ class TeacherTestDialog(QDialog):
         self.run_btn.clicked.connect(self._run_selected)
         buttons.addWidget(self.run_btn)
 
+        self.postpone_btn = make_button(
+            "Отложить", "warning", "fa5s.clock", height=34
+        )
+        self.postpone_btn.setToolTip("Отложить прохождение варианта на потом")
+        self.postpone_btn.clicked.connect(self._toggle_postpone)
+        buttons.addWidget(self.postpone_btn)
+
         self.delete_btn = make_button("Удалить", "danger", "fa5s.trash-alt", height=34)
         self.delete_btn.setToolTip(
             "Удалить выбранный вариант (нужен пароль администратора)"
@@ -136,7 +156,7 @@ class TeacherTestDialog(QDialog):
         buttons.addWidget(self.delete_btn)
 
         refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt", height=34)
-        refresh_btn.clicked.connect(self._reload)
+        refresh_btn.clicked.connect(lambda _checked=False: self._reload())
         buttons.addWidget(refresh_btn)
         buttons.addStretch()
 
@@ -156,7 +176,7 @@ class TeacherTestDialog(QDialog):
             return f"{fio} ({klass})" if klass else fio
         return "Весь класс"
 
-    def _reload(self) -> None:
+    def _reload(self, select_id: str | None = None) -> None:
         self._tests = teacher_tests_repo.list_teacher_tests(_state.filepath)
         table = self.table
         table.blockSignals(True)
@@ -173,11 +193,14 @@ class TeacherTestDialog(QDialog):
             )
             name_cell = QTableWidgetItem(str(test.get("title", "—")))
             name_cell.setData(Qt.UserRole, str(test.get("id", "")))
+            task_lines = [
+                f"№{task.get('num', '?')} · {task.get('filename', '')}"
+                for task in tasks
+            ]
             name_cell.setToolTip(
                 "\n".join(
-                    f"№{task.get('num', '?')} · {task.get('filename', '')}"
-                    for task in tasks
-                )
+                    [str(test.get("title", "") or "—")] + task_lines
+                ).strip()
             )
             table.setItem(row, 0, name_cell)
             target_cell = QTableWidgetItem(self._target_text(test))
@@ -189,13 +212,29 @@ class TeacherTestDialog(QDialog):
             nums_cell = QTableWidgetItem(nums_text or "—")
             nums_cell.setTextAlignment(Qt.AlignCenter)
             table.setItem(row, 3, nums_cell)
-            created_cell = QTableWidgetItem(str(test.get("created_at", "—")))
+            created_raw = str(test.get("created_at", "—"))
+            created_cell = QTableWidgetItem(_fmt_created(created_raw))
             created_cell.setTextAlignment(Qt.AlignCenter)
+            created_cell.setToolTip(created_raw)
             table.setItem(row, 4, created_cell)
+            postponed = bool(test.get("postponed"))
+            status_cell = QTableWidgetItem("Отложен" if postponed else "—")
+            status_cell.setTextAlignment(Qt.AlignCenter)
+            if postponed:
+                status_cell.setForeground(QColor(Theme.WARNING))
+                status_cell.setToolTip(
+                    str(test.get("postponed_at") or "Прохождение отложено")
+                )
+            table.setItem(row, 5, status_cell)
         table.blockSignals(False)
         has_tests = bool(self._tests)
         table.setVisible(has_tests)
         self.empty_label.setVisible(not has_tests)
+        if select_id:
+            for row, test in enumerate(self._tests):
+                if str(test.get("id", "")) == str(select_id):
+                    table.selectRow(row)
+                    break
         self._update_buttons()
 
     def _selected_test(self) -> dict | None:
@@ -205,13 +244,42 @@ class TeacherTestDialog(QDialog):
         return None
 
     def _update_buttons(self) -> None:
-        has_selection = self._selected_test() is not None
+        test = self._selected_test()
+        has_selection = test is not None
         self.run_btn.setEnabled(has_selection)
         self.delete_btn.setEnabled(has_selection)
+        self.postpone_btn.setEnabled(has_selection)
+        if test is not None and bool(test.get("postponed")):
+            self.postpone_btn.setText("Вернуть")
+            self.postpone_btn.setToolTip("Вернуть вариант в работу")
+            restyle_button(self.postpone_btn, "secondary", "fa5s.undo")
+        else:
+            self.postpone_btn.setText("Отложить")
+            self.postpone_btn.setToolTip("Отложить прохождение варианта на потом")
+            restyle_button(self.postpone_btn, "warning", "fa5s.clock")
 
     # --------------------------------------------------------------- actions
     def _on_double_click(self, _item) -> None:
         self._run_selected()
+
+    def _toggle_postpone(self) -> None:
+        """Помечает выбранный вариант отложенным или возвращает в работу."""
+        test = self._selected_test()
+        if test is None:
+            return
+        test_id = str(test.get("id", ""))
+        try:
+            teacher_tests_repo.set_teacher_test_postponed(
+                _state.filepath, test_id, not bool(test.get("postponed"))
+            )
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                "Не удалось изменить вариант",
+                f"Файл вариантов не изменён:\n{exc}",
+            )
+            return
+        self._reload(select_id=test_id)
 
     def _run_selected(self) -> None:
         test = self._selected_test()

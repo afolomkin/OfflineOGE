@@ -23,7 +23,9 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QProgressBar,
     QScrollArea,
@@ -51,6 +53,7 @@ from app.ui_qt.design.widgets import (
     make_button,
     page_background,
     remove_window_close_button,
+    restyle_button,
 )
 from app.ui_qt.help.links import help_button
 from app.ui_qt.stats.common import (
@@ -73,6 +76,21 @@ from app.ui_qt.theme import Theme
 
 DANGER_SOFT = "#FEF2F2"
 WARNING_SOFT = "#FFFBEB"
+
+
+def _filter_entry_style() -> str:
+    """Поле фильтра по фамилии — как остальные строки ввода в статистике."""
+    return f"""
+        QLineEdit {{
+            background-color: {Theme.BG_PANEL};
+            border: 1px solid {Theme.BORDER};
+            border-radius: 8px;
+            padding: 4px 10px;
+            font-size: 13px;
+            color: {Theme.TEXT_PRIMARY};
+        }}
+        QLineEdit:focus {{ border-color: {Theme.PRIMARY}; }}
+    """
 
 
 @dataclass(frozen=True)
@@ -957,26 +975,36 @@ class JournalDialog(QDialog):
         self.resize(1100, 600)
         page_background(self)
 
+        self._data = data
+        self._klass = klass
+        self._start = start
+        self._end = end
+
         # День недели урока: как в legacy — 8-е классы чт, 9-е вт.
-        lesson_day = None
+        self._lesson_day = None
         if "8" in klass:
-            lesson_day = 4
+            self._lesson_day = 4
         elif "9" in klass:
-            lesson_day = 2
+            self._lesson_day = 2
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(10)
 
         toolbar = QHBoxLayout()
+        self.filter_edit = QLineEdit()
+        self.filter_edit.setPlaceholderText("Фамилия")
+        self.filter_edit.setToolTip("Фильтр по фамилии ученика")
+        self.filter_edit.setClearButtonEnabled(True)
+        self.filter_edit.setFixedWidth(160)
+        self.filter_edit.setFixedHeight(32)
+        self.filter_edit.setStyleSheet(_filter_entry_style())
+        self.filter_edit.textChanged.connect(self._fill)
+        toolbar.addWidget(self.filter_edit)
         self.only_exam = QCheckBox("Только сдающие экзамен (*)")
         self.only_exam.setStyleSheet(checkbox_style())
         self.only_exam.toggled.connect(self._fill)
         toolbar.addWidget(self.only_exam)
-        self.hide_empty = QCheckBox("Убрать без оценок")
-        self.hide_empty.setStyleSheet(checkbox_style())
-        self.hide_empty.toggled.connect(self._fill)
-        toolbar.addWidget(self.hide_empty)
         self.avg_label = QLabel("Средний балл класса: -")
         self.avg_label.setStyleSheet(
             f"font-size: 13px; font-weight: bold; color: {Theme.TEXT_PRIMARY};"
@@ -984,40 +1012,54 @@ class JournalDialog(QDialog):
         )
         toolbar.addWidget(self.avg_label)
         toolbar.addStretch()
-        close_btn = make_button("Закрыть", "secondary", height=32)
-        close_btn.clicked.connect(self.accept)
-        toolbar.addWidget(close_btn)
         layout.addLayout(toolbar)
 
-        headers = ["ФИО", "Ср."] + [
-            f"{d.strftime('%d.%m')}{' *' if lesson_day is not None and d.weekday() == lesson_day else ''}"
-            for d in data.dates
-        ]
-        self.table = stats_table(headers)
-        self.table.setColumnWidth(0, 230)
-        self.table.setColumnWidth(1, 64)
-        avg_header = self.table.horizontalHeaderItem(1)
-        if avg_header is not None:
-            avg_header.setToolTip("Средний балл ученика за период")
-        layout.addWidget(self.table, 1)
-
-        self._data = data
-        self._klass = klass
-        self._start = start
-        self._end = end
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.hide_empty = QCheckBox("Убрать пустые строки")
+        self.hide_empty.setToolTip(
+            "Скрыть учеников, у которых нет оценок за период"
+        )
+        self.hide_empty.setStyleSheet(checkbox_style())
+        self.hide_empty.toggled.connect(self._fill)
+        actions.addWidget(self.hide_empty)
+        self.hide_empty_cols = QCheckBox("Убрать пустые столбцы")
+        self.hide_empty_cols.setToolTip(
+            "Скрыть даты, за которые ни у кого нет оценок"
+        )
+        self.hide_empty_cols.setStyleSheet(checkbox_style())
+        self.hide_empty_cols.toggled.connect(self._fill)
+        actions.addWidget(self.hide_empty_cols)
+        actions.addStretch()
+        self.fullscreen_btn = make_button(
+            "На весь экран", "secondary", "fa5s.expand", height=32
+        )
+        self.fullscreen_btn.setToolTip("Развернуть журнал на весь экран")
+        self.fullscreen_btn.clicked.connect(self._toggle_fullscreen)
+        actions.addWidget(self.fullscreen_btn)
 
         excel_btn = make_button("Скачать Excel", "success", "fa5s.file-excel", 32)
         excel_btn.clicked.connect(self._export_excel)
-        toolbar.insertWidget(toolbar.indexOf(close_btn), excel_btn)
+        actions.addWidget(excel_btn)
 
+        close_btn = make_button("Закрыть", "secondary", height=32)
+        close_btn.clicked.connect(self.accept)
+        actions.addWidget(close_btn)
+        layout.addLayout(actions)
+
+        self.table = stats_table([])
+        layout.addWidget(self.table, 1)
         self._fill()
 
     def _visible_rows(self) -> list:
         only_exam = self.only_exam.isChecked()
         hide_empty = self.hide_empty.isChecked()
+        query = self.filter_edit.text().strip().lower()
         rows = []
         for row in self._data.rows:
             if only_exam and not row.is_exam:
+                continue
+            if query and query not in row.fio.lower():
                 continue
             if hide_empty and not any(
                 value > 0 for values in row.grades.values() for value in values
@@ -1026,9 +1068,36 @@ class JournalDialog(QDialog):
             rows.append(row)
         return rows
 
+    def _visible_dates(self, rows: list) -> list:
+        """Даты периода; пустые столбцы можно скрыть одним флажком."""
+        dates = list(self._data.dates)
+        if not self.hide_empty_cols.isChecked():
+            return dates
+        return [day for day in dates if any(row.grades.get(day) for row in rows)]
+
+    def _date_header(self, day) -> str:
+        lesson = (
+            " *"
+            if self._lesson_day is not None and day.weekday() == self._lesson_day
+            else ""
+        )
+        return f"{day.strftime('%d.%m')}{lesson}"
+
     def _fill(self) -> None:
         rows = self._visible_rows()
+        dates = self._visible_dates(rows)
+        headers = ["ФИО", "Ср."] + [self._date_header(day) for day in dates]
+        self.table.clearContents()
+        self.table.setColumnCount(len(headers))
+        self.table.setHorizontalHeaderLabels(headers)
         self.table.setRowCount(len(rows))
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.Fixed)
+        self.table.setColumnWidth(1, 64)
+        avg_header = self.table.horizontalHeaderItem(1)
+        if avg_header is not None:
+            avg_header.setToolTip("Средний балл ученика за период")
         class_sum = 0
         class_count = 0
         for row_index, row in enumerate(rows):
@@ -1038,7 +1107,7 @@ class JournalDialog(QDialog):
             name_item = QTableWidgetItem(name)
             name_item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
             self.table.setItem(row_index, 0, name_item)
-            for date_index, record_date in enumerate(self._data.dates, 2):
+            for date_index, record_date in enumerate(dates, 2):
                 grades = row.grades.get(record_date, [])
                 text = ", ".join(str(g) for g in grades)
                 item = QTableWidgetItem(text)
@@ -1069,9 +1138,36 @@ class JournalDialog(QDialog):
             self.avg_label.setText("Средний балл класса: -")
         self.table.resizeRowsToContents()
 
+    def _toggle_fullscreen(self) -> None:
+        if self.isFullScreen():
+            self.showNormal()
+            self.fullscreen_btn.setText("На весь экран")
+            self.fullscreen_btn.setToolTip("Развернуть журнал на весь экран")
+            restyle_button(self.fullscreen_btn, "secondary", "fa5s.expand")
+        else:
+            self.showFullScreen()
+            self.fullscreen_btn.setText("Свернуть окно")
+            self.fullscreen_btn.setToolTip("Вернуть обычный размер окна")
+            restyle_button(self.fullscreen_btn, "secondary", "fa5s.compress")
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 — API Qt
+        # Esc в полноэкранном журнале только сворачивает окно, не закрывает.
+        if event.key() == Qt.Key_Escape and self.isFullScreen():
+            self._toggle_fullscreen()
+            return
+        super().keyPressEvent(event)
+
     def _export_excel(self) -> None:
         import pandas as pd
 
+        rows = self._visible_rows()
+        if not rows:
+            QMessageBox.information(
+                self,
+                "Журнал пуст",
+                "Нет учеников для экспорта: проверьте фильтр и отметки.",
+            )
+            return
         default_name = (
             f"{self._klass}_{self._start.strftime('%d.%m')}-"
             f"{self._end.strftime('%d.%m')}.xlsx"
@@ -1082,14 +1178,14 @@ class JournalDialog(QDialog):
         if not path:
             return
         try:
-            rows = self._visible_rows()
+            dates = self._visible_dates(rows)
             excel_data = []
-            date_headers = [d.strftime("%d.%m") for d in self._data.dates]
+            date_headers = [d.strftime("%d.%m") for d in dates]
             for row in rows:
                 display = f"{row.fio} *".strip() if row.is_exam else row.fio
                 row_dict = {"ФИО": display}
                 total_sum, total_count = 0, 0
-                for record_date, header in zip(self._data.dates, date_headers):
+                for record_date, header in zip(dates, date_headers):
                     grades = row.grades.get(record_date, [])
                     row_dict[header] = ", ".join(str(g) for g in grades)
                     for grade in grades:

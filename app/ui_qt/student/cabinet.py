@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QProgressBar,
     QScrollArea,
     QVBoxLayout,
@@ -679,6 +680,8 @@ class StudentProfilePage(QWidget):
             tests = []
         if not tests:
             return None
+        # Активные варианты выше: отложенные уходят вниз, но остаются видны.
+        tests.sort(key=lambda test: bool(test.get("postponed")))
 
         card = Card(margins=(18, 14, 18, 14), spacing=10)
         card.body.addWidget(
@@ -725,6 +728,10 @@ class StudentProfilePage(QWidget):
                         + (f" · от {_fmt_date(created)}" if created else "")
                     )
                 )
+                if bool(test.get("postponed")):
+                    text.addWidget(
+                        _caption("Отложено — можно пройти позже", Theme.WARNING)
+                    )
             row.addLayout(text, 1)
 
             if completion:
@@ -735,6 +742,25 @@ class StudentProfilePage(QWidget):
                 )
                 row.addWidget(done, alignment=Qt.AlignRight | Qt.AlignVCenter)
             else:
+                postponed = bool(test.get("postponed"))
+                postpone_btn = make_button(
+                    "Вернуть" if postponed else "Отложить",
+                    "ghost",
+                    "fa5s.undo" if postponed else "fa5s.clock",
+                    height=32,
+                )
+                postpone_btn.setToolTip(
+                    "Вернуть вариант в работу"
+                    if postponed
+                    else "Отложить прохождение на потом"
+                )
+                postpone_btn.clicked.connect(
+                    lambda _checked=False, item=dict(test), flag=not postponed: (
+                        self._toggle_teacher_test_postponed(item, flag)
+                    )
+                )
+                row.addWidget(postpone_btn)
+
                 run_btn = make_button(
                     "Пройти", "primary", "fa5s.play", height=32
                 )
@@ -758,6 +784,25 @@ class StudentProfilePage(QWidget):
             )
         )
         return card
+
+    def _toggle_teacher_test_postponed(
+        self, test: dict, postponed: bool
+    ) -> None:
+        """Откладывает прохождение личного варианта или возвращает его."""
+        try:
+            teacher_tests_repo.set_teacher_test_postponed(
+                getattr(_state, "filepath", ""),
+                str(test.get("id", "")),
+                postponed,
+            )
+        except OSError as exc:
+            QMessageBox.warning(
+                self,
+                "Не удалось изменить вариант",
+                f"Файл вариантов не изменён:\n{exc}",
+            )
+            return
+        self.refresh()
 
     def _build_cta(self, profile: StudentProfile) -> QWidget:
         card = Card(margins=(20, 16, 20, 16), spacing=10)
