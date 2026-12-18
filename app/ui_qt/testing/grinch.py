@@ -55,15 +55,15 @@ class GrinchThief(QWidget):
         self._push = 0.0
         self._push_started = False
         self._push_anim = QVariantAnimation(self)
-        self._push_anim.setDuration(760)
-        # Толчок: чуть отводит лапу, потом резко толкает и слегка
-        # проскакивает, чтобы движение читалось как живое.
+        self._push_anim.setDuration(1550)
+        # Толчок неспешный: короткий замах, заметный толчок, потом
+        # кнопка чуть проскакивает и доворачивается на месте.
         for position, value in (
             (0.0, 0.0),
-            (0.12, -0.08),
-            (0.45, 1.06),
-            (0.62, 0.97),
-            (0.78, 1.0),
+            (0.27, -0.10),
+            (0.62, 1.06),
+            (0.76, 0.96),
+            (0.88, 1.0),
             (1.0, 1.0),
         ):
             self._push_anim.setKeyValueAt(position, value)
@@ -77,8 +77,8 @@ class GrinchThief(QWidget):
         super().showEvent(event)
         if not self._push_started:
             self._push_started = True
-            # Пауза, чтобы ученик успел увидеть кнопку до толчка.
-            QTimer.singleShot(120, self._start_push)
+            # Короткая пауза, чтобы ученик успел увидеть кнопку до толчка.
+            QTimer.singleShot(100, self._start_push)
 
     def _start_push(self) -> None:
         if self._push_anim.state() != QVariantAnimation.Running:
