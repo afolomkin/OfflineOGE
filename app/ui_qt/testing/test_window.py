@@ -357,7 +357,11 @@ class TestWindow(QMainWindow):
         info.setSpacing(0)
         if self.session.no_save:
             student_text = f"Класс {self.session.klass}"
-            meta_text = f"{self.session.mode_title or 'Тест'} · {self.session.test_date}"
+            # Явно предупреждаем: это просмотр, результат никуда не пишется.
+            meta_text = (
+                f"{self.session.mode_title or 'Тест'} · результат не сохраняется"
+                f" · {self.session.test_date}"
+            )
         else:
             student_text = f"{self.session.lname} {self.session.fname}"
             meta_text = (
@@ -371,8 +375,9 @@ class TestWindow(QMainWindow):
         )
         info.addWidget(student)
         meta = QLabel(meta_text)
+        meta_color = Theme.WARNING if self.session.no_save else Theme.TEXT_TERTIARY
         meta.setStyleSheet(
-            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {meta_color};"
             "background: transparent;"
         )
         info.addWidget(meta)

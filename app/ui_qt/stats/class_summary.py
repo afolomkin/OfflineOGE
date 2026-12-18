@@ -712,7 +712,7 @@ class ClassSummaryPage(QWidget):
         self._start_test_window(
             images,
             mode_title="Полный вариант",
-            result_title="Тест завершён",
+            result_title="Просмотр варианта: результат не сохранён",
         )
 
     def _open_teacher_tests(self) -> None:
@@ -737,7 +737,7 @@ class ClassSummaryPage(QWidget):
         self._start_test_window(
             images,
             mode_title=str(test.get("title", "") or "Вариант учителя"),
-            result_title="Вариант учителя завершён",
+            result_title="Просмотр варианта: результат не сохранён",
             require_class=False,
         )
 
