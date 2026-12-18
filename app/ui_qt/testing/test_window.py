@@ -326,6 +326,7 @@ class TestWindow(QMainWindow):
         answers = getattr(self.session, "answers", None) or []
         answered = sum(1 for ans in answers if str(ans or "").strip())
         self._newyear.set_progress(answered, len(answers))
+        self._newyear.santa_limit_reached.connect(self._on_santa_limit_reached)
         self._newyear.setGeometry(central.rect())
         self._newyear.show()
         self._newyear.raise_()
@@ -859,6 +860,13 @@ class TestWindow(QMainWindow):
         if overlay is None:
             return
         overlay.set_enabled(ui_new_year.load_enabled(getattr(_state, "filepath", "")))
+
+    def _on_santa_limit_reached(self) -> None:
+        """20 щелчков по Деду Морозу: он исчезает, а Гринч уносит кнопку."""
+        overlay = getattr(self, "_newyear", None)
+        if overlay is not None:
+            overlay.dismiss_santa()
+        self._summon_grinch()
 
     def eventFilter(self, obj, event):  # noqa: N802
         if obj is self.canvas_card and event.type() == QEvent.Resize:
@@ -1565,7 +1573,7 @@ class TestWindow(QMainWindow):
 
     def _summon_grinch(self) -> None:
         """Прячет «Завершить» и пускает Гринча поверх неё до края окна."""
-        if self._finished or self._closing:
+        if self._grinch_shown or self._finished or self._closing:
             return
         if self.stack.currentWidget() is not self.test_page:
             return

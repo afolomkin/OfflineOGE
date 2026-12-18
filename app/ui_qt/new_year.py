@@ -25,7 +25,7 @@ import math
 import random
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -70,6 +70,9 @@ FIGURE_MAX = 84.0
 #: Справа в окне теста живёт панель ответов — по ней не ходим.
 SIDEBAR_RESERVE = 352
 SMALL_WINDOW = 900
+
+#: Сколько раз нужно щёлкнуть по Деду Морозу, чтобы вышел Гринч.
+SANTA_CLICKS_TO_GRINCH = 20
 
 
 def _as_enabled(value: object, default: bool = DEFAULT_ENABLED) -> bool:
@@ -192,6 +195,9 @@ class NewYearOverlay(QWidget):
 
     SCENES = ("walk", "crawl", "ladder")
 
+    #: 20 щелчков по Деду Морозу — и за кнопкой приходит Гринч.
+    santa_limit_reached = Signal()
+
     def __init__(self, parent: QWidget | None = None, enabled: bool = DEFAULT_ENABLED):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
@@ -216,6 +222,8 @@ class NewYearOverlay(QWidget):
         self._bursts: list[_TestBurst] = []
         self._hop_left = 0.0
         self._last_santa_rect: QRectF | None = None
+        self._santa_clicks = 0
+        self._santa_dismissed = False
         self._filter_installed = False
         self._timer = QTimer(self)
         self._timer.setInterval(self.FRAME_MS)
@@ -263,7 +271,12 @@ class NewYearOverlay(QWidget):
 
     def notify_all_answered(self) -> None:
         """Короткий приветственный жест, когда ученик ответил на все задания."""
-        if not self._enabled or self._cheered or self._mode != "idle":
+        if (
+            not self._enabled
+            or self._santa_dismissed
+            or self._cheered
+            or self._mode != "idle"
+        ):
             return
         self._cheered = True
         self._scene = "cheer"
@@ -343,6 +356,31 @@ class NewYearOverlay(QWidget):
         if len(self._bursts) > 120:
             self._bursts = self._bursts[-120:]
 
+    def _click_santa(self, pt: QPointF) -> None:
+        """Считает щелчки по Деду Морозу и на двадцатом выпускает Гринча."""
+        if self._santa_dismissed:
+            return
+        self._hop_left = 0.44
+        self._spawn_burst(pt.x(), pt.y() - 8.0, count=16, stars=True)
+        self._santa_clicks += 1
+        if self._santa_clicks >= SANTA_CLICKS_TO_GRINCH:
+            self._spawn_burst(pt.x(), pt.y() - 8.0, count=30, stars=True)
+            self.dismiss_santa()
+            self.santa_limit_reached.emit()
+            return
+        self.update()
+
+    def dismiss_santa(self) -> None:
+        """Убирает гуляющего Деда Мороза до конца попытки (гирлянда остаётся)."""
+        if self._santa_dismissed:
+            return
+        self._santa_dismissed = True
+        self._mode = "idle"
+        self._scene = ""
+        self._t = 0.0
+        self._last_santa_rect = None
+        self.update()
+
     def eventFilter(self, obj, event):  # noqa: N802
         if (
             self._enabled
@@ -358,9 +396,7 @@ class NewYearOverlay(QWidget):
             if self.rect().contains(local):
                 pt = QPointF(local)
                 if self._last_santa_rect is not None and self._last_santa_rect.contains(pt):
-                    self._hop_left = 0.44
-                    self._spawn_burst(pt.x(), pt.y() - 8.0, count=16, stars=True)
-                    self.update()
+                    self._click_santa(pt)
                 else:
                     strip = self._card_top_strip()
                     if strip is not None and strip.contains(pt):
@@ -408,9 +444,10 @@ class NewYearOverlay(QWidget):
                 alive.append(p)
             self._bursts = alive
         if self._mode == "idle":
-            self._pause -= dt
-            if self._pause <= 0.0:
-                self._start_scene()
+            if not self._santa_dismissed:
+                self._pause -= dt
+                if self._pause <= 0.0:
+                    self._start_scene()
         else:
             self._t += dt
             if self._t >= self._dur:
