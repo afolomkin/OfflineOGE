@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import math
 import random
+import time
 from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
@@ -224,6 +225,8 @@ class NewYearOverlay(QWidget):
         self._last_santa_rect: QRectF | None = None
         self._santa_clicks = 0
         self._santa_dismissed = False
+        self._last_click_key: tuple[int, int, int] | None = None
+        self._last_click_at = 0.0
         self._filter_installed = False
         self._timer = QTimer(self)
         self._timer.setInterval(self.FRAME_MS)
@@ -385,7 +388,7 @@ class NewYearOverlay(QWidget):
         if (
             self._enabled
             and self.isVisible()
-            and event.type() == QEvent.MouseButtonPress
+            and event.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick)
             and getattr(event, "button", lambda: None)() == Qt.LeftButton
         ):
             try:
@@ -394,6 +397,30 @@ class NewYearOverlay(QWidget):
             except Exception:
                 return False
             if self.rect().contains(local):
+                # Слой прозрачен для мыши, поэтому один физический щелчок
+                # приходит сюда несколько раз — по мере всплытия события от
+                # дочернего виджета к родителям. Считаем его только один раз.
+                try:
+                    stamp = int(event.timestamp())
+                except Exception:
+                    stamp = 0
+                now = time.monotonic()
+                key = (stamp, gpos.x(), gpos.y())
+                if self._last_click_key is not None:
+                    same_spot = self._last_click_key[1:] == key[1:]
+                    same_stamp = (
+                        stamp > 0
+                        and self._last_click_key[0] > 0
+                        and self._last_click_key[0] == stamp
+                    )
+                    time_fallback = (
+                        (stamp == 0 or self._last_click_key[0] == 0)
+                        and now - self._last_click_at < 0.03
+                    )
+                    if same_spot and (same_stamp or time_fallback):
+                        return False
+                self._last_click_key = key
+                self._last_click_at = now
                 pt = QPointF(local)
                 if self._last_santa_rect is not None and self._last_santa_rect.contains(pt):
                     self._click_santa(pt)
