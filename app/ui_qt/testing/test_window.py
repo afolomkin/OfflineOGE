@@ -1586,6 +1586,11 @@ class TestWindow(QMainWindow):
             or not button.isEnabled()
         ):
             return
+        # Гринч выходит — все Деды Морозы (ходящий, ползущий, с лестницей)
+        # сразу исчезают, чтобы на экране остался только он.
+        overlay = getattr(self, "_newyear", None)
+        if overlay is not None:
+            overlay.dismiss_santa()
         grinch = GrinchThief(
             central, text=button.text(), base_width=float(button.width())
         )
