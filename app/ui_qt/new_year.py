@@ -927,12 +927,16 @@ class CornerSantaOverlay(QWidget):
     фонарик и машет.
     """
 
-    FRAME_MS = 80
+    FRAME_MS = 40
 
     #: Логическая система координат рисунка (в ней заданы все точки).
     DESIGN_WIDTH = 162.0
     DESIGN_HEIGHT = 176.0
     PAD_TOP = 6.0
+
+    #: Длительность и высота подскока: обычный щелчок и находка пасхалки.
+    BUMP_CLICK = 0.42
+    BUMP_FOUND = 0.95
 
     #: Размер виджета на экране: рисунок вписан в него без искажений.
     WIDTH = 138
@@ -972,6 +976,8 @@ class CornerSantaOverlay(QWidget):
         self._ready = False
         self._phase = 0.0
         self._bump = 0.0
+        self._bump_total = 0.0
+        self._celebrate = False
         self._egg_enabled = bool(egg_enabled)
         self._egg: ClickEgg | None = None
         self._timer = QTimer(self)
@@ -1025,11 +1031,15 @@ class CornerSantaOverlay(QWidget):
             self._egg = None
 
     def _on_egg_click(self) -> None:
-        self._bump = 0.45
+        self._bump_total = self.BUMP_CLICK
+        self._bump = self.BUMP_CLICK
+        self._celebrate = False
         self.update()
 
     def _on_egg_found(self) -> None:
-        self._bump = 0.8
+        self._bump_total = self.BUMP_FOUND
+        self._bump = self.BUMP_FOUND
+        self._celebrate = True
         self.update()
         self.egg_found.emit()
 
@@ -1089,17 +1099,38 @@ class CornerSantaOverlay(QWidget):
             painter.scale(
                 width / self.DESIGN_WIDTH, height / self.DESIGN_HEIGHT
             )
-            if self._bump > 0.0:
-                k = 1.0 - self._bump / 0.8
-                painter.translate(0.0, -math.sin(math.pi * k) * 9.0)
+            if self._bump > 0.0 and self._bump_total > 0.0:
+                # Плавный подскок: фигура отрывается от кромки и мягко
+                # садится обратно. Раньше отсчёт стартовал с середины,
+                # поэтому первый кадр выглядел как рывок вверх.
+                k = 1.0 - min(1.0, self._bump / self._bump_total)
+                if self._celebrate:
+                    lift = abs(math.sin(math.pi * 2.0 * k)) * 13.0
+                    tilt = math.sin(math.pi * 4.0 * k) * 2.6
+                else:
+                    lift = math.sin(math.pi * k) * 9.0
+                    tilt = math.sin(math.pi * 2.0 * k) * 2.0
+            else:
+                lift = 0.0
+                tilt = 0.0
             painter.translate(0.0, self.PAD_TOP)
-            self._paint_figure(painter)
+            self._paint_figure(painter, lift=lift, tilt=tilt)
         finally:
             painter.end()
 
-    def _paint_figure(self, painter: QPainter) -> None:
+    def _paint_figure(
+        self, painter: QPainter, *, lift: float = 0.0, tilt: float = 0.0
+    ) -> None:
         dark = Theme.is_dark()
-        draw_santa_sitting(painter, 81.0, 114.0, self._phase, ready=self._ready)
+        draw_santa_sitting(
+            painter,
+            81.0,
+            114.0,
+            self._phase,
+            ready=self._ready,
+            lift=lift,
+            tilt=tilt,
+        )
 
         # Искрящиеся снежинки вокруг сидящего Деда Мороза.
         sparkle_blue = QColor(150, 190, 235, 210) if not dark else QColor(186, 218, 250, 210)

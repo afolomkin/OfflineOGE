@@ -134,6 +134,115 @@ class ClickEgg(QObject):
         return False
 
 
+class EggToast(QWidget):
+    """Плашка «Пасхалка найдена» поверх окна.
+
+    Всплывающая подсказка нужна там, где обычный ``QToolTip`` легко
+    пропустить: он исчезает при переключении окна или движении мыши.
+    Плашка рисуется сама, прозрачна для мыши и гаснет через несколько
+    секунд, не мешая тесту.
+    """
+
+    SHOW_MS = 4800
+    HEIGHT = 64
+
+    def __init__(self, parent: QWidget, *, top_offset: int = 16) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        #: Отступ от верхней кромки: в окне теста над плашкой ещё панель.
+        self._top_offset = max(0, int(top_offset))
+        self._title = ""
+        self._subtitle = ""
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self.hide)
+        self.hide()
+
+    def show_message(self, title: str, subtitle: str = "") -> None:
+        self._title = str(title)
+        self._subtitle = str(subtitle)
+        self.reposition()
+        self.show()
+        self.raise_()
+        self.update()
+        self._timer.start(self.SHOW_MS)
+
+    def reposition(self) -> None:
+        """Ставит плашку по центру верхней кромки родителя."""
+        parent = self.parentWidget()
+        if parent is None:
+            return
+        width = min(560, max(280, parent.width() - 48))
+        width = min(width, max(1, parent.width() - 24))
+        self.setGeometry(
+            max(12, (parent.width() - width) // 2),
+            self._top_offset,
+            width,
+            self.HEIGHT,
+        )
+
+    def paintEvent(self, event):  # noqa: N802
+        if not self._title:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        try:
+            rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            path = QPainterPath()
+            path.addRoundedRect(rect, 12.0, 12.0)
+            painter.setPen(QPen(QColor(Theme.BORDER), 1.0))
+            painter.setBrush(QColor(Theme.BG_CARD))
+            painter.drawPath(path)
+
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(Theme.SUCCESS))
+            painter.drawRoundedRect(
+                QRectF(
+                    rect.left(),
+                    rect.top() + 10.0,
+                    4.0,
+                    rect.height() - 20.0,
+                ),
+                2.0,
+                2.0,
+            )
+
+            title_font = QFont()
+            title_font.setPixelSize(15)
+            title_font.setBold(True)
+            painter.setFont(title_font)
+            painter.setPen(QColor(Theme.TEXT_PRIMARY))
+            painter.drawText(
+                QRectF(
+                    rect.left() + 16.0,
+                    rect.top() + 7.0,
+                    rect.width() - 28.0,
+                    24.0,
+                ),
+                Qt.AlignLeft | Qt.AlignVCenter,
+                self._title,
+            )
+
+            subtitle_font = QFont()
+            subtitle_font.setPixelSize(12)
+            painter.setFont(subtitle_font)
+            painter.setPen(QColor(Theme.TEXT_MUTED))
+            painter.drawText(
+                QRectF(
+                    rect.left() + 16.0,
+                    rect.top() + 31.0,
+                    rect.width() - 28.0,
+                    24.0,
+                ),
+                Qt.AlignLeft | Qt.AlignVCenter,
+                self._subtitle,
+            )
+        finally:
+            painter.end()
+
+
 class EggSparkle(QWidget):
     """Короткий салют из искр над пасхалкой без собственной анимации.
 

@@ -7,10 +7,9 @@ import sqlite3
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QDateEdit, QMessageBox, QToolTip
+    QDateEdit, QMessageBox
 )
 
 from app import _state
@@ -24,6 +23,7 @@ from app.core.student_profile_repo import load_quick_stats
 from app.core.utils import Utils
 from app.testing.adaptive_variant import build_adaptive_variant
 from app.ui_qt import new_year as ui_new_year
+from app.ui_qt.eggs_ui import EggToast
 from app.ui_qt.design.widgets import (
     Card,
     build_header,
@@ -243,15 +243,22 @@ class TestingView(QWidget):
         if student_id <= 0 or egg is None:
             return
         if egg_registry.mark_found(_state.filepath, student_id, "santa"):
-            QToolTip.showText(
-                QCursor.pos(),
-                f"Пасхалка найдена: «{egg.title}»!\n"
-                "Достижение появится в кабинете «Мой прогресс».",
+            toast = getattr(self, "_egg_toast", None)
+            if toast is None:
+                toast = EggToast(self)
+                self._egg_toast = toast
+            toast.show_message(
+                f"Пасхалка найдена: «{egg.title}»",
+                "Достижение уже в кабинете «Мой прогресс».",
             )
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._sync_santa()
+        toast = getattr(self, "_egg_toast", None)
+        if toast is not None and toast.isVisible():
+            toast.reposition()
+            toast.raise_()
         # Раскладка могла ещё не пересчитать карточку — повторим после неё.
         QTimer.singleShot(0, self._sync_santa)
 

@@ -585,11 +585,17 @@ def draw_santa_sitting(
     phase: float,
     *,
     ready: bool = False,
+    lift: float = 0.0,
+    tilt: float = 0.0,
 ) -> None:
     """Уютный пухленький Дед Мороз сидит на заснеженном углу карточки.
 
     Если ``ready=False`` — спокойно ждёт выбора ученика со свитком.
     Если ``ready=True`` — поднимает светящийся фонарик и машет.
+
+    ``lift`` и ``tilt`` приподнимают и наклоняют только самого Деда Мороза:
+    снежная кромка, сосульки и тень остаются на карточке. Иначе при прыжке
+    вместе с фигурой уезжал и сугроб, и подскок выглядел странно.
     """
     pal = _santa_palette()
     dark = Theme.is_dark()
@@ -598,10 +604,14 @@ def draw_santa_sitting(
     breath = math.sin(phase * 1.8) * 0.9
     u = 14.5
 
-    # Мягкая тень на верхней кромке карточки.
+    # Мягкая тень на верхней кромке карточки. При подскоке фигура
+    # отрывается, поэтому тень чуть уменьшается.
     painter.setPen(Qt.NoPen)
     painter.setBrush(pal["shadow"])
-    painter.drawEllipse(QPointF(cx, seat + 7.0), 48.0, 5.5)
+    shadow_k = max(0.6, 1.0 - max(0.0, lift) / 26.0)
+    painter.drawEllipse(
+        QPointF(cx, seat + 7.0), 48.0 * shadow_k, 5.5 * shadow_k
+    )
 
     # Снежный сугробчик, естественно облегающий верхнюю кромку карточки.
     snow_grad = QLinearGradient(0.0, seat - 8.0, 0.0, seat + 8.0)
@@ -637,6 +647,14 @@ def draw_santa_sitting(
         painter.drawPath(icicle)
 
     # Короткие уютные ножки и пухлые валенки, мило болтающиеся под краем карточки.
+    # Дальше двигается только сам Дед Мороз: снег и тень уже нарисованы.
+    hopped = bool(lift) or bool(tilt)
+    if hopped:
+        painter.save()
+        painter.translate(cx, seat)
+        painter.rotate(tilt)
+        painter.translate(-cx, -seat)
+        painter.translate(0.0, -lift)
     swing_left = math.sin(phase * 1.9) * 2.6
     swing_right = math.sin(phase * 1.9 + 0.85) * 2.6
     for hip_x, ankle_x in (
@@ -802,5 +820,7 @@ def draw_santa_sitting(
         look_down=not ready,
     )
     painter.restore()
+    if hopped:
+        painter.restore()
 
 

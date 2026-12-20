@@ -9,7 +9,6 @@ from functools import partial
 from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
-    QCursor,
     QImage,
     QKeySequence,
     QLinearGradient,
@@ -31,7 +30,6 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
-    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -56,6 +54,7 @@ from app.ui_qt.design.widgets import (
 )
 from app.ui_qt.theme import Theme
 from app.ui_qt import new_year as ui_new_year
+from app.ui_qt.eggs_ui import EggToast
 from app.ui_qt.new_year_result import ConfettiOverlay, FestiveFigure
 from app.ui_qt.bridge import app_bridge
 from app.ui_qt.common import fit_message_buttons as _fit_message_buttons
@@ -342,6 +341,7 @@ class TestWindow(QMainWindow):
         self._newyear.setGeometry(central.rect())
         self._newyear.show()
         self._newyear.raise_()
+        self._egg_toast = EggToast(central, top_offset=72)
         central.installEventFilter(self)
         QTimer.singleShot(0, self._sync_newyear)
 
@@ -893,6 +893,10 @@ class TestWindow(QMainWindow):
             return
         overlay.setGeometry(central.rect())
         overlay.raise_()
+        toast = getattr(self, "_egg_toast", None)
+        if toast is not None and toast.isVisible():
+            toast.reposition()
+            toast.raise_()
 
     def _reload_newyear(self) -> None:
         """Администратор переключил режим — применяем без перезапуска."""
@@ -1868,11 +1872,12 @@ class TestWindow(QMainWindow):
             return
         awarded.add(key)
         filepath = getattr(_state, "filepath", "")
-        QToolTip.showText(
-            QCursor.pos(),
-            f"Пасхалка найдена: «{egg.title}»!\n"
-            "Достижение появится в кабинете «Мой прогресс».",
-        )
+        toast = getattr(self, "_egg_toast", None)
+        if toast is not None:
+            toast.show_message(
+                f"Пасхалка найдена: «{egg.title}»",
+                "Достижение уже в кабинете «Мой прогресс».",
+            )
 
         def worker() -> None:
             from app.core import db_pool
