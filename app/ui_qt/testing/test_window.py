@@ -9,6 +9,7 @@ from functools import partial
 from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
+    QCursor,
     QImage,
     QKeySequence,
     QLinearGradient,
@@ -30,12 +31,14 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
 from app import _state
 from app.core import anti_cheat
+from app.core import eggs as egg_registry
 from app.core import pending_sessions
 from app.core import settings_repo
 from app.core.error_log import log_ui_error
@@ -323,7 +326,11 @@ class TestWindow(QMainWindow):
         self._newyear = ui_new_year.NewYearOverlay(
             central,
             enabled=ui_new_year.load_enabled(getattr(_state, "filepath", "")),
+            cat_enabled=egg_registry.load_enabled(
+                getattr(_state, "filepath", ""), "cat"
+            ),
         )
+        self._newyear.egg_found.connect(self._on_cat_egg)
         self._newyear.set_anchors(
             canvas_card=getattr(self, "canvas_card", None),
             sidebar=getattr(self, "_answers_sidebar", None),
@@ -1820,13 +1827,72 @@ class TestWindow(QMainWindow):
         self.timer_label.setText(result.time_str)
         self.timer_label.setStyleSheet(self._timer_qss(Theme.TEXT_PRIMARY))
 
-        page = ResultPage(result, self)
+        page = ResultPage(
+            result,
+            self,
+            sack_enabled=(
+                not bool(getattr(result, "practice", False))
+                and not bool(getattr(result, "no_save", False))
+                and egg_registry.load_enabled(
+                    getattr(_state, "filepath", ""), "grinch"
+                )
+            ),
+        )
         page.back_requested.connect(self._back_to_menu)
         page.review_requested.connect(self._open_review)
         page.retry_mistakes_requested.connect(self._on_retry_mistakes)
+        page.egg_found.connect(self._on_sack_egg)
         self.stack.addWidget(page)
         self.stack.setCurrentWidget(page)
         self._start_deferred_analytics()
+
+    # ------------------------------------------------------------ пасхалки
+    def _award_egg(self, key: str) -> None:
+        """Записывает пасхалку ученику текущего теста и показывает подсказку.
+
+        Запись идёт в фоновом потоке: ``settings`` может лежать на сетевой
+        папке, а щелчок по пасхалке не должен подвешивать таймер и ответы.
+        """
+        egg = egg_registry.EGG_BY_KEY.get(key)
+        try:
+            student_id = int(self.session.student_id or 0)
+        except (TypeError, ValueError):
+            student_id = 0
+        if egg is None or student_id <= 0:
+            return
+        awarded = getattr(self, "_awarded_eggs", None)
+        if awarded is None:
+            awarded = set()
+            self._awarded_eggs = awarded
+        if key in awarded:
+            return
+        awarded.add(key)
+        filepath = getattr(_state, "filepath", "")
+        QToolTip.showText(
+            QCursor.pos(),
+            f"Пасхалка найдена: «{egg.title}»!\n"
+            "Достижение появится в кабинете «Мой прогресс».",
+        )
+
+        def worker() -> None:
+            from app.core import db_pool
+
+            try:
+                egg_registry.mark_found(filepath, student_id, key)
+            finally:
+                db_pool.close_thread_resources()
+
+        threading.Thread(
+            target=worker, name=f"egg-{key}", daemon=True
+        ).start()
+
+    def _on_cat_egg(self) -> None:
+        """Кот-экзаменатор в окне теста пойман."""
+        self._award_egg("cat")
+
+    def _on_sack_egg(self) -> None:
+        """Ученик заглянул в мешок Гринча на экране результата."""
+        self._award_egg("grinch")
 
     def _on_retry_mistakes(self, wrong_types: list[int]) -> None:
         if not wrong_types:

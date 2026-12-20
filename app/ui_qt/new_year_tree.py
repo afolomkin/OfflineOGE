@@ -4,7 +4,8 @@
 ёлкой, снег и ёлочные шарики-достижения. На шарик можно навести курсор и
 увидеть, какая это награда (полученная горит глянцем с узором, ближайшие
 будущие висят матовыми силуэтами). Звезда на макушке загорается, когда
-собраны все достижения.
+собраны все достижения, а по пасхалке — после трёх щелчков по ней (ключ
+``ui_egg_tree_star``).
 
 Настройка ``ui_ny_tree`` общая для всей сети и переключается в
 «Администратор → Оформление».
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QLinearGradient,
@@ -78,6 +79,13 @@ class NewYearTreeWidget(QWidget):
     DESIGN_WIDTH = 200.0
     DESIGN_HEIGHT = 236.0
 
+    #: Пасхалка: три щелчка по звезде на макушке.
+    egg_found = Signal()
+
+    STAR_POINT = (100.0, 13.0)
+    STAR_HIT = 15.0
+    STAR_CLICKS = 3
+
     def __init__(
         self,
         earned: int = 0,
@@ -85,6 +93,8 @@ class NewYearTreeWidget(QWidget):
         parent: QWidget | None = None,
         *,
         badges: list | tuple | None = None,
+        egg_enabled: bool = False,
+        star_found: bool = False,
     ):
         super().__init__(parent)
         self.setMinimumSize(200, 236)
@@ -99,6 +109,11 @@ class NewYearTreeWidget(QWidget):
         self._jiggle_spot: int | None = None
         self._jiggle_left = 0.0
         self._phase = 0.0
+        self._egg_enabled = bool(egg_enabled)
+        self._egg_found = bool(star_found)
+        self._star_clicks = self.STAR_CLICKS if self._egg_found else 0
+        self._star_boost = 0.0
+        self._star_hover = False
         self._timer = QTimer(self)
         self._timer.setInterval(self.FRAME_MS)
         self._timer.timeout.connect(self._advance)
@@ -152,6 +167,38 @@ class NewYearTreeWidget(QWidget):
             self._jiggle_left = max(0.0, self._jiggle_left - dt)
             if self._jiggle_left == 0.0:
                 self._jiggle_spot = None
+        if self._star_boost > 0.0:
+            self._star_boost = max(0.0, self._star_boost - dt)
+        self.update()
+
+    # ---------------------------------------------------------- пасхалка
+    def set_egg_enabled(self, enabled: bool) -> None:
+        """Включает пасхалку со звездой (без пересборки ёлки)."""
+        self._egg_enabled = bool(enabled)
+        if not self._egg_enabled:
+            self._star_hover = False
+        self.update()
+
+    def _star_at(self, pos: QPointF) -> bool:
+        if not self._egg_enabled:
+            return False
+        scale, dx, dy = self._transform()
+        lx = (pos.x() - dx) / scale
+        ly = (pos.y() - dy) / scale
+        sx, sy = self.STAR_POINT
+        return (lx - sx) ** 2 + (ly - sy) ** 2 <= self.STAR_HIT ** 2
+
+    def _click_star(self) -> None:
+        """Считает щелчки по звезде и зажигает её на третьем."""
+        if self._egg_found:
+            self._star_boost = 0.7
+            return
+        self._star_clicks += 1
+        self._star_boost = 0.9
+        if self._star_clicks >= self.STAR_CLICKS:
+            self._egg_found = True
+            self._star_boost = 1.6
+            self.egg_found.emit()
         self.update()
 
     # ------------------------------------------------------- мышь и подсказки
@@ -186,36 +233,52 @@ class NewYearTreeWidget(QWidget):
         return f"{title} ({status})\n{desc}" if desc else f"{title} ({status})"
 
     def mouseMoveEvent(self, event):  # noqa: N802
+        on_star = self._star_at(event.position())
+        if on_star != self._star_hover:
+            self._star_hover = on_star
+            self.update()
         spot = self._spot_at(event.position())
         if spot != self._hovered_spot:
             self._hovered_spot = spot
-            self.setCursor(Qt.PointingHandCursor if spot is not None else Qt.ArrowCursor)
             self.update()
-        if spot is not None:
-            tip = self._tooltip_for(spot)
-            if tip:
-                QToolTip.showText(event.globalPosition().toPoint(), tip, self)
+        if spot is not None or on_star:
+            self.setCursor(Qt.PointingHandCursor)
+            if spot is not None:
+                tip = self._tooltip_for(spot)
+                if tip:
+                    QToolTip.showText(event.globalPosition().toPoint(), tip, self)
+            else:
+                QToolTip.hideText()
         else:
+            self.setCursor(Qt.ArrowCursor)
             QToolTip.hideText()
         super().mouseMoveEvent(event)
 
     def mousePressEvent(self, event):  # noqa: N802
         if event.button() == Qt.LeftButton:
-            spot = self._spot_at(event.position())
-            if spot is not None:
-                self._jiggle_spot = spot
-                self._jiggle_left = 0.7
-                tip = self._tooltip_for(spot)
-                if tip:
-                    QToolTip.showText(event.globalPosition().toPoint(), tip, self)
-                self.update()
+            if self._star_at(event.position()):
+                self._click_star()
+            else:
+                spot = self._spot_at(event.position())
+                if spot is not None:
+                    self._jiggle_spot = spot
+                    self._jiggle_left = 0.7
+                    tip = self._tooltip_for(spot)
+                    if tip:
+                        QToolTip.showText(
+                            event.globalPosition().toPoint(), tip, self
+                        )
+                    self.update()
         super().mousePressEvent(event)
 
     def leaveEvent(self, event):  # noqa: N802
         if self._hovered_spot is not None:
             self._hovered_spot = None
-            self.setCursor(Qt.ArrowCursor)
             self.update()
+        if self._star_hover:
+            self._star_hover = False
+            self.update()
+        self.setCursor(Qt.ArrowCursor)
         QToolTip.hideText()
         super().leaveEvent(event)
 
@@ -574,21 +637,48 @@ class NewYearTreeWidget(QWidget):
             painter.drawEllipse(QPointF(x - 2.0, y - 2.4), 1.4, 1.2)
             painter.restore()
 
-        # Звезда на макушке.
+        # Звезда на макушке. Пасхалка: три щелчка зажигают её даже без
+        # полного набора достижений; после находки она остаётся золотой.
         complete = self._total > 0 and self._earned >= self._total
-        if complete:
+        lit = complete or self._egg_found
+        if lit or self._star_boost > 0.01:
             pulse = 0.72 + 0.28 * abs(math.sin(self._phase * 1.7))
+            pulse = min(1.6, pulse + self._star_boost * 0.35)
+            halo_r = 23.0 + 6.0 * self._star_boost
             star_col = QColor("#F6C445")
-            halo = QRadialGradient(QPointF(100.0, 13.0), 23.0)
+            halo = QRadialGradient(QPointF(100.0, 13.0), halo_r)
             halo.setColorAt(0.0, QColor(255, 236, 135, int(145 * pulse)))
             halo.setColorAt(0.55, QColor(246, 196, 69, int(65 * pulse)))
             halo.setColorAt(1.0, QColor(246, 196, 69, 0))
             painter.setPen(Qt.NoPen)
             painter.setBrush(halo)
-            painter.drawEllipse(QPointF(100.0, 13.0), 23.0, 23.0)
-            draw_sparkle_star(painter, QPointF(100.0, 13.0), 12.0, 5.0, star_col, glow=False)
+            painter.drawEllipse(QPointF(100.0, 13.0), halo_r, halo_r)
+            draw_sparkle_star(
+                painter,
+                QPointF(100.0, 13.0),
+                12.0 + 2.5 * self._star_boost,
+                5.0 + 1.0 * self._star_boost,
+                star_col,
+                glow=False,
+            )
+            if self._egg_found:
+                for index in range(4):
+                    angle = self._phase * 1.8 + index * math.tau / 4.0
+                    sx = 100.0 + math.cos(angle) * 24.0
+                    sy = 13.0 + math.sin(angle) * 15.0
+                    col = QColor(255, 248, 205, 200)
+                    draw_snowflake(
+                        painter,
+                        QPointF(sx, sy),
+                        2.2,
+                        col,
+                        angle=angle,
+                        line_width=0.7,
+                    )
         else:
             dim = QColor("#C9CFD6") if not dark else QColor("#7C8794")
+            if self._star_hover:
+                dim = QColor("#E4C765")
             draw_sparkle_star(painter, QPointF(100.0, 13.0), 10.5, 4.4, dim, glow=False)
 
         # Снежинки внутри композиции.

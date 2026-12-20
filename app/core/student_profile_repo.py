@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from app import _state
-from app.core import cabinet_rewards, plant_progress, settings_repo
+from app.core import cabinet_rewards, eggs as egg_registry, plant_progress, settings_repo
 from app.core.db_pool import sqlite_uri
 from app.core.skill_priority import skill_urgency
 from app.core.test_history_repo import _PRACTICE_SQL
@@ -458,6 +458,7 @@ def _badges(
     active_days: int,
     active_weeks: int,
     total_tasks: int,
+    found_eggs: list | tuple = (),
 ) -> list[Badge]:
     """Собирает полный список достижений с отметкой «получено».
 
@@ -734,6 +735,19 @@ def _badges(
             questions_asked >= 3,
         ),
     ]
+    # Пасхалки: обычные достижения, но название подсказывает, где искать.
+    # Найденность хранится по ученику в cabinet_prefs, а не в истории тестов.
+    found_set = {str(key) for key in found_eggs}
+    for egg in egg_registry.BADGE_EGGS:
+        defs.append(
+            (
+                f"egg_{egg.key}",
+                egg.title,
+                "Пасхалка. " + egg.hint,
+                egg.icon,
+                egg.key in found_set,
+            )
+        )
     return [
         Badge(key=key, title=title, description=desc, icon=icon, earned=bool(earned))
         for key, title, desc, icon, earned in defs
@@ -874,6 +888,7 @@ def load_profile(
             active_days=int(tests["active_days"]),
             active_weeks=int(tests["active_weeks"]),
             total_tasks=int(tests["total_tasks"]),
+            found_eggs=personal.get("eggs") or [],
         )
         profile.unread_messages = _unread_messages(conn, int(student_id))
         return profile

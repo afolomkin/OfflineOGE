@@ -37,6 +37,7 @@ from app.core import (
     computer_names,
     db_guard,
     db_write,
+    eggs as egg_registry,
     presence,
     ref_cache,
     settings_repo,
@@ -63,6 +64,7 @@ from app.ui_qt import effects as ui_effects
 from app.ui_qt import new_year as ui_new_year
 from app.ui_qt.db_write_progress import run_db_write
 from app.ui_qt.design.shell import NavItem
+from app.ui_qt.eggs_ui import SnowmanJanitor
 from app.ui_qt.design.widgets import (
     Card,
     PageHeader,
@@ -342,6 +344,48 @@ class _SettingsThemeMixin:
         result_hint.setStyleSheet(note_qss())
         layout.addWidget(result_hint)
 
+        # Пасхалки: маленькие необязательные шалости. Каждая — отдельное
+        # достижение ученика; название подсказывает, где искать. Снеговик
+        # внизу — просто украшение этой вкладки для учителя.
+        layout.addSpacing(16)
+        eggs_card, eggs_body = _section("Пасхалки")
+        layout.addWidget(eggs_card)
+        egg_hint = QLabel(
+            "Пасхалки не влияют на ответы, оценки и журнал: это только "
+            "рисование и счётчик щелчков. За каждую найденную пасхалку "
+            "ученик получает достижение с подсказкой, где её искать. "
+            "Снеговик внизу — украшение для учителя, награды за него нет."
+        )
+        egg_hint.setWordWrap(True)
+        egg_hint.setMaximumWidth(720)
+        egg_hint.setStyleSheet(note_qss())
+        eggs_body.addWidget(egg_hint)
+
+        egg_row = QHBoxLayout()
+        egg_row.setSpacing(14)
+        egg_column = QVBoxLayout()
+        egg_column.setSpacing(6)
+        self.egg_checks: dict[str, QCheckBox] = {}
+        for egg in egg_registry.EGGS:
+            check = QCheckBox(egg.title)
+            check.setToolTip(egg.hint)
+            egg_column.addWidget(check)
+            egg_hint_label = QLabel(egg.hint)
+            egg_hint_label.setWordWrap(True)
+            egg_hint_label.setMaximumWidth(620)
+            egg_hint_label.setStyleSheet(caption_qss())
+            egg_column.addWidget(egg_hint_label)
+            self.egg_checks[egg.key] = check
+        egg_row.addLayout(egg_column, 1)
+        self.egg_snowman = SnowmanJanitor(
+            page,
+            enabled=egg_registry.load_enabled(
+                getattr(self, "filepath", ""), "snowman"
+            ),
+        )
+        egg_row.addWidget(self.egg_snowman, alignment=Qt.AlignBottom)
+        eggs_body.addLayout(egg_row)
+
         ny_buttons = QHBoxLayout()
         ny_buttons.setSpacing(8)
         ny_apply = make_button(
@@ -560,6 +604,19 @@ class _SettingsThemeMixin:
                 continue
             value = loader(self.filepath) if self.filepath else default
             widget.setChecked(value)
+        for key, check in getattr(self, "egg_checks", {}).items():
+            check.setChecked(
+                egg_registry.load_enabled(self.filepath, key)
+                if self.filepath
+                else True
+            )
+        snowman = getattr(self, "egg_snowman", None)
+        if snowman is not None:
+            snowman.set_enabled(
+                egg_registry.load_enabled(self.filepath, "snowman")
+                if self.filepath
+                else True
+            )
 
     def _apply_theme_settings(self) -> None:
         if not self.filepath:
@@ -722,6 +779,14 @@ class _SettingsThemeMixin:
             if hasattr(self, "snowman_check")
             else ui_effects.DEFAULT_SNOWMAN
         )
+        eggs_state: dict[str, bool] = {}
+        checks = getattr(self, "egg_checks", {})
+        for key in egg_registry.EGG_KEYS:
+            check = checks.get(key)
+            if check is not None:
+                eggs_state[key] = bool(check.isChecked())
+            else:
+                eggs_state[key] = egg_registry.load_enabled(self.filepath, key)
 
         def _action() -> str:
             with db_guard.long_operation("сохранение оформления"):
@@ -732,6 +797,7 @@ class _SettingsThemeMixin:
                 ui_new_year.save_garland(self.filepath, garland)
                 ui_new_year.save_tree(self.filepath, ny_tree)
                 ui_new_year.save_result(self.filepath, ny_result)
+                egg_registry.save_enabled_map(self.filepath, eggs_state)
                 return effect
 
         ok, result = run_db_write(
@@ -764,6 +830,9 @@ class _SettingsThemeMixin:
             + ("включена" if ny_tree else "выключена")
             + "; праздничный результат — "
             + ("включён" if ny_result else "выключен")
+            + "; пасхалки — "
+            + f"{sum(1 for flag in eggs_state.values() if flag)} из "
+            + f"{len(eggs_state)}"
         )
         try:
             from app.ui_qt.bridge import app_bridge
@@ -802,6 +871,12 @@ class _SettingsThemeMixin:
             "\n\nПраздничный экран результата: "
             + ("включён." if ny_result else "выключен.")
         )
+        message += (
+            "\n\nПасхалки: "
+            + f"включено {sum(1 for flag in eggs_state.values() if flag)} "
+            + f"из {len(eggs_state)}."
+        )
+        self._refresh_theme_page()
         QMessageBox.information(self, "Оформление", message)
 
     def _apply_theme_to_main_window_if_needed(self, target: str) -> None:

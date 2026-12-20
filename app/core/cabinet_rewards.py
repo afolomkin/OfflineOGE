@@ -6,12 +6,17 @@
 
 Ключ общий для ученика и учителя:
 
-``{"students": {"3": {"plant_name": "Боб", "pot": "mint"}},
+``{"students": {"3": {"plant_name": "Боб", "pot": "mint",
+                      "eggs": ["tree_star"]}},
    "classes": {"9а": {"metric": "solved", "target": 100,
                        "title": "Решить 100 заданий"}}}``
 
 Поле ``manual_badges`` осталось только в старых настройках: ручные награды
 больше не выдаются и не показываются, но сохранённые ключи не удаляются.
+
+Поле ``eggs`` — найденные учеником пасхалки (см. :mod:`app.core.eggs`).
+Оно хранится здесь, а не в таблице достижений, потому что пасхалка — это
+не учебный результат, и её нельзя потерять при пересчёте профиля.
 """
 
 from __future__ import annotations
@@ -139,6 +144,26 @@ def _clean_manual_badges(value) -> list[str]:
     return result
 
 
+#: Пасхалок немного и ключи короткие: ограничение защищает настройки от
+#: случайного мусора, если в базе окажется что-то постороннее.
+MAX_EGGS = 24
+EGG_KEY_MAX = 32
+
+
+def _clean_eggs(value) -> list[str]:
+    """Приводит список найденных пасхалок к аккуратному виду."""
+    if not isinstance(value, (list, tuple, set)):
+        return []
+    result: list[str] = []
+    for key in value:
+        key = str(key or "").strip()[:EGG_KEY_MAX]
+        if key and key not in result:
+            result.append(key)
+        if len(result) >= MAX_EGGS:
+            break
+    return result
+
+
 def _clean_prefs(raw) -> dict:
     prefs = _empty_prefs()
     if not isinstance(raw, dict):
@@ -157,6 +182,7 @@ def _clean_prefs(raw) -> dict:
                 "plant_name": _clean_plant_name(item.get("plant_name")),
                 "pot": _clean_pot(item.get("pot")),
                 "manual_badges": _clean_manual_badges(item.get("manual_badges")),
+                "eggs": _clean_eggs(item.get("eggs")),
             }
             prefs["students"][key] = cleaned
 
@@ -210,7 +236,7 @@ def _student_entry(prefs: dict, student_id: int) -> dict:
     students = prefs.setdefault("students", {})
     return students.setdefault(
         str(int(student_id)),
-        {"plant_name": "", "pot": DEFAULT_POT, "manual_badges": []},
+        {"plant_name": "", "pot": DEFAULT_POT, "manual_badges": [], "eggs": []},
     )
 
 
@@ -218,12 +244,38 @@ def student_prefs(prefs: dict, student_id: int) -> dict:
     """Возвращает копию настроек одного ученика (без создания записи)."""
     raw = (prefs.get("students") or {}).get(str(int(student_id)))
     if not isinstance(raw, dict):
-        return {"plant_name": "", "pot": DEFAULT_POT, "manual_badges": []}
+        return {
+            "plant_name": "",
+            "pot": DEFAULT_POT,
+            "manual_badges": [],
+            "eggs": [],
+        }
     return {
         "plant_name": _clean_plant_name(raw.get("plant_name")),
         "pot": _clean_pot(raw.get("pot")),
         "manual_badges": _clean_manual_badges(raw.get("manual_badges")),
+        "eggs": _clean_eggs(raw.get("eggs")),
     }
+
+
+def add_egg(filepath: str, student_id: int, key: str) -> bool:
+    """Запоминает найденную пасхалку. ``True`` — если она новая.
+
+    Пасхалки не дают XP и не влияют на тесты, поэтому запись дешёвая:
+    один ключ ``cabinet_prefs``, как и у растения.
+    """
+    key = str(key or "").strip()[:EGG_KEY_MAX]
+    if not key:
+        return False
+    prefs = load_prefs(filepath)
+    entry = _student_entry(prefs, student_id)
+    found = _clean_eggs(entry.get("eggs"))
+    if key in found:
+        return False
+    found.append(key)
+    entry["eggs"] = found
+    save_prefs(filepath, prefs)
+    return True
 
 
 def set_plant(
@@ -298,6 +350,7 @@ __all__ = [
     "POT_BY_KEY",
     "ManualBadge",
     "PotStyle",
+    "add_egg",
     "class_goal",
     "load_prefs",
     "save_prefs",

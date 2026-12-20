@@ -51,6 +51,7 @@ from app.ui_qt.design.widgets import (
 )
 from app.ui_qt.theme import Theme
 from app.ui_qt import new_year as ui_new_year
+from app.ui_qt.eggs_ui import GrinchSack
 from app.ui_qt.new_year_result import ConfettiOverlay, FestiveFigure
 from app.ui_qt.bridge import app_bridge
 from app.ui_qt.common import fit_message_buttons as _fit_message_buttons
@@ -215,10 +216,20 @@ class ResultPage(QWidget):
     back_requested = Signal()
     review_requested = Signal(int)
     retry_mistakes_requested = Signal(list)
+    #: Пасхалка: ученик заглянул в мешок на экране результата.
+    egg_found = Signal()
 
-    def __init__(self, result: TestResult, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        result: TestResult,
+        parent: QWidget | None = None,
+        *,
+        sack_enabled: bool = False,
+    ) -> None:
         super().__init__(parent)
         self.result = result
+        self._sack_enabled = bool(sack_enabled)
+        self._sack: GrinchSack | None = None
         page_background(self)
         self._build()
 
@@ -292,6 +303,14 @@ class ResultPage(QWidget):
             f"font-size: {22 if (practice or no_save) else 34}px; font-weight: bold;"
         )
         hl.addWidget(grade)
+
+        # Пасхалка: мешок Гринча стоит рядом с оценкой. Он не связан с
+        # новогодним оформлением результата и живёт только у сохранённых
+        # тестов — на тренировках и без записи в журнал его нет.
+        if self._sack_enabled:
+            self._sack = GrinchSack(header, enabled=True)
+            self._sack.clicked.connect(self._on_sack_clicked)
+            hl.addWidget(self._sack)
 
         text = QVBoxLayout()
         text.setContentsMargins(0, 0, 0, 0)
@@ -500,6 +519,14 @@ class ResultPage(QWidget):
         scroll.setWidget(inner)
         rec_card.body.addWidget(scroll, 1)
         outer.addWidget(rec_card, 2)
+
+    def _on_sack_clicked(self) -> None:
+        """Мешок открыт: искры и сигнал о найденной пасхалке."""
+        sack = self._sack
+        if sack is None:
+            return
+        sack.set_found(True)
+        self.egg_found.emit()
 
     def _add_new_year_decor(
         self, hl, header, *, practice: bool, no_save: bool

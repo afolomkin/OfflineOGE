@@ -1386,6 +1386,217 @@ def draw_snowman(
     painter.restore()
 
 
+def draw_cat_sitting(
+    painter: QPainter,
+    cx: float,
+    feet_y: float,
+    height: float,
+    *,
+    facing: int = 1,
+    phase: float = 0.0,
+    happy: bool = False,
+) -> None:
+    """Рисует сидящего кота-экзаменатора в очках.
+
+    Кот серый, полосатый, с зелёными глазами и круглыми очками; кончик хвоста
+    покачивается, глаза моргают. ``happy`` — кот довольно щурится (после
+    щелчка по нему).
+    """
+    painter.save()
+    painter.translate(cx, feet_y)
+    if facing < 0:
+        painter.scale(-1.0, 1.0)
+    u = height / 10.0
+    dark = Theme.is_dark()
+
+    fur = QColor("#8E8C99") if not dark else QColor("#9A97A6")
+    fur_light = QColor("#B4B2BE") if not dark else QColor("#C0BDCB")
+    fur_dark = QColor("#6B6875") if not dark else QColor("#787483")
+    belly = QColor("#EDE9F2") if not dark else QColor("#DAD5E4")
+    pink = QColor("#F0A9B6")
+    eye_green = QColor("#6FBF73") if not dark else QColor("#8FE394")
+    ink = QColor("#2E2A33")
+
+    sway = math.sin(phase * 2.2) * 0.55 * u
+    blink = 1.0 if happy else _blink_factor(phase, 5.2)
+
+    # Тень на полу.
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(24, 48, 86, 40))
+    painter.drawEllipse(QPointF(0.0, 0.16 * u), 2.3 * u, 0.34 * u)
+
+    # Хвост: пушистая дуга с белым кончиком.
+    tail = QPainterPath()
+    tail.moveTo(1.60 * u, -1.10 * u)
+    tail.cubicTo(
+        3.05 * u, -1.60 * u + sway,
+        3.55 * u, -3.60 * u + sway,
+        2.55 * u, -4.55 * u + sway,
+    )
+    painter.setBrush(Qt.NoBrush)
+    painter.setPen(
+        QPen(fur_dark, 0.86 * u, Qt.SolidLine, Qt.RoundCap)
+    )
+    painter.drawPath(tail)
+    painter.setPen(QPen(fur, 0.62 * u, Qt.SolidLine, Qt.RoundCap))
+    painter.drawPath(tail)
+    painter.setPen(QPen(belly, 0.24 * u, Qt.SolidLine, Qt.RoundCap))
+    painter.drawPoint(QPointF(2.72 * u, -4.28 * u + sway))
+
+    # Тело: сидячий треугольник с округлой грудкой.
+    body = QPainterPath()
+    body.moveTo(-0.10 * u, -5.10 * u)
+    body.cubicTo(-1.30 * u, -4.60 * u, -1.90 * u, -2.60 * u, -1.78 * u, -0.10 * u)
+    body.cubicTo(-0.60 * u, 0.30 * u, 1.55 * u, 0.30 * u, 1.72 * u, -0.10 * u)
+    body.cubicTo(1.86 * u, -2.40 * u, 1.22 * u, -4.60 * u, -0.10 * u, -5.10 * u)
+    body.closeSubpath()
+    body_grad = QLinearGradient(-1.8 * u, -5.0 * u, 1.8 * u, 0.0)
+    body_grad.setColorAt(0.0, fur_light)
+    body_grad.setColorAt(0.55, fur)
+    body_grad.setColorAt(1.0, fur_dark)
+    painter.setPen(QPen(fur_dark, 0.10 * u))
+    painter.setBrush(body_grad)
+    painter.drawPath(body)
+
+    # Полосатая грудка и передние лапки.
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(belly)
+    chest = QPainterPath()
+    chest.moveTo(-0.10 * u, -4.70 * u)
+    chest.cubicTo(-0.86 * u, -3.60 * u, -0.86 * u, -1.20 * u, -0.52 * u, -0.10 * u)
+    chest.lineTo(0.62 * u, -0.10 * u)
+    chest.cubicTo(0.80 * u, -1.60 * u, 0.56 * u, -3.80 * u, -0.10 * u, -4.70 * u)
+    chest.closeSubpath()
+    painter.drawPath(chest)
+
+    painter.setBrush(fur_light)
+    for paw_x in (-0.92, 0.98):
+        painter.drawRoundedRect(
+            QRectF(paw_x * u - 0.36 * u, -0.72 * u, 0.72 * u, 0.76 * u),
+            0.30 * u,
+            0.30 * u,
+        )
+    painter.setBrush(belly)
+    for paw_x in (-0.92, 0.98):
+        painter.drawRoundedRect(
+            QRectF(paw_x * u - 0.22 * u, -0.40 * u, 0.44 * u, 0.40 * u),
+            0.18 * u,
+            0.18 * u,
+        )
+
+    # Полоски на боках.
+    painter.setBrush(Qt.NoBrush)
+    painter.setPen(QPen(fur_dark, 0.15 * u, Qt.SolidLine, Qt.RoundCap))
+    for offset in (-0.9, -0.2, 0.5):
+        stripe = QPainterPath()
+        stripe.moveTo(offset * u, -3.70 * u)
+        stripe.quadTo(offset * u + 0.30 * u, -3.10 * u, offset * u + 0.10 * u, -2.55 * u)
+        painter.drawPath(stripe)
+
+    # Голова.
+    head_center = QPointF(0.0, -6.15 * u)
+    painter.setPen(QPen(fur_dark, 0.12 * u))
+    head_grad = QRadialGradient(
+        QPointF(-0.5 * u, -6.70 * u), 2.4 * u
+    )
+    head_grad.setColorAt(0.0, fur_light)
+    head_grad.setColorAt(0.7, fur)
+    head_grad.setColorAt(1.0, fur_dark)
+    painter.setBrush(head_grad)
+    painter.drawEllipse(head_center, 1.62 * u, 1.42 * u)
+
+    # Уши с розовой подкладкой.
+    for side in (-1.0, 1.0):
+        ear = QPainterPath()
+        ear.moveTo(side * 0.30 * u, -7.30 * u)
+        ear.lineTo(side * 1.02 * u, -8.55 * u)
+        ear.lineTo(side * 1.42 * u, -7.05 * u)
+        ear.closeSubpath()
+        painter.setPen(QPen(fur_dark, 0.10 * u))
+        painter.setBrush(fur)
+        painter.drawPath(ear)
+        inner = QPainterPath()
+        inner.moveTo(side * 0.60 * u, -7.35 * u)
+        inner.lineTo(side * 1.00 * u, -8.05 * u)
+        inner.lineTo(side * 1.18 * u, -7.15 * u)
+        inner.closeSubpath()
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(pink)
+        painter.drawPath(inner)
+
+    # Белая мордочка, носик и рот.
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(belly)
+    painter.drawEllipse(QPointF(0.0, -5.65 * u), 0.92 * u, 0.62 * u)
+    painter.setBrush(pink)
+    nose = QPainterPath()
+    nose.moveTo(-0.16 * u, -5.95 * u)
+    nose.lineTo(0.16 * u, -5.95 * u)
+    nose.lineTo(0.0, -5.72 * u)
+    nose.closeSubpath()
+    painter.drawPath(nose)
+    painter.setPen(QPen(ink, 0.09 * u, Qt.SolidLine, Qt.RoundCap))
+    painter.setBrush(Qt.NoBrush)
+    mouth = QPainterPath()
+    mouth.moveTo(0.0, -5.72 * u)
+    mouth.quadTo(-0.22 * u, -5.42 * u, -0.44 * u, -5.52 * u)
+    mouth.moveTo(0.0, -5.72 * u)
+    mouth.quadTo(0.22 * u, -5.42 * u, 0.44 * u, -5.52 * u)
+    painter.drawPath(mouth)
+
+    # Усы.
+    painter.setPen(QPen(QColor(90, 86, 100, 190), 0.07 * u, Qt.SolidLine, Qt.RoundCap))
+    for index, dy in enumerate((-0.10, 0.14, 0.38)):
+        length = 1.05 - index * 0.10
+        painter.drawLine(
+            QPointF(-0.52 * u, (-5.72 + dy) * u),
+            QPointF(-0.52 * u - length * u, (-5.86 + dy * 2.4) * u),
+        )
+        painter.drawLine(
+            QPointF(0.52 * u, (-5.72 + dy) * u),
+            QPointF(0.52 * u + length * u, (-5.86 + dy * 2.4) * u),
+        )
+
+    # Глаза и круглые очки экзаменатора.
+    for side in (-1.0, 1.0):
+        ex = side * 0.62 * u
+        ey = -6.55 * u
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(250, 248, 240))
+        painter.drawEllipse(QPointF(ex, ey), 0.38 * u, 0.36 * u * max(0.2, blink))
+        if blink > 0.5:
+            painter.setBrush(eye_green)
+            painter.drawEllipse(QPointF(ex, ey), 0.26 * u, 0.27 * u)
+            painter.setBrush(ink)
+            painter.drawEllipse(QPointF(ex, ey), 0.09 * u, 0.23 * u)
+            painter.setBrush(QColor(255, 255, 255, 220))
+            painter.drawEllipse(QPointF(ex - 0.07 * u, ey - 0.08 * u), 0.06 * u, 0.06 * u)
+        else:
+            painter.setPen(QPen(ink, 0.09 * u, Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(
+                QPointF(ex - 0.24 * u, ey), QPointF(ex + 0.24 * u, ey)
+            )
+        # Оправа очков.
+        painter.setPen(QPen(QColor("#D8B24A") if not dark else QColor("#E6C465"), 0.10 * u))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawEllipse(QPointF(ex, ey), 0.50 * u, 0.48 * u)
+    painter.drawLine(QPointF(-0.14 * u, -6.55 * u), QPointF(0.14 * u, -6.55 * u))
+    painter.drawLine(QPointF(-1.12 * u, -6.62 * u), QPointF(-1.55 * u, -6.78 * u))
+    painter.drawLine(QPointF(1.12 * u, -6.62 * u), QPointF(1.55 * u, -6.78 * u))
+
+    # Карандаш за ухом — кот ведь экзаменатор.
+    painter.save()
+    painter.translate(1.10 * u, -7.55 * u)
+    painter.rotate(32.0)
+    painter.setPen(QPen(QColor("#E2A23B"), 0.16 * u, Qt.SolidLine, Qt.RoundCap))
+    painter.drawLine(QPointF(0.0, 0.0), QPointF(0.9 * u, 0.0))
+    painter.setPen(QPen(QColor("#3B3A42"), 0.16 * u, Qt.SolidLine, Qt.RoundCap))
+    painter.drawLine(QPointF(0.9 * u, 0.0), QPointF(1.06 * u, 0.0))
+    painter.restore()
+
+    painter.restore()
+
+
 from app.ui_qt.new_year_santa import (  # noqa: E402,F401
     draw_santa_collecting,
     draw_santa_crawling,

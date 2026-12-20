@@ -7,16 +7,21 @@
 
 Режим хранится в таблице ``settings`` под ключом ``ui_ny_garland`` и
 переключается в «Администратор → Оформление».
+
+Пасхалка: три щелчка по лампочкам (ключ ``ui_egg_garland``) дают ученику
+достижение «Электрик». Щелчки считает :class:`app.ui_qt.eggs_ui.ClickEgg`,
+поэтому слой по-прежнему прозрачен для мыши и кнопки под ним работают.
 """
 
 from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QWidget
 
+from app.ui_qt.eggs_ui import ClickEgg
 from app.ui_qt.theme import Theme
 
 #: Палитра лампочек: тёплые и холодные по кругу.
@@ -47,11 +52,18 @@ class GarlandOverlay(QWidget):
     #: Шаг между лампочками.
     BULB_STEP = 44.0
 
+    #: Пасхалка: три щелчка по лампочкам гирлянды.
+    egg_found = Signal()
+    EGG_CLICKS = 3
+    EGG_RADIUS = 14.0
+
     def __init__(
         self,
         parent: QWidget | None = None,
         enabled: bool = True,
         sidebar: QWidget | None = None,
+        *,
+        egg_enabled: bool = False,
     ):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
@@ -62,11 +74,16 @@ class GarlandOverlay(QWidget):
         self._enabled = bool(enabled)
         self._sidebar = sidebar
         self._phase = 0.0
+        self._egg_enabled = bool(egg_enabled)
+        self._egg: ClickEgg | None = None
+        self._egg_found = False
+        self._egg_flash = 0.0
         self._timer = QTimer(self)
         self._timer.setInterval(self.FRAME_MS)
         self._timer.timeout.connect(self._advance)
         if self._enabled and self.isVisible():
             self._timer.start()
+        self._sync_egg()
 
     # ------------------------------------------------------------- состояние
     def enabled(self) -> bool:
@@ -90,6 +107,67 @@ class GarlandOverlay(QWidget):
             self._timer.stop()
             self.hide()
 
+    # ---------------------------------------------------------- пасхалка
+    def set_egg_enabled(self, enabled: bool) -> None:
+        """Включает пасхалку: щелчки по лампочкам гирлянды."""
+        self._egg_enabled = bool(enabled)
+        self._sync_egg()
+        self.update()
+
+    def _sync_egg(self) -> None:
+        if self._egg_enabled and self._egg is None:
+            self._egg = ClickEgg(
+                self,
+                clicks=self.EGG_CLICKS,
+                hit=self._hit_bulb,
+                parent=self,
+            )
+            self._egg.clicked.connect(self._on_egg_click)
+            self._egg.found.connect(self._on_egg_found)
+        elif not self._egg_enabled and self._egg is not None:
+            self._egg.stop()
+            self._egg.deleteLater()
+            self._egg = None
+
+    def _bulb_center(
+        self, index: int, width: int, seam: float
+    ) -> QPointF | None:
+        count = max(4, int(width / self.BULB_STEP))
+        if index < 0 or index >= count:
+            return None
+        spacing = width / float(count)
+        x = spacing * (index + 0.5)
+        y = self._wire_y(x, seam, width) + 1.0
+        return QPointF(x, y + 8.5)
+
+    def _hit_bulb(self, pos: QPointF) -> bool:
+        """Щелчок засчитывается по самой лампочке и её свечению."""
+        width = self.width()
+        if width <= 0:
+            return False
+        seam = self._seam_x(width)
+        count = max(4, int(width / self.BULB_STEP))
+        spacing = width / float(count)
+        nearest = int(pos.x() / spacing - 0.5)
+        limit = self.EGG_RADIUS ** 2
+        for index in (nearest - 1, nearest, nearest + 1):
+            center = self._bulb_center(index, width, seam)
+            if center is None:
+                continue
+            if (pos.x() - center.x()) ** 2 + (pos.y() - center.y()) ** 2 <= limit:
+                return True
+        return False
+
+    def _on_egg_click(self) -> None:
+        self._egg_flash = 0.8
+        self.update()
+
+    def _on_egg_found(self) -> None:
+        self._egg_found = True
+        self._egg_flash = 1.4
+        self.update()
+        self.egg_found.emit()
+
     def place(self) -> None:
         """Растягивает гирлянду по верхнему краю родительского окна."""
         parent = self.parentWidget()
@@ -112,6 +190,8 @@ class GarlandOverlay(QWidget):
 
     def _advance(self) -> None:
         self._phase += self.FRAME_MS / 1000.0
+        if self._egg_flash > 0.0:
+            self._egg_flash = max(0.0, self._egg_flash - self.FRAME_MS / 1000.0)
         self.update()
 
     # ------------------------------------------------------------- геометрия
@@ -291,6 +371,12 @@ class GarlandOverlay(QWidget):
                 y = self._wire_y(x, seam, width) + 1.0
                 brightness = 0.5 + 0.5 * math.sin(self._phase * 2.2 - index * 0.65)
                 brightness = max(0.24, brightness)
+                if self._egg_flash > 0.0:
+                    # Найденная пасхалка: короткая яркая волна по лампочкам.
+                    brightness = min(
+                        1.0,
+                        brightness + self._egg_flash * 0.85,
+                    )
                 sway = math.sin(self._phase * 1.4 + index * 0.85) * 2.6
                 color = QColor(BULB_COLORS[index % len(BULB_COLORS)])
 

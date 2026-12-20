@@ -15,8 +15,10 @@ from PySide6.QtCore import (
     QEasingCurve,
     QPropertyAnimation,
     Qt,
+    QTimer,
     Signal,
 )
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -27,12 +29,13 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QScrollArea,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
 from app import _state
-from app.core import cabinet_rewards, plant_progress, teacher_tests_repo
+from app.core import cabinet_rewards, eggs as egg_registry, plant_progress, teacher_tests_repo
 from app.core.skill_priority import priority_coefficient
 from app.core.student_profile_repo import (
     SkillGroup,
@@ -48,6 +51,7 @@ from app.ui_qt.design.widgets import (
     page_background,
     summary_chip,
 )
+from app.ui_qt.eggs_ui import ClickEgg
 from app.ui_qt.help.links import help_button
 from app.ui_qt.stats.common import combo_style
 from app.ui_qt.student.plant_garden import build_garden, tests_left_text
@@ -334,6 +338,23 @@ class StudentProfilePage(QWidget):
         """Администратор сменил оформление — собираем кабинет заново."""
         if self._profile is not None:
             self._render()
+
+    def _on_egg_found(self, key: str) -> None:
+        """Запоминает найденную пасхалку и обновляет достижения."""
+        profile = self._profile
+        egg = egg_registry.EGG_BY_KEY.get(key)
+        if profile is None or egg is None:
+            return
+        if not egg_registry.mark_found(_state.filepath, profile.student_id, key):
+            return
+        QToolTip.showText(
+            QCursor.pos(),
+            f"Пасхалка найдена: «{egg.title}»!\n"
+            "Достижение добавлено в профиль.",
+        )
+        # Пересобираем страницу после события: старые виджеты удаляются
+        # отложенно, поэтому клик по звезде или горшку не «съедается».
+        QTimer.singleShot(0, self.refresh)
 
     # ---------------------------------------------------------------- profile
     @property
@@ -948,7 +969,17 @@ class StudentProfilePage(QWidget):
                 "Шарики на ветках — ваши награды",
             )
         )
-        tree = NewYearTreeWidget(earned, total, badges=profile.badges)
+        tree = NewYearTreeWidget(
+            earned,
+            total,
+            badges=profile.badges,
+            egg_enabled=egg_registry.load_enabled(_state.filepath, "tree_star"),
+            star_found=any(
+                badge.key == "egg_tree_star" and badge.earned
+                for badge in profile.badges
+            ),
+        )
+        tree.egg_found.connect(lambda: self._on_egg_found("tree_star"))
         card.body.addWidget(tree, alignment=Qt.AlignHCenter)
 
         spots = len(ORNAMENT_SPOTS)
@@ -1035,6 +1066,9 @@ class StudentProfilePage(QWidget):
         holder_layout.setContentsMargins(10, 8, 10, 8)
         holder_layout.addWidget(build_garden(total))
         card.body.addWidget(holder)
+        if egg_registry.load_enabled(_state.filepath, "pot"):
+            pot_egg = ClickEgg(holder, clicks=10, parent=holder)
+            pot_egg.found.connect(lambda: self._on_egg_found("pot"))
 
         def apply_pot(key: str) -> None:
             style = cabinet_rewards.POT_BY_KEY.get(

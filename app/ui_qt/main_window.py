@@ -15,10 +15,17 @@ from PySide6.QtCore import (
     Qt, QTimer, QPropertyAnimation, QEasingCurve, QRect, QRectF, QPointF, QEvent,
     QObject, Signal
 )
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QLinearGradient
+from PySide6.QtGui import (
+    QColor,
+    QPainter,
+    QPainterPath,
+    QPixmap,
+    QLinearGradient,
+)
 
 from app import _state
 from app.core import (
+    eggs as egg_registry,
     presence,
     settings_repo,
     test_history_repo,
@@ -548,8 +555,32 @@ class MainWindow(QMainWindow):
             self,
             enabled=ui_new_year.load_garland(getattr(_state, "filepath", "")),
             sidebar=getattr(self, "sidebar", None),
+            egg_enabled=egg_registry.load_enabled(
+                getattr(_state, "filepath", ""), "garland"
+            ),
         )
+        self._garland.egg_found.connect(self._on_garland_egg)
         self._garland.place()
+
+    def _on_garland_egg(self) -> None:
+        """Пасхалка: ученик пощёлкал по лампочкам гирлянды.
+
+        Гирлянда общая для окна, поэтому находка засчитывается только тому
+        ученику, чей кабинет сейчас открыт. Без открытого кабинета щелчки
+        просто мигают и ничего не записывают.
+        """
+        student_id = getattr(self, "_cabinet_student_id", None)
+        egg = egg_registry.EGG_BY_KEY.get("garland")
+        if student_id is None or egg is None:
+            return
+        if not egg_registry.mark_found(_state.filepath, int(student_id), "garland"):
+            return
+        self._show_toast(
+            f"Пасхалка найдена: «{egg.title}»! Достижение — в «Мой прогресс»."
+        )
+        panel = getattr(self, "cabinet_panel", None)
+        if panel is not None and hasattr(panel, "refresh"):
+            panel.refresh()
 
     def _reload_decorations(self) -> None:
         """Перечитывает настройки украшений окна (гирлянда)."""
@@ -557,6 +588,9 @@ class MainWindow(QMainWindow):
         if overlay is not None:
             overlay.set_enabled(
                 ui_new_year.load_garland(getattr(_state, "filepath", ""))
+            )
+            overlay.set_egg_enabled(
+                egg_registry.load_enabled(_state.filepath, "garland")
             )
 
     def resizeEvent(self, event) -> None:  # noqa: N802

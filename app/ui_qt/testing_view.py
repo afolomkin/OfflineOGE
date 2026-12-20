@@ -7,13 +7,14 @@ import sqlite3
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel,
-    QDateEdit, QMessageBox
+    QDateEdit, QMessageBox, QToolTip
 )
 
 from app import _state
-from app.core import pending_sessions
+from app.core import eggs as egg_registry, pending_sessions
 from app.core import test_history_repo
 from app.core.action_log import log_action
 from app.core.db_pool import open_read_connection
@@ -199,7 +200,9 @@ class TestingView(QWidget):
             self,
             enabled=ui_new_year.load_santa(getattr(_state, "filepath", "")),
             anchor=getattr(self, "_card", None),
+            egg_enabled=egg_registry.load_enabled(_state.filepath, "santa"),
         )
+        self._santa.egg_found.connect(self._on_santa_egg)
         self._santa.place()
         self._santa.set_ready(self.selector.is_complete())
         # Раскладка страницы готова не сразу: ставим фигуру ещё раз, когда
@@ -225,6 +228,26 @@ class TestingView(QWidget):
         overlay.set_enabled(
             ui_new_year.load_santa(getattr(_state, "filepath", ""))
         )
+        overlay.set_egg_enabled(
+            egg_registry.load_enabled(_state.filepath, "santa")
+        )
+
+    def _on_santa_egg(self) -> None:
+        """Пасхалка: щелчок по Деду Морозу в углу страницы."""
+        student = self.selector.current_student()
+        try:
+            student_id = int((student or {}).get("id") or 0)
+        except (TypeError, ValueError):
+            student_id = 0
+        egg = egg_registry.EGG_BY_KEY.get("santa")
+        if student_id <= 0 or egg is None:
+            return
+        if egg_registry.mark_found(_state.filepath, student_id, "santa"):
+            QToolTip.showText(
+                QCursor.pos(),
+                f"Пасхалка найдена: «{egg.title}»!\n"
+                "Достижение появится в кабинете «Мой прогресс».",
+            )
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)

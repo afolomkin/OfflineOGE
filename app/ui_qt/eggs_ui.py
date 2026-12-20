@@ -1,0 +1,408 @@
+"""Общие элементы пасхалок: счётчик щелчков и маленькие рисунки.
+
+``ClickEgg`` считает щелчки по области виджета, не перехватывая мышь: фильтр
+стоит на приложении, поэтому клики доходят до кнопок и полей как обычно.
+Это важно для прозрачных слоёв (Дед Мороз в углу, гирлянда) и для горшка
+растения, внутри которого лежат картинки и подписи.
+
+``GrinchSack`` — мешок на экране результата, ``SnowmanJanitor`` — снеговик
+с метлой в «Оформлении» админки. Оба рисуются вектором и не зависят от
+набора иконок.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtWidgets import QApplication, QWidget
+
+from app.ui_qt.new_year_art import draw_snowflake, draw_snowman
+from app.ui_qt.theme import Theme
+
+
+class ClickEgg(QObject):
+    """Считает левые щелчки внутри ``target`` и сообщает о находке.
+
+    Параметры:
+    - ``clicks`` — сколько щелчков нужно;
+    - ``hit`` — необязательная проверка точки в координатах ``target``.
+
+    Фильтр снимается сам после находки и при удалении ``target`` или самого
+    объекта, поэтому повторная сборка страницы не оставляет «вечных» счётчиков.
+    """
+
+    clicked = Signal()
+    found = Signal()
+
+    def __init__(
+        self,
+        target: QWidget,
+        *,
+        clicks: int = 1,
+        hit=None,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent if parent is not None else target)
+        self._target = target
+        self._needed = max(1, int(clicks))
+        self._hit = hit
+        self._count = 0
+        self._installed = False
+        self._last_key: tuple[int, int, int] | None = None
+        self._last_at = 0.0
+        self.start()
+
+    # ------------------------------------------------------------- состояние
+    @property
+    def count(self) -> int:
+        return self._count
+
+    def start(self) -> None:
+        app = QApplication.instance()
+        if app is not None and not self._installed:
+            app.installEventFilter(self)
+            self._installed = True
+
+    def stop(self) -> None:
+        app = QApplication.instance()
+        if app is not None and self._installed:
+            app.removeEventFilter(self)
+        self._installed = False
+        self._target = None
+
+    # ------------------------------------------------------------ фильтр
+    def eventFilter(self, obj, event):  # noqa: N802
+        if (
+            not self._installed
+            or event.type()
+            not in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick)
+            or getattr(event, "button", lambda: None)() != Qt.LeftButton
+        ):
+            return False
+        target = self._target
+        if target is None:
+            return False
+        try:
+            if not target.isVisible():
+                return False
+            gpos = event.globalPosition().toPoint()
+            local = target.mapFromGlobal(gpos)
+            rect = target.rect()
+        except RuntimeError:  # цель уже удалена
+            self.stop()
+            return False
+        if not rect.contains(local):
+            return False
+        point = QPointF(local)
+        if self._hit is not None:
+            try:
+                if not self._hit(point):
+                    return False
+            except Exception:  # noqa: BLE001 — проверка не важнее клика
+                return False
+        # Один физический щелчок приходит несколько раз по мере всплытия
+        # события; считаем его только один раз.
+        try:
+            stamp = int(event.timestamp())
+        except Exception:
+            stamp = 0
+        now = time.monotonic()
+        key = (stamp, gpos.x(), gpos.y())
+        if self._last_key is not None:
+            same_spot = self._last_key[1:] == key[1:]
+            same_stamp = (
+                stamp > 0
+                and self._last_key[0] > 0
+                and self._last_key[0] == stamp
+            )
+            time_fallback = (
+                (stamp == 0 or self._last_key[0] == 0)
+                and now - self._last_at < 0.03
+            )
+            if same_spot and (same_stamp or time_fallback):
+                return False
+        self._last_key = key
+        self._last_at = now
+        self._count += 1
+        self.clicked.emit()
+        if self._count >= self._needed:
+            self.stop()
+            self.found.emit()
+        return False
+
+
+class GrinchSack(QWidget):
+    """Мешок Гринча на экране результата: один щелчок — достижение."""
+
+    clicked = Signal()
+
+    FRAME_MS = 110
+    WIDTH = 62
+    HEIGHT = 78
+
+    def __init__(self, parent: QWidget | None = None, *, enabled: bool = True):
+        super().__init__(parent)
+        self.setFixedSize(self.WIDTH, self.HEIGHT)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setCursor(Qt.PointingHandCursor)
+        self._enabled = bool(enabled)
+        self._found = False
+        self._phase = 0.0
+        self._hop = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(self.FRAME_MS)
+        self._timer.timeout.connect(self._advance)
+        self.setToolTip("Старый мешок. Интересно, что внутри?")
+        if self._enabled:
+            self.show()
+        else:
+            self.hide()
+
+    # ------------------------------------------------------------- состояние
+    def found(self) -> bool:
+        return self._found
+
+    def set_enabled(self, enabled: bool) -> None:
+        self._enabled = bool(enabled)
+        self.setVisible(self._enabled)
+        if self._enabled and self.isVisible():
+            self._timer.start()
+
+    def set_found(self, found: bool = True) -> None:
+        self._found = bool(found)
+        if self._found:
+            self._hop = 0.6
+        self.update()
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        if self._enabled and not self._timer.isActive():
+            self._timer.start()
+
+    def hideEvent(self, event):  # noqa: N802
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def _advance(self) -> None:
+        self._phase += self.FRAME_MS / 1000.0
+        if self._hop > 0.0:
+            self._hop = max(0.0, self._hop - self.FRAME_MS / 1000.0)
+        self.update()
+
+    def mousePressEvent(self, event):  # noqa: N802
+        if event.button() == Qt.LeftButton:
+            self._hop = 0.5
+            self.update()
+            self.clicked.emit()
+        super().mousePressEvent(event)
+
+    # ------------------------------------------------------------- отрисовка
+    def paintEvent(self, event):  # noqa: N802
+        if not self._enabled:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        try:
+            painter.scale(self.width() / 62.0, self.height() / 78.0)
+            if self._hop > 0.0:
+                k = 1.0 - self._hop / 0.5
+                painter.translate(0.0, -math.sin(math.pi * k) * 7.0)
+            self._paint_sack(painter)
+        finally:
+            painter.end()
+
+    def _paint_sack(self, painter: QPainter) -> None:
+        dark = Theme.is_dark()
+        sway = math.sin(self._phase * 1.6) * 1.6
+
+        # Тень на полу.
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(24, 48, 86, 45))
+        painter.drawEllipse(QPointF(31.0, 75.0), 20.0, 3.4)
+
+        # Верёвка, которой мешок подвешен за спиной.
+        painter.setPen(QPen(QColor("#B9A26B"), 2.0, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(QPointF(45.0, 8.0), QPointF(50.0, 2.0 + sway))
+
+        # Само полотно мешка: пузатое, с перетянутой горловиной.
+        sack = QPainterPath()
+        sack.moveTo(20.0, 22.0)
+        sack.cubicTo(6.0, 34.0 + sway, 7.0, 66.0, 25.0, 71.0)
+        sack.cubicTo(38.0, 75.0, 50.0, 72.0, 55.0, 63.0)
+        sack.cubicTo(62.0, 50.0 + sway, 58.0, 31.0, 44.0, 22.0)
+        sack.closeSubpath()
+        body = QLinearGradient(10.0, 0.0, 56.0, 0.0)
+        body.setColorAt(0.0, QColor("#8B663C") if dark else QColor("#C29B67"))
+        body.setColorAt(0.45, QColor("#B08A56"))
+        body.setColorAt(1.0, QColor("#7A572F"))
+        painter.setPen(QPen(QColor("#5E4122"), 1.0))
+        painter.setBrush(body)
+        painter.drawPath(sack)
+
+        # Заплатки и стежки грубой мешковины.
+        painter.setPen(QPen(QColor(92, 66, 36, 130), 0.8))
+        for y0, y1 in ((36.0, 40.0), (47.0, 49.5), (58.0, 62.0)):
+            painter.drawLine(QPointF(16.0, y0), QPointF(52.0, y1))
+        painter.setPen(QPen(QColor(238, 220, 178, 145), 0.7, Qt.DashLine))
+        painter.drawLine(QPointF(14.0, 43.5), QPointF(51.0, 46.0))
+
+        # Горловина и верёвка с узлом.
+        painter.setPen(QPen(QColor("#5E4122"), 1.0))
+        painter.setBrush(QColor("#A97F4B"))
+        painter.drawRoundedRect(QRectF(19.0, 18.0, 26.0, 7.0), 3.0, 3.0)
+        painter.setPen(QPen(QColor("#D9C27A"), 2.1, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(QPointF(18.0, 22.0), QPointF(46.0, 24.0))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#E8D288"))
+        painter.drawEllipse(QPointF(47.0, 24.0), 2.4, 2.2)
+
+        # Бирка «ГРИНЧ».
+        painter.save()
+        painter.translate(48.0, 34.0 + sway)
+        painter.rotate(16.0)
+        painter.setPen(QPen(QColor(255, 255, 255, 185), 0.8))
+        painter.setBrush(QColor("#3C8B4E") if not dark else QColor("#2F7040"))
+        painter.drawRoundedRect(QRectF(-7.0, -4.5, 14.0, 9.0), 1.6, 1.6)
+        painter.setPen(QPen(QColor("#F4F6F2"), 1.0))
+        font = QFont("Segoe UI", 4, QFont.Bold)
+        painter.setFont(font)
+        painter.drawText(QRectF(-7.0, -4.5, 14.0, 9.0), Qt.AlignCenter, "ГРИНЧ")
+        painter.restore()
+
+        # Если мешок уже открыт — из него вылетают искры.
+        if self._found:
+            for index in range(5):
+                angle = self._phase * 2.4 + index * 1.3
+                sx = 32.0 + math.cos(angle) * (10.0 + index * 2.0)
+                sy = 18.0 - index * 3.0 + math.sin(angle) * 2.0
+                col = QColor("#F4CA4E")
+                col.setAlpha(235)
+                draw_snowflake(painter, QPointF(sx, sy), 2.2, col, angle=angle, line_width=0.7)
+
+
+class SnowmanJanitor(QWidget):
+    """Снеговик с метлой для вкладки «Новогоднее» в «Оформлении»."""
+
+    FRAME_MS = 90
+    WIDTH = 150
+    HEIGHT = 172
+
+    def __init__(self, parent: QWidget | None = None, *, enabled: bool = True):
+        super().__init__(parent)
+        self.setFixedSize(self.WIDTH, self.HEIGHT)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self._enabled = bool(enabled)
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(self.FRAME_MS)
+        self._timer.timeout.connect(self._advance)
+        self.setToolTip(
+            "Снеговик-дворник подметает оформление. На главной странице "
+            "вместо него гуляет Дед Мороз."
+        )
+        self.setVisible(self._enabled)
+
+    def set_enabled(self, enabled: bool) -> None:
+        self._enabled = bool(enabled)
+        self.setVisible(self._enabled)
+        if self._enabled and self.isVisible():
+            self._timer.start()
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        if self._enabled and not self._timer.isActive():
+            self._timer.start()
+
+    def hideEvent(self, event):  # noqa: N802
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def _advance(self) -> None:
+        self._phase += self.FRAME_MS / 1000.0
+        self.update()
+
+    def paintEvent(self, event):  # noqa: N802
+        if not self._enabled:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        try:
+            painter.scale(self.width() / 150.0, self.height() / 172.0)
+            self._paint_scene(painter)
+        finally:
+            painter.end()
+
+    def _paint_scene(self, painter: QPainter) -> None:
+        dark = Theme.is_dark()
+        swing = math.sin(self._phase * 1.8)
+        # Снежный наст под ногами.
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(150, 190, 235, 90))
+        painter.drawEllipse(QPointF(70.0, 166.0), 62.0, 7.0)
+
+        draw_snowman(
+            painter,
+            86.0,
+            164.0,
+            126.0,
+            mood="cheer",
+            phase=self._phase,
+            scarf_color=QColor(Theme.PRIMARY),
+        )
+
+        # Метла: черенок и пушистая метёлка, которая подметает снег.
+        painter.save()
+        painter.translate(40.0, 158.0)
+        painter.rotate(18.0 + 7.0 * swing)
+        painter.setPen(QPen(QColor("#8A5A2B"), 4.0, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(QPointF(0.0, 0.0), QPointF(4.0, -74.0))
+        painter.setPen(QPen(QColor("#B9814A"), 1.4, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(QPointF(-0.6, -4.0), QPointF(3.4, -70.0))
+        bristles = QPainterPath()
+        bristles.moveTo(-2.0, 0.0)
+        bristles.lineTo(-20.0, 18.0)
+        bristles.lineTo(-2.0, 24.0)
+        bristles.lineTo(10.0, 12.0)
+        bristles.closeSubpath()
+        painter.setPen(QPen(QColor("#8A6A34"), 0.8))
+        painter.setBrush(QColor("#D9B45E"))
+        painter.drawPath(bristles)
+        painter.setPen(QPen(QColor("#F0D68C"), 0.8))
+        for index in range(4):
+            painter.drawLine(
+                QPointF(-1.0 + index * 1.6, 6.0 + index * 3.0),
+                QPointF(-17.0 + index * 2.4, 15.0 + index * 2.0),
+            )
+        painter.restore()
+
+        # Снежинки, которые дворник подметает.
+        for index, (fx, fy, fr) in enumerate(
+            ((28.0, 150.0, 2.1), (18.0, 138.0, 1.6), (42.0, 168.0, 1.9), (120.0, 150.0, 1.7))
+        ):
+            alpha = 70 + int(110 * abs(math.sin(self._phase * 1.4 + index)))
+            col = QColor(255, 255, 255) if dark else QColor(120, 168, 220)
+            col.setAlpha(alpha)
+            draw_snowflake(
+                painter,
+                QPointF(fx + math.sin(self._phase + index) * 6.0, fy),
+                fr * 1.7,
+                col,
+                angle=self._phase * 0.6 + index,
+                line_width=0.8,
+            )
+
+        painter.setPen(QPen(QColor(Theme.TEXT_TERTIARY), 1.0))
+        painter.setFont(QFont("Segoe UI", 7))
+        painter.drawText(
+            QRectF(0.0, 150.0, 150.0, 16.0),
+            Qt.AlignCenter,
+            "дворник оформил и подметает",
+        )
+
+
+__all__ = ["ClickEgg", "GrinchSack", "SnowmanJanitor"]

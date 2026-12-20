@@ -8,6 +8,10 @@
 * ползёт на четвереньках с мешком подарков;
 * приставляет лестницу к краю карточки задания, залезает, машет и уходит.
 
+Рядом с карточкой задания сидит кот-экзаменатор в очках: это пасхалка
+(ключ ``ui_egg_cat``). Щелчок по коту даёт ученику достижение, но не меняет
+ни ответы, ни таймер, ни журнал.
+
 Отдельно на странице выбора ученика («Тестирование») на верхнем правом
 углу карточки «Данные ученика» сидит Дед Мороз и свесил ноги: пока ученик
 не выбран — спокойно ждёт со свитком, а когда данные готовы — поднимает
@@ -31,7 +35,9 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QApplication, QWidget
 
 from app.core import settings_repo
+from app.ui_qt.eggs_ui import ClickEgg
 from app.ui_qt.new_year_art import (
+    draw_cat_sitting,
     draw_santa_crawling,
     draw_santa_sitting,
     draw_santa_standing,
@@ -199,13 +205,26 @@ class NewYearOverlay(QWidget):
     #: 20 щелчков по Деду Морозу — и за кнопкой приходит Гринч.
     santa_limit_reached = Signal()
 
-    def __init__(self, parent: QWidget | None = None, enabled: bool = DEFAULT_ENABLED):
+    #: Пасхалка: щелчок по коту-экзаменатору.
+    egg_found = Signal()
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        enabled: bool = DEFAULT_ENABLED,
+        *,
+        cat_enabled: bool = True,
+    ):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setFocusPolicy(Qt.NoFocus)
         self._enabled = bool(enabled)
+        self._cat_enabled = bool(cat_enabled)
+        self._cat_found = False
+        self._cat_hop = 0.0
+        self._cat_rect: QRectF | None = None
         self._rng = random.Random()
         self._elapsed = 0.0
         self._mode = "idle"
@@ -288,6 +307,13 @@ class NewYearOverlay(QWidget):
         self._dur = 4.6
         self._dir = -1
         self._anchor = 0.88
+        self.update()
+
+    def set_cat_enabled(self, enabled: bool) -> None:
+        """Включает или выключает кота-экзаменатора (пасхалку)."""
+        self._cat_enabled = bool(enabled)
+        if not self._cat_enabled:
+            self._cat_rect = None
         self.update()
 
     def set_enabled(self, enabled: bool) -> None:
@@ -384,6 +410,15 @@ class NewYearOverlay(QWidget):
         self._last_santa_rect = None
         self.update()
 
+    def _click_cat(self, pt: QPointF) -> None:
+        """Кот-экзаменатор: подпрыгивает, а первый щелчок — пасхалка."""
+        self._cat_hop = 0.5
+        self._spawn_burst(pt.x(), pt.y() - 10.0, count=12, stars=True)
+        if not self._cat_found:
+            self._cat_found = True
+            self.egg_found.emit()
+        self.update()
+
     def eventFilter(self, obj, event):  # noqa: N802
         if (
             self._enabled
@@ -422,7 +457,9 @@ class NewYearOverlay(QWidget):
                 self._last_click_key = key
                 self._last_click_at = now
                 pt = QPointF(local)
-                if self._last_santa_rect is not None and self._last_santa_rect.contains(pt):
+                if self._cat_rect is not None and self._cat_rect.contains(pt):
+                    self._click_cat(pt)
+                elif self._last_santa_rect is not None and self._last_santa_rect.contains(pt):
                     self._click_santa(pt)
                 else:
                     strip = self._card_top_strip()
@@ -457,6 +494,8 @@ class NewYearOverlay(QWidget):
         self._elapsed += dt
         if self._hop_left > 0.0:
             self._hop_left = max(0.0, self._hop_left - dt)
+        if self._cat_hop > 0.0:
+            self._cat_hop = max(0.0, self._cat_hop - dt)
         if self._bursts:
             alive: list[_TestBurst] = []
             for p in self._bursts:
@@ -570,9 +609,56 @@ class NewYearOverlay(QWidget):
                     self._paint_cheer(painter, p)
             else:
                 self._last_santa_rect = None
+            self._paint_cat(painter)
             self._paint_bursts(painter)
         finally:
             painter.end()
+
+    def _paint_cat(self, painter: QPainter) -> None:
+        """Кот-экзаменатор сидит у правого края карточки задания."""
+        if not self._cat_enabled:
+            self._cat_rect = None
+            return
+        width = self.width()
+        height = self.height()
+        card = self._canvas_card
+        if card is not None and card.isVisible() and card.width() > 160:
+            tl = self.mapFromGlobal(card.mapToGlobal(QPoint(0, 0)))
+            right = float(tl.x() + card.width()) - 16.0
+            ground = float(tl.y() + card.height()) - 4.0
+            if not (0.0 < ground <= float(height)):
+                ground = float(height) - 8.0
+            if right > float(width) - 12.0:
+                right = float(width) - 12.0
+        else:
+            right = float(width) - 40.0
+            ground = float(height) - 8.0
+        if right < 40.0 or ground < 40.0:
+            self._cat_rect = None
+            return
+        size = self._figure_height() * 0.92
+        size = max(34.0, min(58.0, size))
+        cx = right - size * 0.55
+        hop = 0.0
+        if self._cat_hop > 0.0:
+            k = 1.0 - self._cat_hop / 0.5
+            hop = math.sin(math.pi * k) * size * 0.32
+        feet_y = ground - hop
+        self._cat_rect = QRectF(
+            cx - size * 0.62,
+            feet_y - size * 1.08,
+            size * 1.24,
+            size * 1.10,
+        )
+        draw_cat_sitting(
+            painter,
+            cx,
+            feet_y,
+            size,
+            facing=-1,
+            phase=self._elapsed,
+            happy=self._cat_found,
+        )
 
     def _paint_progress_garland(self, painter: QPainter) -> None:
         """Тонкая новогодняя прогресс-гирлянда вдоль верхней кромки карточки задания."""
@@ -864,11 +950,16 @@ class CornerSantaOverlay(QWidget):
     #: На совсем узкой странице украшение не показываем.
     MIN_PAGE_WIDTH = 420
 
+    #: Пасхалка: пять щелчков по Деду Морозу.
+    egg_found = Signal()
+
     def __init__(
         self,
         parent: QWidget | None = None,
         enabled: bool = DEFAULT_SANTA,
         anchor: QWidget | None = None,
+        *,
+        egg_enabled: bool = False,
     ):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
@@ -880,11 +971,15 @@ class CornerSantaOverlay(QWidget):
         self._enabled = bool(enabled)
         self._ready = False
         self._phase = 0.0
+        self._bump = 0.0
+        self._egg_enabled = bool(egg_enabled)
+        self._egg: ClickEgg | None = None
         self._timer = QTimer(self)
         self._timer.setInterval(self.FRAME_MS)
         self._timer.timeout.connect(self._advance)
         if self._enabled and self.isVisible():
             self._timer.start()
+        self._sync_egg()
 
     # ------------------------------------------------------------- состояние
     def enabled(self) -> bool:
@@ -909,6 +1004,34 @@ class CornerSantaOverlay(QWidget):
         else:
             self._timer.stop()
             self.hide()
+
+    def set_egg_enabled(self, enabled: bool) -> None:
+        """Включает пасхалку: щелчки по Деду Морозу в углу."""
+        self._egg_enabled = bool(enabled)
+        self._sync_egg()
+
+    def _sync_egg(self) -> None:
+        if self._egg_enabled and self._egg is None:
+            self._egg = ClickEgg(
+                self,
+                clicks=5,
+                parent=self,
+            )
+            self._egg.clicked.connect(self._on_egg_click)
+            self._egg.found.connect(self._on_egg_found)
+        elif not self._egg_enabled and self._egg is not None:
+            self._egg.stop()
+            self._egg.deleteLater()
+            self._egg = None
+
+    def _on_egg_click(self) -> None:
+        self._bump = 0.45
+        self.update()
+
+    def _on_egg_found(self) -> None:
+        self._bump = 0.8
+        self.update()
+        self.egg_found.emit()
 
     def set_anchor(self, anchor: QWidget | None) -> None:
         self._anchor = anchor
@@ -948,6 +1071,8 @@ class CornerSantaOverlay(QWidget):
 
     def _advance(self) -> None:
         self._phase += self.FRAME_MS / 1000.0
+        if self._bump > 0.0:
+            self._bump = max(0.0, self._bump - self.FRAME_MS / 1000.0)
         self.update()
 
     # ------------------------------------------------------------- отрисовка
@@ -964,6 +1089,9 @@ class CornerSantaOverlay(QWidget):
             painter.scale(
                 width / self.DESIGN_WIDTH, height / self.DESIGN_HEIGHT
             )
+            if self._bump > 0.0:
+                k = 1.0 - self._bump / 0.8
+                painter.translate(0.0, -math.sin(math.pi * k) * 9.0)
             painter.translate(0.0, self.PAD_TOP)
             self._paint_figure(painter)
         finally:

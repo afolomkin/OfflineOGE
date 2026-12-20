@@ -21,6 +21,7 @@ import json
 import sqlite3
 from datetime import date
 
+from app.core import cabinet_rewards
 from app.core.student_profile_repo import (
     MASTERED_THRESHOLD,
     _badges,
@@ -326,6 +327,13 @@ def load_profiles_batch(
     """
     day = today or date.today()
     academic_year = (academic_year or "").strip()
+    try:
+        # Найденные пасхалки хранятся не в базе тестов, а в cabinet_prefs.
+        # Читаем один раз на весь батч, чтобы достижения совпадали с
+        # одиночным профилем.
+        prefs = cabinet_rewards.load_prefs(filepath)
+    except Exception:  # noqa: BLE001 — отчёт важнее пасхалок
+        prefs = {}
     conn = _connect_readonly(db_path)
     if conn is None:
         return {}
@@ -388,6 +396,10 @@ def load_profiles_batch(
             active_days=stats["active_days"],
             active_weeks=stats["active_weeks"],
             total_tasks=stats["total_tasks"],
+            found_eggs=cabinet_rewards.student_prefs(
+                prefs, student_id
+            ).get("eggs")
+            or [],
         )
 
         result[student_id] = {

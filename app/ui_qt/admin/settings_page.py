@@ -43,6 +43,7 @@ from app.core import (
     computer_names,
     db_guard,
     db_write,
+    eggs as egg_registry,
     presence,
     ref_cache,
     settings_repo,
@@ -1282,6 +1283,11 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
                 if self.filepath
                 else ui_new_year.DEFAULT_RESULT
             )
+            old_eggs = (
+                egg_registry.enabled_map(self.filepath)
+                if self.filepath
+                else {key: True for key in egg_registry.EGG_KEYS}
+            )
             org_name = self.org_entry.text()
             path = self.path_entry.text().strip().strip('"').strip("'").strip()
             start_date = self.start_date.date().toString("yyyy-MM-dd")
@@ -1335,6 +1341,15 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
                 if hasattr(self, "snowman_check")
                 else old_snowman
             )
+            egg_checks = getattr(self, "egg_checks", {})
+            eggs_state = {
+                key: (
+                    bool(egg_checks[key].isChecked())
+                    if key in egg_checks
+                    else bool(old_eggs.get(key, True))
+                )
+                for key in egg_registry.EGG_KEYS
+            }
 
             if not path:
                 raise Exception("Путь к данным не может быть пустым!")
@@ -1423,6 +1438,10 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
                 "ui_ny_garland": "1" if garland else "0",
                 "ui_ny_tree": "1" if ny_tree else "0",
                 "ui_ny_result": "1" if ny_result else "0",
+                **{
+                    egg_registry.setting_key(key): "1" if flag else "0"
+                    for key, flag in eggs_state.items()
+                },
                 **thresholds,
             }
             if new_admin_password is not None:
