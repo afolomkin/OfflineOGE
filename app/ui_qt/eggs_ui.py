@@ -6,8 +6,12 @@
 растения, внутри которого лежат картинки и подписи.
 
 ``GrinchSack`` — мешок на экране результата, ``SnowmanJanitor`` — снеговик
-с метлой в «Оформлении» админки. Оба рисуются вектором и не зависят от
+с метлой в «Оформлении» админки, ``IriskaCat`` — кошка, которая выглядывает
+ухом из-за нижнего края кабинета. Всё рисуется вектором и не зависит от
 набора иконок.
+
+``EggToast`` — плашка «Пасхалка найдена», ``EggSparkle`` — короткий салют
+над пасхалкой без собственной анимации.
 """
 
 from __future__ import annotations
@@ -16,7 +20,16 @@ import math
 import time
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QRadialGradient,
+    QRegion,
+)
 from PySide6.QtWidgets import QApplication, QWidget
 
 from app.ui_qt.new_year_art import draw_snowflake, draw_snowman, draw_sparkle_star
@@ -241,6 +254,475 @@ class EggToast(QWidget):
             )
         finally:
             painter.end()
+
+
+def _smooth(value: float) -> float:
+    """Плавная кривая 0…1: без рывков в начале и в конце."""
+    value = max(0.0, min(1.0, value))
+    return value * value * (3.0 - 2.0 * value)
+
+
+def _draw_iriska_ear(
+    painter: QPainter,
+    cx: float,
+    base_y: float,
+    width: float,
+    height: float,
+    *,
+    tilt: float = 0.0,
+) -> None:
+    """Ухо кошки, выглядывающее из-за нижнего края страницы."""
+    dark = Theme.is_dark()
+    fur = QColor("#E9A263") if not dark else QColor("#D8975A")
+    fur_light = QColor("#F7C992") if not dark else QColor("#E9B27C")
+    fur_dark = QColor("#C97C3D") if not dark else QColor("#B06C33")
+    pink = QColor("#F2A8B8")
+
+    painter.save()
+    painter.translate(cx, base_y)
+    painter.rotate(tilt)
+
+    outer = QPainterPath()
+    outer.moveTo(-width * 0.50, 0.0)
+    outer.cubicTo(
+        -width * 0.44, -height * 0.48,
+        -width * 0.26, -height * 0.90,
+        -width * 0.06, -height * 1.00,
+    )
+    outer.cubicTo(
+        width * 0.18, -height * 0.86,
+        width * 0.40, -height * 0.42,
+        width * 0.50, 0.0,
+    )
+    outer.closeSubpath()
+
+    gradient = QLinearGradient(0.0, -height, 0.0, 0.0)
+    gradient.setColorAt(0.0, fur_light)
+    gradient.setColorAt(0.55, fur)
+    gradient.setColorAt(1.0, fur_dark)
+    painter.setPen(QPen(fur_dark, 2.4))
+    painter.setBrush(gradient)
+    painter.drawPath(outer)
+
+    inner = QPainterPath()
+    inner.moveTo(-width * 0.29, -2.0)
+    inner.cubicTo(
+        -width * 0.25, -height * 0.40,
+        -width * 0.16, -height * 0.68,
+        -width * 0.05, -height * 0.78,
+    )
+    inner.cubicTo(
+        width * 0.10, -height * 0.64,
+        width * 0.22, -height * 0.36,
+        width * 0.27, -2.0,
+    )
+    inner.closeSubpath()
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(pink.red(), pink.green(), pink.blue(), 190))
+    painter.drawPath(inner)
+
+    # Пара пушистых штрихов внутри уха: оно не выглядит плоским.
+    painter.setPen(QPen(fur_light, 2.0, Qt.SolidLine, Qt.RoundCap))
+    painter.drawLine(
+        QPointF(-width * 0.34, -height * 0.04),
+        QPointF(-width * 0.22, -height * 0.34),
+    )
+    painter.drawLine(
+        QPointF(width * 0.30, -height * 0.06),
+        QPointF(width * 0.21, -height * 0.30),
+    )
+
+    # Пушистая шёрстка у самого края: ухо «растёт» из-за страницы.
+    painter.setPen(QPen(fur, 2.2, Qt.SolidLine, Qt.RoundCap))
+    for index in range(4):
+        offset = (index - 1.5) * width * 0.16
+        painter.drawLine(
+            QPointF(offset, 1.0),
+            QPointF(offset * 1.15, -height * 0.12),
+        )
+    painter.restore()
+
+
+def _draw_iriska_cat(
+    painter: QPainter,
+    cx: float,
+    feet_y: float,
+    height: float,
+    phase: float,
+    *,
+    happy: bool = False,
+) -> None:
+    """Рыжая кошка Ириска: большая, пушистая и очень довольная."""
+    u = height / 10.0
+    dark = Theme.is_dark()
+    fur = QColor("#E9A263") if not dark else QColor("#D8975A")
+    fur_light = QColor("#F7C992") if not dark else QColor("#E9B27C")
+    fur_dark = QColor("#C97C3D") if not dark else QColor("#B06C33")
+    cream = QColor("#FFF4E4") if not dark else QColor("#F1E4CF")
+    pink = QColor("#F2A8B8")
+    eye = QColor("#79C67C") if not dark else QColor("#8FE394")
+    ink = QColor("#3B2A1E")
+
+    breathe = math.sin(phase * 1.1) * 0.06 * u
+    blink = 1.0 if happy else max(0.08, abs(math.sin(phase * 0.62)))
+
+    painter.save()
+    painter.translate(cx, feet_y)
+    painter.translate(0.0, breathe)
+
+    # Тень под кошкой.
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(24, 48, 86, 38))
+    painter.drawEllipse(QPointF(0.0, 0.12 * u), 2.5 * u, 0.34 * u)
+
+    # Хвост: пушистая дуга с белым кончиком.
+    sway = math.sin(phase * 1.6) * 0.5 * u
+    tail = QPainterPath()
+    tail.moveTo(1.45 * u, -1.05 * u)
+    tail.cubicTo(
+        3.00 * u, -1.55 * u + sway,
+        3.55 * u, -3.40 * u + sway,
+        2.70 * u, -4.30 * u + sway,
+    )
+    painter.setBrush(Qt.NoBrush)
+    painter.setPen(QPen(fur_dark, 0.92 * u, Qt.SolidLine, Qt.RoundCap))
+    painter.drawPath(tail)
+    painter.setPen(QPen(fur, 0.66 * u, Qt.SolidLine, Qt.RoundCap))
+    painter.drawPath(tail)
+    painter.setPen(QPen(cream, 0.26 * u, Qt.SolidLine, Qt.RoundCap))
+    painter.drawPoint(QPointF(2.86 * u, -4.06 * u + sway))
+
+    # Тело.
+    body = QPainterPath()
+    body.moveTo(-0.10 * u, -4.90 * u)
+    body.cubicTo(-1.30 * u, -4.40 * u, -1.90 * u, -2.40 * u, -1.78 * u, -0.08 * u)
+    body.cubicTo(-0.60 * u, 0.30 * u, 1.55 * u, 0.30 * u, 1.72 * u, -0.08 * u)
+    body.cubicTo(1.86 * u, -2.30 * u, 1.20 * u, -4.40 * u, -0.10 * u, -4.90 * u)
+    body.closeSubpath()
+    body_grad = QLinearGradient(-1.8 * u, -4.8 * u, 1.8 * u, 0.0)
+    body_grad.setColorAt(0.0, fur_light)
+    body_grad.setColorAt(0.55, fur)
+    body_grad.setColorAt(1.0, fur_dark)
+    painter.setPen(QPen(fur_dark, 0.10 * u))
+    painter.setBrush(body_grad)
+    painter.drawPath(body)
+
+    # Светлая грудка и передние лапки.
+    painter.setPen(Qt.NoPen)
+    chest = QPainterPath()
+    chest.moveTo(-0.05 * u, -4.50 * u)
+    chest.cubicTo(-0.90 * u, -3.40 * u, -0.90 * u, -1.20 * u, -0.55 * u, -0.08 * u)
+    chest.lineTo(0.62 * u, -0.08 * u)
+    chest.cubicTo(0.84 * u, -1.50 * u, 0.60 * u, -3.60 * u, -0.05 * u, -4.50 * u)
+    chest.closeSubpath()
+    painter.setBrush(cream)
+    painter.drawPath(chest)
+
+    for paw_x in (-0.84 * u, 0.84 * u):
+        painter.setBrush(cream)
+        painter.setPen(QPen(fur_dark, 0.07 * u))
+        painter.drawEllipse(QPointF(paw_x, -0.12 * u), 0.50 * u, 0.26 * u)
+        painter.setPen(QPen(fur_dark, 0.05 * u))
+        painter.drawLine(
+            QPointF(paw_x - 0.18 * u, -0.20 * u),
+            QPointF(paw_x - 0.18 * u, -0.06 * u),
+        )
+        painter.drawLine(
+            QPointF(paw_x + 0.18 * u, -0.20 * u),
+            QPointF(paw_x + 0.18 * u, -0.06 * u),
+        )
+
+    # Голова: чуть покачивается из стороны в сторону.
+    head_y = -6.40 * u
+    painter.save()
+    painter.translate(0.0, head_y)
+    painter.rotate(math.sin(phase * 0.7) * 2.0)
+
+    for side in (-1.0, 1.0):
+        ear = QPainterPath()
+        ear.moveTo(side * 2.00 * u, -0.55 * u)
+        ear.lineTo(side * 1.35 * u, -2.15 * u)
+        ear.lineTo(side * 0.55 * u, -1.05 * u)
+        ear.closeSubpath()
+        painter.setPen(QPen(fur_dark, 0.08 * u))
+        painter.setBrush(fur)
+        painter.drawPath(ear)
+
+        inner_ear = QPainterPath()
+        inner_ear.moveTo(side * 1.72 * u, -0.75 * u)
+        inner_ear.lineTo(side * 1.38 * u, -1.80 * u)
+        inner_ear.lineTo(side * 0.92 * u, -1.10 * u)
+        inner_ear.closeSubpath()
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(pink)
+        painter.drawPath(inner_ear)
+
+    head_grad = QRadialGradient(
+        QPointF(-0.6 * u, -0.9 * u), 3.2 * u
+    )
+    head_grad.setColorAt(0.0, fur_light)
+    head_grad.setColorAt(0.65, fur)
+    head_grad.setColorAt(1.0, fur_dark)
+    painter.setPen(QPen(fur_dark, 0.10 * u))
+    painter.setBrush(head_grad)
+    painter.drawEllipse(QPointF(0.0, 0.0), 2.20 * u, 2.05 * u)
+
+    # Полоски на лбу.
+    painter.setPen(QPen(fur_dark, 0.13 * u, Qt.SolidLine, Qt.RoundCap))
+    for index in range(3):
+        offset = (index - 1) * 0.42 * u
+        painter.drawLine(
+            QPointF(offset, -1.55 * u),
+            QPointF(offset * 0.75, -0.95 * u),
+        )
+
+    # Мордочка.
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(cream)
+    painter.drawEllipse(QPointF(-0.55 * u, 0.55 * u), 0.72 * u, 0.55 * u)
+    painter.drawEllipse(QPointF(0.55 * u, 0.55 * u), 0.72 * u, 0.55 * u)
+
+    # Глаза: зелёные, с бликом; при моргании превращаются в щёлочки.
+    for side in (-1.0, 1.0):
+        eye_cx = side * 0.85 * u
+        eye_cy = -0.15 * u
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(255, 255, 255, 235))
+        painter.drawEllipse(QPointF(eye_cx, eye_cy), 0.52 * u, 0.58 * u * blink)
+        painter.setBrush(eye)
+        painter.drawEllipse(QPointF(eye_cx, eye_cy), 0.38 * u, 0.46 * u * blink)
+        painter.setBrush(ink)
+        painter.drawEllipse(QPointF(eye_cx, eye_cy), 0.14 * u, 0.32 * u * blink)
+        if blink > 0.6:
+            painter.setBrush(QColor(255, 255, 255, 230))
+            painter.drawEllipse(
+                QPointF(eye_cx - 0.13 * u, eye_cy - 0.16 * u),
+                0.10 * u,
+                0.12 * u,
+            )
+
+    # Носик и улыбка.
+    nose = QPainterPath()
+    nose.moveTo(-0.22 * u, 0.42 * u)
+    nose.lineTo(0.22 * u, 0.42 * u)
+    nose.lineTo(0.0, 0.68 * u)
+    nose.closeSubpath()
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(pink)
+    painter.drawPath(nose)
+    painter.setPen(QPen(ink, 0.08 * u, Qt.SolidLine, Qt.RoundCap))
+    painter.setBrush(Qt.NoBrush)
+    painter.drawArc(
+        QRectF(-0.42 * u, 0.55 * u, 0.42 * u, 0.36 * u), 200 * 16, 140 * 16
+    )
+    painter.drawArc(
+        QRectF(0.0 * u, 0.55 * u, 0.42 * u, 0.36 * u), 200 * 16, 140 * 16
+    )
+
+    # Усы.
+    painter.setPen(QPen(ink, 0.05 * u, Qt.SolidLine, Qt.RoundCap))
+    for side in (-1.0, 1.0):
+        for dy in (-0.18 * u, 0.0, 0.18 * u):
+            painter.drawLine(
+                QPointF(side * 0.80 * u, 0.55 * u + dy * 0.4),
+                QPointF(side * 2.35 * u, 0.45 * u + dy),
+            )
+
+    if happy:
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(242, 168, 184, 90))
+        painter.drawEllipse(QPointF(-1.35 * u, 0.75 * u), 0.38 * u, 0.24 * u)
+        painter.drawEllipse(QPointF(1.35 * u, 0.75 * u), 0.38 * u, 0.24 * u)
+
+    painter.restore()
+    painter.restore()
+
+
+class IriskaCat(QWidget):
+    """Пасхалка «Кошка Ириска» в кабинете «Мой прогресс».
+
+    Из-за нижнего края страницы медленно выглядывает ухо и тихонько
+    подрагивает. Щелчок по нему — и кошка неторопливо выбирается целиком,
+    улыбается и через несколько секунд уходит. Виджет создаётся только
+    тогда, когда пасхалка ещё не найдена, поэтому второй раз она не
+    появляется.
+    """
+
+    found = Signal()
+
+    FRAME_MS = 33
+
+    WIDTH = 320
+    HEIGHT = 380
+    EAR_W = 132
+    EAR_H = 116
+    EAR_MARGIN = 10
+
+    PEEK_TIME = 2.2
+    GROW_TIME = 2.4
+    HOLD_TIME = 5.0
+    FADE_TIME = 1.3
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setCursor(Qt.PointingHandCursor)
+        self._mode = "peek"
+        self._t = 0.0
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(self.FRAME_MS)
+        self._timer.timeout.connect(self._advance)
+        self.hide()
+
+    # ---------------------------------------------------------------- запуск
+    def start(self) -> None:
+        """Начинает медленное появление уха."""
+        self._mode = "peek"
+        self._t = 0.0
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, False)
+        self._apply_mask()
+        self.show()
+        self.raise_()
+        self.update()
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def stop(self) -> None:
+        self._timer.stop()
+        self.hide()
+
+    def is_peeking(self) -> bool:
+        return self._mode in ("peek", "ear")
+
+    def _ear_rect(self) -> QRectF:
+        return QRectF(
+            self.width() - self.EAR_W - self.EAR_MARGIN,
+            self.height() - self.EAR_H,
+            self.EAR_W,
+            self.EAR_H,
+        )
+
+    def _apply_mask(self) -> None:
+        """Пока видно только ухо, остальная площадь пропускает мышь."""
+        rect = self._ear_rect().adjusted(-4.0, -6.0, 8.0, 4.0)
+        self.setMask(QRegion(rect.toAlignedRect()))
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        if self.is_peeking():
+            self._apply_mask()
+
+    # -------------------------------------------------------------- действия
+    def mousePressEvent(self, event):  # noqa: N802
+        if event.button() == Qt.LeftButton and self.is_peeking():
+            self._begin_grow()
+            return
+        super().mousePressEvent(event)
+
+    def _begin_grow(self) -> None:
+        if self._mode not in ("peek", "ear"):
+            return
+        self._mode = "grow"
+        self._t = 0.0
+        self.clearMask()
+        # Дальше кошка только украшение: щелчки проходят сквозь неё.
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setCursor(Qt.ArrowCursor)
+        self.update()
+        self.found.emit()
+
+    def _advance(self) -> None:
+        self._t += self.FRAME_MS / 1000.0
+        self._phase += self.FRAME_MS / 1000.0
+        if self._mode == "peek" and self._t >= self.PEEK_TIME:
+            self._mode = "ear"
+            self._t = 0.0
+        elif self._mode == "grow" and self._t >= self.GROW_TIME:
+            self._mode = "hold"
+            self._t = 0.0
+        elif self._mode == "hold" and self._t >= self.HOLD_TIME:
+            self._mode = "fade"
+            self._t = 0.0
+        elif self._mode == "fade" and self._t >= self.FADE_TIME:
+            self._mode = "done"
+            self._timer.stop()
+            self.hide()
+            return
+        self.update()
+
+    # ------------------------------------------------------------- отрисовка
+    def paintEvent(self, event):  # noqa: N802
+        if self.width() <= 0 or self.height() <= 0:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        try:
+            if self._mode in ("peek", "ear"):
+                self._paint_ear(painter)
+            elif self._mode in ("grow", "hold", "fade"):
+                self._paint_cat(painter)
+        finally:
+            painter.end()
+
+    def _paint_ear(self, painter: QPainter) -> None:
+        ear = self._ear_rect()
+        if self._mode == "peek":
+            progress = _smooth(self._t / self.PEEK_TIME)
+            rise = (1.0 - progress) * (self.EAR_H + 8.0)
+            opacity = progress
+            tilt = 0.0
+        else:
+            rise = 0.0
+            opacity = 1.0
+            tilt = math.sin(self._t * 1.1) * 3.2
+        painter.setOpacity(opacity)
+        _draw_iriska_ear(
+            painter,
+            ear.center().x(),
+            ear.bottom() + rise,
+            ear.width(),
+            ear.height(),
+            tilt=tilt,
+        )
+
+    def _paint_cat(self, painter: QPainter) -> None:
+        if self._mode == "grow":
+            progress = _smooth(self._t / self.GROW_TIME)
+            scale = 0.45 + 0.55 * progress
+            drop = (1.0 - progress) * self.HEIGHT * 0.9
+            opacity = min(1.0, progress * 1.7)
+            happy = progress > 0.55
+        elif self._mode == "fade":
+            progress = _smooth(self._t / self.FADE_TIME)
+            scale = 1.0
+            drop = 0.0
+            opacity = 1.0 - progress
+            happy = True
+        else:
+            scale = 1.0
+            drop = 0.0
+            opacity = 1.0
+            happy = True
+
+        cat_height = self.HEIGHT * 0.82
+        feet_x = self.width() - cat_height * 0.36
+        feet_y = self.height() - 4.0 + drop
+        painter.setOpacity(opacity)
+        painter.save()
+        painter.translate(feet_x, feet_y)
+        painter.scale(scale, scale)
+        painter.translate(-feet_x, -feet_y)
+        _draw_iriska_cat(
+            painter,
+            feet_x,
+            feet_y,
+            cat_height,
+            self._phase,
+            happy=happy,
+        )
+        painter.restore()
 
 
 class EggSparkle(QWidget):

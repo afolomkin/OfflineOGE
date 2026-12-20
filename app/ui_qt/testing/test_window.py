@@ -325,11 +325,7 @@ class TestWindow(QMainWindow):
         self._newyear = ui_new_year.NewYearOverlay(
             central,
             enabled=ui_new_year.load_enabled(getattr(_state, "filepath", "")),
-            cat_enabled=egg_registry.load_enabled(
-                getattr(_state, "filepath", ""), "cat"
-            ),
         )
-        self._newyear.egg_found.connect(self._on_cat_egg)
         self._newyear.set_anchors(
             canvas_card=getattr(self, "canvas_card", None),
             sidebar=getattr(self, "_answers_sidebar", None),
@@ -1890,10 +1886,6 @@ class TestWindow(QMainWindow):
         threading.Thread(
             target=worker, name=f"egg-{key}", daemon=True
         ).start()
-
-    def _on_cat_egg(self) -> None:
-        """Кот-экзаменатор в окне теста пойман."""
-        self._award_egg("cat")
 
     def _on_sack_egg(self) -> None:
         """Ученик заглянул в мешок Гринча на экране результата."""

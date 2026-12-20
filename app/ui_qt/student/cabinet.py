@@ -17,7 +17,6 @@ from PySide6.QtCore import (
     Qt,
     Signal,
 )
-from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -28,7 +27,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QScrollArea,
-    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -50,7 +48,7 @@ from app.ui_qt.design.widgets import (
     page_background,
     summary_chip,
 )
-from app.ui_qt.eggs_ui import ClickEgg, EggSparkle
+from app.ui_qt.eggs_ui import ClickEgg, EggSparkle, EggToast, IriskaCat
 from app.ui_qt.help.links import help_button
 from app.ui_qt.stats.common import combo_style
 from app.ui_qt.student.plant_garden import build_garden, tests_left_text
@@ -315,6 +313,9 @@ class StudentProfilePage(QWidget):
         #: Горшок растения: над ним вспыхивает салют пасхалки.
         self._pot_holder: QWidget | None = None
         self._pot_sparkle: EggSparkle | None = None
+        #: Пасхалка с кошкой Ириской и плашка о находке.
+        self._cat: IriskaCat | None = None
+        self._egg_toast: EggToast | None = None
 
         self._root = QVBoxLayout(self)
         self._root.setContentsMargins(0, 0, 0, 0)
@@ -349,8 +350,9 @@ class StudentProfilePage(QWidget):
         """Запоминает найденную пасхалку и обновляет достижения.
 
         Страницу целиком не пересобираем: у звезды в этот момент играет
-        сияние, у горшка — салют, а полная перерисовка оборвала бы их и
-        отбросила прокрутку наверх. Меняется только карточка достижений.
+        сияние, у горшка — салют, у кошки — своя анимация, а полная
+        перерисовка оборвала бы их и отбросила прокрутку наверх. Меняется
+        только карточка достижений.
         """
         profile = self._profile
         egg = egg_registry.EGG_BY_KEY.get(key)
@@ -358,14 +360,28 @@ class StudentProfilePage(QWidget):
             return
         if not egg_registry.mark_found(_state.filepath, profile.student_id, key):
             return
-        QToolTip.showText(
-            QCursor.pos(),
-            f"Пасхалка найдена: «{egg.title}»!\n"
-            "Достижение добавлено в профиль.",
-        )
+        if key == "cat":
+            self._show_egg_toast(
+                f"Пасхалка найдена: «{egg.title}»",
+                "Ириска передаёт тебе привет!",
+            )
+        else:
+            self._show_egg_toast(
+                f"Пасхалка найдена: «{egg.title}»",
+                "Достижение уже в кабинете «Мой прогресс».",
+            )
         if key == "pot":
             self._play_pot_sparkle()
         self.refresh_achievements()
+
+    def _show_egg_toast(self, title: str, subtitle: str) -> None:
+        """Показывает плашку о находке поверх кабинета."""
+        toast = self._egg_toast
+        if toast is None:
+            toast = EggToast(self)
+            self._egg_toast = toast
+        toast.show_message(title, subtitle)
+        toast.raise_()
 
     def _play_pot_sparkle(self) -> None:
         """Салют над горшком: у растения нет собственной анимации."""
@@ -378,6 +394,43 @@ class StudentProfilePage(QWidget):
             self._pot_sparkle = sparkle
         sparkle.setGeometry(holder.rect())
         sparkle.start()
+
+    # ------------------------------------------------------- кошка Ириска
+    def _sync_cat(self) -> None:
+        """Показывает кошку Ириску, если пасхалка ещё не найдена."""
+        old = self._cat
+        if old is not None:
+            old.deleteLater()
+            self._cat = None
+        profile = self._profile
+        if profile is None:
+            return
+        if not egg_registry.load_enabled(_state.filepath, "cat"):
+            return
+        if "cat" in egg_registry.found_eggs(_state.filepath, profile.student_id):
+            return
+        cat = IriskaCat(self)
+        cat.found.connect(lambda: self._on_egg_found("cat"))
+        self._cat = cat
+        self._place_cat()
+        cat.start()
+
+    def _place_cat(self) -> None:
+        """Ставит кошку в правый нижний угол страницы."""
+        cat = self._cat
+        if cat is None:
+            return
+        x = max(0, self.width() - cat.WIDTH - 12)
+        y = max(0, self.height() - cat.HEIGHT)
+        cat.setGeometry(x, y, cat.WIDTH, cat.HEIGHT)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._place_cat()
+        toast = self._egg_toast
+        if toast is not None and toast.isVisible():
+            toast.reposition()
+            toast.raise_()
 
     def refresh_achievements(self) -> None:
         """Перечитывает профиль и обновляет только карточку достижений."""
@@ -453,6 +506,7 @@ class StudentProfilePage(QWidget):
         layout.addWidget(card)
         layout.addStretch(1)
         self._set_content(content)
+        self._sync_cat()
 
     def _render(self) -> None:
         profile = self._profile
@@ -513,6 +567,7 @@ class StudentProfilePage(QWidget):
         layout.addStretch(1)
 
         self._set_content(content)
+        self._sync_cat()
 
     def _set_content(self, content: QWidget) -> None:
         old = self._scroll.takeWidget()
