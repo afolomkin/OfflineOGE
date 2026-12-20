@@ -84,6 +84,32 @@ _PROBLEM_SQL = (
     f"OR CAST(COALESCE(th.grade, 0) AS TEXT) = '2'))"
 )
 
+
+def is_practice_record(record: dict) -> bool:
+    """Тренировка в уже разобранной записи ``test_history``.
+
+    Повторяет :data:`_PRACTICE_SQL` в Python: заблокированная запись с 1–9
+    заполненными заданиями 1..10. Нужна отчётам, которые читают
+    ``iter_records(include_blocked=True)`` и не могут использовать SQL-
+    выражение по алиасу ``th``.
+    """
+    if not record.get("blocked"):
+        return False
+    tasks = record.get("tasks")
+    if not isinstance(tasks, dict):
+        return False
+    filled = 0
+    for key, item in tasks.items():
+        try:
+            number = int(key)
+        except (TypeError, ValueError):
+            continue
+        if not 1 <= number <= 10 or not isinstance(item, dict):
+            continue
+        if str(item.get("image") or "").strip():
+            filled += 1
+    return 1 <= filled <= 9
+
 #: Порядок решения вариантов: сверху только что сданные. id варианта
 #: случайный, поэтому опорой служит момент сдачи; у старых записей без
 #: него — дата теста. Совпадает с ключом сортировки админки.
@@ -1560,6 +1586,7 @@ def delete_record(db_path: str, variant_id: int) -> bool:
 __all__ = [
     "delete_record",
     "insert_test_record",
+    "is_practice_record",
     "iter_records",
     "iter_records_page",
     "iter_legacy_lines",

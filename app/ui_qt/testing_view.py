@@ -19,6 +19,7 @@ from app.core.action_log import log_action
 from app.core.db_pool import open_read_connection
 from app.core.error_log import log_ui_error
 from app.core.offline_exchange import import_test_from_file, PACKAGE_EXTENSION
+from app.core.student_profile_repo import load_quick_stats
 from app.core.utils import Utils
 from app.testing.adaptive_variant import build_adaptive_variant
 from app.ui_qt import new_year as ui_new_year
@@ -69,6 +70,9 @@ class TestingView(QWidget):
         self._test_window = None
         self._prep_worker: TestPrepWorker | None = None
         self._preparing = False
+        #: Кэш счётчика «тесты · навыки»: один SELECT на ученика, а не на
+        #: каждое переключение полноты выбора.
+        self._stats_cache: dict[int, dict] = {}
         self._build_ui()
         self._build_santa()
 
@@ -140,6 +144,17 @@ class TestingView(QWidget):
             "background: transparent;"
         )
         card.body.addWidget(hint)
+
+        #: Компактный счётчик прогресса выбранного ученика: тесты и доля
+        #: освоенных микронавыков. Скрыт, пока выбор неполный.
+        self.student_stats_label = QLabel("")
+        self.student_stats_label.setWordWrap(True)
+        self.student_stats_label.setVisible(False)
+        self.student_stats_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.PRIMARY};"
+            "background: transparent; font-weight: 600;"
+        )
+        card.body.addWidget(self.student_stats_label)
 
         buttons = QHBoxLayout()
         buttons.setContentsMargins(0, 4, 0, 0)
@@ -222,6 +237,10 @@ class TestingView(QWidget):
         self._sync_santa()
         QTimer.singleShot(0, self._sync_santa)
         self.selector.refresh_recent()
+        # После теста или тренировки цифры могли измениться: счётчик
+        # перечитываем при возврате на страницу.
+        self._stats_cache.clear()
+        self._refresh_student_stats()
 
     def _load_classes(self):
         # Селектор только что прочитал учеников в конструкторе: повторное
@@ -235,6 +254,43 @@ class TestingView(QWidget):
         overlay = getattr(self, "_santa", None)
         if overlay is not None:
             overlay.set_ready(ready)
+        self._refresh_student_stats()
+
+    def _refresh_student_stats(self) -> None:
+        """Показывает «Тестов: N · Навыки: X%» для выбранного ученика.
+
+        Чтение лёгкое и кэшируется: счётчик не должен грузить сетевую базу
+        при каждом изменении любого поля выбора.
+        """
+        label = getattr(self, "student_stats_label", None)
+        if label is None:
+            return
+        student = self.selector.current_student() if self.selector.is_complete() else None
+        if student is None:
+            label.setVisible(False)
+            return
+        try:
+            student_id = int(student.get("id") or 0)
+        except (TypeError, ValueError):
+            student_id = 0
+        if student_id <= 0:
+            label.setVisible(False)
+            return
+
+        stats = self._stats_cache.get(student_id)
+        if stats is None:
+            stats = load_quick_stats(student_id, _state.filepath)
+            self._stats_cache[student_id] = stats
+        label.setText(
+            f"Тестов: {int(stats.get('tests', 0))} · "
+            f"Навыки: {int(stats.get('skills_percent', 0))}%"
+        )
+        label.setToolTip(
+            "Освоено микронавыков: "
+            f"{int(stats.get('skills_mastered', 0))} из "
+            f"{int(stats.get('skills_total', 0))}"
+        )
+        label.setVisible(True)
 
     def _set_preparing(self, preparing: bool) -> None:
         self._preparing = bool(preparing)

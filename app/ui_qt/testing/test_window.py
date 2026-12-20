@@ -39,6 +39,7 @@ from app.core import anti_cheat
 from app.core import pending_sessions
 from app.core import settings_repo
 from app.core.error_log import log_ui_error
+from app.core.student_profile_repo import load_quick_stats
 from app.ui_qt.design.widgets import (
     Card,
     apply_card,
@@ -382,6 +383,29 @@ class TestWindow(QMainWindow):
         )
         info.addWidget(meta)
         layout.addLayout(info)
+
+        # Компактный прогресс ученика рядом с ФИО: тесты и освоенные навыки.
+        # Для импортированного/разбора без ученика и для режима без
+        # сохранения счётчик не нужен. Один лёгкий SELECT на окно.
+        self.stats_label = QLabel("")
+        self.stats_label.setVisible(False)
+        self.stats_label.setStyleSheet(
+            f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.PRIMARY};"
+            "background: transparent; font-weight: 600; padding-left: 8px;"
+        )
+        if self.session.student_id > 0:
+            stats = load_quick_stats(self.session.student_id, self.session.filepath)
+            self.stats_label.setText(
+                f"Тестов: {int(stats.get('tests', 0))} · "
+                f"Навыки: {int(stats.get('skills_percent', 0))}%"
+            )
+            self.stats_label.setToolTip(
+                "Освоено микронавыков: "
+                f"{int(stats.get('skills_mastered', 0))} из "
+                f"{int(stats.get('skills_total', 0))}"
+            )
+            self.stats_label.setVisible(True)
+        layout.addWidget(self.stats_label)
         layout.addStretch()
 
         self.timer_label = QLabel("00:00")

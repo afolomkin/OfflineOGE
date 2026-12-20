@@ -27,8 +27,8 @@ from app.core import test_history_repo
 from app.stats.data.report_utils import collect_task_stats, mean, record_percent
 from app.stats.data.task_slots import task_count_for_records
 
-# Порог «навык освоен» — как в панели класса (legacy): 0.8.
-SKILL_MASTERED = 0.8
+# Порог «навык освоен» — общий с кабинетом и картой навыков.
+SKILL_MASTERED = 0.85
 
 
 # ---------------------------------------------------------------------- #

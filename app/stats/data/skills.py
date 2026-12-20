@@ -9,7 +9,8 @@
 
 Пороги статусов как в ``SkillReports._get_report_data``:
 >= 0.85 — «Освоен», >= 0.4 — «В процессе», иначе «Не начат».
-В панели класса порог «Освоено» — 0.8 (так в legacy).
+Порог «Освоено» в панели класса — тот же 0.85, чтобы все экраны
+показывали одинаковое число освоенных навыков.
 """
 
 from __future__ import annotations
@@ -122,7 +123,15 @@ def _read_year_skills(
             klass=klass,
             academic_year=academic_year,
             student_id=student_id,
+            include_blocked=True,
         ):
+            # Тренировки (blocked=1, 1–9 заданий) дают те же навыки, что и
+            # решённые задания теста. Полные заблокированные тесты и
+            # проблемные записи в отчёт не идут.
+            if record.get("blocked") and not test_history_repo.is_practice_record(
+                record
+            ):
+                continue
             sid = int(record.get("student_id") or 0)
             tasks = record.get("tasks")
             if not sid or not isinstance(tasks, dict):
@@ -321,8 +330,8 @@ def load_class_skills(
         if not active:
             continue
 
-        mastered = sum(1 for p in active.values() if p >= 0.8)
-        in_progress = sum(1 for p in active.values() if 0 < p < 0.8)
+        mastered = sum(1 for p in active.values() if p >= 0.85)
+        in_progress = sum(1 for p in active.values() if 0 < p < 0.85)
         avg_percent = sum(active.values()) / len(active) * 100
         result.append(
             ClassSkillsRow(

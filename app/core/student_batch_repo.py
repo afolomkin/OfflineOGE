@@ -29,7 +29,6 @@ from app.core.student_profile_repo import (
     _growth_events,
     _is_clean_test,
     _load_message_stats,
-    _load_practice_counts,
     _parse_date,
     _skills_from_mapping,
     _solved_skill_items,
@@ -39,6 +38,7 @@ from app.core.student_profile_repo import (
     _test_accuracy,
     _week_start,
 )
+from app.core.test_history_repo import _PRACTICE_SQL
 
 #: Сколько id кладём в один ``IN ()``: SQLite ограничен 999 параметрами.
 _ID_CHUNK = 500
@@ -111,10 +111,12 @@ def _load_test_rows(
         "COALESCE(th.duration, '') AS duration, "
         "COALESCE(th.total_score, 0) AS total_score, "
         "COALESCE(th.grade, 0) AS grade, COALESCE(th.tasks, '{}') AS tasks, "
-        "COALESCE(th.anti_cheat, '') AS anti_cheat "
+        "COALESCE(th.anti_cheat, '') AS anti_cheat, "
+        f"({_PRACTICE_SQL}) AS is_practice "
         "FROM test_history th "
         "LEFT JOIN students s ON s.id = th.student_id "
-        "WHERE COALESCE(th.blocked, 0) = 0"
+        "WHERE (COALESCE(th.blocked, 0) = 0 OR "
+        f"{_PRACTICE_SQL})"
     )
     year_sql = ""
     if academic_year:
@@ -210,11 +212,19 @@ def _parse_student_skills(raw) -> dict[int, float]:
 
 
 def _test_stats(rows: list, today: date) -> dict:
-    """Метрики тестов ученика: объём, качество, неделя и регулярность."""
+    """Метрики тестов ученика: объём, качество, неделя и регулярность.
+
+    Тренировки (``blocked=1`` с 1–9 заданиями) дают решённые задания,
+    навыки и недельный объём, но не считаются тестами и не влияют на
+    качество: «идеальный тест», античит и прирост точности — только тесты.
+    """
+    tests = 0
+    practice_count = 0
     solved = 0
     perfect = 0
     week_solved = 0
     week_tests = 0
+    week_practices = 0
     clean_tests = 0
     total_tasks = 0
     theory_tasks = 0
@@ -222,6 +232,7 @@ def _test_stats(rows: list, today: date) -> dict:
     dates: list[date] = []
     accuracies: list[float] = []
     for row in rows:
+        is_practice = bool(row["is_practice"])
         tasks = _tasks_of(row)
         score = int(row["total_score"] or 0)
         total = len(tasks)
@@ -230,10 +241,17 @@ def _test_stats(rows: list, today: date) -> dict:
         )
         solved += task_solved
         total_tasks += total
-        if total and score >= total:
-            perfect += 1
-        if _is_clean_test(tasks, row["anti_cheat"]):
-            clean_tests += 1
+        if is_practice:
+            practice_count += 1
+        else:
+            tests += 1
+            if total and score >= total:
+                perfect += 1
+            if _is_clean_test(tasks, row["anti_cheat"]):
+                clean_tests += 1
+            accuracy = _test_accuracy(tasks)
+            if accuracy is not None:
+                accuracies.append(accuracy)
         for item in tasks.values():
             if not isinstance(item, dict):
                 continue
@@ -243,21 +261,23 @@ def _test_stats(rows: list, today: date) -> dict:
                 continue
             if used_theory and str(item.get("answer") or "").strip():
                 theory_tasks += 1
-        accuracy = _test_accuracy(tasks)
-        if accuracy is not None:
-            accuracies.append(accuracy)
         test_date = _parse_date(row["test_date"])
         if test_date is not None:
             dates.append(test_date)
             if week_start <= test_date <= today:
                 week_solved += task_solved
-                week_tests += 1
+                if is_practice:
+                    week_practices += 1
+                else:
+                    week_tests += 1
     return {
-        "tests": len(rows),
+        "tests": tests,
+        "practice_count": practice_count,
         "solved": solved,
         "perfect": perfect,
         "week_solved": week_solved,
         "week_tests": week_tests,
+        "week_practices": week_practices,
         "dates": dates,
         "clean_tests": clean_tests,
         "growth_events": _growth_events(accuracies),
@@ -315,7 +335,6 @@ def load_profiles_batch(
         test_rows = _load_test_rows(conn, student_ids, academic_year)
         unread = _load_unread_counts(conn, student_ids)
         message_stats = _load_message_stats(conn, student_ids, academic_year)
-        practice_counts = _load_practice_counts(conn, student_ids, academic_year)
         year_skills: dict[int, dict[int, float]] = {}
         if academic_year:
             items_by_student: dict[int, list[tuple[str, bool]]] = {}
@@ -362,7 +381,7 @@ def load_profiles_batch(
             messages_sent=int(messages["sent"]),
             replies_sent=int(messages["replies"]),
             questions_asked=int(messages["questions"]),
-            practice_count=int(practice_counts.get(student_id, 0)),
+            practice_count=int(stats.get("practice_count", 0)),
             clean_tests=stats["clean_tests"],
             growth_events=stats["growth_events"],
             theory_tasks=stats["theory_tasks"],

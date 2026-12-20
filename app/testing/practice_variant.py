@@ -2,7 +2,8 @@
 
 Полный адаптивный вариант собирает по одному заданию на каждую позицию
 ОГЭ. Для тренировки нужно обратное: 3 задания, все по одному номеру
-(слабому месту ученика) или по нескольким самым слабым номерам сразу.
+(срочному месту ученика) или по нескольким самым срочным номерам сразу.
+Срочность учитывает и остаток до порога, и приоритет микронавыка.
 
 Модуль не пишет в базу и не меняет состояние — только читает каталог
 заданий и ``task_skills``.
@@ -30,6 +31,9 @@ from app.testing.adaptive_variant import (
 )
 
 PRACTICE_TASK_COUNT = 3
+#: Целевая тренировка одного микронавыка: пять заданий подряд, чтобы
+#: закрепить его до порога освоенности.
+SKILL_PRACTICE_TASK_COUNT = 5
 #: Сколько лучших кандидатов перемешиваем: слабые задания выбираются
 #: случайно, чтобы одна и та же тренировка не повторялась.
 _TOP_POOL = 12
@@ -45,6 +49,7 @@ def _rank_candidates(
     active_names: set[str] | None = None,
     recent: set[str] = frozenset(),
     below_files_by_number: dict[int, dict[int, list[str]]] | None = None,
+    pool_size: int = _TOP_POOL,
 ) -> list[tuple[str, int]]:
     """Задания номера, отсортированные «слабые первыми», с их уровнем.
 
@@ -150,7 +155,7 @@ def _rank_candidates(
         scored.append((score, name, name_level))
     scored.sort(key=lambda item: -item[0])
 
-    top = scored[: min(len(scored), _TOP_POOL)]
+    top = scored[: min(len(scored), max(1, int(pool_size)))]
     result = [(by_name[name], name_level) for _, name, name_level in top]
     random.shuffle(result)
     return result
@@ -239,4 +244,73 @@ def build_practice_images(
     return selected
 
 
-__all__ = ["PRACTICE_TASK_COUNT", "build_practice_images"]
+def build_skill_practice(
+    base_path: str,
+    level: int,
+    student_skills: dict,
+    task_type: int,
+    skill_id: int,
+    *,
+    db_path: str | None = None,
+    count: int = SKILL_PRACTICE_TASK_COUNT,
+    recent: set[str] = frozenset(),
+) -> list[str]:
+    """Собирает тренировку на один микронавык.
+
+    Задания берутся только из номера ``task_type``: каждый микронавык
+    принадлежит одному номеру, поэтому позиция в тесте не размывается.
+    Сначала идут задания, где навык действительно встречается, затем —
+    остальные задания номера как запас, если таких набралось меньше
+    ``count``. Так слабый навык получает пять попыток подряд, а не одну.
+
+    ``recent`` исключается мягко, как в :func:`build_practice_images`.
+    """
+    task_num = int(task_type)
+    skill_id = int(skill_id)
+    count = int(count)
+    if task_num <= 0 or skill_id <= 0 or count <= 0:
+        return []
+
+    db_path = db_path or os.path.join(base_path, "database.db")
+    ranked = _rank_candidates(
+        base_path,
+        int(level),
+        task_num,
+        db_path,
+        student_skills,
+        recent=recent,
+        pool_size=max(_TOP_POOL, count * 6),
+    )
+    if not ranked:
+        return []
+
+    def name_of(path: str) -> str:
+        return os.path.basename(str(path).replace("\\", "/"))
+
+    skills = load_task_skills(
+        db_path, [f"{task_num}/{name_of(path)}" for path, _level in ranked]
+    )
+    matching: list[str] = []
+    others: list[str] = []
+    for path, _level in ranked:
+        ids = {
+            entry[0]
+            for entry in skills.get(f"{task_num}/{name_of(path)}", ())
+        }
+        if skill_id in ids:
+            matching.append(path)
+        else:
+            others.append(path)
+
+    selected = matching[:count]
+    if len(selected) < count:
+        selected.extend(others[: count - len(selected)])
+    return selected
+
+
+__all__ = [
+    "PRACTICE_TASK_COUNT",
+    "SKILL_PRACTICE_TASK_COUNT",
+    "build_practice_images",
+    "build_skill_practice",
+]

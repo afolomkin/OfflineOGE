@@ -33,11 +33,13 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core import cabinet_rewards, plant_progress, teacher_tests_repo
+from app.core.skill_priority import priority_coefficient
 from app.core.student_profile_repo import (
     SkillGroup,
     StudentProfile,
     load_profile,
 )
+from app.testing.adaptive_variant import FOCUS_SKILL_MIN
 from app.ui_qt import plant_images
 from app.ui_qt.design.widgets import (
     Card,
@@ -293,6 +295,8 @@ class StudentProfilePage(QWidget):
     teacher_test_requested = Signal(dict)
     #: 0 — разминка из нескольких слабых заданий, >0 — тренировка номера задания.
     practice_requested = Signal(int)
+    #: Целевая тренировка одного микронавыка: пять заданий на его закрепление.
+    skill_practice_requested = Signal(int)
     practice_mistakes_requested = Signal(list)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -426,6 +430,9 @@ class StudentProfilePage(QWidget):
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(14)
+        focus = self._build_focus(profile)
+        if focus is not None:
+            right.addWidget(focus)
         right.addWidget(self._build_skills(profile))
         right.addWidget(self._build_badges(profile))
         right.addWidget(self._build_recent(profile))
@@ -456,11 +463,15 @@ class StudentProfilePage(QWidget):
 
         xp_frame, _ = summary_chip("XP всего", str(profile.xp), Theme.PRIMARY)
         tests_frame, _ = summary_chip("Тестов", str(profile.tests_total), Theme.SUCCESS)
+        practice_frame, _ = summary_chip(
+            "Тренировок", str(profile.practice_total), Theme.INFO
+        )
         solved_frame, _ = summary_chip(
             "Заданий", str(profile.solved_total), Theme.WARNING
         )
         header.layout().addWidget(xp_frame)
         header.layout().addWidget(tests_frame)
+        header.layout().addWidget(practice_frame)
         header.layout().addWidget(solved_frame)
 
         header.layout().addWidget(
@@ -551,7 +562,7 @@ class StudentProfilePage(QWidget):
             card.body.addWidget(rest, alignment=Qt.AlignLeft)
             return card
 
-        for index, (icon, text, button_text, callback) in enumerate(
+        for index, (icon, text, button_text, callback, hint) in enumerate(
             actions, start=1
         ):
             row = QHBoxLayout()
@@ -574,7 +585,15 @@ class StudentProfilePage(QWidget):
             except Exception:
                 pass
             row.addWidget(icon_label)
-            row.addWidget(_body(text, Theme.TEXT_PRIMARY), 1)
+            # Подпись под названием объясняет, что именно произойдёт по
+            # кнопке: сколько заданий и попадёт ли результат в журнал.
+            label_box = QVBoxLayout()
+            label_box.setContentsMargins(0, 0, 0, 0)
+            label_box.setSpacing(2)
+            label_box.addWidget(_body(text, Theme.TEXT_PRIMARY))
+            if hint:
+                label_box.addWidget(_caption(hint))
+            row.addLayout(label_box, 1)
             button = make_button(button_text, "ghost", height=30)
             button.clicked.connect(
                 lambda _checked=False, cb=callback: cb()
@@ -584,7 +603,12 @@ class StudentProfilePage(QWidget):
         return card
 
     def _today_actions(self, profile: StudentProfile) -> list[tuple]:
-        """До трёх действий: почта, слабое задание, ближайшая цель."""
+        """До трёх действий: почта, слабое задание, ближайшая цель.
+
+        Элемент кортежа — ``(иконка, заголовок, кнопка, обработчик,
+        подпись)``. Подпись коротко объясняет ученику, что произойдёт по
+        кнопке: сколько заданий и попадёт ли результат в журнал.
+        """
         actions: list[tuple] = []
         if profile.unread_messages:
             actions.append(
@@ -593,11 +617,12 @@ class StudentProfilePage(QWidget):
                     f"Ответить на письмо учителя ({profile.unread_messages})",
                     "Открыть почту",
                     self._open_mail,
+                    "Непрочитанные сообщения от учителя",
                 )
             )
 
         weak = (
-            min(profile.skills, key=lambda item: item.value)
+            max(profile.skills, key=lambda item: (item.urgency, -item.value))
             if profile.skills
             else None
         )
@@ -611,6 +636,8 @@ class StudentProfilePage(QWidget):
                     lambda task_type=weak.task_type: (
                         self.practice_requested.emit(task_type)
                     ),
+                    f"3 задания №{weak.task_type} — без оценки, "
+                    "навыки и XP растут",
                 )
             )
 
@@ -619,24 +646,37 @@ class StudentProfilePage(QWidget):
         )
         if incomplete is not None:
             left = max(0, incomplete.target - incomplete.done)
+            test_hint = "Полный тест 1–10 — с оценкой в журнал"
+            practice_hint = (
+                "3 задания по самым важным номерам — без оценки, "
+                "навыки и XP растут"
+            )
             if incomplete.kind == "tests" or incomplete.key == "week_tests":
                 callback = lambda: self.start_test_requested.emit()
                 button_text = "Пройти тест"
+                hint = test_hint
+            elif incomplete.kind == "practices" or incomplete.key == "week_practices":
+                callback = lambda: self.practice_requested.emit(0)
+                button_text = "Разминка"
+                hint = practice_hint
             elif incomplete.kind == "solved" or incomplete.key in (
                 "week_tasks",
                 "weak",
             ):
                 callback = lambda: self.practice_requested.emit(0)
                 button_text = "Разминка"
+                hint = practice_hint
             else:
                 callback = lambda: self.start_test_requested.emit()
                 button_text = "К цели"
+                hint = test_hint
             actions.append(
                 (
                     "fa5s.bullseye",
                     f"{incomplete.title} — осталось {left}",
                     button_text,
                     callback,
+                    hint,
                 )
             )
 
@@ -648,6 +688,7 @@ class StudentProfilePage(QWidget):
                     "Первый тест подберёт задания под твой уровень",
                     "Пройти тест",
                     lambda: self.start_test_requested.emit(),
+                    "Полный тест 1–10 — с оценкой в журнал",
                 ),
             )
 
@@ -658,6 +699,7 @@ class StudentProfilePage(QWidget):
                     f"До уровня {profile.xp_level + 1} — {profile.xp_left} XP",
                     "Пройти тест",
                     lambda: self.start_test_requested.emit(),
+                    "Полный тест 1–10 — с оценкой в журнал",
                 )
             )
 
@@ -875,14 +917,19 @@ class StudentProfilePage(QWidget):
             parts.append(
                 f"До уровня {profile.xp_level + 1} — {profile.xp_left} XP."
             )
-        weak = min(profile.skills, key=lambda item: item.value) if profile.skills else None
+        weak = (
+            max(profile.skills, key=lambda item: (item.urgency, -item.value))
+            if profile.skills
+            else None
+        )
         if weak is not None:
             if weak.mastered:
                 parts.append("Все микронавыки освоены — можно закреплять результат.")
             else:
                 parts.append(
-                    f"Слабее всего — задание №{weak.task_type} ({weak.percent}%, "
-                    f"освоено {weak.mastered_count} из {weak.skill_count})."
+                    f"В первую очередь — задание №{weak.task_type} "
+                    f"({weak.percent}%, освоено {weak.mastered_count} из "
+                    f"{weak.skill_count})."
                 )
         return " ".join(parts)
 
@@ -1105,6 +1152,79 @@ class StudentProfilePage(QWidget):
             card.body.addWidget(block)
         return card
 
+    def _build_focus(self, profile: StudentProfile) -> QWidget | None:
+        """Навыки на подходе к порогу: короткий путь до «освоен».
+
+        Карточка появляется только когда есть что закреплять: сначала идут
+        навыки с высоким приоритетом, внутри приоритета — ближайшие к 85%.
+        """
+        items: list[tuple[int, object]] = []
+        for group in profile.skills:
+            for item in group.items:
+                if not item.mastered and item.value >= FOCUS_SKILL_MIN:
+                    items.append((group.task_type, item))
+        if not items:
+            return None
+        # Сначала высокий приоритет, внутри него — ближе к порогу.
+        items.sort(
+            key=lambda pair: (
+                -priority_coefficient(pair[1].priority),
+                -pair[1].value,
+            )
+        )
+        items = items[:3]
+
+        card = Card(margins=(16, 14, 16, 14), spacing=9)
+        card.body.addWidget(
+            _card_heading(
+                "Ближе всего к освоению",
+                "fa5s.bullseye",
+                "Пять заданий на навык — и он станет освоенным",
+            )
+        )
+        for task_type, item in items:
+            row = QWidget()
+            row.setStyleSheet("background: transparent;")
+            layout = QHBoxLayout(row)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(10)
+
+            text = QVBoxLayout()
+            text.setContentsMargins(0, 0, 0, 0)
+            text.setSpacing(4)
+            name = item.name or f"микронавык {item.skill_id}"
+            left = max(1, 85 - item.percent)
+            text.addWidget(
+                _body(f"№{task_type} · {name}", Theme.TEXT_PRIMARY, bold=True)
+            )
+            text.addWidget(
+                _caption(f"{item.percent}% · ещё {left}% до освоения")
+            )
+            text.addWidget(_progress(item.percent, 85, Theme.SUCCESS))
+            layout.addLayout(text, 1)
+
+            button = make_button(
+                "Закрепить · 5", "secondary", "fa5s.dumbbell", height=30
+            )
+            button.setToolTip(
+                f"Пять заданий на навык «{name}». В журнал не записывается, "
+                "но освоенность и XP растут."
+            )
+            button.clicked.connect(
+                lambda _checked=False, skill_id=item.skill_id: (
+                    self.skill_practice_requested.emit(int(skill_id))
+                )
+            )
+            layout.addWidget(button)
+            card.body.addWidget(row)
+        card.body.addWidget(
+            _caption(
+                "Навык считается освоенным с 85%. Тренировка не заменяет тест: "
+                "оценка и журнал остаются за тестами."
+            )
+        )
+        return card
+
     def _build_skills(self, profile: StudentProfile) -> QWidget:
         card = Card(margins=(16, 14, 16, 14), spacing=9)
         radar_btn = make_button(
@@ -1157,17 +1277,34 @@ class StudentProfilePage(QWidget):
                 f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: "
                 f"{Theme.TEXT_TERTIARY}; background: transparent;"
             )
+            urgent = (
+                max(skill.items, key=lambda item: (item.urgency, -item.value))
+                if skill.items
+                else None
+            )
             train_btn = make_button("", "ghost", "fa5s.dumbbell", height=24)
             train_btn.setFixedWidth(30)
-            train_btn.setToolTip(
-                f"Потренировать задание №{skill.task_type}: три задания, "
-                "без записи в журнал"
-            )
-            train_btn.clicked.connect(
-                lambda _checked=False, task_type=skill.task_type: (
-                    self.practice_requested.emit(task_type)
+            if urgent is not None:
+                train_btn.setToolTip(
+                    f"Закрепить микронавык «"
+                    f"{urgent.name or urgent.skill_id}»: пять заданий, "
+                    "без записи в журнал"
                 )
-            )
+                train_btn.clicked.connect(
+                    lambda _checked=False, skill_id=urgent.skill_id: (
+                        self.skill_practice_requested.emit(int(skill_id))
+                    )
+                )
+            else:
+                train_btn.setToolTip(
+                    f"Потренировать задание №{skill.task_type}: три задания, "
+                    "без записи в журнал"
+                )
+                train_btn.clicked.connect(
+                    lambda _checked=False, task_type=skill.task_type: (
+                        self.practice_requested.emit(task_type)
+                    )
+                )
             grid.addWidget(name, row, 0)
             grid.addWidget(bar, row, 1)
             grid.addWidget(value, row, 2)

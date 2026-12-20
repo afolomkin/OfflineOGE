@@ -1,6 +1,8 @@
 """Диалог «Варианты учителя»: сохранённые варианты и просмотр прохождения.
 
-Варианты собираются в «Редакторе заданий» (кнопка «Подбор варианта»).
+Варианты собираются здесь кнопкой «Создать» (после пароля администратора
+открывается «Подбор варианта») или в «Редакторе заданий» кнопкой
+«Подбор варианта».
 Вариант открывается здесь кнопкой «Посмотреть» в окне теста без сохранения
 результата. Вариант для конкретного ученика виден в его кабинете
 «Мой прогресс» и сохраняется как обычный тест: приходит письмо и появляется
@@ -10,13 +12,16 @@
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import contextmanager
 from datetime import date
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QDialog,
+    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -28,6 +33,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core import teacher_tests_repo
+from app.core.action_log import log_action
 from app.ui_qt.design.widgets import (
     Card,
     make_button,
@@ -46,6 +52,16 @@ def _fmt_created(raw: str) -> str:
         return date.fromisoformat(str(raw)[:10]).strftime("%d.%m.%Y")
     except ValueError:
         return str(raw or "—")
+
+
+@contextmanager
+def _busy_cursor():
+    """Курсор ожидания на время копирования файлов пакета."""
+    QApplication.setOverrideCursor(Qt.WaitCursor)
+    try:
+        yield
+    finally:
+        QApplication.restoreOverrideCursor()
 
 
 class TeacherTestDialog(QDialog):
@@ -100,13 +116,15 @@ class TeacherTestDialog(QDialog):
         layout.addLayout(title_row)
 
         hint = QLabel(
-            "Варианты собираются в «Редакторе заданий» кнопкой "
-            "«Подбор варианта». Кнопка «Посмотреть» открывает вариант для "
+            "Варианты собираются кнопкой «Создать» — откроется «Подбор "
+            "варианта». Кнопка «Посмотреть» открывает вариант для "
             "просмотра: результат не сохраняется, письмо учителю не приходит. "
             "Вариант для ученика открывается в его «Мой прогресс» кнопкой "
             "«Пройти» и сохраняется как обычный тест — тогда приходит письмо "
             "и появляется отметка о сдаче. Кнопка «Отложить» помечает "
-            "прохождение — вариант остаётся в списке со статусом."
+            "прохождение — вариант остаётся в списке со статусом. "
+            "Кнопка «Выгрузить» сохраняет вариант в файл вместе с заданиями, "
+            "«Загрузить» добавляет вариант из такого файла."
             + (
                 " Здесь показаны только варианты для класса: персональные "
                 "варианты учеников открываются в их «Мой прогресс»."
@@ -138,12 +156,12 @@ class TeacherTestDialog(QDialog):
         self.empty_label = QLabel(
             (
                 "Сохранённых вариантов для класса пока нет.\n"
-                "Откройте «Редактор заданий» и нажмите «Подбор варианта»."
+                "Нажмите «Создать» и подберите задания."
             )
             if self._only_class
             else (
                 "Сохранённых вариантов пока нет.\n"
-                "Откройте «Редактор заданий» и нажмите «Подбор варианта»."
+                "Нажмите «Создать» и подберите задания."
             )
         )
         self.empty_label.setAlignment(Qt.AlignCenter)
@@ -157,6 +175,16 @@ class TeacherTestDialog(QDialog):
 
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
+        self.create_btn = make_button(
+            "Создать", "primary", "fa5s.plus", height=34
+        )
+        self.create_btn.setToolTip(
+            "Подобрать задания и сохранить новый вариант.\n"
+            "Нужен пароль администратора."
+        )
+        self.create_btn.clicked.connect(self._create_new)
+        buttons.addWidget(self.create_btn)
+
         self.run_btn = make_button("Посмотреть", "primary", "fa5s.eye", height=34)
         self.run_btn.setToolTip(
             "Открыть выбранный вариант для просмотра.\n"
@@ -178,6 +206,25 @@ class TeacherTestDialog(QDialog):
         )
         self.delete_btn.clicked.connect(self._delete_selected)
         buttons.addWidget(self.delete_btn)
+
+        self.export_btn = make_button(
+            "Выгрузить", "secondary", "fa5s.file-export", height=34
+        )
+        self.export_btn.setToolTip(
+            "Сохранить выбранный вариант в файл вместе с заданиями,\n"
+            "чтобы передать его другому учителю."
+        )
+        self.export_btn.clicked.connect(self._export_selected)
+        buttons.addWidget(self.export_btn)
+
+        self.import_btn = make_button(
+            "Загрузить", "secondary", "fa5s.file-import", height=34
+        )
+        self.import_btn.setToolTip(
+            "Добавить вариант из файла, выгруженного на другом компьютере."
+        )
+        self.import_btn.clicked.connect(self._import_file)
+        buttons.addWidget(self.import_btn)
 
         refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt", height=34)
         refresh_btn.clicked.connect(lambda _checked=False: self._reload())
@@ -280,6 +327,7 @@ class TeacherTestDialog(QDialog):
         self.run_btn.setEnabled(has_selection)
         self.delete_btn.setEnabled(has_selection)
         self.postpone_btn.setEnabled(has_selection)
+        self.export_btn.setEnabled(has_selection)
         if test is not None and bool(test.get("postponed")):
             self.postpone_btn.setText("Вернуть")
             self.postpone_btn.setToolTip("Вернуть вариант в работу")
@@ -290,6 +338,33 @@ class TeacherTestDialog(QDialog):
             restyle_button(self.postpone_btn, "warning", "fa5s.clock")
 
     # --------------------------------------------------------------- actions
+    def _create_new(self) -> None:
+        """«Создать»: пароль администратора и окно «Подбор варианта»."""
+        from app.ui_qt.admin.window import PasswordDialog
+
+        password = PasswordDialog(
+            self,
+            window_title="Создание варианта",
+            header_text="🔐  Создание варианта",
+            hint_text=(
+                "Введите пароль администратора, чтобы собрать новый вариант:"
+            ),
+        )
+        if password.exec() != QDialog.Accepted:
+            return
+
+        known = {str(test.get("id", "")) for test in self._tests}
+        from app.ui_qt.editors.teacher_pick import TeacherPickDialog
+
+        picker = TeacherPickDialog(parent=self)
+        picker.setWindowState(picker.windowState() | Qt.WindowMaximized)
+        picker.exec()
+        self._reload()
+        for row, test in enumerate(self._tests):
+            if str(test.get("id", "")) not in known:
+                self.table.selectRow(row)
+                break
+
     def _on_double_click(self, _item) -> None:
         self._run_selected()
 
@@ -353,3 +428,99 @@ class TeacherTestDialog(QDialog):
             )
             return
         self._reload()
+
+    # ------------------------------------------------------------ обмен
+    @staticmethod
+    def _export_filename(test: dict) -> str:
+        """Имя файла по названию варианта без запрещённых в Windows символов."""
+        raw = " ".join(str(test.get("title") or "").split())
+        for char in '\\/:*?"<>|':
+            raw = raw.replace(char, "_")
+        raw = raw[:60].strip().rstrip(".") or "вариант"
+        return f"{raw}{teacher_tests_repo.PACKAGE_EXTENSION}"
+
+    def _export_selected(self) -> None:
+        """Сохраняет выбранный вариант в файл вместе с заданиями."""
+        test = self._selected_test()
+        if test is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Выгрузить вариант",
+            self._export_filename(test),
+            f"Вариант учителя (*{teacher_tests_repo.PACKAGE_EXTENSION})",
+        )
+        if not path:
+            return
+        if not path.lower().endswith(teacher_tests_repo.PACKAGE_EXTENSION):
+            path += teacher_tests_repo.PACKAGE_EXTENSION
+        try:
+            with _busy_cursor():
+                result = teacher_tests_repo.export_teacher_test(
+                    _state.filepath, str(test.get("id", "")), path
+                )
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Не удалось выгрузить", str(exc))
+            return
+        log_action(
+            f"Выгружен вариант учителя «{result['title']}» "
+            f"({result['tasks']} заданий)"
+        )
+        QMessageBox.information(
+            self,
+            "Готово",
+            f"Вариант «{result['title']}» сохранён в файл:\n{path}\n\n"
+            f"Заданий в пакете: {result['tasks']}.",
+        )
+
+    def _import_file(self) -> None:
+        """Добавляет вариант из файла, выгруженного на другом компьютере."""
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Загрузить вариант",
+            "",
+            f"Вариант учителя (*{teacher_tests_repo.PACKAGE_EXTENSION})",
+        )
+        if not path:
+            return
+        try:
+            with _busy_cursor():
+                result = teacher_tests_repo.import_teacher_test(
+                    _state.filepath, path
+                )
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Не удалось загрузить", str(exc))
+            return
+        test = result["test"]
+        self._reload(select_id=str(test.get("id", "")))
+        title = str(test.get("title") or "Вариант учителя")
+        if result.get("already_present"):
+            QMessageBox.information(
+                self,
+                "Вариант уже есть",
+                f"Вариант «{title}» с такими же заданиями уже есть в списке — "
+                "вторая копия не создана.",
+            )
+            return
+        lines = [
+            f"Вариант «{title}» добавлен: заданий "
+            f"{len(test.get('tasks') or ())}."
+        ]
+        extracted = int(result.get("extracted") or 0)
+        if extracted:
+            lines.append(f"Восстановлено файлов заданий из пакета: {extracted}.")
+        if result.get("converted_from_student"):
+            lines.append(
+                "Персональный вариант ученика добавлен как вариант для класса: "
+                "ученик из чужой базы."
+            )
+        missing = result.get("missing_files") or []
+        if missing:
+            preview = ", ".join(missing[:5])
+            tail = f" и ещё {len(missing) - 5}" if len(missing) > 5 else ""
+            lines.append(
+                "Не удалось восстановить файлы заданий: "
+                f"{preview}{tail}. Эти задания не откроются."
+            )
+        log_action(f"Загружен вариант учителя «{title}»")
+        QMessageBox.information(self, "Готово", "\n\n".join(lines))

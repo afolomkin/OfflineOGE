@@ -19,6 +19,8 @@ from datetime import date, timedelta
 from app import _state
 from app.core import cabinet_rewards, plant_progress, settings_repo
 from app.core.db_pool import sqlite_uri
+from app.core.skill_priority import skill_urgency
+from app.core.test_history_repo import _PRACTICE_SQL
 
 # Порог освоенности совпадает с app/testing/adaptive_variant.MASTERED_THRESHOLD.
 MASTERED_THRESHOLD = 0.85
@@ -32,7 +34,10 @@ LEVEL_BASE_XP = 150
 LEVEL_STEP_XP = 75
 
 GOAL_WEEK_TASKS = 15
-GOAL_WEEK_TESTS = 3
+#: Тест остаётся проверкой, поэтому цель по тестам низкая: тренировки
+#: дают больше практики и не перегружают журнал.
+GOAL_WEEK_TESTS = 1
+GOAL_WEEK_PRACTICES = 3
 GOAL_WEAK_TASKS = 3
 
 #: Рейтинг прироста сравнивает последние тесты ученика с предыдущими.
@@ -74,6 +79,18 @@ class SkillItem:
     @property
     def mastered(self) -> bool:
         return self.value >= MASTERED_THRESHOLD
+
+    @property
+    def urgency(self) -> float:
+        """Насколько срочно закрывать навык: остаток × приоритет.
+
+        Освоенный навык даёт 0. Высокий приоритет увеличивает срочность в
+        1.5 раза, низкий — уменьшает вдвое, поэтому важный навык обгоняет
+        более слабый, но менее важный.
+        """
+        if self.mastered:
+            return 0.0
+        return skill_urgency(self.value, self.priority)
 
     @property
     def marker(self) -> str:
@@ -121,6 +138,18 @@ class SkillGroup:
     @property
     def mastered(self) -> bool:
         return bool(self.items) and all(item.mastered for item in self.items)
+
+    @property
+    def urgency(self) -> float:
+        """Срочность номера: самый важный несформированный его навык.
+
+        Номер тренируется целиком, поэтому номер с одним очень важным слабым
+        навыком должен обгонять номер, у которого просто ниже средний процент:
+        берём максимум по навыкам, а не среднее.
+        """
+        if self.mastered:
+            return 0.0
+        return max((item.urgency for item in self.items), default=0.0)
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -225,6 +254,8 @@ class StudentProfile:
 
     solved_total: int = 0
     tests_total: int = 0
+    #: Разминки и тренировки за период: в журнал не идут, но навыки и XP растят.
+    practice_total: int = 0
     avg_score: float = 0.0
     best_score: int = 0
     perfect_tests: int = 0
@@ -235,6 +266,7 @@ class StudentProfile:
 
     week_solved: int = 0
     week_tests: int = 0
+    week_practices: int = 0
     streak_weeks: int = 0
 
     goals: list[Goal] = field(default_factory=list)
@@ -784,6 +816,7 @@ def load_profile(
 
         profile.recent_tests = tests["recent"]
         profile.tests_total = tests["count"]
+        profile.practice_total = tests["practice_count"]
         profile.solved_total = tests["solved"]
         profile.perfect_tests = tests["perfect"]
         profile.best_score = tests["best"]
@@ -791,6 +824,7 @@ def load_profile(
         profile.last_test_date = tests["last_date"]
         profile.week_solved = tests["week_solved"]
         profile.week_tests = tests["week_tests"]
+        profile.week_practices = tests["week_practices"]
 
         profile.streak_weeks = _streak_weeks(tests["dates"], today or date.today())
         if with_growth:
@@ -819,9 +853,9 @@ def load_profile(
         message_stats = _load_message_stats(
             conn, [int(student_id)], academic_year
         ).get(int(student_id), {"sent": 0, "replies": 0, "questions": 0})
-        practice_count = _load_practice_counts(
-            conn, [int(student_id)], academic_year
-        ).get(int(student_id), 0)
+        # Практики уже посчитаны в _load_tests: отдельный запрос по той же
+        # таблице дублировал бы скан истории.
+        practice_count = int(tests.get("practice_count", 0))
         profile.badges = _badges(
             tests_total=profile.tests_total,
             solved_total=profile.solved_total,
@@ -845,6 +879,93 @@ def load_profile(
         return profile
     except sqlite3.Error:
         return None
+    finally:
+        conn.close()
+
+
+def load_quick_stats(
+    student_id: int,
+    filepath: str,
+    *,
+    academic_year: str | None = None,
+) -> dict:
+    """Компактный счётчик «Тестов: N · Навыки: X%» для окна тестирования.
+
+    Один SELECT по строке ученика: подзапросы считают тесты и справочник
+    навыков, JSON ``skills`` разбирается в Python. Тяжёлый
+    :func:`load_profile` здесь не нужен: счётчик показывается при выборе
+    ученика и не должен сканировать историю и сообщения.
+
+    ``skills`` — накопленное поле ``students.skills``: оно обновляется при
+    каждом сохранении теста и тренировки, поэтому процент совпадает с
+    кабинетом без пересчёта истории.
+    """
+    result = {
+        "tests": 0,
+        "skills_total": 0,
+        "skills_mastered": 0,
+        "skills_percent": 0,
+    }
+    if academic_year is None:
+        academic_year = settings_repo.get_current_academic_year(filepath)
+        if not academic_year:
+            academic_year = str(getattr(_state, "current_academic_year", "") or "")
+    academic_year = str(academic_year or "").strip()
+
+    db_path = os.path.join(filepath, "database.db")
+    conn = _connect_readonly(db_path)
+    if conn is None:
+        return result
+    try:
+        params: list = []
+        year_sql = ""
+        if academic_year:
+            year_sql = (
+                " AND COALESCE(NULLIF(th.academic_year, ''), s.academic_year, '') = ?"
+            )
+            params.append(academic_year)
+        params.append(int(student_id))
+        row = conn.execute(
+            "SELECT "
+            "(SELECT COUNT(*) FROM test_history th WHERE th.student_id = s.id "
+            "AND COALESCE(th.blocked, 0) = 0"
+            f"{year_sql}) AS tests, "
+            "COALESCE(s.skills, '{}') AS skills, "
+            "(SELECT COUNT(*) FROM skills WHERE COALESCE(task_type, 0) > 0) "
+            "AS skills_total "
+            "FROM students s WHERE s.id = ?",
+            params,
+        ).fetchone()
+        if row is None:
+            return result
+
+        try:
+            raw_skills = json.loads(row["skills"] or "{}")
+        except (ValueError, TypeError):
+            raw_skills = {}
+        if not isinstance(raw_skills, dict):
+            raw_skills = {}
+
+        total = int(row["skills_total"] or 0)
+        mastered = 0
+        for value in raw_skills.values():
+            try:
+                if _clamp(value) >= MASTERED_THRESHOLD:
+                    mastered += 1
+            except (TypeError, ValueError):
+                continue
+        # В JSON могут остаться навыки, которых уже нет в справочнике:
+        # счётчик не должен показывать больше 100%.
+        mastered = min(mastered, total) if total else 0
+        result.update(
+            tests=int(row["tests"] or 0),
+            skills_total=total,
+            skills_mastered=mastered,
+            skills_percent=int(round(mastered * 100 / total)) if total else 0,
+        )
+        return result
+    except sqlite3.Error:
+        return result
     finally:
         conn.close()
 
@@ -978,6 +1099,7 @@ def _load_tests(
 ) -> dict:
     empty = {
         "count": 0,
+        "practice_count": 0,
         "solved": 0,
         "perfect": 0,
         "best": 0,
@@ -985,6 +1107,7 @@ def _load_tests(
         "last_date": "",
         "week_solved": 0,
         "week_tests": 0,
+        "week_practices": 0,
         "dates": [],
         "recent": [],
         "week_items": [],
@@ -1002,10 +1125,12 @@ def _load_tests(
         "COALESCE(th.total_score, 0) AS total_score, "
         "COALESCE(th.grade, 0) AS grade, "
         "COALESCE(th.tasks, '{}') AS tasks, "
-        "COALESCE(th.anti_cheat, '') AS anti_cheat "
+        "COALESCE(th.anti_cheat, '') AS anti_cheat, "
+        f"({_PRACTICE_SQL}) AS is_practice "
         "FROM test_history th "
         "LEFT JOIN students s ON s.id = th.student_id "
-        "WHERE th.student_id = ? AND COALESCE(th.blocked, 0) = 0"
+        "WHERE th.student_id = ? "
+        f"AND (COALESCE(th.blocked, 0) = 0 OR {_PRACTICE_SQL})"
     )
     params: list = [student_id]
     if academic_year:
@@ -1021,6 +1146,8 @@ def _load_tests(
 
     week_start = _week_start(today)
 
+    tests_count = 0
+    practice_count = 0
     solved = 0
     perfect = 0
     best = 0
@@ -1028,6 +1155,7 @@ def _load_tests(
     dates: list[date] = []
     week_solved = 0
     week_tests = 0
+    week_practices = 0
     week_items: list[tuple[int, str]] = []
     recent: list[TestSummary] = []
     skill_items: list[tuple[str, bool]] = []
@@ -1035,20 +1163,32 @@ def _load_tests(
     total_tasks = 0
     theory_tasks = 0
     accuracies: list[float] = []
+    last_test_date = ""
 
     for row in rows:
+        is_practice = bool(row["is_practice"])
         tasks = _tasks_of(row)
         score = int(row[3] or 0)
         total = len(tasks)
         task_solved = sum(1 for item in tasks.values() if int(item.get("is_solved") or 0))
+        # Решённые задания практики идут в объём, навыки и XP, но не в
+        # качество тестов: оценку и средний балл формирует только тест.
         solved += task_solved
         total_tasks += total
-        total_score_sum += score
-        best = max(best, score)
-        if total and score >= total:
-            perfect += 1
-        if _is_clean_test(tasks, row["anti_cheat"]):
-            clean_tests += 1
+        if is_practice:
+            practice_count += 1
+        else:
+            tests_count += 1
+            total_score_sum += score
+            best = max(best, score)
+            if total and score >= total:
+                perfect += 1
+            if _is_clean_test(tasks, row["anti_cheat"]):
+                clean_tests += 1
+            accuracy = _test_accuracy(tasks)
+            if accuracy is not None:
+                accuracies.append(accuracy)
+
         for item in tasks.values():
             if not isinstance(item, dict):
                 continue
@@ -1058,29 +1198,31 @@ def _load_tests(
                 continue
             if used_theory and str(item.get("answer") or "").strip():
                 theory_tasks += 1
-        accuracy = _test_accuracy(tasks)
-        if accuracy is not None:
-            accuracies.append(accuracy)
 
         test_date = _parse_date(row["test_date"])
         if test_date is not None:
             dates.append(test_date)
 
-        recent.append(
-            TestSummary(
-                test_id=int(row["id"]),
-                date=str(row["test_date"] or ""),
-                score=score,
-                total=total,
-                grade=int(row["grade"] or 0),
-                duration=str(row[2] or ""),
+        if not is_practice:
+            last_test_date = str(row["test_date"] or "")
+            recent.append(
+                TestSummary(
+                    test_id=int(row["id"]),
+                    date=str(row["test_date"] or ""),
+                    score=score,
+                    total=total,
+                    grade=int(row["grade"] or 0),
+                    duration=str(row[2] or ""),
+                )
             )
-        )
 
         in_week = test_date is not None and week_start <= test_date <= today
         if in_week:
-            week_tests += 1
             week_solved += task_solved
+            if is_practice:
+                week_practices += 1
+            else:
+                week_tests += 1
             for number, item in tasks.items():
                 if int(item.get("is_solved") or 0) and item.get("image"):
                     try:
@@ -1093,14 +1235,16 @@ def _load_tests(
 
     recent = list(reversed(recent))
     return {
-        "count": len(rows),
+        "count": tests_count,
+        "practice_count": practice_count,
         "solved": solved,
         "perfect": perfect,
         "best": best,
-        "avg": total_score_sum / len(rows) if rows else 0.0,
-        "last_date": str(rows[-1]["test_date"] or ""),
+        "avg": total_score_sum / tests_count if tests_count else 0.0,
+        "last_date": last_test_date,
         "week_solved": week_solved,
         "week_tests": week_tests,
+        "week_practices": week_practices,
         "dates": dates,
         "recent": recent,
         "week_items": week_items,
@@ -1273,7 +1417,7 @@ def _load_practice_counts(
     if ids is not None and not ids:
         return result
 
-    where = " WHERE COALESCE(th.blocked, 0) = 1 AND COALESCE(th.tasks, '{}') <> '{}'"
+    where = f" WHERE {_PRACTICE_SQL}"
     params: list = []
     if academic_year:
         where += (
@@ -1506,14 +1650,26 @@ def _build_goals(
         ),
         Goal(
             key="week_tests",
-            title=f"Пройти {GOAL_WEEK_TESTS} теста",
+            title=f"Пройти {GOAL_WEEK_TESTS} тест",
             done=int(tests.get("week_tests", 0)),
             target=GOAL_WEEK_TESTS,
             hint="за неделю",
         ),
+        Goal(
+            key="week_practices",
+            title=f"Потренироваться {GOAL_WEEK_PRACTICES} раза",
+            done=int(tests.get("week_practices", 0)),
+            target=GOAL_WEEK_PRACTICES,
+            hint="разминка или тренировка",
+            kind="practices",
+        ),
     ]
 
-    weak = min(groups, key=lambda item: item.value) if groups else None
+    weak = (
+        max(groups, key=lambda item: (item.urgency, -item.value))
+        if groups
+        else None
+    )
     if weak is None:
         goals.append(
             Goal(
@@ -1534,7 +1690,7 @@ def _build_goals(
             done=int(counts.get(weak.task_type, 0)),
             target=GOAL_WEAK_TASKS,
             hint=(
-                f"слабое место: {weak.percent}% · освоено "
+                f"в первую очередь: {weak.percent}% · освоено "
                 f"{weak.mastered_count} из {weak.skill_count}"
             ),
         )

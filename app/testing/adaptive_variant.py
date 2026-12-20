@@ -9,6 +9,7 @@ import sqlite3
 from dataclasses import dataclass
 
 from app.core import ref_cache
+from app.core.skill_priority import priority_coefficient as _priority_coefficient
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import (
@@ -16,13 +17,14 @@ from app.core.tasks_repository import (
 )
 
 
-PRIORITY_COEFFICIENTS = {
-    "высокий": 1.5,
-    "средний": 1.0,
-    "низкий": 0.5,
-}
-
 MASTERED_THRESHOLD = 0.85
+#: «Почти освоенный» навык: от этой границы до порога. Такие навыки
+#: закрепляем в первую очередь — один-два решённых задания доводят их
+#: до 85%, и мотивация растёт быстрее, чем от новых слабых тем.
+FOCUS_SKILL_MIN = 0.6
+#: Сколько почти освоенных навыков резервируем в каждом варианте. Каждый
+#: навык принадлежит одному номеру задания, поэтому это разные позиции.
+FOCUS_SKILL_LIMIT = 2
 #: Не больше какой доли варианта можно отдать заданиям ниже уровня ученика
 #: (делитель, но не больше ``BELOW_LEVEL_MAX`` позиций).
 BELOW_LEVEL_SHARE_DIVISOR = 4
@@ -70,12 +72,6 @@ def _skill_value(student_skills: dict, skill_id: int) -> float:
     """Возвращает сформированность навыка в диапазоне 0..1."""
     value = _as_float(student_skills.get(str(skill_id), 0.0), 0.0)
     return min(1.0, max(0.0, value))
-
-
-def _priority_coefficient(priority) -> float:
-    """Нормализует приоритет навыка и возвращает его коэффициент."""
-    key = str(priority or "").strip().lower()
-    return PRIORITY_COEFFICIENTS.get(key, 1.0)
 
 
 def _connection_db_path(connection) -> str | None:
@@ -172,6 +168,42 @@ def load_task_skills(
         return {}
 
 
+def load_skill_priorities(db_path: str, *, connection=None) -> dict[int, str]:
+    """Приоритеты микронавыков: ``{skill_id: 'высокий'}`` и т.п.
+
+    Нужен там, где навык выбирают без задания: «почти освоенные» навыки и
+    номер задания для разминки. Читается один небольшой справочник ``skills``
+    и кэшируется так же, как ``task_skills``.
+    """
+    if not os.path.exists(db_path):
+        return {}
+
+    def load() -> dict[int, str]:
+        own_connection = connection is None
+        if own_connection:
+            from app.core.db_pool import open_read_connection
+
+            conn = open_read_connection(db_path, timeout=5.0)
+        else:
+            conn = connection
+        try:
+            rows = conn.execute("SELECT skill_id, priority FROM skills").fetchall()
+            return {int(skill_id): str(priority or "") for skill_id, priority in rows}
+        finally:
+            if own_connection:
+                conn.close()
+
+    try:
+        return ref_cache.get(
+            _connection_db_path(connection) or db_path,
+            "skill_priorities",
+            load,
+        )
+    except sqlite3.Error as ex:
+        print(f"Ошибка загрузки приоритетов навыков: {ex}")
+        return {}
+
+
 def recent_key(filename: str) -> str:
     """Ключ сравнения имён заданий: без пути, расширения и регистра.
 
@@ -229,6 +261,38 @@ def _present_skill_keys(student_skills: dict) -> set[str]:
     return {str(key) for key in student_skills or ()}
 
 
+def _focus_skill_ids(
+    student_skills: dict, priorities: dict[int, str] | None = None
+) -> list[int]:
+    """Почти освоенные навыки: ближайшие к порогу, не больше лимита.
+
+    Первыми идут навыки с высоким приоритетом, внутри приоритета — более
+    близкие к 85%. Так важный навык получает закрепление раньше, чем менее
+    важный, даже если тот освоен чуть хуже.
+
+    Отбор идёт только по уже встреченным навыкам: не начатый навык — это
+    новая тема, а не «ещё чуть-чуть до освоения».
+    """
+    priorities = priorities or {}
+    candidates: list[tuple[float, int]] = []
+    for key, raw in (student_skills or {}).items():
+        try:
+            skill_id = int(key)
+            value = _as_float(raw, 0.0)
+        except (TypeError, ValueError):
+            continue
+        if FOCUS_SKILL_MIN <= value < MASTERED_THRESHOLD:
+            candidates.append((value, skill_id))
+    candidates.sort(
+        key=lambda item: (
+            -_priority_coefficient(priorities.get(item[1], "")),
+            -item[0],
+            item[1],
+        )
+    )
+    return [skill_id for _value, skill_id in candidates[:FOCUS_SKILL_LIMIT]]
+
+
 def _below_level_relevant(
     task_skills, student_skills: dict, present_skills: set[str]
 ) -> bool:
@@ -266,6 +330,7 @@ def _load_positions(
     connection=None,
     recent: set[str] = frozenset(),
     extra_levels: tuple[int, ...] = (),
+    focus_skills: set[int] = frozenset(),
 ) -> dict[int, tuple[str, list[_Candidate], list[str]]]:
     """Готовит кандидатов по каждой позиции варианта.
 
@@ -277,6 +342,8 @@ def _load_positions(
     ``recent`` — имена файлов из последних попыток ученика: кандидаты с
     такими именами исключаются. Фильтр мягкий: если у позиции после него не
     осталось кандидатов, остаётся исходный список — позиция не выпадает.
+    Кандидаты с навыками из ``focus_skills`` не исключаются: почти
+    освоенный навык нужно закрепить, даже если такое задание уже было.
     """
     student_level = int(level)
     extra = tuple(
@@ -410,6 +477,18 @@ def _load_positions(
             filtered = _drop_recent(
                 candidates, recent_keys, key=lambda item: recent_key(item.filename)
             )
+            if focus_skills:
+                # Почти освоенный навык закрепляем даже знакомым заданием:
+                # это не «повтор ради повтора», а короткий путь к 85%.
+                filtered.extend(
+                    candidate
+                    for candidate in candidates
+                    if candidate not in filtered
+                    and any(
+                        skill_id in focus_skills
+                        for skill_id, _score in candidate.weak_skills
+                    )
+                )
             if filtered:
                 candidates = filtered
             fallback_files = _drop_recent(all_files, recent_keys)
@@ -548,10 +627,12 @@ def build_adaptive_variant(
 ) -> list[str]:
     """Собирает список изображений варианта под уровень и слабые навыки.
 
-    Сначала задания назначаются под самые срочные слабые навыки, затем
-    оставшиеся позиции добираются взвешенно. Если для позиции нет заданий
-    нужного уровня, используется прежний резервный выбор из активных файлов
-    позиции.
+    Сначала закрепляются почти освоенные микронавыки (0.6…порог): до двух
+    штук на вариант, даже если их задания уже встречались. Первыми идут
+    навыки с высоким приоритетом, внутри приоритета — ближайшие к порогу.
+    Затем задания назначаются под самые срочные слабые навыки, а оставшиеся
+    позиции добираются взвешенно. Если для позиции нет заданий нужного
+    уровня, используется прежний резервный выбор из активных файлов позиции.
 
     Несформированный микронавык важнее ярлыка сложности: если под него есть
     задание на уровень ниже, оно тоже участвует в отборе — но не больше
@@ -575,6 +656,10 @@ def build_adaptive_variant(
 
     db_path = db_path or os.path.join(base_path, "database.db")
     storage = TaskStorage(base_path, task_numbers=range(1, task_count + 1))
+    focus_ids = _focus_skill_ids(
+        student_skills,
+        load_skill_priorities(db_path, connection=connection),
+    )
     positions = _load_positions(
         base_path,
         student_level,
@@ -584,10 +669,32 @@ def build_adaptive_variant(
         connection=connection,
         recent=recent,
         extra_levels=extra_levels,
+        focus_skills=set(focus_ids),
     )
 
     selected: dict[int, _Candidate] = {}
     covered: set[int] = set()
+
+    # Сначала закрепляем почти освоенные навыки: два задания под них дают
+    # заметный прирост и не отнимают остальные позиции (навык живёт в одном
+    # номере задания, поэтому позиции разные).
+    for target_skill in focus_ids:
+        if len(selected) >= task_count:
+            break
+        candidate = _pick_for_target(
+            target_skill,
+            positions,
+            selected,
+            covered,
+            level=student_level,
+            below_left=below_left,
+        )
+        if candidate is None:
+            continue
+        selected[candidate.task_num] = candidate
+        covered.update(skill_id for skill_id, _ in candidate.weak_skills)
+        if candidate.task_level != student_level:
+            below_left -= 1
 
     for target_skill in _rank_target_skills(positions):
         if len(selected) >= task_count:

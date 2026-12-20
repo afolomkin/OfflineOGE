@@ -33,7 +33,9 @@ from app.core.subject_profile import load_subject_profile
 from app.version import APP_VERSION
 from app.testing.practice_variant import (
     PRACTICE_TASK_COUNT,
+    SKILL_PRACTICE_TASK_COUNT,
     build_practice_images,
+    build_skill_practice,
 )
 from app.ui_qt.design.shell import Sidebar
 from app.ui_qt.design.widgets import (
@@ -596,6 +598,9 @@ class MainWindow(QMainWindow):
             self._start_teacher_test_from_cabinet
         )
         self.cabinet_panel.practice_requested.connect(self._start_practice)
+        self.cabinet_panel.skill_practice_requested.connect(
+            self._start_skill_practice
+        )
         self.cabinet_panel.practice_mistakes_requested.connect(
             self._start_practice_types
         )
@@ -1491,10 +1496,10 @@ class MainWindow(QMainWindow):
     def _start_practice(self, task_type: int = 0) -> None:
         """Запускает короткую тренировку из кабинета.
 
-        ``task_type == 0`` — разминка по самым слабым номерам заданий,
-        иначе — три задания выбранного номера. Результат пишется с
-        ``blocked=1``: он не попадает в журнал и статистику, но навыки и
-        растение обновляются.
+        ``task_type == 0`` — разминка по самым срочным номерам заданий
+        (остаток до порога с поправкой на приоритет навыка), иначе — три
+        задания выбранного номера. Результат пишется с ``blocked=1``: он не
+        попадает в журнал и статистику, но навыки и растение обновляются.
         """
         profile = self.cabinet_panel.profile
         if profile is None or self._active_test is not None:
@@ -1503,11 +1508,15 @@ class MainWindow(QMainWindow):
         if int(task_type) > 0:
             task_types = [int(task_type)]
         else:
+            # Самые срочные номера: остаток до порога с поправкой на
+            # приоритет навыков. Номер с важным слабым навыком обгоняет
+            # номер, у которого просто ниже средний процент.
             task_types = [
                 group.task_type
-                for group in sorted(profile.skills, key=lambda item: item.value)[
-                    :PRACTICE_TASK_COUNT
-                ]
+                for group in sorted(
+                    profile.skills,
+                    key=lambda item: (-item.urgency, item.value, item.task_type),
+                )[:PRACTICE_TASK_COUNT]
             ]
             if len(task_types) < PRACTICE_TASK_COUNT:
                 subject = getattr(_state, "subject_profile", None)
@@ -1543,6 +1552,10 @@ class MainWindow(QMainWindow):
             )
             return
 
+        self._open_practice_window(profile, images)
+
+    def _open_practice_window(self, profile, images: list[str]) -> None:
+        """Открывает окно тренировки с уже подобранными заданиями."""
         variant = str(self.testing_panel._generate_variant_number())
         _state.pending_test_data = {
             "student": [
@@ -1571,6 +1584,62 @@ class MainWindow(QMainWindow):
         window.closed.connect(lambda: self.release_test_window(window))
         self.close_cabinet("practice")
         self.embed_test_window(window)
+
+    def _start_skill_practice(self, skill_id: int) -> None:
+        """Тренирует один микронавык пятью заданиями его номера.
+
+        Навык принадлежит одному номеру задания, поэтому вариант остаётся
+        внутри позиции. Если заданий именно под навык мало, добираем
+        остальные задания номера — тренировка не должна быть пустой.
+        """
+        profile = self.cabinet_panel.profile
+        if profile is None or self._active_test is not None:
+            return
+
+        target = None
+        for group in profile.skills:
+            for item in group.items:
+                if item.skill_id == int(skill_id):
+                    target = (group, item)
+                    break
+            if target is not None:
+                break
+        if target is None:
+            return
+        group, item = target
+
+        recent = test_history_repo.recent_task_filenames(
+            os.path.join(_state.filepath, "database.db"), profile.student_id
+        )
+        images = build_skill_practice(
+            _state.filepath,
+            int(profile.task_level or 0),
+            {str(key): value for key, value in profile.raw_skills.items()},
+            group.task_type,
+            item.skill_id,
+            count=SKILL_PRACTICE_TASK_COUNT,
+            recent=recent,
+        )
+        if not images:
+            # Запасной путь: обычная тренировка номера задания.
+            images = build_practice_images(
+                _state.filepath,
+                int(profile.task_level or 0),
+                {str(key): value for key, value in profile.raw_skills.items()},
+                [group.task_type],
+                count=PRACTICE_TASK_COUNT,
+                recent=recent,
+            )
+        if not images:
+            QMessageBox.information(
+                self,
+                "Тренировка недоступна",
+                "Не нашёл заданий для этого микронавыка. Проверьте папки с "
+                "заданиями в каталоге данных.",
+            )
+            return
+
+        self._open_practice_window(profile, images)
 
     def _start_practice_types(self, task_types: list[int]) -> None:
         """Запускает тренировку по списку ошибочных номеров из кабинета."""
