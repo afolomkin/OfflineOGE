@@ -580,11 +580,11 @@ class IriskaCat(QWidget):
 
     FRAME_MS = 33
 
-    WIDTH = 320
-    HEIGHT = 380
-    EAR_W = 132
-    EAR_H = 116
-    EAR_MARGIN = 10
+    WIDTH = 340
+    HEIGHT = 400
+    EAR_W = 152
+    EAR_H = 134
+    EAR_MARGIN = 14
 
     PEEK_TIME = 2.2
     GROW_TIME = 2.4

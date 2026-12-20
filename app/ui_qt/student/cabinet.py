@@ -14,6 +14,7 @@ from PySide6.QtCore import (
     QAbstractAnimation,
     QEasingCurve,
     QPropertyAnimation,
+    QTimer,
     Qt,
     Signal,
 )
@@ -418,6 +419,10 @@ class StudentProfilePage(QWidget):
         self._cat_student = profile.student_id
         self._place_cat()
         cat.start()
+        # Полосы прокрутки появляются уже после раскладки страницы: ещё раз
+        # уточняем место, когда окно дорисовалось.
+        QTimer.singleShot(0, self._place_cat)
+        QTimer.singleShot(120, self._place_cat)
 
     def _drop_cat(self) -> None:
         old = self._cat
@@ -431,18 +436,17 @@ class StudentProfilePage(QWidget):
         cat = self._cat
         if cat is None:
             return
-        # Кошка живёт поверх прокручиваемой страницы, но под ней есть ещё
-        # полосы прокрутки: ухо должно выглядывать из-за края содержимого,
-        # а не прятаться за ними.
-        right = self._scroll.rect().right()
-        bottom = self._scroll.rect().bottom()
-        vbar = self._scroll.verticalScrollBar()
-        hbar = self._scroll.horizontalScrollBar()
-        if vbar is not None and vbar.isVisible():
-            right -= vbar.width()
-        if hbar is not None and hbar.isVisible():
-            bottom -= hbar.height()
-        x = max(0, right - cat.WIDTH - 6)
+        # Видимая часть страницы — это viewport прокрутки: полосы прокрутки
+        # в него не входят, и ухо не прячется за ними.
+        viewport = self._scroll.viewport()
+        if viewport is not None:
+            corner = viewport.mapTo(self, viewport.rect().topLeft())
+            right = corner.x() + viewport.width() - 1
+            bottom = corner.y() + viewport.height() - 1
+        else:
+            right = self._scroll.x() + self._scroll.rect().right()
+            bottom = self._scroll.y() + self._scroll.rect().bottom()
+        x = max(0, right - cat.WIDTH - 24)
         y = max(0, bottom - cat.HEIGHT + 1)
         cat.setGeometry(x, y, cat.WIDTH, cat.HEIGHT)
 
@@ -453,6 +457,10 @@ class StudentProfilePage(QWidget):
         if toast is not None and toast.isVisible():
             toast.reposition()
             toast.raise_()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._place_cat()
 
     def refresh_achievements(self) -> None:
         """Перечитывает профиль и обновляет только карточку достижений."""
