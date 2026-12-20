@@ -10,12 +10,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app import _state
+from app.core import eggs as egg_registry
 from app.ui_qt.design.widgets import (
     Card,
     make_button,
     page_background,
     remove_window_close_button,
 )
+from app.ui_qt.eggs_ui import EggToast, IriskaCat
 from app.ui_qt.student.selector import StudentSelector
 from app.ui_qt.theme import Theme
 
@@ -30,6 +33,10 @@ class StudentPickerDialog(QDialog):
         self.setModal(True)
         self.setMinimumWidth(560)
         self._student: dict | None = None
+        #: Крошечное ухо Ириски в правом нижнем углу и плашка о находке.
+        self._cat: IriskaCat | None = None
+        self._cat_student: int | None = None
+        self._egg_toast: EggToast | None = None
 
         page_background(self)
         root = QVBoxLayout(self)
@@ -91,9 +98,77 @@ class StudentPickerDialog(QDialog):
         self._check_ready()
 
     def _check_ready(self) -> None:
-        self.open_btn.setEnabled(self.selector.is_complete())
-        if self.selector.is_complete():
+        complete = self.selector.is_complete()
+        self.open_btn.setEnabled(complete)
+        if complete:
             self.error_label.hide()
+        self._sync_cat(complete)
+
+    # ------------------------------------------------------- кошка Ириска
+    def _sync_cat(self, complete: bool) -> None:
+        """Показывает крошечное ухо, когда данные выбраны полностью."""
+        student = self.selector.current_student() if complete else None
+        if student is None:
+            self._drop_cat()
+            return
+        try:
+            student_id = int(student.get("id") or 0)
+        except (TypeError, ValueError):
+            student_id = 0
+        if self._cat is not None and self._cat_student == student_id:
+            return
+        self._drop_cat()
+        if student_id <= 0:
+            return
+        filepath = getattr(_state, "filepath", "")
+        if not egg_registry.load_enabled(filepath, "cat"):
+            return
+        if "cat" in egg_registry.found_eggs(filepath, student_id):
+            return
+        cat = IriskaCat(self, tiny=True)
+        cat.found.connect(lambda: self._on_cat_found(student_id))
+        self._cat = cat
+        self._cat_student = student_id
+        self._place_cat()
+        cat.start()
+
+    def _drop_cat(self) -> None:
+        old = self._cat
+        if old is not None:
+            old.deleteLater()
+        self._cat = None
+        self._cat_student = None
+
+    def _place_cat(self) -> None:
+        cat = self._cat
+        if cat is None:
+            return
+        cat.setGeometry(self.rect())
+
+    def _on_cat_found(self, student_id: int) -> None:
+        egg = egg_registry.EGG_BY_KEY.get("cat")
+        if egg is None:
+            return
+        filepath = getattr(_state, "filepath", "")
+        if not egg_registry.mark_found(filepath, student_id, "cat"):
+            return
+        toast = self._egg_toast
+        if toast is None:
+            toast = EggToast(self)
+            self._egg_toast = toast
+        toast.show_message(
+            f"Пасхалка найдена: «{egg.title}»",
+            "Ириска передаёт тебе привет!",
+        )
+        toast.raise_()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._place_cat()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self._place_cat()
 
     def _accept(self) -> None:
         student = self.selector.current_student()

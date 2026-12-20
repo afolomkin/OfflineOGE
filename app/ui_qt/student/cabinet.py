@@ -14,7 +14,6 @@ from PySide6.QtCore import (
     QAbstractAnimation,
     QEasingCurve,
     QPropertyAnimation,
-    QTimer,
     Qt,
     Signal,
 )
@@ -49,7 +48,7 @@ from app.ui_qt.design.widgets import (
     page_background,
     summary_chip,
 )
-from app.ui_qt.eggs_ui import ClickEgg, EggSparkle, EggToast, IriskaCat
+from app.ui_qt.eggs_ui import ClickEgg, EggSparkle, EggToast
 from app.ui_qt.help.links import help_button
 from app.ui_qt.stats.common import combo_style
 from app.ui_qt.student.plant_garden import build_garden, tests_left_text
@@ -314,9 +313,7 @@ class StudentProfilePage(QWidget):
         #: Горшок растения: над ним вспыхивает салют пасхалки.
         self._pot_holder: QWidget | None = None
         self._pot_sparkle: EggSparkle | None = None
-        #: Пасхалка с кошкой Ириской и плашка о находке.
-        self._cat: IriskaCat | None = None
-        self._cat_student: int | None = None
+        #: Плашка о находке пасхалки.
         self._egg_toast: EggToast | None = None
 
         self._root = QVBoxLayout(self)
@@ -352,9 +349,8 @@ class StudentProfilePage(QWidget):
         """Запоминает найденную пасхалку и обновляет достижения.
 
         Страницу целиком не пересобираем: у звезды в этот момент играет
-        сияние, у горшка — салют, у кошки — своя анимация, а полная
-        перерисовка оборвала бы их и отбросила прокрутку наверх. Меняется
-        только карточка достижений.
+        сияние, у горшка — салют, а полная перерисовка оборвала бы их и
+        отбросила прокрутку наверх. Меняется только карточка достижений.
         """
         profile = self._profile
         egg = egg_registry.EGG_BY_KEY.get(key)
@@ -362,16 +358,10 @@ class StudentProfilePage(QWidget):
             return
         if not egg_registry.mark_found(_state.filepath, profile.student_id, key):
             return
-        if key == "cat":
-            self._show_egg_toast(
-                f"Пасхалка найдена: «{egg.title}»",
-                "Ириска передаёт тебе привет!",
-            )
-        else:
-            self._show_egg_toast(
-                f"Пасхалка найдена: «{egg.title}»",
-                "Достижение уже в кабинете «Мой прогресс».",
-            )
+        self._show_egg_toast(
+            f"Пасхалка найдена: «{egg.title}»",
+            "Достижение уже в кабинете «Мой прогресс».",
+        )
         if key == "pot":
             self._play_pot_sparkle()
         self.refresh_achievements()
@@ -397,70 +387,12 @@ class StudentProfilePage(QWidget):
         sparkle.setGeometry(holder.rect())
         sparkle.start()
 
-    # ------------------------------------------------------- кошка Ириска
-    def _sync_cat(self) -> None:
-        """Показывает кошку Ириску, если пасхалка ещё не найдена."""
-        profile = self._profile
-        if profile is None:
-            self._drop_cat()
-            return
-        # Повторная сборка страницы (обновление XP, смена месяца) не должна
-        # заново запускать появление уха: кошка уже сидит на месте.
-        if self._cat is not None and self._cat_student == profile.student_id:
-            return
-        self._drop_cat()
-        if not egg_registry.load_enabled(_state.filepath, "cat"):
-            return
-        if "cat" in egg_registry.found_eggs(_state.filepath, profile.student_id):
-            return
-        cat = IriskaCat(self)
-        cat.found.connect(lambda: self._on_egg_found("cat"))
-        self._cat = cat
-        self._cat_student = profile.student_id
-        self._place_cat()
-        cat.start()
-        # Полосы прокрутки появляются уже после раскладки страницы: ещё раз
-        # уточняем место, когда окно дорисовалось.
-        QTimer.singleShot(0, self._place_cat)
-        QTimer.singleShot(120, self._place_cat)
-
-    def _drop_cat(self) -> None:
-        old = self._cat
-        if old is not None:
-            old.deleteLater()
-        self._cat = None
-        self._cat_student = None
-
-    def _place_cat(self) -> None:
-        """Ставит кошку к правому нижнему углу видимой страницы."""
-        cat = self._cat
-        if cat is None:
-            return
-        # Видимая часть страницы — это viewport прокрутки: полосы прокрутки
-        # в него не входят, и ухо не прячется за ними.
-        viewport = self._scroll.viewport()
-        if viewport is not None:
-            corner = viewport.mapTo(self, viewport.rect().topLeft())
-            right = corner.x() + viewport.width() - 1
-            bottom = corner.y() + viewport.height() - 1
-        else:
-            right = self._scroll.x() + self._scroll.rect().right()
-            bottom = self._scroll.y() + self._scroll.rect().bottom()
-        x = max(0, right - cat.WIDTH - 24)
-        y = max(0, bottom - cat.HEIGHT + 1)
-        cat.setGeometry(x, y, cat.WIDTH, cat.HEIGHT)
-
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        self._place_cat()
         toast = self._egg_toast
         if toast is not None and toast.isVisible():
             toast.reposition()
             toast.raise_()
-
-    def showEvent(self, event) -> None:  # noqa: N802
-        super().showEvent(event)
-        self._place_cat()
 
     def refresh_achievements(self) -> None:
         """Перечитывает профиль и обновляет только карточку достижений."""
@@ -536,7 +468,6 @@ class StudentProfilePage(QWidget):
         layout.addWidget(card)
         layout.addStretch(1)
         self._set_content(content)
-        self._sync_cat()
 
     def _render(self) -> None:
         profile = self._profile
@@ -597,7 +528,6 @@ class StudentProfilePage(QWidget):
         layout.addStretch(1)
 
         self._set_content(content)
-        self._sync_cat()
 
     def _set_content(self, content: QWidget) -> None:
         old = self._scroll.takeWidget()

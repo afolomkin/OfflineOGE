@@ -6,9 +6,9 @@
 растения, внутри которого лежат картинки и подписи.
 
 ``GrinchSack`` — мешок на экране результата, ``SnowmanJanitor`` — снеговик
-с метлой в «Оформлении» админки, ``IriskaCat`` — кошка, которая выглядывает
-ухом из-за нижнего края кабинета. Всё рисуется вектором и не зависит от
-набора иконок.
+с метлой в «Оформлении» админки, ``IriskaCat`` — кошка, которая выходит из
+крошечного уха в углу окна «Мой прогресс». Всё рисуется вектором и не
+зависит от набора иконок.
 
 ``EggToast`` — плашка «Пасхалка найдена», ``EggSparkle`` — короткий салют
 над пасхалкой без собственной анимации.
@@ -277,6 +277,9 @@ def _draw_iriska_ear(
     fur_light = QColor("#F7C992") if not dark else QColor("#E9B27C")
     fur_dark = QColor("#C97C3D") if not dark else QColor("#B06C33")
     pink = QColor("#F2A8B8")
+    # Толщины линий считаем от размера уха: крошечное ухо в 10 px не должно
+    # превращаться в сплошное пятно из-за штрихов в два пикселя.
+    unit = max(0.05, width / 152.0)
 
     painter.save()
     painter.translate(cx, base_y)
@@ -307,12 +310,12 @@ def _draw_iriska_ear(
     gradient.setColorAt(0.0, fur_light)
     gradient.setColorAt(0.55, fur)
     gradient.setColorAt(1.0, fur_dark)
-    painter.setPen(QPen(fur_dark, 2.4))
+    painter.setPen(QPen(fur_dark, max(0.6, 2.4 * unit)))
     painter.setBrush(gradient)
     painter.drawPath(outer)
 
     inner = QPainterPath()
-    inner.moveTo(-width * 0.29, -2.0)
+    inner.moveTo(-width * 0.29, -height * 0.02)
     inner.cubicTo(
         -width * 0.26, -height * 0.38,
         -width * 0.17, -height * 0.64,
@@ -326,7 +329,7 @@ def _draw_iriska_ear(
     inner.cubicTo(
         width * 0.23, -height * 0.38,
         width * 0.27, -height * 0.16,
-        width * 0.28, -2.0,
+        width * 0.28, -height * 0.02,
     )
     inner.closeSubpath()
     painter.setPen(Qt.NoPen)
@@ -335,7 +338,14 @@ def _draw_iriska_ear(
 
     # Пушистые прядки из глубины уха: без них внутренность выглядит
     # гладким лепестком.
-    painter.setPen(QPen(QColor(255, 244, 228, 210), 3.0, Qt.SolidLine, Qt.RoundCap))
+    painter.setPen(
+        QPen(
+            QColor(255, 244, 228, 210),
+            max(0.5, 3.0 * unit),
+            Qt.SolidLine,
+            Qt.RoundCap,
+        )
+    )
     for kx, ky, lean in (
         (-0.21, -0.34, -0.03),
         (-0.11, -0.45, -0.01),
@@ -349,7 +359,12 @@ def _draw_iriska_ear(
         )
 
     # Тень у левого края: ухо объёмное, а не плоское пятно.
-    painter.setPen(QPen(QColor(fur_dark.red(), fur_dark.green(), fur_dark.blue(), 90), 3.2))
+    painter.setPen(
+        QPen(
+            QColor(fur_dark.red(), fur_dark.green(), fur_dark.blue(), 90),
+            max(0.6, 3.2 * unit),
+        )
+    )
     rim = QPainterPath()
     rim.moveTo(-width * 0.46, -height * 0.06)
     rim.cubicTo(
@@ -361,11 +376,11 @@ def _draw_iriska_ear(
     painter.drawPath(rim)
 
     # Пушистая шёрстка у самого края: ухо «растёт» из-за страницы.
-    painter.setPen(QPen(fur, 2.2, Qt.SolidLine, Qt.RoundCap))
+    painter.setPen(QPen(fur, max(0.6, 2.2 * unit), Qt.SolidLine, Qt.RoundCap))
     for index in range(4):
         offset = (index - 1.5) * width * 0.16
         painter.drawLine(
-            QPointF(offset, 1.0),
+            QPointF(offset, height * 0.01),
             QPointF(offset * 1.15, -height * 0.12),
         )
     painter.restore()
@@ -567,10 +582,11 @@ def _draw_iriska_cat(
 
 
 class IriskaCat(QWidget):
-    """Пасхалка «Кошка Ириска» в кабинете «Мой прогресс».
+    """Пасхалка «Кошка Ириска»: крошечное ухо, из которого выходит кошка.
 
-    Из-за нижнего края страницы медленно выглядывает ухо и тихонько
-    подрагивает. Щелчок по нему — и кошка неторопливо выбирается целиком,
+    Ухо живёт в окне «Мой прогресс»: как только класс и ФИО выбраны, в
+    правом нижнем углу появляется совсем маленькое ухо — 10×10 пикселей.
+    Щелчок по нему — и из угла неторопливо выбирается большая кошка,
     улыбается и через несколько секунд уходит. Виджет создаётся только
     тогда, когда пасхалка ещё не найдена, поэтому второй раз она не
     появляется.
@@ -591,11 +607,25 @@ class IriskaCat(QWidget):
     HOLD_TIME = 5.0
     FADE_TIME = 1.3
 
-    def __init__(self, parent: QWidget) -> None:
+    def __init__(self, parent: QWidget, *, tiny: bool = False) -> None:
         super().__init__(parent)
         self.setAttribute(Qt.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setCursor(Qt.PointingHandCursor)
+        self._tiny = bool(tiny)
+        if self._tiny:
+            # «Реально маленькое» ухо: 10×10 пикселей в углу окна.
+            self._ear_w = 10.0
+            self._ear_h = 10.0
+            self._ear_margin_x = 6.0
+            self._ear_margin_y = 6.0
+            self._peek_time = 0.35
+        else:
+            self._ear_w = float(self.EAR_W)
+            self._ear_h = float(self.EAR_H)
+            self._ear_margin_x = float(self.EAR_MARGIN)
+            self._ear_margin_y = 0.0
+            self._peek_time = self.PEEK_TIME
         self._mode = "peek"
         self._t = 0.0
         self._phase = 0.0
@@ -626,15 +656,16 @@ class IriskaCat(QWidget):
 
     def _ear_rect(self) -> QRectF:
         return QRectF(
-            self.width() - self.EAR_W - self.EAR_MARGIN,
-            self.height() - self.EAR_H,
-            self.EAR_W,
-            self.EAR_H,
+            self.width() - self._ear_w - self._ear_margin_x,
+            self.height() - self._ear_h - self._ear_margin_y,
+            self._ear_w,
+            self._ear_h,
         )
 
     def _apply_mask(self) -> None:
         """Пока видно только ухо, остальная площадь пропускает мышь."""
-        rect = self._ear_rect().adjusted(-4.0, -6.0, 8.0, 4.0)
+        pad = max(6.0, self._ear_w * 0.06)
+        rect = self._ear_rect().adjusted(-pad, -pad, pad, pad)
         self.setMask(QRegion(rect.toAlignedRect()))
 
     def resizeEvent(self, event):  # noqa: N802
@@ -664,7 +695,7 @@ class IriskaCat(QWidget):
     def _advance(self) -> None:
         self._t += self.FRAME_MS / 1000.0
         self._phase += self.FRAME_MS / 1000.0
-        if self._mode == "peek" and self._t >= self.PEEK_TIME:
+        if self._mode == "peek" and self._t >= self._peek_time:
             self._mode = "ear"
             self._t = 0.0
         elif self._mode == "grow" and self._t >= self.GROW_TIME:
@@ -697,8 +728,8 @@ class IriskaCat(QWidget):
     def _paint_ear(self, painter: QPainter) -> None:
         ear = self._ear_rect()
         if self._mode == "peek":
-            progress = _smooth(self._t / self.PEEK_TIME)
-            rise = (1.0 - progress) * (self.EAR_H + 8.0)
+            progress = _smooth(self._t / self._peek_time)
+            rise = (1.0 - progress) * (self._ear_h + 8.0)
             opacity = progress
             tilt = 0.0
         else:
@@ -719,7 +750,7 @@ class IriskaCat(QWidget):
         if self._mode == "grow":
             progress = _smooth(self._t / self.GROW_TIME)
             scale = 0.45 + 0.55 * progress
-            drop = (1.0 - progress) * self.HEIGHT * 0.9
+            drop = (1.0 - progress) * self.height() * 0.85
             opacity = min(1.0, progress * 1.7)
             happy = progress > 0.55
         elif self._mode == "fade":
@@ -734,7 +765,9 @@ class IriskaCat(QWidget):
             opacity = 1.0
             happy = True
 
-        cat_height = self.HEIGHT * 0.82
+        # Кошка растёт от нижнего края: в маленьком окне она чуть меньше,
+        # но всё равно заметно крупнее уха.
+        cat_height = min(self.HEIGHT * 0.82, max(180.0, self.height() * 0.92))
         feet_x = self.width() - cat_height * 0.36
         feet_y = self.height() - 4.0 + drop
         painter.setOpacity(opacity)
