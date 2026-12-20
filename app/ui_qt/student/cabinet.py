@@ -315,6 +315,7 @@ class StudentProfilePage(QWidget):
         self._pot_sparkle: EggSparkle | None = None
         #: Пасхалка с кошкой Ириской и плашка о находке.
         self._cat: IriskaCat | None = None
+        self._cat_student: int | None = None
         self._egg_toast: EggToast | None = None
 
         self._root = QVBoxLayout(self)
@@ -398,13 +399,15 @@ class StudentProfilePage(QWidget):
     # ------------------------------------------------------- кошка Ириска
     def _sync_cat(self) -> None:
         """Показывает кошку Ириску, если пасхалка ещё не найдена."""
-        old = self._cat
-        if old is not None:
-            old.deleteLater()
-            self._cat = None
         profile = self._profile
         if profile is None:
+            self._drop_cat()
             return
+        # Повторная сборка страницы (обновление XP, смена месяца) не должна
+        # заново запускать появление уха: кошка уже сидит на месте.
+        if self._cat is not None and self._cat_student == profile.student_id:
+            return
+        self._drop_cat()
         if not egg_registry.load_enabled(_state.filepath, "cat"):
             return
         if "cat" in egg_registry.found_eggs(_state.filepath, profile.student_id):
@@ -412,16 +415,35 @@ class StudentProfilePage(QWidget):
         cat = IriskaCat(self)
         cat.found.connect(lambda: self._on_egg_found("cat"))
         self._cat = cat
+        self._cat_student = profile.student_id
         self._place_cat()
         cat.start()
 
+    def _drop_cat(self) -> None:
+        old = self._cat
+        if old is not None:
+            old.deleteLater()
+        self._cat = None
+        self._cat_student = None
+
     def _place_cat(self) -> None:
-        """Ставит кошку в правый нижний угол страницы."""
+        """Ставит кошку к правому нижнему углу видимой страницы."""
         cat = self._cat
         if cat is None:
             return
-        x = max(0, self.width() - cat.WIDTH - 12)
-        y = max(0, self.height() - cat.HEIGHT)
+        # Кошка живёт поверх прокручиваемой страницы, но под ней есть ещё
+        # полосы прокрутки: ухо должно выглядывать из-за края содержимого,
+        # а не прятаться за ними.
+        right = self._scroll.rect().right()
+        bottom = self._scroll.rect().bottom()
+        vbar = self._scroll.verticalScrollBar()
+        hbar = self._scroll.horizontalScrollBar()
+        if vbar is not None and vbar.isVisible():
+            right -= vbar.width()
+        if hbar is not None and hbar.isVisible():
+            bottom -= hbar.height()
+        x = max(0, right - cat.WIDTH - 6)
+        y = max(0, bottom - cat.HEIGHT + 1)
         cat.setGeometry(x, y, cat.WIDTH, cat.HEIGHT)
 
     def resizeEvent(self, event) -> None:  # noqa: N802

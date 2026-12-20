@@ -283,15 +283,22 @@ def _draw_iriska_ear(
     painter.rotate(tilt)
 
     outer = QPainterPath()
-    outer.moveTo(-width * 0.50, 0.0)
+    outer.moveTo(-width * 0.52, 0.0)
     outer.cubicTo(
-        -width * 0.44, -height * 0.48,
-        -width * 0.26, -height * 0.90,
-        -width * 0.06, -height * 1.00,
+        -width * 0.54, -height * 0.30,
+        -width * 0.38, -height * 0.66,
+        -width * 0.16, -height * 0.90,
+    )
+    # Верхушка уха скруглённая: треугольник с острым углом смотрелся бы
+    # как морковка, а не как кошачье ухо.
+    outer.cubicTo(
+        -width * 0.09, -height * 0.99,
+        width * 0.01, -height * 0.99,
+        width * 0.08, -height * 0.92,
     )
     outer.cubicTo(
-        width * 0.18, -height * 0.86,
-        width * 0.40, -height * 0.42,
+        width * 0.26, -height * 0.70,
+        width * 0.44, -height * 0.32,
         width * 0.50, 0.0,
     )
     outer.closeSubpath()
@@ -307,30 +314,51 @@ def _draw_iriska_ear(
     inner = QPainterPath()
     inner.moveTo(-width * 0.29, -2.0)
     inner.cubicTo(
-        -width * 0.25, -height * 0.40,
-        -width * 0.16, -height * 0.68,
-        -width * 0.05, -height * 0.78,
+        -width * 0.26, -height * 0.38,
+        -width * 0.17, -height * 0.64,
+        -width * 0.08, -height * 0.74,
     )
     inner.cubicTo(
-        width * 0.10, -height * 0.64,
-        width * 0.22, -height * 0.36,
-        width * 0.27, -2.0,
+        width * 0.00, -height * 0.79,
+        width * 0.09, -height * 0.70,
+        width * 0.15, -height * 0.58,
+    )
+    inner.cubicTo(
+        width * 0.23, -height * 0.38,
+        width * 0.27, -height * 0.16,
+        width * 0.28, -2.0,
     )
     inner.closeSubpath()
     painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor(pink.red(), pink.green(), pink.blue(), 190))
+    painter.setBrush(QColor(pink.red(), pink.green(), pink.blue(), 205))
     painter.drawPath(inner)
 
-    # Пара пушистых штрихов внутри уха: оно не выглядит плоским.
-    painter.setPen(QPen(fur_light, 2.0, Qt.SolidLine, Qt.RoundCap))
-    painter.drawLine(
-        QPointF(-width * 0.34, -height * 0.04),
-        QPointF(-width * 0.22, -height * 0.34),
+    # Пушистые прядки из глубины уха: без них внутренность выглядит
+    # гладким лепестком.
+    painter.setPen(QPen(QColor(255, 244, 228, 210), 3.0, Qt.SolidLine, Qt.RoundCap))
+    for kx, ky, lean in (
+        (-0.21, -0.34, -0.03),
+        (-0.11, -0.45, -0.01),
+        (0.00, -0.50, 0.01),
+        (0.11, -0.43, 0.03),
+        (0.20, -0.31, 0.04),
+    ):
+        painter.drawLine(
+            QPointF(width * kx, -height * 0.02),
+            QPointF(width * (kx + lean), height * ky),
+        )
+
+    # Тень у левого края: ухо объёмное, а не плоское пятно.
+    painter.setPen(QPen(QColor(fur_dark.red(), fur_dark.green(), fur_dark.blue(), 90), 3.2))
+    rim = QPainterPath()
+    rim.moveTo(-width * 0.46, -height * 0.06)
+    rim.cubicTo(
+        -width * 0.48, -height * 0.34,
+        -width * 0.36, -height * 0.62,
+        -width * 0.18, -height * 0.82,
     )
-    painter.drawLine(
-        QPointF(width * 0.30, -height * 0.06),
-        QPointF(width * 0.21, -height * 0.30),
-    )
+    painter.setBrush(Qt.NoBrush)
+    painter.drawPath(rim)
 
     # Пушистая шёрстка у самого края: ухо «растёт» из-за страницы.
     painter.setPen(QPen(fur, 2.2, Qt.SolidLine, Qt.RoundCap))
@@ -676,7 +704,7 @@ class IriskaCat(QWidget):
         else:
             rise = 0.0
             opacity = 1.0
-            tilt = math.sin(self._t * 1.1) * 3.2
+            tilt = -4.0 + math.sin(self._t * 1.1) * 3.0
         painter.setOpacity(opacity)
         _draw_iriska_ear(
             painter,
