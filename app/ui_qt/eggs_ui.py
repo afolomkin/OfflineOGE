@@ -19,7 +19,7 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 from PySide6.QtWidgets import QApplication, QWidget
 
-from app.ui_qt.new_year_art import draw_snowflake, draw_snowman
+from app.ui_qt.new_year_art import draw_snowflake, draw_snowman, draw_sparkle_star
 from app.ui_qt.theme import Theme
 
 
@@ -132,6 +132,105 @@ class ClickEgg(QObject):
             self.stop()
             self.found.emit()
         return False
+
+
+class EggSparkle(QWidget):
+    """Короткий салют из искр над пасхалкой без собственной анимации.
+
+    Горшок растения стоит в карточке кабинета и сам не двигается, поэтому
+    при находке над ним вспыхивают искры. Салют рисуется поверх родителя,
+    прозрачен для мыши и через секунду гаснет.
+    """
+
+    FRAME_MS = 70
+    DURATION = 1.3
+
+    def __init__(self, parent: QWidget, *, color: str = "#F2B705") -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self._color = QColor(color)
+        self._phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(self.FRAME_MS)
+        self._timer.timeout.connect(self._advance)
+        self.hide()
+
+    def start(self) -> None:
+        self._phase = 0.0
+        self.show()
+        self.raise_()
+        self.update()
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def is_playing(self) -> bool:
+        return self._timer.isActive()
+
+    def _advance(self) -> None:
+        self._phase += self.FRAME_MS / 1000.0
+        if self._phase >= self.DURATION:
+            self._timer.stop()
+            self.hide()
+            return
+        self.update()
+
+    def hideEvent(self, event):  # noqa: N802
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event):  # noqa: N802
+        width = self.width()
+        height = self.height()
+        if width <= 0 or height <= 0:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        try:
+            progress = min(1.0, self._phase / self.DURATION)
+            center = QPointF(width * 0.5, height * 0.72)
+            halo_r = width * 0.36
+            halo = QRadialGradient(center, halo_r)
+            halo.setColorAt(
+                0.0,
+                QColor(
+                    self._color.red(),
+                    self._color.green(),
+                    self._color.blue(),
+                    int(70 * (1.0 - progress)),
+                ),
+            )
+            halo.setColorAt(1.0, QColor(255, 255, 255, 0))
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(halo)
+            painter.drawEllipse(center, halo_r, halo_r)
+            for index in range(14):
+                delay = (index % 4) * 0.07
+                local = (progress - delay) / max(0.001, 1.0 - delay)
+                if local <= 0.0 or local >= 1.0:
+                    continue
+                spread = 0.08 + 0.14 * (index % 3)
+                x = width * 0.5 + width * spread * math.sin(
+                    index * 1.9 + local * 2.2
+                )
+                x += (index - 6.5) * width * 0.022
+                y = height * (0.94 - 0.82 * local)
+                color = QColor(self._color)
+                if index % 3 == 1:
+                    color = QColor("#8FDCA0")
+                color.setAlpha(int(240 * (1.0 - local)))
+                size = 3.0 + 4.0 * (1.0 - local)
+                draw_sparkle_star(
+                    painter,
+                    QPointF(x, y),
+                    size,
+                    size * 0.42,
+                    color,
+                    glow=False,
+                )
+        finally:
+            painter.end()
 
 
 class GrinchSack(QWidget):

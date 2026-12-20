@@ -15,7 +15,6 @@ from PySide6.QtCore import (
     QEasingCurve,
     QPropertyAnimation,
     Qt,
-    QTimer,
     Signal,
 )
 from PySide6.QtGui import QCursor
@@ -51,7 +50,7 @@ from app.ui_qt.design.widgets import (
     page_background,
     summary_chip,
 )
-from app.ui_qt.eggs_ui import ClickEgg
+from app.ui_qt.eggs_ui import ClickEgg, EggSparkle
 from app.ui_qt.help.links import help_button
 from app.ui_qt.stats.common import combo_style
 from app.ui_qt.student.plant_garden import build_garden, tests_left_text
@@ -309,6 +308,13 @@ class StudentProfilePage(QWidget):
         self._profile: StudentProfile | None = None
         self._chat_window = None
         self._content: QWidget | None = None
+        #: Карточка достижений и её колонка: находка пасхалки обновляет
+        #: только их, не пересобирая всю страницу.
+        self._badges_card: QWidget | None = None
+        self._right_column: QVBoxLayout | None = None
+        #: Горшок растения: над ним вспыхивает салют пасхалки.
+        self._pot_holder: QWidget | None = None
+        self._pot_sparkle: EggSparkle | None = None
 
         self._root = QVBoxLayout(self)
         self._root.setContentsMargins(0, 0, 0, 0)
@@ -340,7 +346,12 @@ class StudentProfilePage(QWidget):
             self._render()
 
     def _on_egg_found(self, key: str) -> None:
-        """Запоминает найденную пасхалку и обновляет достижения."""
+        """Запоминает найденную пасхалку и обновляет достижения.
+
+        Страницу целиком не пересобираем: у звезды в этот момент играет
+        сияние, у горшка — салют, а полная перерисовка оборвала бы их и
+        отбросила прокрутку наверх. Меняется только карточка достижений.
+        """
         profile = self._profile
         egg = egg_registry.EGG_BY_KEY.get(key)
         if profile is None or egg is None:
@@ -352,9 +363,39 @@ class StudentProfilePage(QWidget):
             f"Пасхалка найдена: «{egg.title}»!\n"
             "Достижение добавлено в профиль.",
         )
-        # Пересобираем страницу после события: старые виджеты удаляются
-        # отложенно, поэтому клик по звезде или горшку не «съедается».
-        QTimer.singleShot(0, self.refresh)
+        if key == "pot":
+            self._play_pot_sparkle()
+        self.refresh_achievements()
+
+    def _play_pot_sparkle(self) -> None:
+        """Салют над горшком: у растения нет собственной анимации."""
+        holder = self._pot_holder
+        if holder is None:
+            return
+        sparkle = self._pot_sparkle
+        if sparkle is None or sparkle.parent() is not holder:
+            sparkle = EggSparkle(holder, color=Theme.SUCCESS)
+            self._pot_sparkle = sparkle
+        sparkle.setGeometry(holder.rect())
+        sparkle.start()
+
+    def refresh_achievements(self) -> None:
+        """Перечитывает профиль и обновляет только карточку достижений."""
+        profile = self._profile
+        if profile is None:
+            return
+        fresh = load_profile(profile.student_id, _state.filepath)
+        if fresh is None:
+            return
+        old = self._badges_card
+        column = self._right_column
+        if old is None or column is None:
+            return
+        self._profile = fresh
+        card = self._build_badges(fresh)
+        column.replaceWidget(old, card)
+        old.setParent(None)
+        old.deleteLater()
 
     # ---------------------------------------------------------------- profile
     @property
@@ -419,6 +460,12 @@ class StudentProfilePage(QWidget):
             self._render_empty()
             return
 
+        # Старые ссылки указывают на виджеты, которые сейчас будут удалены.
+        self._badges_card = None
+        self._right_column = None
+        self._pot_holder = None
+        self._pot_sparkle = None
+
         content = QWidget()
         content.setStyleSheet("background: transparent;")
         layout = QVBoxLayout(content)
@@ -451,6 +498,7 @@ class StudentProfilePage(QWidget):
         right = QVBoxLayout()
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(14)
+        self._right_column = right
         focus = self._build_focus(profile)
         if focus is not None:
             right.addWidget(focus)
@@ -1066,6 +1114,7 @@ class StudentProfilePage(QWidget):
         holder_layout.setContentsMargins(10, 8, 10, 8)
         holder_layout.addWidget(build_garden(total))
         card.body.addWidget(holder)
+        self._pot_holder = holder
         if egg_registry.load_enabled(_state.filepath, "pot"):
             pot_egg = ClickEgg(holder, clicks=10, parent=holder)
             pot_egg.found.connect(lambda: self._on_egg_found("pot"))
@@ -1384,6 +1433,7 @@ class StudentProfilePage(QWidget):
                 "Наведи на достижение, чтобы узнать, за что оно выдано."
             )
         )
+        self._badges_card = card
         return card
 
     @staticmethod

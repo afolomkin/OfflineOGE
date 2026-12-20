@@ -579,8 +579,13 @@ class MainWindow(QMainWindow):
             f"Пасхалка найдена: «{egg.title}»! Достижение — в «Мой прогресс»."
         )
         panel = getattr(self, "cabinet_panel", None)
-        if panel is not None and hasattr(panel, "refresh"):
-            panel.refresh()
+        if panel is not None:
+            # Обновляем только достижения: полная пересборка кабинета
+            # сбросила бы прокрутку и оборвала анимацию.
+            if hasattr(panel, "refresh_achievements"):
+                panel.refresh_achievements()
+            elif hasattr(panel, "refresh"):
+                panel.refresh()
 
     def _reload_decorations(self) -> None:
         """Перечитывает настройки украшений окна (гирлянда)."""
