@@ -506,8 +506,20 @@ class TestSession:
             self.canvas_size = (int(width), int(height))
 
     # ----------------------------------------------------------------- theory
+    def task_number(self, position: int) -> int:
+        """Номер задания для позиции в варианте.
+
+        В полном тесте позиция совпадает с номером задания, а в разминке и
+        тренировке задания идут вперемешку из разных номеров: номер берём
+        из папки файла (``9/9_12.jpg`` → 9). Если папка не числовая —
+        остаётся позиция.
+        """
+        if 0 <= position < len(self.images):
+            return self._task_number_for_image(position, self.images[position])
+        return position + 1
+
     def theory_path(self, index: int) -> str | None:
-        task_num = index + 1
+        task_num = self.task_number(index)
         base = os.path.join(self.filepath, "teoriya")
         for ext in (".jpg", ".jpeg", ".png"):
             path = os.path.join(base, f"{task_num}{ext}")
@@ -519,7 +531,7 @@ class TestSession:
         """Учитывает просмотр теории только если материал реально существует."""
         if self.theory_path(index) is None:
             return False
-        task_num = index + 1
+        task_num = self.task_number(index)
         self.theory_total += 1
         self.theory_used[task_num] = int(self.theory_used.get(task_num, 0)) + 1
         _state.theory_used_tasks[task_num] = self.theory_used[task_num]
@@ -841,7 +853,9 @@ class TestSession:
                 "answer": user_ans_log[i],
                 "is_solved": int(self.scores[i]),
                 "time": per_task_times[i],
-                "theory_used": int(self.theory_used.get(i + 1, 0)),
+                "theory_used": int(
+                    self.theory_used.get(self.task_number(i), 0)
+                ),
             }
 
         flags = anti_cheat.build_report(

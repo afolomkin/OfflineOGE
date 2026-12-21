@@ -945,6 +945,7 @@ class TestWindow(QMainWindow):
 
         compact = index in self._compact
         image_path = self.session.images[index]
+        task_num = self.session.task_number(index)
         self.canvas.set_placeholder("Загрузка изображения…")
         # Не оставляем прежнее задание на экране, пока worker читает новое.
         self.canvas.set_pixmap(None, compact=compact)
@@ -962,7 +963,7 @@ class TestWindow(QMainWindow):
         self.session.note_strokes(index, strokes)
         self.canvas.set_strokes(strokes, self.session.canvas_size)
 
-        self.task_title.setText(f"Задание № {index + 1}")
+        self.task_title.setText(f"Задание № {task_num}")
         if hasattr(self, "prev_task_btn"):
             self.prev_task_btn.setEnabled(index > 0)
         if hasattr(self, "next_task_btn"):
@@ -1004,13 +1005,13 @@ class TestWindow(QMainWindow):
             return
         if image.isNull():
             self.canvas.set_placeholder(
-                f"Не удалось открыть изображение задания №{index + 1}"
+                f"Не удалось открыть изображение задания №{self.session.task_number(index)}"
             )
             return
         pixmap = QPixmap.fromImage(image)
         if pixmap.isNull():
             self.canvas.set_placeholder(
-                f"Не удалось открыть изображение задания №{index + 1}"
+                f"Не удалось открыть изображение задания №{self.session.task_number(index)}"
             )
             return
         self.canvas.set_pixmap(pixmap, compact=index in self._compact)
@@ -1453,18 +1454,21 @@ class TestWindow(QMainWindow):
         if self._current_index is None:
             return
         index = self._current_index
+        # В разминке и тренировке позиция не равна номеру задания: теорию
+        # открываем по настоящему номеру, как и путь к материалу.
+        task_num = self.session.task_number(index)
         path = self.session.theory_path(index)
         if not path:
             QMessageBox.information(
                 self,
                 "Теория",
-                f"Теоретический материал для задания №{index + 1} пока отсутствует.",
+                f"Теоретический материал для задания №{task_num} пока отсутствует.",
             )
             return
         self._theory_presses += 1
         self.session.count_theory_open(index)
         self._mark_dirty()
-        dialog = TheoryDialog(path, index + 1, self)
+        dialog = TheoryDialog(path, task_num, self)
         dialog.finished.connect(self._maybe_summon_grinch)
         dialog.show()
         dialog.raise_()
