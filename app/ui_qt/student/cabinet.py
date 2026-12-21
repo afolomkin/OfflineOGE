@@ -320,6 +320,16 @@ class StudentProfilePage(QWidget):
         self._root.setContentsMargins(0, 0, 0, 0)
         self._root.setSpacing(0)
 
+        # Шапка с ФИО и кнопками не должна уезжать при прокрутке: держим
+        # её над областью прокрутки, а не внутри неё.
+        self._header_host = QWidget()
+        self._header_host.setStyleSheet("background: transparent;")
+        self._header_layout = QVBoxLayout(self._header_host)
+        self._header_layout.setContentsMargins(20, 18, 20, 0)
+        self._header_layout.setSpacing(0)
+        self._header: QWidget | None = None
+        self._root.addWidget(self._header_host)
+
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setFrameShape(QFrame.NoFrame)
@@ -438,19 +448,19 @@ class StudentProfilePage(QWidget):
 
     # ----------------------------------------------------------------- render
     def _render_empty(self) -> None:
-        content = QWidget()
-        content.setStyleSheet("background: transparent;")
-        layout = QVBoxLayout(content)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(14)
-
-        layout.addWidget(
+        self._set_header(
             build_header(
                 "Мой прогресс",
                 "Уровень, навыки и цели — по классу и ФИО, без пароля",
                 "fa5s.user-graduate",
             )
         )
+        content = QWidget()
+        content.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(20, 14, 20, 18)
+        layout.setSpacing(14)
+
         card = Card(margins=(24, 22, 24, 22), spacing=12)
         card.body.addWidget(_title("Кабинет не открыт", 18))
         card.body.addWidget(
@@ -481,13 +491,14 @@ class StudentProfilePage(QWidget):
         self._pot_holder = None
         self._pot_sparkle = None
 
+        self._set_header(self._build_header(profile))
+
         content = QWidget()
         content.setStyleSheet("background: transparent;")
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(20, 18, 20, 20)
+        layout.setContentsMargins(20, 14, 20, 20)
         layout.setSpacing(14)
 
-        layout.addWidget(self._build_header(profile))
         layout.addWidget(self._build_level(profile))
         layout.addWidget(self._build_growth(profile))
         layout.addWidget(self._build_today(profile))
@@ -528,6 +539,16 @@ class StudentProfilePage(QWidget):
         layout.addStretch(1)
 
         self._set_content(content)
+
+    def _set_header(self, header: QWidget) -> None:
+        """Заменяет фиксированную шапку над областью прокрутки."""
+        old = self._header
+        if old is not None:
+            self._header_layout.removeWidget(old)
+            old.setParent(None)
+            old.deleteLater()
+        self._header = header
+        self._header_layout.addWidget(header)
 
     def _set_content(self, content: QWidget) -> None:
         old = self._scroll.takeWidget()

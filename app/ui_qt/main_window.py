@@ -549,15 +549,31 @@ class MainWindow(QMainWindow):
         self._remote_assist.shutdown_requested.connect(self._on_remote_shutdown)
 
     # ------------------------------------------------------------- украшения
+    def _garland_egg_enabled(self) -> bool:
+        """Пасхалка гирлянды активна только в открытом кабинете.
+
+        На главном экране ученик не выбран, поэтому щелчки некому
+        записать. Если разрешить их там, ``ClickEgg`` запомнит находку и
+        в «Мой прогресс» уже не сработает.
+        """
+        return bool(getattr(self, "_cabinet_open", False)) and bool(
+            egg_registry.load_enabled(
+                getattr(_state, "filepath", ""), "garland"
+            )
+        )
+
+    def _refresh_garland_egg(self) -> None:
+        overlay = getattr(self, "_garland", None)
+        if overlay is not None:
+            overlay.set_egg_enabled(self._garland_egg_enabled())
+
     def _build_garland(self) -> None:
         """Гирлянда по верхнему краю окна (можно отключить в «Оформлении»)."""
         self._garland = GarlandOverlay(
             self,
             enabled=ui_new_year.load_garland(getattr(_state, "filepath", "")),
             sidebar=getattr(self, "sidebar", None),
-            egg_enabled=egg_registry.load_enabled(
-                getattr(_state, "filepath", ""), "garland"
-            ),
+            egg_enabled=self._garland_egg_enabled(),
         )
         self._garland.egg_found.connect(self._on_garland_egg)
         self._garland.place()
@@ -594,9 +610,7 @@ class MainWindow(QMainWindow):
             overlay.set_enabled(
                 ui_new_year.load_garland(getattr(_state, "filepath", ""))
             )
-            overlay.set_egg_enabled(
-                egg_registry.load_enabled(_state.filepath, "garland")
-            )
+            overlay.set_egg_enabled(self._garland_egg_enabled())
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -1393,6 +1407,7 @@ class MainWindow(QMainWindow):
         self.sidebar.hide()
         self.stacked.setCurrentWidget(self.cabinet_panel)
         self._cabinet_open = True
+        self._refresh_garland_egg()
         self._last_activity = time.monotonic()
         self._idle_timer.start()
         self._presence_beat()
@@ -1405,6 +1420,7 @@ class MainWindow(QMainWindow):
         self._cabinet_open = False
         self._cabinet_student_id = None
         self.cabinet_panel.clear_profile()
+        self._refresh_garland_egg()
         self._presence_beat()
         self.sidebar.show()
         self.sidebar.set_current("home")
