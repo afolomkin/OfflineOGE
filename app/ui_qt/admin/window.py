@@ -40,6 +40,7 @@ NAV_ITEMS = (
     ("drafts", "Черновики решений", "fa5s.edit"),
     ("group", "Навыки"),
     ("priority_skills", "Приоритеты навыков", "fa5s.sort-amount-down"),
+    ("skill_transfer", "Перенос навыков", "fa5s.project-diagram"),
     ("skill_labeler", "Редактор навыков", "fa5s.edit"),
     ("answers_editor", "Редактор заданий", "fa5s.book"),
     ("group", "Обслуживание"),
@@ -69,6 +70,7 @@ PAGE_MODULES = {
     "students": ("app.ui_qt.admin.students", "StudentsPage"),
     "drafts": ("app.ui_qt.admin.drafts", "DraftsPage"),
     "priority_skills": ("app.ui_qt.admin.priority", "PriorityPage"),
+    "skill_transfer": ("app.ui_qt.admin.skill_transfer", "SkillTransferPage"),
     "presence": ("app.ui_qt.admin.presence", "PresencePage"),
     "queue": ("app.ui_qt.admin.queue", "QueuePage"),
     "health": ("app.ui_qt.admin.health", "HealthPage"),
@@ -108,6 +110,7 @@ def _preload_pages_for_build() -> None:
     import app.ui_qt.admin.remote_view  # noqa: F401
     import app.ui_qt.admin.records  # noqa: F401
     import app.ui_qt.admin.settings_page  # noqa: F401
+    import app.ui_qt.admin.skill_transfer  # noqa: F401
     import app.ui_qt.admin.students  # noqa: F401
 
 
