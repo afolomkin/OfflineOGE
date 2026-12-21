@@ -6,9 +6,9 @@
 растения, внутри которого лежат картинки и подписи.
 
 ``GrinchSack`` — мешок на экране результата, ``SnowmanJanitor`` — снеговик
-с метлой в «Оформлении» админки, ``IriskaCat`` — кошка, которая выходит из
-крошечного уха в углу окна «Мой прогресс». Всё рисуется вектором и не
-зависит от набора иконок.
+с метлой в «Оформлении» админки, ``IriskaCat`` — полосатая кошка с жёлтыми
+глазами, которая выходит из крошечного уха в углу окна «Мой прогресс».
+Всё рисуется вектором и не зависит от набора иконок.
 
 ``EggToast`` — плашка «Пасхалка найдена», ``EggSparkle`` — короткий салют
 над пасхалкой без собственной анимации.
@@ -273,10 +273,11 @@ def _draw_iriska_ear(
 ) -> None:
     """Ухо кошки, выглядывающее из-за нижнего края страницы."""
     dark = Theme.is_dark()
-    fur = QColor("#E9A263") if not dark else QColor("#D8975A")
-    fur_light = QColor("#F7C992") if not dark else QColor("#E9B27C")
-    fur_dark = QColor("#C97C3D") if not dark else QColor("#B06C33")
-    pink = QColor("#F2A8B8")
+    # Ириска — полосатая кошка: серо-коричневая шёрстка и тёмные полосы.
+    fur = QColor("#9C7F5F") if not dark else QColor("#A98C6A")
+    fur_light = QColor("#B99B79") if not dark else QColor("#C3A581")
+    fur_dark = QColor("#5B4431") if not dark else QColor("#6A5138")
+    pink = QColor("#E38FA4")
     # Толщины линий считаем от размера уха: крошечное ухо в 10 px не должно
     # превращаться в сплошное пятно из-за штрихов в два пикселя.
     unit = max(0.05, width / 152.0)
@@ -395,16 +396,18 @@ def _draw_iriska_cat(
     *,
     happy: bool = False,
 ) -> None:
-    """Рыжая кошка Ириска: большая, пушистая и очень довольная."""
+    """Полосатая кошка Ириска: большая, пушистая и очень довольная."""
     u = height / 10.0
     dark = Theme.is_dark()
-    fur = QColor("#E9A263") if not dark else QColor("#D8975A")
-    fur_light = QColor("#F7C992") if not dark else QColor("#E9B27C")
-    fur_dark = QColor("#C97C3D") if not dark else QColor("#B06C33")
-    cream = QColor("#FFF4E4") if not dark else QColor("#F1E4CF")
-    pink = QColor("#F2A8B8")
-    eye = QColor("#79C67C") if not dark else QColor("#8FE394")
-    ink = QColor("#3B2A1E")
+    # Настоящая Ириска — коричневая полосатая кошка с жёлтыми глазами.
+    fur = QColor("#9C7F5F") if not dark else QColor("#A98C6A")
+    fur_light = QColor("#B99B79") if not dark else QColor("#C3A581")
+    fur_dark = QColor("#5B4431") if not dark else QColor("#6A5138")
+    cream = QColor("#F3E8D7") if not dark else QColor("#EADDC8")
+    pink = QColor("#E38FA4")
+    eye = QColor("#F2C14E") if not dark else QColor("#FFD25A")
+    eye_edge = QColor("#B27B1C") if not dark else QColor("#C78C1E")
+    ink = QColor("#2E2218")
 
     breathe = math.sin(phase * 1.1) * 0.06 * u
     blink = 1.0 if happy else max(0.08, abs(math.sin(phase * 0.62)))
@@ -435,6 +438,20 @@ def _draw_iriska_cat(
     painter.setPen(QPen(cream, 0.26 * u, Qt.SolidLine, Qt.RoundCap))
     painter.drawPoint(QPointF(2.86 * u, -4.06 * u + sway))
 
+    # Тёмные кольца на хвосте, как у полосатой кошки.
+    painter.setBrush(Qt.NoBrush)
+    painter.setPen(QPen(fur_dark, 0.34 * u, Qt.SolidLine, Qt.RoundCap))
+    for ring_x, ring_y, ring_angle in (
+        (2.62, -2.35, 30.0),
+        (3.05, -3.05, 55.0),
+        (3.10, -3.65, 80.0),
+    ):
+        painter.save()
+        painter.translate(ring_x * u, ring_y * u + sway)
+        painter.rotate(ring_angle)
+        painter.drawLine(QPointF(-0.32 * u, 0.0), QPointF(0.32 * u, 0.0))
+        painter.restore()
+
     # Тело.
     body = QPainterPath()
     body.moveTo(-0.10 * u, -4.90 * u)
@@ -449,6 +466,33 @@ def _draw_iriska_cat(
     painter.setPen(QPen(fur_dark, 0.10 * u))
     painter.setBrush(body_grad)
     painter.drawPath(body)
+
+    # Полоски на боках: у Ириски настоящий полосатый окрас. Полосы
+    # повторяют округлость тела, а не висят ровными линиями.
+    painter.setBrush(Qt.NoBrush)
+    painter.setPen(QPen(fur_dark, 0.17 * u, Qt.SolidLine, Qt.RoundCap))
+    for points in (
+        ((0.28, -4.25), (0.62, -4.05), (0.82, -3.80), (0.78, -3.55)),
+        ((0.80, -3.50), (1.15, -3.30), (1.30, -3.05), (1.22, -2.80)),
+        ((1.08, -2.70), (1.40, -2.50), (1.52, -2.25), (1.45, -2.02)),
+        ((1.30, -1.80), (1.58, -1.62), (1.66, -1.38), (1.58, -1.16)),
+        ((1.36, -0.95), (1.62, -0.78), (1.70, -0.55), (1.60, -0.38)),
+        ((-0.35, -4.20), (-0.68, -4.00), (-0.88, -3.78), (-0.84, -3.55)),
+        ((-0.88, -3.48), (-1.18, -3.28), (-1.34, -3.05), (-1.26, -2.80)),
+        ((-1.16, -2.68), (-1.44, -2.48), (-1.56, -2.24), (-1.48, -2.00)),
+        ((-1.34, -1.78), (-1.60, -1.60), (-1.68, -1.36), (-1.60, -1.14)),
+        ((-1.40, -0.95), (-1.64, -0.78), (-1.72, -0.54), (-1.62, -0.36)),
+    ):
+        stripe = QPainterPath(QPointF(points[0][0] * u, points[0][1] * u))
+        stripe.cubicTo(
+            points[1][0] * u,
+            points[1][1] * u,
+            points[2][0] * u,
+            points[2][1] * u,
+            points[3][0] * u,
+            points[3][1] * u,
+        )
+        painter.drawPath(stripe)
 
     # Светлая грудка и передние лапки.
     painter.setPen(Qt.NoPen)
@@ -510,13 +554,18 @@ def _draw_iriska_cat(
     painter.setBrush(head_grad)
     painter.drawEllipse(QPointF(0.0, 0.0), 2.20 * u, 2.05 * u)
 
-    # Полоски на лбу.
+    # Полоски на лбу и щеках.
     painter.setPen(QPen(fur_dark, 0.13 * u, Qt.SolidLine, Qt.RoundCap))
     for index in range(3):
         offset = (index - 1) * 0.42 * u
         painter.drawLine(
             QPointF(offset, -1.55 * u),
             QPointF(offset * 0.75, -0.95 * u),
+        )
+    for side in (-1.0, 1.0):
+        painter.drawLine(
+            QPointF(side * 1.62 * u, -0.62 * u),
+            QPointF(side * 1.92 * u, -0.34 * u),
         )
 
     # Мордочка.
@@ -525,13 +574,16 @@ def _draw_iriska_cat(
     painter.drawEllipse(QPointF(-0.55 * u, 0.55 * u), 0.72 * u, 0.55 * u)
     painter.drawEllipse(QPointF(0.55 * u, 0.55 * u), 0.72 * u, 0.55 * u)
 
-    # Глаза: зелёные, с бликом; при моргании превращаются в щёлочки.
+    # Глаза: жёлтые, с янтарным ободком и бликом; при моргании
+    # превращаются в щёлочки.
     for side in (-1.0, 1.0):
         eye_cx = side * 0.85 * u
         eye_cy = -0.15 * u
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor(255, 255, 255, 235))
         painter.drawEllipse(QPointF(eye_cx, eye_cy), 0.52 * u, 0.58 * u * blink)
+        painter.setBrush(eye_edge)
+        painter.drawEllipse(QPointF(eye_cx, eye_cy), 0.44 * u, 0.50 * u * blink)
         painter.setBrush(eye)
         painter.drawEllipse(QPointF(eye_cx, eye_cy), 0.38 * u, 0.46 * u * blink)
         painter.setBrush(ink)
