@@ -1533,7 +1533,12 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
             changes: list[str] = []
             theme_changed = False
             theme_blocked = False
-            if self.filepath and theme != old_theme:
+            # Переключатели темы показывают ещё и назначение администратора.
+            # Без явного выбора в этом окне общая кнопка «Сохранить» тему не
+            # трогает: иначе сохранение гирлянды или другого пункта молча
+            # записывало бы назначенную тему в профиль и перекрашивало окно.
+            theme_touched = bool(getattr(self, "_theme_touched", False))
+            if self.filepath and theme_touched and theme != old_theme:
                 state = theme_state.effective(self.filepath)
                 if state.locked:
                     # Пока тема заблокирована, локальный выбор не трогаем:
@@ -1545,6 +1550,10 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
                     # увиденным: локальный выбор должен остаться в силе.
                     ack = state.updated_at or ""
                     theme_changed = theme_state.set_local_mode(theme, ack=ack)
+            if theme_touched:
+                # Выбор учтён: следующее «Сохранить» без щелчка по
+                # переключателю тему уже не перепишет.
+                self._theme_touched = False
             if org_name != old_org:
                 changes.append(f"организация «{org_name}»")
             if (start_date, end_date) != (old_start, old_end):

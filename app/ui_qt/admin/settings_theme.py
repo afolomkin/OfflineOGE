@@ -129,6 +129,11 @@ class _SettingsThemeMixin:
         self.theme_dark = QRadioButton("Тёмная")
         self.theme_winter = QRadioButton("Зимняя (вечерняя)")
         self.theme_pink = QRadioButton("Розовая")
+        #: Пользователь сам выбирал тему в этом окне. Общая кнопка
+        #: «Сохранить» пишет тему только после такого выбора: переключатели
+        #: могут показывать назначение администратора, и тогда сохранение
+        #: гирлянды молча меняло бы тему компьютера.
+        self._theme_touched = False
         for button in (
             self.theme_light,
             self.theme_dark,
@@ -136,6 +141,7 @@ class _SettingsThemeMixin:
             self.theme_pink,
         ):
             self.theme_group.addButton(button)
+            button.clicked.connect(self._mark_theme_touched)
             layout.addWidget(button, 0, Qt.AlignLeft)
         self._set_theme_radio(state.mode)
 
@@ -402,6 +408,14 @@ class _SettingsThemeMixin:
         self._refresh_theme_page()
         layout.addStretch()
         return page
+
+    def _mark_theme_touched(self) -> None:
+        """Запоминает, что тему выбрал пользователь, а не показ назначения.
+
+        Подключено к ``clicked``: программная ``setChecked`` при обновлении
+        вкладки не считается выбором.
+        """
+        self._theme_touched = True
 
     def _set_theme_radio(self, mode: str) -> None:
         mode = theme_state.normalize_mode(mode)
