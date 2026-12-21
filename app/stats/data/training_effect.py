@@ -5,6 +5,11 @@
 сравнивает, как ученик решал те же номера заданий в обычных тестах
 до первой тренировки и после последней.
 
+Кроме результатов по заданиям отчёт восстанавливает микронавыки: по
+решённым заданиям накапливается тот же шаг, что и при сохранении теста
+(``+0,2`` за задание, ``+0,15`` с теорией, не выше ``1,0``). Сравниваются
+значения до первой тренировки и после последней с окном наблюдения.
+
 Окно сравнения задаётся в днях. Если с одной стороны нет ни одной
 попытки, ученик попадает в таблицу, но в средний прирост не входит —
 иначе «эффект» считался бы по пустоте.
@@ -12,9 +17,13 @@
 
 from __future__ import annotations
 
+import os
+import sqlite3
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
+from app.core.db_pool import SCREEN_TIMEOUT, open_read_connection
+from app.core.student_profile_repo import _skills_from_mapping
 from app.core.subject_profile import current_profile
 from app.stats.data.report_utils import (
     class_records,
@@ -58,6 +67,22 @@ class TrainingTask:
 
 
 @dataclass(frozen=True)
+class TrainingSkill:
+    """Микронавык тренированных заданий: средние значения до и после."""
+
+    skill_id: int
+    skill_name: str
+    task_type: int
+    before_percent: int
+    after_percent: int
+    students: int
+
+    @property
+    def delta(self) -> int:
+        return self.after_percent - self.before_percent
+
+
+@dataclass(frozen=True)
 class TrainingStudent:
     """Тренировки одного ученика и результат до/после."""
 
@@ -69,6 +94,8 @@ class TrainingStudent:
     before_attempts: int
     after_solved: int
     after_attempts: int
+    before_skills: dict[int, float]
+    after_skills: dict[int, float]
 
     @property
     def before_percent(self) -> int:
@@ -104,6 +131,34 @@ class TrainingStudent:
     def has_data(self) -> bool:
         return self.status == "ок"
 
+    @property
+    def skill_ids(self) -> set[int]:
+        """Навыки, которые были у ученика до или появились после."""
+        return set(self.before_skills) | set(self.after_skills)
+
+    @property
+    def skill_delta(self) -> int | None:
+        """Средний прирост микронавыков в процентных пунктах."""
+        ids = self.skill_ids
+        if not ids:
+            return None
+        total = sum(
+            self.after_skills.get(skill_id, 0.0)
+            - self.before_skills.get(skill_id, 0.0)
+            for skill_id in ids
+        )
+        return round(total * 100 / len(ids))
+
+    @property
+    def skills_gained(self) -> int:
+        """Сколько микронавыков выросло после тренировок."""
+        return sum(
+            1
+            for skill_id in self.skill_ids
+            if self.after_skills.get(skill_id, 0.0)
+            > self.before_skills.get(skill_id, 0.0)
+        )
+
 
 @dataclass(frozen=True)
 class TrainingReport:
@@ -117,6 +172,7 @@ class TrainingReport:
     practices_total: int
     students: tuple[TrainingStudent, ...]
     tasks: tuple[TrainingTask, ...]
+    skills: tuple[TrainingSkill, ...]
     conclusions: tuple[str, ...]
 
     @property
@@ -154,6 +210,21 @@ class TrainingReport:
             if student.has_data and (student.delta or 0) < 0
         )
 
+    @property
+    def students_with_skills(self) -> int:
+        return sum(
+            1 for student in self.students if student.skill_delta is not None
+        )
+
+    @property
+    def average_skill_delta(self) -> int | None:
+        values = [
+            student.skill_delta
+            for student in self.students
+            if student.skill_delta is not None
+        ]
+        return round(mean(values)) if values else None
+
 
 def _is_practice(record: dict, task_count: int) -> bool:
     """Тренировка = заблокированная запись с неполным набором заданий."""
@@ -162,15 +233,175 @@ def _is_practice(record: dict, task_count: int) -> bool:
     return 0 < len(record_tasks(record)) < max(1, task_count)
 
 
-def _practice_numbers(record: dict) -> set[int]:
+def _load_skill_data(
+    db_path: str,
+) -> tuple[dict[str, list[int]], dict[str, list[str]], dict[int, tuple[str, int]]]:
+    """Каталог навыков и расположение заданий одним чтением.
+
+    ``task_skills`` хранит настоящий путь задания (``9/имя.png``), а
+    тренировка пишет задание в позицию 1..3. Поэтому карта по имени файла
+    нужна, чтобы восстановить и номер задания, и его микронавыки.
+    """
+    if not os.path.isfile(db_path):
+        return {}, {}, {}
+    conn = None
+    try:
+        conn = open_read_connection(db_path, timeout=SCREEN_TIMEOUT)
+        task_rows = conn.execute("SELECT image_path FROM tasks").fetchall()
+        skill_rows = conn.execute(
+            "SELECT task_id, skill_id FROM task_skills"
+        ).fetchall()
+        meta_rows = conn.execute(
+            "SELECT skill_id, skill_name, task_type FROM skills"
+        ).fetchall()
+    except sqlite3.Error as exc:  # noqa: BLE001 — отчёт не должен падать
+        print(f"[training_effect] навыки: {exc}")
+        return {}, {}, {}
+    finally:
+        if conn is not None:
+            conn.close()
+
+    mapping: dict[str, list[int]] = {}
+    for task_id, skill_id in skill_rows:
+        try:
+            mapping.setdefault(str(task_id), []).append(int(skill_id))
+        except (TypeError, ValueError):
+            continue
+
+    by_name: dict[str, list[str]] = {}
+    for (path,) in task_rows:
+        task_id = str(path or "").strip()
+        if not task_id:
+            continue
+        by_name.setdefault(os.path.basename(task_id), []).append(task_id)
+
+    meta: dict[int, tuple[str, int]] = {}
+    for skill_id, name, task_type in meta_rows:
+        try:
+            meta[int(skill_id)] = (
+                str(name or f"Навык {skill_id}"),
+                int(task_type or 0),
+            )
+        except (TypeError, ValueError):
+            continue
+    return mapping, by_name, meta
+
+
+def _task_id_for_slot(
+    key: str, image, by_name: dict[str, list[str]]
+) -> str:
+    """Настоящий ``task_id`` задания: ``9/имя.png`` вместо позиции 1..3."""
+    name = os.path.basename(str(image or "").strip())
+    if not name:
+        return ""
+    try:
+        number = int(key)
+    except (TypeError, ValueError):
+        number = 0
+    direct = f"{number}/{name}" if number else name
+    candidates = by_name.get(name) or []
+    if direct in candidates:
+        return direct
+    if candidates:
+        return candidates[0]
+    return direct
+
+
+def _slot_number(key: str, image, by_name: dict[str, list[str]]) -> int | None:
+    """Номер задания по файлу; позиция в тренировке не совпадает с номером."""
+    name = os.path.basename(str(image or "").strip())
     numbers: set[int] = set()
-    for slot in record_tasks(record).values():
+    for task_id in by_name.get(name) or []:
+        prefix = str(task_id).split("/", 1)[0]
+        if prefix.isdigit():
+            numbers.add(int(prefix))
+    if not numbers:
+        return task_type_from_image(image)
+    try:
+        position = int(key)
+    except (TypeError, ValueError):
+        position = 0
+    if position in numbers:
+        return position
+    return min(numbers)
+
+
+def _practice_numbers(
+    record: dict, by_name: dict[str, list[str]] = {}
+) -> set[int]:
+    numbers: set[int] = set()
+    for key, slot in record_tasks(record).items():
         if not isinstance(slot, dict):
             continue
-        number = task_type_from_image(slot.get("image"))
+        number = _slot_number(str(key), slot.get("image"), by_name)
         if number:
             numbers.add(number)
     return numbers
+
+
+def _skill_items(
+    record: dict, by_name: dict[str, list[str]]
+) -> list[tuple[str, bool]]:
+    """Решённые задания записи как ``(task_id, была ли теория)``."""
+    items: list[tuple[str, bool]] = []
+    for key, slot in record_tasks(record).items():
+        if not isinstance(slot, dict):
+            continue
+        try:
+            if not int(slot.get("is_solved") or 0):
+                continue
+        except (TypeError, ValueError):
+            continue
+        task_id = _task_id_for_slot(str(key), slot.get("image"), by_name)
+        if not task_id:
+            continue
+        try:
+            theory_used = int(slot.get("theory_used") or 0) > 0
+        except (TypeError, ValueError):
+            theory_used = False
+        items.append((task_id, theory_used))
+    return items
+
+
+def _record_moment(record: dict) -> str:
+    """Момент сдачи ``YYYY-MM-DDTHH:MM:SS`` (или пустая строка)."""
+    return str(record.get("finished_at") or "").strip()
+
+
+def _is_before_first(
+    record: dict, first_day: date, first_moment: str
+) -> bool:
+    """Запись строго до первой тренировки периода."""
+    day = parse_day(record.get("test_date"))
+    if day is None or day > first_day:
+        return False
+    if day < first_day:
+        return True
+    moment = _record_moment(record)
+    if moment and first_moment:
+        return moment < first_moment
+    # Без времени у одной из записей порядок внутри дня неизвестен:
+    # считаем её «до», чтобы не приписать тренировке чужой прирост.
+    return True
+
+
+def _is_through(record: dict, cutoff_day: date) -> bool:
+    day = parse_day(record.get("test_date"))
+    return day is not None and day <= cutoff_day
+
+
+def _accumulate_skills(
+    records: list[dict],
+    predicate,
+    mapping: dict[str, list[int]],
+    by_name: dict[str, list[str]],
+) -> dict[int, float]:
+    """Накапливает микронавыки по записям, подходящим под условие."""
+    items: list[tuple[str, bool]] = []
+    for record in records:
+        if predicate(record):
+            items.extend(_skill_items(record, by_name))
+    return _skills_from_mapping(items, mapping) if items else {}
 
 
 def _task_result(
@@ -217,6 +448,7 @@ def load_training_report(
         practices_total=0,
         students=(),
         tasks=(),
+        skills=(),
         conclusions=(),
     )
     if not klass:
@@ -248,8 +480,20 @@ def load_training_report(
         elif not record.get("blocked"):
             regular.setdefault(student_id, []).append(record)
 
+    mapping, by_name, skill_meta = _load_skill_data(db_path)
+
+    # Для навыков нужны и тренировки, и обычные тесты: blocked-тесты без
+    # полного набора заданий — это тренировки, их вклад тоже учитывается.
+    skill_records: dict[int, list[dict]] = {}
+    for record in records:
+        student_id = int(record.get("student_id") or 0)
+        if record.get("blocked") and not _is_practice(record, task_count):
+            continue
+        skill_records.setdefault(student_id, []).append(record)
+
     rows: list[TrainingStudent] = []
     task_totals: dict[int, dict[str, int]] = {}
+    skill_totals: dict[int, dict[str, float]] = {}
     for student_id, student_practices in practices.items():
         days = [
             day
@@ -263,17 +507,37 @@ def load_training_report(
         first_day = min(days)
         last_day = max(days)
         numbers: set[int] = set()
+        focus_skills: set[int] = set()
         for record in student_practices:
-            numbers.update(_practice_numbers(record))
+            numbers.update(_practice_numbers(record, by_name))
+            for key, slot in record_tasks(record).items():
+                if not isinstance(slot, dict):
+                    continue
+                task_id = _task_id_for_slot(
+                    str(key), slot.get("image"), by_name
+                )
+                for skill_id in mapping.get(task_id, ()):
+                    focus_skills.add(int(skill_id))
 
         before_from = first_day - timedelta(days=window_days)
         before_to = first_day - timedelta(days=1)
         after_from = last_day + timedelta(days=1)
         after_to = last_day + timedelta(days=window_days)
+        cutoff_day = last_day + timedelta(days=window_days)
+        first_moment = min(
+            (
+                _record_moment(record)
+                for record in student_practices
+                if parse_day(record.get("test_date")) == first_day
+                and _record_moment(record)
+            ),
+            default="",
+        )
 
+        regular_records = regular.get(student_id, [])
         before_solved = before_attempts = 0
         after_solved = after_attempts = 0
-        for record in regular.get(student_id, []):
+        for record in regular_records:
             record_day = parse_day(record.get("test_date"))
             if record_day is None:
                 continue
@@ -290,17 +554,51 @@ def load_training_report(
             item = task_totals.setdefault(
                 number, {"bs": 0, "ba": 0, "as": 0, "aa": 0}
             )
-            records = regular.get(student_id, [])
             before = _task_result_for_number(
-                records, number, before_from, before_to
+                regular_records, number, before_from, before_to
             )
             after = _task_result_for_number(
-                records, number, after_from, after_to
+                regular_records, number, after_from, after_to
             )
             item["bs"] += before[0]
             item["ba"] += before[1]
             item["as"] += after[0]
             item["aa"] += after[1]
+
+        student_records = skill_records.get(student_id, [])
+        before_skills = _accumulate_skills(
+            student_records,
+            lambda record: _is_before_first(record, first_day, first_moment),
+            mapping,
+            by_name,
+        )
+        after_skills = _accumulate_skills(
+            student_records,
+            lambda record: _is_through(record, cutoff_day),
+            mapping,
+            by_name,
+        )
+        before_skills = {
+            skill_id: value
+            for skill_id, value in before_skills.items()
+            if skill_id in focus_skills
+        }
+        after_skills = {
+            skill_id: value
+            for skill_id, value in after_skills.items()
+            if skill_id in focus_skills
+        }
+        for skill_id in focus_skills:
+            before_value = before_skills.get(skill_id)
+            after_value = after_skills.get(skill_id)
+            if before_value is None and after_value is None:
+                continue
+            item = skill_totals.setdefault(
+                skill_id, {"before": 0.0, "after": 0.0, "students": 0}
+            )
+            item["before"] += before_value or 0.0
+            item["after"] += after_value or 0.0
+            item["students"] += 1
 
         rows.append(
             TrainingStudent(
@@ -312,6 +610,8 @@ def load_training_report(
                 before_attempts=before_attempts,
                 after_solved=after_solved,
                 after_attempts=after_attempts,
+                before_skills=before_skills,
+                after_skills=after_skills,
             )
         )
 
@@ -332,6 +632,28 @@ def load_training_report(
         )
         for number, item in sorted(task_totals.items())
     )
+    skills: list[TrainingSkill] = []
+    for skill_id, item in sorted(
+        skill_totals.items(),
+        key=lambda pair: (
+            -(pair[1]["after"] - pair[1]["before"]),
+            pair[0],
+        ),
+    ):
+        count = int(item["students"])
+        if count <= 0:
+            continue
+        name, task_type = skill_meta.get(skill_id, (f"Навык {skill_id}", 0))
+        skills.append(
+            TrainingSkill(
+                skill_id=skill_id,
+                skill_name=name,
+                task_type=task_type,
+                before_percent=round(item["before"] * 100 / count),
+                after_percent=round(item["after"] * 100 / count),
+                students=count,
+            )
+        )
 
     report = TrainingReport(
         klass=klass,
@@ -342,6 +664,7 @@ def load_training_report(
         practices_total=practices_total,
         students=tuple(rows),
         tasks=tasks,
+        skills=tuple(skills),
         conclusions=(),
     )
     return replace(report, conclusions=_conclusions(report))
@@ -400,6 +723,23 @@ def _conclusions(report: TrainingReport) -> tuple[str, ...]:
         lines.append(
             f"Выросли — {report.improved}, снизились — {report.worsened}."
         )
+    skill_average = report.average_skill_delta
+    if skill_average is not None:
+        skill_sign = "+" if skill_average > 0 else ""
+        lines.append(
+            f"Средний прирост микронавыков — "
+            f"{skill_sign}{skill_average} п.п. "
+            f"(учтено {report.students_with_skills} "
+            f"{plural_ru(report.students_with_skills, 'ученик', 'ученика', 'учеников')})."
+        )
+        best_skill = report.skills[0] if report.skills else None
+        if best_skill is not None and best_skill.delta > 0:
+            lines.append(
+                f"Быстрее всего рос навык «{best_skill.skill_name}» "
+                f"({best_skill.before_percent}% → "
+                f"{best_skill.after_percent}%, "
+                f"+{best_skill.delta} п.п.)."
+            )
         scored = [task for task in report.tasks if task.delta is not None]
         if scored:
             best = max(scored, key=lambda task: (task.delta, -task.number))
@@ -421,6 +761,7 @@ def _conclusions(report: TrainingReport) -> tuple[str, ...]:
 
 __all__ = [
     "TrainingReport",
+    "TrainingSkill",
     "TrainingStudent",
     "TrainingTask",
     "load_training_report",

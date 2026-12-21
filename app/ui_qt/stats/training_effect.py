@@ -3,6 +3,10 @@
 Тренировки из кабинета ученика сравниваются с обычными тестами: как
 ученик решал те же номера заданий до первой тренировки и после
 последней. Окно сравнения — 14, 30 или 60 дней.
+
+Ниже таблицы заданий показываются микронавыки тренированных заданий:
+средний уровень до и после, прирост и число учеников. В строке ученика
+есть колонка «Навыки Δ» — средний прирост его микронавыков.
 """
 
 from __future__ import annotations
@@ -100,11 +104,15 @@ class TrainingEffectPage(QWidget):
         self.chip_delta, self.chip_delta_val = summary_chip(
             "Средний Δ", "—", Theme.SUCCESS
         )
+        self.chip_skills, self.chip_skills_val = summary_chip(
+            "Навыки Δ", "—", Theme.SUCCESS
+        )
         self.chip_data, self.chip_data_val = summary_chip("С данными", "0")
         for chip in (
             self.chip_practices,
             self.chip_students,
             self.chip_delta,
+            self.chip_skills,
             self.chip_data,
         ):
             chips.addWidget(chip)
@@ -183,7 +191,16 @@ class TrainingEffectPage(QWidget):
         )
         students_layout.addWidget(self.students_caption)
         self.students_table = stats_table(
-            ["ФИО", "Тренировок", "Задания", "До", "После", "Δ", "Статус"]
+            [
+                "ФИО",
+                "Тренировок",
+                "Задания",
+                "До",
+                "После",
+                "Δ",
+                "Навыки Δ",
+                "Статус",
+            ]
         )
         students_layout.addWidget(self.students_table, 1)
         splitter.addWidget(students_card)
@@ -202,8 +219,25 @@ class TrainingEffectPage(QWidget):
         tasks_layout.addWidget(self.tasks_table, 1)
         splitter.addWidget(tasks_card)
 
+        skills_card = QWidget()
+        skills_layout = QVBoxLayout(skills_card)
+        skills_layout.setContentsMargins(0, 0, 0, 0)
+        skills_layout.setSpacing(4)
+        self.skills_caption = QLabel("Микронавыки, которые тренировали")
+        self.skills_caption.setStyleSheet(
+            f"font-size: 13px; font-weight: 600; color: {Theme.TEXT_PRIMARY};"
+            "background: transparent;"
+        )
+        skills_layout.addWidget(self.skills_caption)
+        self.skills_table = stats_table(
+            ["Навык", "Задание", "До", "После", "Δ", "Учеников"]
+        )
+        skills_layout.addWidget(self.skills_table, 1)
+        splitter.addWidget(skills_card)
+
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
+        splitter.setStretchFactor(2, 2)
         layout.addWidget(splitter, 1)
 
     def _load_classes(self) -> None:
@@ -249,11 +283,13 @@ class TrainingEffectPage(QWidget):
             self.chip_practices_val.setText("0")
             self.chip_students_val.setText("0")
             self.chip_delta_val.setText("—")
+            self.chip_skills_val.setText("—")
             self.chip_data_val.setText("0")
             self.status.setText("Класс не выбран.")
             self.conclusions_label.setText("Выберите класс, чтобы увидеть эффект.")
             self.students_table.setRowCount(0)
             self.tasks_table.setRowCount(0)
+            self.skills_table.setRowCount(0)
             return
 
         self.chip_practices_val.setText(str(report.practices_total))
@@ -261,6 +297,12 @@ class TrainingEffectPage(QWidget):
         average = report.average_delta
         self.chip_delta_val.setText(
             f"{delta_text(average)} п.п." if average is not None else "—"
+        )
+        skill_average = report.average_skill_delta
+        self.chip_skills_val.setText(
+            f"{delta_text(skill_average)} п.п."
+            if skill_average is not None
+            else "—"
         )
         self.chip_data_val.setText(str(report.students_with_data))
         self.status.setText(
@@ -271,6 +313,7 @@ class TrainingEffectPage(QWidget):
         self._render_conclusions(report)
         self._render_students(report)
         self._render_tasks(report)
+        self._render_skills(report)
 
     def _render_conclusions(self, report: TrainingReport) -> None:
         if not report.conclusions:
@@ -294,6 +337,11 @@ class TrainingEffectPage(QWidget):
                 f"{row.before_percent}%" if row.before_attempts else "—",
                 f"{row.after_percent}%" if row.after_attempts else "—",
                 delta_text(row.delta),
+                (
+                    f"{delta_text(row.skill_delta)} п.п."
+                    if row.skill_delta is not None
+                    else "—"
+                ),
                 row.status,
             )
             for column, value in enumerate(values):
@@ -306,6 +354,8 @@ class TrainingEffectPage(QWidget):
                 if column == 5:
                     item.setForeground(QColor(delta_color(row.delta)))
                 if column == 6:
+                    item.setForeground(QColor(delta_color(row.skill_delta)))
+                if column == 7:
                     item.setForeground(
                         QColor(status_colors.get(row.status, Theme.TEXT_SECONDARY))
                     )
@@ -348,6 +398,36 @@ class TrainingEffectPage(QWidget):
             f"Задания, которые тренировали — {len(rows)}"
         )
 
+    def _render_skills(self, report: TrainingReport) -> None:
+        rows = report.skills
+        self.skills_table.setRowCount(len(rows))
+        for index, row in enumerate(rows):
+            values = (
+                row.skill_name,
+                f"№{row.task_type}" if row.task_type else "—",
+                f"{row.before_percent}%",
+                f"{row.after_percent}%",
+                f"{delta_text(row.delta)} п.п.",
+                str(row.students),
+            )
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setTextAlignment(
+                    Qt.AlignLeft | Qt.AlignVCenter
+                    if column == 0
+                    else Qt.AlignCenter
+                )
+                if column == 4:
+                    item.setForeground(QColor(delta_color(row.delta)))
+                self.skills_table.setItem(index, column, item)
+        header = self.skills_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        for column in range(1, self.skills_table.columnCount()):
+            header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        self.skills_caption.setText(
+            f"Микронавыки, которые тренировали — {len(rows)}"
+        )
+
     # ------------------------------------------------------------ действия
     def _export_csv(self) -> None:
         report = self._report
@@ -376,7 +456,16 @@ class TrainingEffectPage(QWidget):
                 )
                 writer.writerow([])
                 writer.writerow(
-                    ["ФИО", "Тренировок", "Задания", "До", "После", "Δ", "Статус"]
+                    [
+                        "ФИО",
+                        "Тренировок",
+                        "Задания",
+                        "До",
+                        "После",
+                        "Δ",
+                        "Навыки Δ",
+                        "Статус",
+                    ]
                 )
                 for row in report.students:
                     writer.writerow(
@@ -387,6 +476,7 @@ class TrainingEffectPage(QWidget):
                             row.before_percent if row.before_attempts else "",
                             row.after_percent if row.after_attempts else "",
                             delta_text(row.delta),
+                            delta_text(row.skill_delta),
                             row.status,
                         ]
                     )
@@ -399,6 +489,21 @@ class TrainingEffectPage(QWidget):
                             row.before_percent if row.before_attempts else "",
                             row.after_percent if row.after_attempts else "",
                             delta_text(row.delta),
+                        ]
+                    )
+                writer.writerow([])
+                writer.writerow(
+                    ["Микронавык", "Задание", "До", "После", "Δ", "Учеников"]
+                )
+                for row in report.skills:
+                    writer.writerow(
+                        [
+                            row.skill_name,
+                            row.task_type,
+                            row.before_percent,
+                            row.after_percent,
+                            delta_text(row.delta),
+                            row.students,
                         ]
                     )
                 writer.writerow([])
