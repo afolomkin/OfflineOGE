@@ -44,6 +44,7 @@ from app.core import (
     db_guard,
     db_write,
     eggs as egg_registry,
+    level_rollback,
     presence,
     ref_cache,
     settings_repo,
@@ -102,6 +103,7 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
         ("calc", "Калькулятор", "fa5s.calculator"),
         ("internet", "Интернет", "fa5s.globe"),
         ("year", "Год и школа", "fa5s.graduation-cap"),
+        ("rollback", "Автооткат", "fa5s.undo-alt"),
         ("subject", "Предмет", "fa5s.book-open"),
         ("grades", "Оценки", "fa5s.star"),
         ("password", "Пароль", "fa5s.lock"),
@@ -175,6 +177,7 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
             "calc": self._build_calc_page,
             "internet": self._build_internet_page,
             "year": self._build_year_page,
+            "rollback": self._build_rollback_page,
             "subject": self._build_subject_page,
             "grades": self._build_grades_page,
             "password": self._build_password_page,
@@ -890,6 +893,122 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
         layout.addStretch()
         return self._page_scroll(page)
 
+    def _build_rollback_page(self) -> QWidget:
+        """Расписание автоматического возврата к эталонным значениям."""
+        page, layout = _section("Автоматический откат")
+        config = level_rollback.load_config(self.filepath)
+
+        self.rollback_enabled_check = QCheckBox(
+            "Возвращать уровни заданий и приоритеты навыков к эталонным "
+            "автоматически"
+        )
+        self.rollback_enabled_check.setChecked(config.enabled)
+        self.rollback_enabled_check.toggled.connect(
+            self._on_rollback_schedule_edited
+        )
+        layout.addWidget(self.rollback_enabled_check)
+
+        period_row = QHBoxLayout()
+        period_caption = QLabel("Период между откатами:")
+        period_caption.setStyleSheet(caption_qss())
+        period_row.addWidget(period_caption)
+        self.rollback_period_spin = QSpinBox()
+        self.rollback_period_spin.setRange(
+            level_rollback.MIN_PERIOD_DAYS, level_rollback.MAX_PERIOD_DAYS
+        )
+        self.rollback_period_spin.setValue(config.period_days)
+        self.rollback_period_spin.setSuffix(" дн.")
+        self.rollback_period_spin.setFixedWidth(120)
+        self.rollback_period_spin.setToolTip(
+            "Например, 30 — откат раз в месяц. Значение сохраняется общей "
+            "кнопкой «Сохранить»."
+        )
+        self.rollback_period_spin.valueChanged.connect(
+            self._on_rollback_schedule_edited
+        )
+        period_row.addWidget(self.rollback_period_spin)
+        period_row.addStretch()
+        layout.addLayout(period_row)
+
+        self.rollback_schedule_label = QLabel("")
+        self.rollback_schedule_label.setWordWrap(True)
+        self.rollback_schedule_label.setMaximumWidth(720)
+        self.rollback_schedule_label.setStyleSheet(caption_qss())
+        layout.addWidget(self.rollback_schedule_label)
+        #: Пользователь менял расписание в этом окне. Общая кнопка
+        #: «Сохранить» не должна затирать значения, изменённые в админке.
+        self._rollback_touched = False
+        self._update_rollback_schedule_label()
+
+        note = QLabel(
+            "В назначенный день программа один раз вернёт текущие уровни "
+            "заданий к эталонным и приоритеты микронавыков к эталонным. "
+            "Какие задания не трогать, настраивается в «Администратор» → "
+            "«Сброс к эталону»: там же можно отложить ближайший срок и "
+            "посмотреть отчёт последнего отката. При выключенном флаге "
+            "ничего не меняется."
+        )
+        note.setWordWrap(True)
+        note.setMaximumWidth(720)
+        note.setStyleSheet(note_qss())
+        layout.addWidget(note)
+        layout.addStretch()
+        return self._page_scroll(page)
+
+    def _refresh_rollback_page(self) -> None:
+        """Перечитывает расписание: его могли изменить в окне администратора."""
+        if not hasattr(self, "rollback_enabled_check"):
+            return
+        config = level_rollback.load_config(self.filepath)
+        self.rollback_enabled_check.blockSignals(True)
+        self.rollback_period_spin.blockSignals(True)
+        try:
+            self.rollback_enabled_check.setChecked(config.enabled)
+            self.rollback_period_spin.setValue(config.period_days)
+        finally:
+            self.rollback_enabled_check.blockSignals(False)
+            self.rollback_period_spin.blockSignals(False)
+        self._rollback_touched = False
+        self._update_rollback_schedule_label()
+
+    def _on_rollback_schedule_edited(self, *args) -> None:
+        self._rollback_touched = True
+        self._update_rollback_schedule_label()
+
+    def _update_rollback_schedule_label(self, *args) -> None:
+        if not hasattr(self, "rollback_schedule_label"):
+            return
+        config = level_rollback.load_config(self.filepath)
+        enabled = bool(self.rollback_enabled_check.isChecked())
+        period = level_rollback.clamp_period(
+            self.rollback_period_spin.value(), config.period_days
+        )
+        if not enabled:
+            self.rollback_schedule_label.setText(
+                "Автоматический откат выключен: уровни и приоритеты "
+                "меняются только вручную."
+            )
+            return
+        next_at = level_rollback.planned_next_at(config, enabled, period)
+        shown = next_at or "—"
+        try:
+            shown = datetime.datetime.strptime(
+                next_at, level_rollback.DATE_FORMAT
+            ).strftime("%d.%m.%Y")
+        except (TypeError, ValueError):
+            pass
+        last_at = config.last_at or "—"
+        try:
+            last_at = datetime.datetime.strptime(
+                config.last_at, level_rollback.DATE_FORMAT
+            ).strftime("%d.%m.%Y")
+        except (TypeError, ValueError):
+            pass
+        self.rollback_schedule_label.setText(
+            f"Следующий откат: {shown} · период {period} дн. · "
+            f"последний автоматический откат: {last_at}"
+        )
+
     @staticmethod
     def _academic_year_bounds(value: str) -> tuple[str, str] | None:
         """Границы учебного года: 01.09 стартового года — 31.08 следующего.
@@ -1192,6 +1311,8 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
         self._ensure_page(key)
         if key == "theme":
             self._refresh_theme_page()
+        elif key == "rollback":
+            self._refresh_rollback_page()
         self.stack.setCurrentIndex(self._page_index[key])
         button = self._buttons[key]
         if not button.isChecked():
@@ -1288,6 +1409,7 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
                 if self.filepath
                 else {key: True for key in egg_registry.EGG_KEYS}
             )
+            old_rollback = level_rollback.load_config(self.filepath)
             org_name = self.org_entry.text()
             path = self.path_entry.text().strip().strip('"').strip("'").strip()
             start_date = self.start_date.date().toString("yyyy-MM-dd")
@@ -1350,6 +1472,20 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
                 )
                 for key in egg_registry.EGG_KEYS
             }
+
+            # Расписание автоотката: если его меняли в окне администратора,
+            # виджеты этой страницы могли остаться старыми — берём из базы.
+            if getattr(self, "_rollback_touched", False):
+                rollback_enabled = bool(self.rollback_enabled_check.isChecked())
+                rollback_period = level_rollback.clamp_period(
+                    self.rollback_period_spin.value(), old_rollback.period_days
+                )
+            else:
+                rollback_enabled = old_rollback.enabled
+                rollback_period = old_rollback.period_days
+            rollback_next = level_rollback.planned_next_at(
+                old_rollback, rollback_enabled, rollback_period
+            )
 
             if not path:
                 raise Exception("Путь к данным не может быть пустым!")
@@ -1438,6 +1574,9 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
                 "ui_ny_garland": "1" if garland else "0",
                 "ui_ny_tree": "1" if ny_tree else "0",
                 "ui_ny_result": "1" if ny_result else "0",
+                level_rollback.SETTING_ENABLED: "1" if rollback_enabled else "0",
+                level_rollback.SETTING_PERIOD: str(rollback_period),
+                level_rollback.SETTING_NEXT_AT: rollback_next,
                 **{
                     egg_registry.setting_key(key): "1" if flag else "0"
                     for key, flag in eggs_state.items()
@@ -1470,6 +1609,19 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
             _state.oge_title = f"ОГЭ по {subject_name}"
             _state.max_tasks = task_count
             _state.grade_thresholds = thresholds
+
+            if (old_rollback.enabled, old_rollback.period_days) != (
+                rollback_enabled,
+                rollback_period,
+            ):
+                log_action(
+                    "Автооткат уровней: "
+                    f"{'включён' if rollback_enabled else 'выключен'}, "
+                    f"период {rollback_period} дн., "
+                    f"следующий {rollback_next or '—'}"
+                )
+            if hasattr(self, "rollback_enabled_check"):
+                self._refresh_rollback_page()
 
             layout = detect_layout(self.filepath)
             profile = load_subject_profile(self.filepath).updated(

@@ -67,6 +67,13 @@ class _ChartLoadSignals(QObject):
     failed = Signal(str)
 
 
+class _RollbackSignals(QObject):
+    """Мост из фонового потока автоматического отката в поток Qt."""
+
+    finished = Signal(object)
+    failed = Signal(str)
+
+
 class _PresenceWriter:
     """Фоновая запись отметки «кто сейчас работает с программой».
 
@@ -544,9 +551,82 @@ class MainWindow(QMainWindow):
         if app is not None:
             app.aboutToQuit.connect(self._presence_stop)
 
+        # Автоматический откат уровней и приоритетов к эталону. Проверяем
+        # срок при запуске и затем раз в 15 минут: программа может работать
+        # несколько дней, а дата отката наступает в полночь.
+        self._auto_rollback_running = False
+        self._auto_rollback_signals: _RollbackSignals | None = None
+        self._auto_rollback_timer = QTimer(self)
+        self._auto_rollback_timer.setInterval(15 * 60 * 1000)
+        self._auto_rollback_timer.timeout.connect(self._check_auto_rollback)
+        QTimer.singleShot(2500, self, self._start_auto_rollback)
+
         # Удалённый просмотр экрана: включается только по запросу администратора.
         self._remote_assist = RemoteAssistController(self)
         self._remote_assist.shutdown_requested.connect(self._on_remote_shutdown)
+
+    # ----------------------------------------------------- автооткат уровней
+    def _start_auto_rollback(self) -> None:
+        self._auto_rollback_timer.start()
+        self._check_auto_rollback()
+
+    def _check_auto_rollback(self) -> None:
+        """Запускает откат в фоне, если включённое расписание наступило."""
+        if self._auto_rollback_running or not _state.filepath:
+            return
+        try:
+            from app.core import level_rollback
+
+            if not level_rollback.load_config(_state.filepath).is_due():
+                return
+        except Exception as exc:  # noqa: BLE001 — расписание не важнее запуска
+            print(f"[rollback] расписание не прочитано: {exc}")
+            return
+
+        self._auto_rollback_running = True
+        signals = _RollbackSignals()
+        self._auto_rollback_signals = signals
+        signals.finished.connect(self._on_auto_rollback_finished)
+        signals.failed.connect(self._on_auto_rollback_failed)
+
+        def worker() -> None:
+            try:
+                from app.core import level_rollback
+
+                report = level_rollback.run_if_due(_state.filepath)
+                signals.finished.emit(report)
+            except BaseException as exc:  # noqa: BLE001 — сигнал обязан уйти
+                try:
+                    signals.failed.emit(str(exc))
+                except RuntimeError:
+                    pass
+            finally:
+                try:
+                    from app.core.db_pool import close_thread_resources
+
+                    close_thread_resources()
+                except Exception:
+                    pass
+
+        threading.Thread(
+            target=worker, name="auto-rollback", daemon=True
+        ).start()
+
+    def _on_auto_rollback_finished(self, report) -> None:
+        self._auto_rollback_running = False
+        if report is None:
+            return
+        changed = int(report.levels_changed) + int(report.priorities_changed)
+        if changed:
+            self._show_toast(
+                f"Автоматический откат: уровней {report.levels_changed}, "
+                f"приоритетов {report.priorities_changed}. "
+                "Отчёт — в «Сброс к эталону»."
+            )
+
+    def _on_auto_rollback_failed(self, error: str) -> None:
+        self._auto_rollback_running = False
+        print(f"[rollback] автоматический откат не выполнен: {error}")
 
     # ------------------------------------------------------------- украшения
     def _garland_egg_enabled(self) -> bool:
