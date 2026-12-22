@@ -15,6 +15,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from app.core.skill_rules import task_number as slot_task_number
+
 #: Верный ответ быстрее этого порога считается «слишком быстрым».
 FAST_ANSWER_SECONDS = 10.0
 
@@ -158,12 +160,11 @@ def build_report(
     fast_answers: list[int] = []
     theory_tasks: set[int] = set()
 
-    for raw_key, raw_slot in tasks.items():
-        try:
-            number = int(raw_key)
-        except (TypeError, ValueError):
-            continue
+    for slot_index, (raw_key, raw_slot) in enumerate(tasks.items()):
         slot = raw_slot if isinstance(raw_slot, dict) else {}
+        number = slot_task_number(raw_key, slot)
+        if number is None:
+            continue
 
         try:
             theory_count = int(slot.get("theory_used", 0) or 0)
@@ -174,7 +175,9 @@ def build_report(
 
         if not int(slot.get("is_solved", 0) or 0):
             continue
-        seconds = _task_seconds(number - 1, slot, per_task_seconds)
+        # per_task_seconds индексируется позицией слота в варианте, а не
+        # номером задания: в разминке/тренировке они не совпадают.
+        seconds = _task_seconds(slot_index, slot, per_task_seconds)
         if (
             seconds is not None
             and MIN_MEASURED_SECONDS <= seconds < FAST_ANSWER_SECONDS

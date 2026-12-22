@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.core.skill_rules import task_number as slot_task_number
 from app.core.subject_profile import current_profile
 
 
@@ -17,9 +18,8 @@ def task_count_for_records(records, default: int | None = None) -> int:
         tasks = record.get("tasks")
         if not isinstance(tasks, dict):
             continue
-        for key in tasks:
-            try:
-                count = max(count, int(key))
-            except (TypeError, ValueError):
-                continue
+        for key, slot in tasks.items():
+            number = slot_task_number(key, slot)
+            if number is not None:
+                count = max(count, number)
     return count

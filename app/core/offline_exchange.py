@@ -26,6 +26,7 @@ from typing import Any
 
 from app import _state
 from app.core import adaptive, anti_cheat, db_guard, drafts_repo, test_history_repo
+from app.core.skill_rules import task_number as slot_task_number
 from app.core.task_storage import LAYOUT_TASKS, TaskStorage, safe_task_rel_path
 from app.core.utils import Utils
 
@@ -303,9 +304,8 @@ def _apply_result_to_progress(
     for key, slot in (tasks_payload or {}).items():
         if not isinstance(slot, dict):
             continue
-        try:
-            task_num = int(key)
-        except (TypeError, ValueError):
+        task_num = slot_task_number(key, slot)
+        if task_num is None:
             continue
         image = os.path.basename(str(slot.get("image") or ""))
         if not image:

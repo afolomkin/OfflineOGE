@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
+from app.core.skill_rules import task_number as slot_task_number
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import get_answer_map
 from app.core import test_history_repo
@@ -32,6 +33,14 @@ from app.ui_qt.design.widgets import (
 )
 from app.ui_qt.theme import Theme
 from app.ui_qt.testing.canvas import TaskCanvas
+
+
+def _number_for_image(position: int, image_path: str) -> int:
+    """Номер задания по папке файла: ``9/9_12.jpg`` → 9, иначе позиция."""
+    parent = os.path.basename(os.path.dirname(str(image_path)))
+    if parent.isdigit() and int(parent) > 0:
+        return int(parent)
+    return position + 1
 
 
 def find_task_image(filepath: str, task_num: int, image_name: str) -> str:
@@ -374,9 +383,10 @@ class TaskImagePickerDialog(QDialog):
             if not image_path:
                 continue
             task_file = os.path.basename(image_path)
+            number = _number_for_image(i - 1, image_path)
             student_answer = answers[i - 1] if i - 1 < len(answers) else ""
             correct = self._correct.get(task_file, "")
-            self._add_task_item(i, task_file, 1, student_answer, correct)
+            self._add_task_item(number, task_file, 1, student_answer, correct)
 
     def _show_test_tasks(self, test: dict) -> None:
         variant = test["variant_number"]
@@ -395,7 +405,8 @@ class TaskImagePickerDialog(QDialog):
             score = scores[i - 1] if i - 1 < len(scores) else 0
             answer = student_answers[i - 1] if i - 1 < len(student_answers) else ""
             correct = self._correct.get(task_file, "")
-            self._add_task_item(i, task_file, score, answer, correct)
+            number = slot_task_number(str(i), slot) or i
+            self._add_task_item(number, task_file, score, answer, correct)
             shown = True
         if not shown:
             self._add_tasks_placeholder("В этом варианте нет заданий")

@@ -42,6 +42,7 @@ from typing import Any
 import numpy as np
 
 from app.core.db_pool import sqlite_uri
+from app.core.skill_rules import skill_step, task_number as slot_task_number
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DB = ROOT / "fle13112026" / "database.db"
@@ -177,8 +178,11 @@ def load_study_data(db_path: Path, year: str) -> StudyData:
         for number, item in _parse_tasks(row["tasks"]).items():
             if not isinstance(item, dict):
                 continue
+            task_num = slot_task_number(number, item)
+            if task_num is None:
+                continue
             image = str(item.get("image") or "")
-            task_id = f"{number}/{image}"
+            task_id = f"{task_num}/{image}"
             links = frozenset(task_skills.get(task_id, {}))
             solved = bool(item.get("is_solved"))
             theory_used = bool(item.get("theory_used"))
@@ -194,7 +198,7 @@ def load_study_data(db_path: Path, year: str) -> StudyData:
             solved_total[student_id] += int(solved)
             if not solved:
                 continue
-            delta = 0.15 if theory_used else 0.2
+            delta = skill_step(theory_used)
             state = state_final[student_id]
             for skill_id in links:
                 state[skill_id] = round(

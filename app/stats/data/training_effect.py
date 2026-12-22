@@ -23,6 +23,10 @@ from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from app.core.db_pool import SCREEN_TIMEOUT, open_read_connection
+from app.core.skill_rules import (
+    task_number as slot_task_number,
+    theory_used as slot_theory_used,
+)
 from app.core.student_profile_repo import _skills_from_mapping
 from app.core.subject_profile import current_profile
 from app.stats.data.report_utils import (
@@ -288,12 +292,22 @@ def _load_skill_data(
 
 
 def _task_id_for_slot(
-    key: str, image, by_name: dict[str, list[str]]
+    key: str, slot, by_name: dict[str, list[str]]
 ) -> str:
     """Настоящий ``task_id`` задания: ``9/имя.png`` вместо позиции 1..3."""
-    name = os.path.basename(str(image or "").strip())
+    if not isinstance(slot, dict):
+        return ""
+    name = os.path.basename(str(slot.get("image") or "").strip())
     if not name:
         return ""
+    raw = slot.get("task_number")
+    if raw is not None:
+        try:
+            explicit = int(raw)
+        except (TypeError, ValueError):
+            explicit = 0
+        if explicit > 0:
+            return f"{explicit}/{name}"
     try:
         number = int(key)
     except (TypeError, ValueError):
@@ -307,8 +321,20 @@ def _task_id_for_slot(
     return direct
 
 
-def _slot_number(key: str, image, by_name: dict[str, list[str]]) -> int | None:
+def _slot_number(key: str, slot, by_name: dict[str, list[str]]) -> int | None:
     """Номер задания по файлу; позиция в тренировке не совпадает с номером."""
+    if isinstance(slot, dict):
+        raw = slot.get("task_number")
+        if raw is not None:
+            try:
+                explicit = int(raw)
+            except (TypeError, ValueError):
+                explicit = 0
+            if explicit > 0:
+                return explicit
+        image = slot.get("image")
+    else:
+        image = slot
     name = os.path.basename(str(image or "").strip())
     numbers: set[int] = set()
     for task_id in by_name.get(name) or []:
@@ -333,7 +359,7 @@ def _practice_numbers(
     for key, slot in record_tasks(record).items():
         if not isinstance(slot, dict):
             continue
-        number = _slot_number(str(key), slot.get("image"), by_name)
+        number = _slot_number(str(key), slot, by_name)
         if number:
             numbers.add(number)
     return numbers
@@ -352,14 +378,10 @@ def _skill_items(
                 continue
         except (TypeError, ValueError):
             continue
-        task_id = _task_id_for_slot(str(key), slot.get("image"), by_name)
+        task_id = _task_id_for_slot(str(key), slot, by_name)
         if not task_id:
             continue
-        try:
-            theory_used = int(slot.get("theory_used") or 0) > 0
-        except (TypeError, ValueError):
-            theory_used = False
-        items.append((task_id, theory_used))
+        items.append((task_id, slot_theory_used(slot)))
     return items
 
 
@@ -411,11 +433,10 @@ def _task_result(
     solved = 0
     attempts = 0
     for key, slot in record_tasks(record).items():
-        try:
-            number = int(key)
-        except (TypeError, ValueError):
+        if not isinstance(slot, dict):
             continue
-        if number not in numbers or not isinstance(slot, dict):
+        number = slot_task_number(key, slot)
+        if number is None or number not in numbers:
             continue
         attempts += 1
         try:
@@ -514,7 +535,7 @@ def load_training_report(
                 if not isinstance(slot, dict):
                     continue
                 task_id = _task_id_for_slot(
-                    str(key), slot.get("image"), by_name
+                    str(key), slot, by_name
                 )
                 for skill_id in mapping.get(task_id, ()):
                     focus_skills.add(int(skill_id))
@@ -679,15 +700,17 @@ def _task_result_for_number(
         record_day = parse_day(record.get("test_date"))
         if record_day is None or not (day_from <= record_day <= day_to):
             continue
-        slot = record_tasks(record).get(str(number))
-        if not isinstance(slot, dict):
-            continue
-        attempts += 1
-        try:
-            if int(slot.get("is_solved", 0) or 0):
-                solved += 1
-        except (TypeError, ValueError):
-            continue
+        for key, slot in record_tasks(record).items():
+            if not isinstance(slot, dict):
+                continue
+            if slot_task_number(key, slot) != number:
+                continue
+            attempts += 1
+            try:
+                if int(slot.get("is_solved", 0) or 0):
+                    solved += 1
+            except (TypeError, ValueError):
+                continue
     return solved, attempts
 
 

@@ -25,6 +25,7 @@ from app.core import ref_cache
 from app.core import pending_sessions
 from app.core import test_history_repo
 from app.core import log_repo
+from app.core.skill_rules import skill_step
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import active_task_filenames
 
@@ -812,14 +813,8 @@ class Utils:
                         old_value = current_value
 
                         if is_solved:
-                            if used_theory:
-
-                                new_value = min(1.0, current_value + 0.15)
-                                delta = +0.15
-                            else:
-
-                                new_value = min(1.0, current_value + 0.2)
-                                delta = +0.2
+                            delta = skill_step(used_theory)
+                            new_value = min(1.0, current_value + delta)
                         else:
 
                             new_value = current_value

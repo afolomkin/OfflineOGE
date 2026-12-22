@@ -199,6 +199,36 @@ def _cached_value(base_path: str, key: str) -> tuple[bool, str | None]:
     return True, _preloaded_values.get(key)
 
 
+def get_setting_state(
+    base_path: str,
+    key: str,
+    *,
+    timeout: float = SCREEN_TIMEOUT,
+) -> tuple[str, str | None]:
+    """Читает ``key`` и различает отсутствие ключа и сбой чтения.
+
+    Возвращает ``(status, value)``:
+
+    * ``("found", value)`` — ключ есть в таблице;
+    * ``("missing", None)`` — таблица прочитана, но ключа в ней нет;
+    * ``("error", None)`` — не удалось прочитать базу/таблицу.
+
+    :func:`get_setting` намеренно склеивает последние два случая в ``default``:
+    старым вызовам важно только итоговое значение. Там, где от этого зависит
+    доступ (например, ``theory_perm_level``), нужен явный признак сбоя.
+    """
+    from_cache, value = _cached_value(base_path, key)
+    if from_cache:
+        return ("missing", None) if value is None else ("found", value)
+    snapshot = _load_ttl_snapshot(base_path, timeout=timeout)
+    if snapshot is None:
+        return "error", None
+    if key not in snapshot:
+        return "missing", None
+    value = snapshot[key]
+    return "found", None if value is None else str(value)
+
+
 def get_setting(
     base_path: str,
     key: str,
@@ -212,14 +242,10 @@ def get_setting(
     или таблица отсутствует. Любые ошибки SQLite превращаются в ``default``,
     чтобы сбой БД не валил приложение целиком.
     """
-    from_cache, value = _cached_value(base_path, key)
-    if from_cache:
-        return default if value is None else value
-    snapshot = _load_ttl_snapshot(base_path, timeout=timeout)
-    if snapshot is None:
+    status, value = get_setting_state(base_path, key, timeout=timeout)
+    if status != "found" or value is None:
         return default
-    value = snapshot.get(key)
-    return default if value is None else value
+    return value
 
 
 def set_settings(base_path: str, values: dict[str, str]) -> None:
@@ -267,15 +293,32 @@ def set_setting(base_path: str, key: str, value) -> None:
     set_settings(base_path, {key: value})
 
 
+def read_int_setting(
+    base_path: str,
+    key: str,
+    *,
+    timeout: float = SCREEN_TIMEOUT,
+) -> tuple[str, int | None]:
+    """Читает целочисленный ключ с признаком отсутствия/сбоя.
+
+    ``status`` — ``"found"`` (значение распарсилось), ``"missing"`` (ключа
+    нет) или ``"error"`` (сбой чтения либо нечисловое значение).
+    """
+    status, raw = get_setting_state(base_path, key, timeout=timeout)
+    if status != "found":
+        return status, None
+    try:
+        return "found", int(str(raw).strip())
+    except (TypeError, ValueError):
+        return "error", None
+
+
 def get_int_setting(base_path: str, key: str, default: int) -> int:
     """Читает значение ключа как ``int``; при ошибке возвращает ``default``."""
-    raw = get_setting(base_path, key, None)
-    if raw is None:
-        return default
-    try:
-        return int(str(raw).strip())
-    except (TypeError, ValueError):
-        return default
+    status, value = read_int_setting(base_path, key)
+    if status == "found" and value is not None:
+        return value
+    return default
 
 
 DEFAULT_SUBJECT_NAME = "Информатике"

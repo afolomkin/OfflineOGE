@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from app import _state
 from app.core import drafts_repo
+from app.core.skill_rules import task_number as slot_task_number
 from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.core.tasks_repository import get_answer_map
@@ -134,16 +135,28 @@ class DraftReviewWindow(QMainWindow):
                 continue
 
         tasks = self.test_info.get("tasks") or {}
+        if not isinstance(tasks, dict):
+            tasks = {}
         numbers = []
-        for key in tasks:
+        self._numbers: dict[int, int] = {}
+        for key, slot in tasks.items():
             try:
-                numbers.append(int(key))
+                position = int(key)
             except (TypeError, ValueError):
                 continue
+            numbers.append(position)
+            number = slot_task_number(
+                key, slot if isinstance(slot, dict) else {}
+            )
+            self._numbers[position] = number if number is not None else position
         numbers.extend(self.drafts)
         self.total_tasks = (
             max(numbers) if numbers else current_profile().task_count
         )
+
+    def _number(self, position: int) -> int:
+        """Настоящий номер задания для позиции в варианте."""
+        return self._numbers.get(position, position)
 
     def _draft(self, task_num: int) -> dict | None:
         return self.drafts.get(task_num)
@@ -388,9 +401,10 @@ class DraftReviewWindow(QMainWindow):
         self.task_buttons: list[QPushButton] = []
         self.answer_labels: list[QLabel] = []
         for i in range(self.total_tasks):
-            task_num = i + 1
-            t_data = self._task_data(task_num)
-            draft = self._draft(task_num)
+            position = i + 1
+            task_num = self._number(position)
+            t_data = self._task_data(position)
+            draft = self._draft(position)
             has_draft = self._has_draft(draft)
             user_ans = str(t_data.get("answer", "") or "")
             is_solved = bool(t_data.get("is_solved", 0))
@@ -445,12 +459,13 @@ class DraftReviewWindow(QMainWindow):
             self._save_teacher_strokes()
 
         self._current = index
-        task_num = index + 1
+        position = index + 1
+        task_num = self._number(position)
         self.task_title.setText(f"Задание № {task_num}")
 
         image_name = ""
-        draft = self._draft(task_num)
-        t_data = self._task_data(task_num)
+        draft = self._draft(position)
+        t_data = self._task_data(position)
         if draft:
             image_name = str(draft.get("image_path") or "")
         if not image_name:
@@ -486,7 +501,7 @@ class DraftReviewWindow(QMainWindow):
         self.erased_btn.setEnabled(bool(erased))
 
         self._update_task_buttons()
-        self._update_details(task_num, image_name, image_path)
+        self._update_details(position, task_num, image_name, image_path)
         self._update_badge()
 
     def _apply_page(self) -> None:
@@ -523,9 +538,10 @@ class DraftReviewWindow(QMainWindow):
 
     def _update_task_buttons(self) -> None:
         for i, btn in enumerate(self.task_buttons):
-            task_num = i + 1
-            t_data = self._task_data(task_num)
-            draft = self._draft(task_num)
+            position = i + 1
+            task_num = self._number(position)
+            t_data = self._task_data(position)
+            draft = self._draft(position)
             has_draft = self._has_draft(draft)
             text = f"{task_num} •" if has_draft else str(task_num)
             btn.setText(text)
@@ -540,8 +556,10 @@ class DraftReviewWindow(QMainWindow):
                 state = "empty"
             btn.setStyleSheet(_review_task_qss(state))
 
-    def _update_details(self, task_num: int, image_name: str, image_path: str) -> None:
-        t_data = self._task_data(task_num)
+    def _update_details(
+        self, position: int, task_num: int, image_name: str, image_path: str
+    ) -> None:
+        t_data = self._task_data(position)
         user_ans = str(t_data.get("answer", "") or "")
         is_solved = bool(t_data.get("is_solved", 0))
 

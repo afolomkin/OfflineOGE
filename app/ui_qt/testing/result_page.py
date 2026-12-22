@@ -37,6 +37,7 @@ from app import _state
 from app.core import anti_cheat
 from app.core import pending_sessions
 from app.core.error_log import log_ui_error
+from app.core.skill_rules import task_number as slot_task_number
 from app.core.subject_profile import current_profile
 from app.ui_qt.design.widgets import (
     Card,
@@ -113,13 +114,25 @@ class ResultChart(QWidget):
 
     bar_clicked = Signal(int)
 
-    def __init__(self, scores: list[int], parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        scores: list[int],
+        parent: QWidget | None = None,
+        task_numbers: list[int] | None = None,
+    ) -> None:
         super().__init__(parent)
         self._scores = list(scores)
+        self._numbers = list(task_numbers or [])
         self._hover = -1
         self.setMinimumHeight(230)
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
+
+    def _label(self, index: int) -> str:
+        """Номер задания для столбика: явный, иначе позиция."""
+        if 0 <= index < len(self._numbers):
+            return str(self._numbers[index])
+        return str(index + 1)
 
     def _metrics(self):
         count = max(1, len(self._scores))
@@ -180,7 +193,7 @@ class ResultChart(QWidget):
             p.drawText(
                 QRectF(x0 - 10, base_y + 4, bar_w + 20, 20),
                 Qt.AlignHCenter | Qt.AlignVCenter,
-                str(i + 1),
+                self._label(i),
             )
 
         p.end()
@@ -265,11 +278,33 @@ class ResultPage(QWidget):
         return scale
 
     def _wrong_task_numbers(self) -> list[int]:
+        payload = getattr(self.result, "tasks_payload", None)
+        payload = payload if isinstance(payload, dict) else {}
         wrong: list[int] = []
         for idx, solved in enumerate(self.result.scores):
-            if not solved:
-                wrong.append(idx + 1)
+            if solved:
+                continue
+            key = str(idx + 1)
+            slot = payload.get(key)
+            number = slot_task_number(
+                key, slot if isinstance(slot, dict) else {}
+            )
+            wrong.append(number if number is not None else idx + 1)
         return wrong
+
+    def _task_numbers(self) -> list[int]:
+        """Настоящие номера заданий по позициям варианта."""
+        payload = getattr(self.result, "tasks_payload", None)
+        payload = payload if isinstance(payload, dict) else {}
+        numbers: list[int] = []
+        for idx in range(len(self.result.scores)):
+            key = str(idx + 1)
+            slot = payload.get(key)
+            number = slot_task_number(
+                key, slot if isinstance(slot, dict) else {}
+            )
+            numbers.append(number if number is not None else idx + 1)
+        return numbers
 
     def _build(self) -> None:
         outer = QVBoxLayout(self)
@@ -444,7 +479,9 @@ class ResultPage(QWidget):
         chart_head.addWidget(chart_hint)
         chart_card.body.addLayout(chart_head)
 
-        self.chart = ResultChart(self.result.scores, chart_card)
+        self.chart = ResultChart(
+            self.result.scores, chart_card, task_numbers=self._task_numbers()
+        )
         self.chart.bar_clicked.connect(self.review_requested.emit)
         chart_card.body.addWidget(self.chart, 1)
         outer.addWidget(chart_card, 3)

@@ -5,26 +5,13 @@ import os
 import sqlite3
 
 from app.core import test_history_repo
+from app.core.skill_rules import level_label, task_number as slot_task_number
 
 #: Размер пачки в ``IN (...)``: SQLite ограничивает число параметров, а один
 #: вариант — это единицы заданий, так что на практике цикл делает один запрос.
 SQL_CHUNK_SIZE = 500
 
 # ──────────────────────────────────────────────────────── Состояния навыка
-_LABEL_LEVELS = [
-    (0.85, "освоен"),
-    (0.60, "хорошо"),
-    (0.30, "начальный"),
-]
-
-
-def _level_label(value: float) -> str:
-    for threshold, label in _LABEL_LEVELS:
-        if value >= threshold:
-            return label
-    return "не сформирован"
-
-
 _FALLBACK_SKILL_NAMES: dict[int, list[str]] = {
     1: ["Поиск информации в тексте", "Анализ текстовых данных"],
     2: ["IP-адресация", "Сетевые протоколы"],
@@ -146,6 +133,51 @@ def _load_student_skills(db_path: str, student_id: int) -> dict[str, float]:
     return {}
 
 
+def _clamp(value: float) -> float:
+    return max(0.0, min(1.0, value))
+
+
+def task_microskills(
+    db_path: str,
+    student_id: int,
+    task_id: str,
+    number: int,
+) -> list[tuple[str, float]]:
+    """Микронавыки одного задания и освоенность ученика: слабые первыми.
+
+    ``task_id`` — ``"номер/файл"``. Если к заданию не привязаны микронавыки,
+    возвращается общий уровень задания (``task_N`` из ``students.skills``).
+    """
+    if not task_id:
+        return []
+    data = _load_skills_data(db_path, [task_id])
+    student_skills = _load_student_skills(db_path, student_id)
+    skill_map = data["skill_map"]
+
+    skills: list[tuple[str, float]] = []
+    seen: set[int] = set()
+    for skill_id, _weight in data["task_skills"].get(task_id, []):
+        if skill_id in seen:
+            continue
+        seen.add(skill_id)
+        try:
+            value = _clamp(float(student_skills.get(str(skill_id), 0.0)))
+        except (TypeError, ValueError):
+            value = 0.0
+        skills.append((skill_map.get(skill_id) or f"Навык №{skill_id}", value))
+
+    if not skills:
+        try:
+            fallback = _clamp(float(student_skills.get(f"task_{number}", 0.0)))
+        except (TypeError, ValueError):
+            fallback = 0.0
+        if f"task_{number}" in student_skills:
+            skills.append((f"Задание №{number}", fallback))
+
+    skills.sort(key=lambda item: item[1])
+    return skills
+
+
 def _get_skill_name(
     skill_id: int,
     task_type: int,
@@ -175,11 +207,18 @@ def _skill_analysis(
     оно формирует и на сколько они сейчас сформированы."""
 
     recs: list[str] = []
+    numbered: list[tuple[int, dict]] = []
+    for task_num_str, task_data in current_tasks.items():
+        number = slot_task_number(task_num_str, task_data)
+        if number is not None:
+            numbered.append((number, task_data))
+    numbered.sort(key=lambda item: item[0])
+
     # Рекомендации читают навыки только тех заданий, что есть в варианте,
     # поэтому в загрузку уходит ровно этот набор task_id.
     variant_task_ids = [
-        f"{int(task_num_str)}/{current_tasks[task_num_str].get('image', '')}"
-        for task_num_str in current_tasks
+        f"{number}/{task_data.get('image', '')}"
+        for number, task_data in numbered
     ]
     sd = _load_skills_data(db_path, variant_task_ids)
     student_skills = _load_student_skills(db_path, student_id)
@@ -187,9 +226,7 @@ def _skill_analysis(
     task_skills = sd["task_skills"]
     used_names: set = set()
 
-    for task_num_str in sorted(current_tasks.keys(), key=int):
-        task_data = current_tasks[task_num_str]
-        tn = int(task_num_str)
+    for tn, task_data in numbered:
         image = task_data.get("image", "")
         is_solved = task_data.get("is_solved", 0)
         task_id = f"{tn}/{image}"
@@ -203,7 +240,7 @@ def _skill_analysis(
                     used_names.add(fb)
                     val = student_skills.get(f"task_{tn}", 0.0)
                     pct = min(int(val * 100), 100)
-                    label = _level_label(val)
+                    label = level_label(val)
                     icon = "✅" if is_solved else "❌"
                     recs.append(
                         f"{icon} Задание №{tn} — {fb}: сформирован на {pct}% ({label})"
@@ -229,7 +266,7 @@ def _skill_analysis(
             used_names.add(name)
             val = student_skills.get(skey, 0.0)
             pct = min(int(val * 100), 100)
-            label = _level_label(val)
+            label = level_label(val)
             icon = "✅" if is_solved else "❌"
 
             if is_solved:
@@ -278,6 +315,7 @@ def _improvement_feedback(
     current_score: int,
     scores: list[int],
     records: list[dict] | None = None,
+    task_numbers: list[int] | None = None,
 ) -> list[str]:
     """Сравнение с предыдущим тестом."""
     recs: list[str] = []
@@ -298,13 +336,31 @@ def _improvement_feedback(
                     f"📈 Результат выше на {diff} балл(а) по сравнению с прошлым тестом!"
                 )
                 prev_tasks = prev.get("tasks", {})
+                if not isinstance(prev_tasks, dict):
+                    prev_tasks = {}
+                numbers = (
+                    list(task_numbers)
+                    if task_numbers is not None
+                    else [i + 1 for i in range(len(scores))]
+                )
                 improved_tasks = []
-                for i in range(len(scores)):
-                    cur = scores[i]
-                    prev_t = prev_tasks.get(str(i + 1), {})
-                    prev_val = prev_t.get("is_solved", 0) if isinstance(prev_t, dict) else 0
-                    if cur == 1 and prev_val == 0:
-                        improved_tasks.append(str(i + 1))
+                for i, number in enumerate(numbers):
+                    if i >= len(scores) or scores[i] != 1:
+                        continue
+                    prev_solved = False
+                    for key, slot in prev_tasks.items():
+                        if not isinstance(slot, dict):
+                            continue
+                        if slot_task_number(key, slot) != number:
+                            continue
+                        try:
+                            if int(slot.get("is_solved", 0) or 0):
+                                prev_solved = True
+                                break
+                        except (TypeError, ValueError):
+                            continue
+                    if not prev_solved:
+                        improved_tasks.append(str(number))
                 if improved_tasks:
                     recs.append(
                         f"   ➜ Улучшил(а) результат в заданиях №{', '.join(improved_tasks)}"
@@ -397,6 +453,7 @@ def generate_recommendations(
     level: int = 0,
     theory_available: bool = False,
     duration_minutes: int = 150,
+    task_numbers: list[int] | None = None,
 ) -> list[str]:
     """Генерирует список рекомендаций на основе данных теста.
 
@@ -422,7 +479,14 @@ def generate_recommendations(
     history = _load_history(db_path, student_id)
     try:
         recs.extend(
-            _improvement_feedback(db_path, student_id, sum(scores), scores, history)
+            _improvement_feedback(
+                db_path,
+                student_id,
+                sum(scores),
+                scores,
+                history,
+                task_numbers=task_numbers,
+            )
         )
     except Exception:
         pass

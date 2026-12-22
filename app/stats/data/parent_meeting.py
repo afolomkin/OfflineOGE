@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta
 
 from app.core import test_history_repo
 from app.core.data_manager import read_students_from_db
+from app.core.skill_rules import task_number as slot_task_number
 from app.stats.data.task_slots import task_count_for_records
 
 # Пороговые значения для вывода «западает / получается».
@@ -288,11 +289,10 @@ def load_report(
     for record in current:
         tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
         for key, slot in tasks.items():
-            try:
-                number = int(key)
-            except (TypeError, ValueError):
-                continue
             if not isinstance(slot, dict):
+                continue
+            number = slot_task_number(key, slot)
+            if number is None:
                 continue
             item = task_stats.setdefault(number, {"solved": 0, "attempts": 0})
             item["attempts"] += 1

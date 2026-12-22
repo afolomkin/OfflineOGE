@@ -23,9 +23,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.core import test_history_repo
+from app.core import settings_repo, test_history_repo
+from app.core.db_pool import SCREEN_TIMEOUT, read_connection
 from app.core.error_log import log_ui_error
+from app.core.skill_rules import (
+    level_label,
+    task_number as slot_task_number,
+    theory_used as slot_theory_used,
+)
 from app.core.task_storage import TaskStorage
+from app.testing.recommendations import task_microskills
 from app.ui_qt.design.widgets import Card, build_header, make_button
 from app.ui_qt.stats.common import open_file, stats_table, summary_chip
 from app.ui_qt.theme import Theme
@@ -68,6 +75,86 @@ def _load_record(filepath: str, student_id: int, test_id: int) -> dict | None:
     return None
 
 
+def _student_level(filepath: str, student_id: int) -> int | None:
+    """Уровень ученика для проверки доступа к теории (``None`` при сбое)."""
+    if int(student_id or 0) <= 0:
+        return None
+    db_path = os.path.join(filepath, "database.db")
+    if not os.path.isfile(db_path):
+        return None
+    try:
+        with read_connection(db_path, timeout=SCREEN_TIMEOUT) as conn:
+            row = conn.execute(
+                "SELECT COALESCE(level, 0) FROM students WHERE id = ? LIMIT 1",
+                (int(student_id),),
+            ).fetchone()
+    except Exception as exc:  # noqa: BLE001 — без уровня доступ закрыт
+        log_ui_error("Не удалось прочитать уровень ученика для доступа к теории", exc)
+        return None
+    if not row:
+        return None
+    try:
+        return int(row[0] or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _theory_available(filepath: str, student_id: int) -> bool:
+    """Проверяет ``theory_perm_level`` так же, как экран прохождения теста."""
+    try:
+        status, perm = settings_repo.read_int_setting(
+            filepath, "theory_perm_level"
+        )
+    except Exception as exc:  # noqa: BLE001 — сбой не открывает доступ
+        log_ui_error("Не удалось прочитать доступ к теории", exc)
+        return False
+    if status == "error":
+        return False
+    if status == "missing":
+        perm = 0
+    if perm is None or perm < 0:
+        return False
+    level = _student_level(filepath, student_id)
+    if level is None:
+        return False
+    return level <= perm
+
+
+def _difficulty_text(
+    task: dict, skills: list[tuple[str, float]]
+) -> tuple[str, str]:
+    """Текст блока «Где именно возникла трудность» и цвет."""
+    number = int(task["number"])
+    if task["solved"]:
+        return ("Нет — задание решено верно.", Theme.SUCCESS)
+    if not skills:
+        return (
+            "У задания нет привязанных микронавыков. Начни с теории и "
+            f"одной тренировки задания №{number}.",
+            Theme.DANGER,
+        )
+
+    weakest_name, weakest_value = skills[0]
+    pct = int(round(weakest_value * 100))
+    label = level_label(weakest_value)
+    if weakest_value <= 0.6:
+        head = (
+            f"Слабее всего навык «{weakest_name}» — {pct}% ({label}). "
+            f"С него и стоит начать: теория и тренировка задания №{number}."
+        )
+        color = Theme.DANGER
+    else:
+        head = (
+            f"Слабых микронавыков нет: ближайший «{weakest_name}» — "
+            f"{pct}% ({label}). Перепроверь условие и ответ задания №{number}."
+        )
+        color = Theme.WARNING
+    tail = " · ".join(
+        f"«{name}» {int(round(value * 100))}%" for name, value in skills
+    )
+    return (f"{head}\nМикронавыки задания: {tail}", color)
+
+
 class TestReviewDialog(QDialog):
     """Разбор одного теста с переходом в тренировку."""
 
@@ -83,6 +170,7 @@ class TestReviewDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self._filepath = filepath
+        self._student_id = int(student_id or 0)
         self._load_error = False
         try:
             self._record = _load_record(filepath, student_id, test_id)
@@ -93,6 +181,8 @@ class TestReviewDialog(QDialog):
         self._tasks: list[dict] = []
         self._active_number = 0
         self._theory_cache: dict[int, str] = {}
+        self._microskills_cache: dict[str, list[tuple[str, float]]] = {}
+        self._theory_available = _theory_available(filepath, student_id)
         self.setWindowTitle("Разбор теста")
         self.setMinimumSize(920, 700)
         self.setWindowState(self.windowState() | Qt.WindowMaximized)
@@ -181,6 +271,20 @@ class TestReviewDialog(QDialog):
         )
         info.addWidget(self.task_detail)
 
+        self.difficulty_title = QLabel("Где именно возникла трудность")
+        self.difficulty_title.setStyleSheet(
+            f"font-size: 12px; font-weight: 600; color: {Theme.TEXT_PRIMARY};"
+            "background: transparent;"
+        )
+        info.addWidget(self.difficulty_title)
+        self.difficulty = QLabel("")
+        self.difficulty.setWordWrap(True)
+        self.difficulty.setStyleSheet(
+            f"font-size: 12px; color: {Theme.TEXT_SECONDARY};"
+            "background: transparent;"
+        )
+        info.addWidget(self.difficulty)
+
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         self.theory_btn = make_button(
@@ -231,34 +335,37 @@ class TestReviewDialog(QDialog):
             self.practice_btn.setEnabled(False)
             self.theory_btn.setEnabled(False)
             self.mistakes_btn.setEnabled(False)
+            self.difficulty.setText("Нет данных для разбора.")
             return
 
         tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
-        self._tasks = []
-        for key in sorted(tasks, key=lambda item: int(item) if str(item).isdigit() else 999):
-            slot = tasks.get(key) or {}
+        parsed: list[tuple[int, str, dict]] = []
+        for key, slot in tasks.items():
             if not isinstance(slot, dict):
                 continue
-            try:
-                number = int(key)
-            except (TypeError, ValueError):
+            number = slot_task_number(key, slot)
+            if number is None:
                 continue
             try:
                 solved = bool(int(slot.get("is_solved", 0) or 0))
             except (TypeError, ValueError):
                 solved = False
-            self._tasks.append(
-                {
-                    "number": number,
-                    "solved": solved,
-                    "answer": str(slot.get("answer", "") or ""),
-                    "time": slot.get("time", ""),
-                    "theory": bool(int(slot.get("theory_used", 0) or 0))
-                    if str(slot.get("theory_used", "0")).isdigit()
-                    else bool(slot.get("theory_used")),
-                    "image": str(slot.get("image", "") or ""),
-                }
+            parsed.append(
+                (
+                    number,
+                    str(key),
+                    {
+                        "number": number,
+                        "solved": solved,
+                        "answer": str(slot.get("answer", "") or ""),
+                        "time": slot.get("time", ""),
+                        "theory": slot_theory_used(slot),
+                        "image": str(slot.get("image", "") or ""),
+                    },
+                )
             )
+        parsed.sort(key=lambda item: (item[0], item[1]))
+        self._tasks = [item[2] for item in parsed]
 
         solved = sum(1 for task in self._tasks if task["solved"])
         total = len(self._tasks)
@@ -319,6 +426,7 @@ class TestReviewDialog(QDialog):
             self.practice_btn.setEnabled(False)
             self.theory_btn.setEnabled(False)
             self.mistakes_btn.setEnabled(False)
+            self.difficulty.setText("Нет данных о заданиях.")
 
     # -------------------------------------------------------------- выбор
     def _task_by_number(self, number: int) -> dict | None:
@@ -358,12 +466,29 @@ class TestReviewDialog(QDialog):
         ]
         self.task_detail.setText(" · ".join(detail))
 
+        image_name = os.path.basename(str(task["image"] or ""))
+        task_id = f"{task['number']}/{image_name}" if image_name else ""
+        if task_id not in self._microskills_cache:
+            self._microskills_cache[task_id] = task_microskills(
+                os.path.join(self._filepath, "database.db"),
+                self._student_id,
+                task_id,
+                int(task["number"]),
+            )
+        text, color = _difficulty_text(task, self._microskills_cache[task_id])
+        self.difficulty.setText(text)
+        self.difficulty.setStyleSheet(
+            f"font-size: 12px; color: {color}; background: transparent;"
+        )
+
         self._show_image(task)
         theory_path = self._theory_path(self._active_number)
         self.theory_btn.setEnabled(bool(theory_path))
-        self.theory_btn.setToolTip(
-            theory_path or "Для этого номера нет файла теории."
-        )
+        if not self._theory_available:
+            tip = "Доступ к теории ограничен настройками."
+        else:
+            tip = theory_path or "Для этого номера нет файла теории."
+        self.theory_btn.setToolTip(tip)
         self.practice_btn.setText(f"Потренировать №{self._active_number}")
         self.practice_btn.setEnabled(self._active_number > 0)
 
@@ -396,6 +521,8 @@ class TestReviewDialog(QDialog):
         )
 
     def _theory_path(self, number: int) -> str:
+        if not self._theory_available:
+            return ""
         if number in self._theory_cache:
             return self._theory_cache[number]
         base = os.path.join(self._filepath, "teoriya")
@@ -409,6 +536,11 @@ class TestReviewDialog(QDialog):
 
     # ----------------------------------------------------------- действия
     def _open_theory(self) -> None:
+        if not self._theory_available:
+            QMessageBox.information(
+                self, "Теория", "Доступ к теории ограничен настройками."
+            )
+            return
         path = self._theory_path(self._active_number)
         if not path:
             QMessageBox.information(

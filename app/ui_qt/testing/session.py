@@ -27,6 +27,7 @@ from app.core import (
 )
 from app.core.db_pool import SCREEN_TIMEOUT, get_connection, read_connection
 from app.core.error_log import log_ui_error, write as log_line
+from app.core.skill_rules import task_number as slot_task_number
 from app.core.subject_profile import current_profile
 from app.core.tasks_repository import get_answer_map
 from app.core.utils import Utils
@@ -413,8 +414,18 @@ class TestSession:
             )
 
         try:
-            perm = settings_repo.get_int_setting(self.filepath, "theory_perm_level", -1)
-            self.theory_available = perm != -1 and self.level <= perm
+            status, perm = settings_repo.read_int_setting(
+                self.filepath, "theory_perm_level"
+            )
+            if status == "found" and perm is not None:
+                self.theory_available = perm >= 0 and self.level <= perm
+            elif status == "missing":
+                # Каноническое значение по умолчанию — 0: доступ только
+                # ученикам уровня 0.
+                self.theory_available = self.level <= 0
+            else:
+                # Сбой чтения настроек не должен открывать теорию.
+                self.theory_available = False
         except Exception as ex:
             log_ui_error("Не удалось прочитать доступ к теории", ex)
             self.theory_available = False
@@ -848,14 +859,14 @@ class TestSession:
 
         tasks_payload: dict[str, dict] = {}
         for i in range(self.total_tasks):
+            task_num = self.task_number(i)
             tasks_payload[str(i + 1)] = {
                 "image": image_names[i],
                 "answer": user_ans_log[i],
                 "is_solved": int(self.scores[i]),
                 "time": per_task_times[i],
-                "theory_used": int(
-                    self.theory_used.get(self.task_number(i), 0)
-                ),
+                "task_number": int(task_num),
+                "theory_used": int(self.theory_used.get(task_num, 0)),
             }
 
         flags = anti_cheat.build_report(
@@ -1249,14 +1260,20 @@ class TestSession:
     def _build_recommendations(
         self, tasks_payload: dict, total_score: int, grade: int
     ) -> list[str]:
-        current_tasks = {
-            str(i + 1): {
-                "image": tasks_payload[str(i + 1)]["image"],
+        current_tasks: dict[str, dict] = {}
+        task_numbers: list[int] = []
+        for i in range(self.total_tasks):
+            slot = tasks_payload.get(str(i + 1)) or {}
+            number = slot_task_number(str(i + 1), slot)
+            task_numbers.append(int(number) if number is not None else i + 1)
+            if number is None:
+                continue
+            current_tasks[str(number)] = {
+                "task_number": int(number),
+                "image": slot.get("image", ""),
                 "is_solved": self.scores[i],
-                "theory_used": self.theory_used.get(i + 1, 0),
+                "theory_used": self.theory_used.get(number, 0),
             }
-            for i in range(self.total_tasks)
-        }
         try:
             return generate_recommendations(
                 db_path=self.db_path,
@@ -1269,6 +1286,7 @@ class TestSession:
                 level=self.level,
                 theory_available=self.theory_available,
                 duration_minutes=self.duration_minutes,
+                task_numbers=task_numbers,
             )
         except Exception as ex:
             log_ui_error("Не удалось построить рекомендации", ex)

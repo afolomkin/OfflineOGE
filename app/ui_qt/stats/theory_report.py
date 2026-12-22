@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.core import test_history_repo
+from app.core.skill_rules import task_number as slot_task_number
 from app.stats import scope
 from app.stats.data.task_slots import task_count_for_records
 from app.ui_qt.design.widgets import make_button
@@ -246,23 +247,23 @@ class TheoryReportPage(QWidget):
 
     @staticmethod
     def _extract_per_task_theory(rec: dict, task_count: int) -> dict[int, int]:
-        tasks = rec.get("tasks") or {}
-        per_task: dict[int, int] = {}
-        for i in range(1, task_count + 1):
-            slot = tasks.get(str(i)) or {}
+        tasks = rec.get("tasks") if isinstance(rec.get("tasks"), dict) else {}
+        per_task: dict[int, int] = {
+            i: 0 for i in range(1, max(0, task_count) + 1)
+        }
+        for key, slot in tasks.items():
             if not isinstance(slot, dict):
-                per_task[i] = 0
+                continue
+            number = slot_task_number(key, slot)
+            if number is None:
                 continue
             try:
-                per_task[i] = int(slot.get("theory_used", 0) or 0)
+                count = int(slot.get("theory_used", 0) or 0)
             except (TypeError, ValueError):
-                per_task[i] = 0
-        per_task_sum = sum(per_task.values())
-        theory_total = int(rec.get("theory_total", 0) or 0)
-        if per_task_sum == 0 and theory_total > 0:
-            base, extra = divmod(theory_total, task_count)
-            for i in range(1, task_count + 1):
-                per_task[i] = base + (1 if i <= extra else 0)
+                count = 0
+            if count <= 0:
+                continue
+            per_task[number] = per_task.get(number, 0) + count
         return per_task
 
     def _task_count(self) -> int:

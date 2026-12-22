@@ -10,6 +10,7 @@ import os
 
 from app.core import ref_cache, test_history_repo
 from app.core.db_pool import SCREEN_TIMEOUT, read_connection
+from app.core.skill_rules import skill_step, task_number as slot_task_number
 
 #: Префикс имён наборов в общем кэше справочников. Общий, чтобы имя набора
 #: нельзя было перепутать с набором другого модуля, и чтобы сброс по имени
@@ -115,29 +116,35 @@ def _read_student_tests(db_path: str) -> dict[tuple, list[dict]]:
             if not isinstance(tasks, dict):
                 tasks = {}
             task_results: dict[int, int] = {}
+            task_slots: list[tuple[int, int, bool]] = []
             theory_used: set[int] = set()
             for task_num, slot in tasks.items():
-                try:
-                    number = int(task_num)
-                except (TypeError, ValueError):
-                    continue
                 if not isinstance(slot, dict):
+                    continue
+                number = slot_task_number(task_num, slot)
+                if number is None:
                     continue
                 try:
                     solved = int(slot.get("is_solved", 0) or 0)
                 except (TypeError, ValueError):
                     solved = 0
-                task_results[number] = 1 if solved == 1 else 0
+                value = 1 if solved == 1 else 0
+                task_results[number] = value
                 try:
                     used = int(slot.get("theory_used", 0) or 0)
                 except (TypeError, ValueError):
                     used = 0
                 if used > 0:
                     theory_used.add(number)
+                # Один номер может встретиться несколько раз (тренировка
+                # навыка): для расчёта навыков каждая попытка важна, а теория
+                # отмечается у конкретной попытки.
+                task_slots.append((number, value, used > 0))
             students.setdefault(key, []).append(
                 {
                     "date": str(record.get("test_date", "")).strip(),
                     "tasks": task_results,
+                    "task_slots": task_slots,
                     "theory_used": theory_used,
                     "score": str(record.get("total_score", 0) or 0),
                 }
@@ -149,19 +156,37 @@ def _read_student_tests(db_path: str) -> dict[tuple, list[dict]]:
     return students
 
 
+def _test_task_items(test: dict):
+    """Тройки (номер задания, решено 0/1, была ли теория) из записи теста.
+
+    ``task_slots`` сохраняет повторяющиеся номера тренировок и теорию каждой
+    попытки; старые словари с одним результатом на номер читаются из
+    ``tasks`` (теория там отмечается на номер).
+    """
+    slots = test.get("task_slots")
+    if isinstance(slots, list):
+        for item in slots:
+            if isinstance(item, (list, tuple)) and len(item) >= 2:
+                theory = bool(item[2]) if len(item) >= 3 else False
+                yield int(item[0]), int(item[1]), theory
+        return
+    tasks = test.get("tasks") or {}
+    if isinstance(tasks, dict):
+        theory_used = test.get("theory_used", set())
+        for number, solved in tasks.items():
+            number = int(number)
+            yield number, int(solved), number in theory_used
+
+
 def calculate_student_skills(
     tests: list[dict], task_to_skills: dict[int, list[str]]
 ) -> dict[str, float]:
     """Кумулятивное освоение навыков по списку тестов (+0.2/+0.15, кап 1.0)."""
     running: dict[str, float] = {}
     for test in tests:
-        theory_used = test.get("theory_used", set())
-        for task_num, is_solved in test["tasks"].items():
+        for task_num, is_solved, used_theory in _test_task_items(test):
             for skill_id in task_to_skills.get(task_num, []):
-                if is_solved == 1:
-                    delta = 0.15 if task_num in theory_used else 0.2
-                else:
-                    delta = 0.0
+                delta = skill_step(used_theory) if is_solved == 1 else 0.0
                 current = running.get(skill_id, 0.0)
                 running[skill_id] = max(0.0, min(1.0, current + delta))
     return running
@@ -174,13 +199,9 @@ def calculate_skills_timeline(
     timeline: dict[str, list[tuple[str, float]]] = {}
     running: dict[str, float] = {}
     for test in tests:
-        theory_used = test.get("theory_used", set())
-        for task_num, is_solved in test["tasks"].items():
+        for task_num, is_solved, used_theory in _test_task_items(test):
             for skill_id in task_to_skills.get(task_num, []):
-                if is_solved == 1:
-                    delta = 0.15 if task_num in theory_used else 0.2
-                else:
-                    delta = 0.0
+                delta = skill_step(used_theory) if is_solved == 1 else 0.0
                 current = running.get(skill_id, 0.0)
                 running[skill_id] = max(0.0, min(1.0, current + delta))
         for sid, value in running.items():

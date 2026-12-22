@@ -20,6 +20,11 @@ from app import _state
 from app.core import cabinet_rewards, eggs as egg_registry, plant_progress, settings_repo
 from app.core.db_pool import sqlite_uri
 from app.core.skill_priority import skill_urgency
+from app.core.skill_rules import (
+    skill_step,
+    task_number as slot_task_number,
+    theory_used as slot_theory_used,
+)
 from app.core.test_history_repo import _PRACTICE_SQL
 
 # Порог освоенности совпадает с app/testing/adaptive_variant.MASTERED_THRESHOLD.
@@ -1071,11 +1076,12 @@ def _solved_skill_items(tasks: dict) -> list[tuple[str, bool]]:
         image = str(item.get("image") or "")
         if not image:
             continue
-        try:
-            theory_used = int(item.get("theory_used") or 0) > 0
-        except (TypeError, ValueError):
-            theory_used = False
-        items.append((f"{number}/{image}", theory_used))
+        task_num = slot_task_number(number, item)
+        if task_num is None:
+            continue
+        items.append(
+            (f"{task_num}/{image}", slot_theory_used(item))
+        )
     return items
 
 
@@ -1085,7 +1091,7 @@ def _skills_from_mapping(
     """Накапливает навыки по готовой карте ``task_id`` → ``[skill_id]``."""
     skills: dict[int, float] = {}
     for task_id, theory_used in items:
-        step = 0.15 if theory_used else 0.2
+        step = skill_step(theory_used)
         for skill_id in set(mapping.get(task_id, ())):
             skills[skill_id] = round(min(1.0, skills.get(skill_id, 0.0) + step), 2)
     return skills
@@ -1239,11 +1245,12 @@ def _load_tests(
             else:
                 week_tests += 1
             for number, item in tasks.items():
+                if not isinstance(item, dict):
+                    continue
                 if int(item.get("is_solved") or 0) and item.get("image"):
-                    try:
-                        week_items.append((int(number), str(item["image"])))
-                    except (TypeError, ValueError):
-                        continue
+                    task_num = slot_task_number(number, item)
+                    if task_num is not None:
+                        week_items.append((task_num, str(item["image"])))
 
         if academic_year:
             skill_items.extend(_solved_skill_items(tasks))

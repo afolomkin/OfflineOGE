@@ -46,6 +46,11 @@ from datetime import datetime
 from typing import Iterable, Iterator
 
 from app.core import schema_probe
+from app.core.skill_rules import (
+    skill_step,
+    task_number as slot_task_number,
+    theory_used as slot_theory_used,
+)
 from app.core.db_pool import (
     READ_TIMEOUT,
     SCREEN_TIMEOUT,
@@ -931,15 +936,15 @@ def _legacy_fields(record: dict) -> list[str]:
             count = int(slot.get("theory_used", 0) or 0)
         except (TypeError, ValueError):
             count = 0
-        theory_used_tasks.extend([str(i)] * max(0, count))
+        number = slot_task_number(str(i), slot) or i
+        theory_used_tasks.extend([str(number)] * max(0, count))
 
     extra_tasks = {}
     for key, slot in tasks.items():
-        try:
-            number = int(key)
-        except (TypeError, ValueError):
+        if not isinstance(slot, dict):
             continue
-        if number > 10 and isinstance(slot, dict):
+        number = slot_task_number(key, slot)
+        if number is not None and number > 10:
             extra_tasks[str(number)] = slot
 
     record_id = str(record.get("id", ""))
@@ -1502,7 +1507,10 @@ def _decrease_skills_for_tasks(conn: sqlite3.Connection, student_id: int,
         image = task_data.get("image", "")
         if not image:
             continue
-        solved_task_ids.append(f"{task_num}/{image}")
+        number = slot_task_number(task_num, task_data)
+        if number is None:
+            continue
+        solved_task_ids.append(f"{number}/{image}")
     skills_by_task = _load_task_skill_map(conn, solved_task_ids)
 
     for task_num, task_data in tasks.items():
@@ -1511,16 +1519,19 @@ def _decrease_skills_for_tasks(conn: sqlite3.Connection, student_id: int,
         is_solved = task_data.get("is_solved", 0)
         if not is_solved:
             continue
-        theory_used = bool(task_data.get("theory_used", 0))
+        theory_used = slot_theory_used(task_data)
         image = task_data.get("image", "")
         if not image:
             continue
-        task_id = f"{task_num}/{image}"
+        number = slot_task_number(task_num, task_data)
+        if number is None:
+            continue
+        task_id = f"{number}/{image}"
         skill_rows = skills_by_task.get(task_id)
         if not skill_rows:
             continue
 
-        delta = 0.15 if theory_used else 0.2
+        delta = skill_step(theory_used)
         seen: set = set()
         for skill_id in skill_rows:
             skill_key = str(skill_id)

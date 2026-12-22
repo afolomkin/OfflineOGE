@@ -18,6 +18,11 @@ from scipy.spatial.distance import pdist
 
 from app.core import test_history_repo
 from app.core.db_pool import SCREEN_TIMEOUT, read_connection
+from app.core.skill_rules import (
+    skill_step,
+    task_number as slot_task_number,
+    theory_used as slot_theory_used,
+)
 from app.core.subject_profile import current_profile
 
 PRIO_ORDER = {"высокий": 0, "высок": 0, "средний": 1, "сред": 1, "низкий": 2, "низк": 2}
@@ -98,12 +103,14 @@ def load_weekly_progress(
         tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
         state = progression[fio]
         for pos, task in tasks.items():
-            pos = str(pos)
             if not isinstance(task, dict) or task.get("is_solved", 0) != 1:
                 continue
+            number = slot_task_number(pos, task)
+            if number is None:
+                continue
             image = task.get("image", "")
-            task_id = f"{pos}/{image}"
-            delta = 0.15 if task.get("theory_used", 0) else 0.2
+            task_id = f"{number}/{image}"
+            delta = skill_step(slot_theory_used(task))
             for skill_id in task_skills_map.get(task_id, []):
                 current = float(state["skills"].get(skill_id, 0.0))
                 state["skills"][skill_id] = round(min(1.0, current + delta), 2)
@@ -231,12 +238,14 @@ def load_error_matrix(
         fio = f"{record.get('lname', '')} {record.get('fname', '')}"
         tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
         for pos, task in tasks.items():
-            pos = str(pos)
             if not isinstance(task, dict):
+                continue
+            number = slot_task_number(pos, task)
+            if number is None:
                 continue
             image = task.get("image", "")
             is_solved = task.get("is_solved", 0)
-            task_id = f"{pos}/{image}"
+            task_id = f"{number}/{image}"
             for skill_id in task_skills_map.get(task_id, []):
                 attempts[fio][skill_id] = attempts[fio].get(skill_id, 0) + 1
                 if is_solved != 1:
@@ -459,9 +468,12 @@ def load_pattern_data(
         fio = f"{record.get('lname', '')} {record.get('fname', '')}"
         tasks = record.get("tasks") if isinstance(record.get("tasks"), dict) else {}
         for pos, task in tasks.items():
-            pos = str(pos)
             if not isinstance(task, dict):
                 continue
+            number = slot_task_number(pos, task)
+            if number is None:
+                continue
+            pos = str(number)
             attempts[fio][pos].append(1 if task.get("is_solved", 0) == 1 else 0)
             time_value = _parse_task_time(task.get("time", ""))
             # Пустое или мусорное время парсер отдаёт как 0.0 — такие

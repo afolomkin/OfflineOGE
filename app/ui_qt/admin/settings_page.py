@@ -1273,7 +1273,18 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
             return default
 
     def _read_theory_level(self) -> int:
-        return self._load_int_setting("theory_perm_level", 1)
+        try:
+            status, value = settings_repo.read_int_setting(
+                self.filepath, "theory_perm_level"
+            )
+        except Exception as exc:
+            print(f"[settings] не удалось прочитать theory_perm_level: {exc}")
+            return 0
+        if status == "found" and value is not None:
+            return value
+        if status == "error":
+            print("[settings] не удалось прочитать theory_perm_level")
+        return 0
 
     def _level_description(self, level: int) -> str:
         descriptions = {

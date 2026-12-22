@@ -783,7 +783,7 @@ class TestWindow(QMainWindow):
             rl.setContentsMargins(5, 4, 5, 4)
             rl.setSpacing(6)
 
-            btn = QPushButton(str(i + 1))
+            btn = QPushButton(str(self.session.task_number(i)))
             btn.setFixedSize(46, 38)
             btn.setCursor(Qt.PointingHandCursor)
             btn.clicked.connect(lambda checked=False, i=i: self._switch_task(i))
@@ -1054,16 +1054,17 @@ class TestWindow(QMainWindow):
             else:
                 base = "empty"
             state = f"{base}_flagged" if flagged else base
-            label = f"{i + 1} ⚑" if flagged else str(i + 1)
+            number = self.session.task_number(i)
+            label = f"{number} ⚑" if flagged else str(number)
             if btn.text() != label:
                 btn.setText(label)
             if flagged:
                 status = "ответ вписан" if filled else "без ответа"
                 btn.setToolTip(
-                    f"Задание №{i + 1} · отмечено «вернуться позже» ({status})"
+                    f"Задание №{number} · отмечено «вернуться позже» ({status})"
                 )
             else:
-                btn.setToolTip(f"Перейти к заданию №{i + 1}")
+                btn.setToolTip(f"Перейти к заданию №{number}")
             if self._task_button_states[i] == state:
                 continue
             btn.setStyleSheet(self._task_button_styles[state])
@@ -1100,7 +1101,9 @@ class TestWindow(QMainWindow):
         if not flagged:
             banner.setVisible(False)
             return
-        nums = ", ".join(f"№{i + 1}" for i in flagged[:6])
+        nums = ", ".join(
+            f"№{self.session.task_number(i)}" for i in flagged[:6]
+        )
         if len(flagged) > 6:
             nums += "…"
         banner.setText(f"⚑ Вернуться позже ({len(flagged)}): {nums}")
@@ -1781,7 +1784,9 @@ class TestWindow(QMainWindow):
             yes_text = "Сдать"
         flagged = sorted(self.session.flagged_tasks)
         if flagged:
-            nums = ", ".join(f"№{i + 1}" for i in flagged)
+            nums = ", ".join(
+                f"№{self.session.task_number(i)}" for i in flagged
+            )
             question += f"\n\n⚑ Отмечены «вернуться позже»: {nums}."
         if not _ask_yes_no(
             self,

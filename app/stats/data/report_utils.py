@@ -11,6 +11,7 @@ from datetime import date, datetime
 
 from app.core import test_history_repo
 from app.core.data_manager import read_students_from_db
+from app.core.skill_rules import task_number as slot_task_number
 
 
 def fio_from_mapping(source: dict) -> str:
@@ -92,11 +93,10 @@ def collect_task_stats(records) -> dict[int, dict[str, int]]:
     stats: dict[int, dict[str, int]] = {}
     for record in records:
         for key, slot in record_tasks(record).items():
-            try:
-                number = int(key)
-            except (TypeError, ValueError):
-                continue
             if not isinstance(slot, dict):
+                continue
+            number = slot_task_number(key, slot)
+            if number is None:
                 continue
             item = stats.setdefault(number, {"solved": 0, "attempts": 0})
             item["attempts"] += 1
