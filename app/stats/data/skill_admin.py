@@ -165,10 +165,12 @@ def _test_task_items(test: dict):
     """
     slots = test.get("task_slots")
     if isinstance(slots, list):
+        theory_used = test.get("theory_used", set())
         for item in slots:
             if isinstance(item, (list, tuple)) and len(item) >= 2:
-                theory = bool(item[2]) if len(item) >= 3 else False
-                yield int(item[0]), int(item[1]), theory
+                number = int(item[0])
+                theory = bool(item[2]) if len(item) >= 3 else number in theory_used
+                yield number, int(item[1]), theory
         return
     tasks = test.get("tasks") or {}
     if isinstance(tasks, dict):
