@@ -375,7 +375,6 @@ class _TasksBulkMixin:
             if t.get("id") is not None and bool(t.get("active", 1)) != active
         ]
         if not targets:
-            self._show_toast("Нечего менять: статус уже такой")
             return
         verb = "Включить" if active else "Выключить"
         if confirm and not ask_yes_no(
@@ -424,9 +423,6 @@ class _TasksBulkMixin:
             f"Задания: {changed} "
             f"{'включено' if active else 'выключено'} в тестах"
         )
-        self._show_toast(
-            f"{'Включено' if active else 'Выключено'} заданий: {changed}"
-        )
         self._after_active_toggle()
 
     def _apply_level_to_selection(self) -> None:
@@ -438,7 +434,6 @@ class _TasksBulkMixin:
         level = self.bulk_level_spin.value()
         targets = [t for t in tasks if int(t.get("level", 0)) != level]
         if not targets:
-            self._show_toast("Уровень уже такой же")
             return
         try:
             changed = set_tasks_level(
@@ -463,11 +458,19 @@ class _TasksBulkMixin:
         if 0 <= self.current_idx < len(self.tasks):
             current = self.tasks[self.current_idx]
             if current.get("id") in {t.get("id") for t in targets}:
-                self.level_spin.setValue(level)
+                self.level_spin.blockSignals(True)
+                try:
+                    self.level_spin.setValue(level)
+                finally:
+                    self.level_spin.blockSignals(False)
+                if current is self._level_loaded_task:
+                    self._level_base = (
+                        level,
+                        self.ref_level_spin.value(),
+                    )
         self._sync_text_levels(level_updates)
         self._mark_levels_changed()
         log_action(f"Задания: уровень {level} задан для {changed}")
-        self._show_toast(f"Уровень {level} задан для заданий: {changed}")
 
     def _open_group_skill_dialog(self) -> None:
         """Присваивает один микронавык всем выделенным заданиям."""
@@ -527,9 +530,6 @@ class _TasksBulkMixin:
         # Групповое изменение сразу показываем в таблице: перечитываем
         # банк, сохраняя выделение, и применяем текущие фильтры.
         self._load_tasks(selected_paths=set(paths))
-        self._show_toast(
-            f"«{skill_name}» присвоен заданиям: {assigned} · {priority}"
-        )
 
     def _reset_levels_for_tasks(self, tasks, *, confirm: bool = False) -> None:
         """Сбрасывает уровень заданий к эталонному (выделенные или показанные)."""
@@ -539,7 +539,6 @@ class _TasksBulkMixin:
             and int(t.get("level", 0)) != int(t.get("reference_level", 0))
         ]
         if not targets:
-            self._show_toast("Уровни уже совпадают с эталонными")
             return
         if confirm and not ask_yes_no(
             self,
@@ -570,11 +569,19 @@ class _TasksBulkMixin:
         if 0 <= self.current_idx < len(self.tasks):
             current = self.tasks[self.current_idx]
             if current.get("id") in {t.get("id") for t in targets}:
-                self.level_spin.setValue(int(current.get("level", 0)))
+                self.level_spin.blockSignals(True)
+                try:
+                    self.level_spin.setValue(int(current.get("level", 0)))
+                finally:
+                    self.level_spin.blockSignals(False)
+                if current is self._level_loaded_task:
+                    self._level_base = (
+                        self.level_spin.value(),
+                        self.ref_level_spin.value(),
+                    )
         self._sync_text_levels(level_updates)
         self._mark_levels_changed()
         log_action(f"Задания: уровень сброшен к эталонному для {changed}")
-        self._show_toast(f"Уровень сброшен к эталонному: {changed}")
 
     def _move_selected_dialog(self) -> None:
         """Выбор целевого номера для массового перемещения."""
@@ -639,7 +646,6 @@ class _TasksBulkMixin:
                 continue
             movable.append((t, path, filename))
         if not movable:
-            self._show_toast("Нечего перемещать: номер уже такой же")
             return
         if not confirmed and not ask_yes_no(
             self,
@@ -743,7 +749,7 @@ class _TasksBulkMixin:
             summary += f", пропущено (совпадения имён): {skipped}"
         if errors:
             summary += f", ошибок: {len(errors)}"
-        self._show_toast(summary, error=bool(errors))
+            self._show_toast(summary, error=True)
         log_action(
             f"Задания перемещены в номер {new_num}: {len(updates)}"
             + (f", пропущено: {skipped}" if skipped else "")
@@ -788,7 +794,6 @@ class _TasksBulkMixin:
         except Exception:
             pass
         log_action(f"Удалены задания из базы (файлы сохранены): {len(deleted)}")
-        self._show_toast(f"Удалено заданий: {len(deleted)}")
 
     def _after_active_toggle(self) -> None:
         """Обновляет счётчик, а при фильтре по статусу — и список.
@@ -828,7 +833,6 @@ class _TasksBulkMixin:
             task = self.tasks[self.current_idx]
             path = task.get("image_path", "")
             self._skills_loaded_path = path
-            self.save_preview_btn.setEnabled(bool(path))
             if not path:
                 self._clear_task_skills_header()
                 return
@@ -884,8 +888,6 @@ class _TasksBulkMixin:
             self._update_task_skills_count()
         except Exception as exc:  # noqa: BLE001 — база занята или недоступна
             self._skills_loaded_path = ""
-            if hasattr(self, "save_preview_btn"):
-                self.save_preview_btn.setEnabled(False)
             self._show_toast(f"Не удалось прочитать микронавыки: {exc}", error=True)
         finally:
             table.blockSignals(False)
@@ -893,8 +895,6 @@ class _TasksBulkMixin:
     def _clear_task_skills_header(self) -> None:
         if hasattr(self, "task_skills_count_badge"):
             self.task_skills_count_badge.setText("0/0")
-        if hasattr(self, "save_preview_btn"):
-            self.save_preview_btn.setEnabled(False)
 
     def _on_task_skill_item_changed(self, item) -> None:
         if item is None or item.column() != 0:
@@ -1056,7 +1056,6 @@ class _TasksBulkMixin:
             f"Изменён микронавык «{old_name}» → «{new_name}» (ID {skill_id}, "
             f"приоритет {current_priority} → {new_priority})"
         )
-        self._show_toast(f"Микронавык «{new_name}» обновлён")
         try:
             app_bridge.skills_editor_saved.emit()
         except Exception:
@@ -1102,8 +1101,6 @@ class _TasksBulkMixin:
                 self._show_toast("Сначала выберите задание", error=True)
             return True
         if not self._skills_dirty:
-            if not quiet:
-                self._show_toast("Изменений нет")
             return True
 
         table = self.task_skills_table
@@ -1138,8 +1135,6 @@ class _TasksBulkMixin:
                 app_bridge.skills_editor_saved.emit()
             except Exception:
                 pass
-
-            message = f"Сохранено микронавыков: {len(selected)}"
             if (
                 self._skill_filter_id is not None
                 and self._skill_filter_id
@@ -1149,7 +1144,5 @@ class _TasksBulkMixin:
                 # вручную, когда пользователь закончит редактирование.
                 self._filters_dirty = True
                 self._style_refresh_table_button()
-                message += " · нажмите «Обновить»"
-            self._show_toast(message)
         return True
 

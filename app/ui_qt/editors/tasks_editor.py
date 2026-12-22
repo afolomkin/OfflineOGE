@@ -144,6 +144,13 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         self._skills_autosave_timer.setSingleShot(True)
         self._skills_autosave_timer.setInterval(500)
         self._skills_autosave_timer.timeout.connect(self._autosave_task_skills)
+        #: Уровни текущего задания: сохраняются сами, без кнопки и подсказок.
+        self._level_loaded_task = None
+        self._level_base = (0, 0)
+        self._level_autosave_timer = QTimer(self)
+        self._level_autosave_timer.setSingleShot(True)
+        self._level_autosave_timer.setInterval(500)
+        self._level_autosave_timer.timeout.connect(self._autosave_levels)
         self._build_ui()
         # Окно показывается сразу, а чтение банка идёт следующим шагом
         # цикла событий: так открытие не ждёт обхода папок с заданиями.
@@ -158,6 +165,10 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         self._refresh_text()
 
     def _build_ui(self):
+        # Новые поля уровней ещё не показывают ни одного задания: иначе
+        # первое же автосохранение записало бы нули вместо старых значений.
+        self._stop_level_autosave()
+        self._level_loaded_task = None
         central = QWidget()
         page_background(central)
         self.setCentralWidget(central)
@@ -540,16 +551,12 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         QTimer.singleShot(0, self._set_initial_splitter_sizes)
         layout.addWidget(splitter, 1)
 
-        toast_row = QHBoxLayout()
-        toast_row.setContentsMargins(0, 0, 0, 0)
-        toast_row.addStretch()
-        self.toast = QLabel("")
+        # Плашка — свободный слой поверх окна, а не строка компоновки:
+        # её показ не сдвигает таблицу и карточку, рабочее место остаётся.
+        self.toast = QLabel(central)
         self.toast.setObjectName("editorToast")
         self.toast.setAlignment(Qt.AlignCenter)
-        self.toast.setVisible(False)
-        toast_row.addWidget(self.toast)
-        toast_row.addStretch()
-        layout.addLayout(toast_row)
+        self.toast.hide()
         self._refresh_pick_button()
 
     def _set_initial_splitter_sizes(self) -> None:
@@ -592,6 +599,8 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
 
     def rebuild_ui(self) -> None:
         """Пересобирает окно после смены глобальной темы, сохраняя выбор."""
+        if not self._flush_level_changes():
+            return
         if self._skills_dirty and not self._save_task_skills(quiet=True):
             return
         selected_path = ""
@@ -644,10 +653,6 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
             if hasattr(self, "text_edit")
             else 0
         )
-        level_value = self.level_spin.value() if hasattr(self, "level_spin") else 0
-        ref_level_value = (
-            self.ref_level_spin.value() if hasattr(self, "ref_level_spin") else 0
-        )
         self._toast_timer.stop()
         if hasattr(self, "toast"):
             self.toast.hide()
@@ -688,9 +693,6 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
             cursor = self.text_edit.textCursor()
             cursor.setPosition(min(text_cursor, len(text_value)))
             self.text_edit.setTextCursor(cursor)
-        if selected_path and hasattr(self, "level_spin"):
-            self.level_spin.setValue(level_value)
-            self.ref_level_spin.setValue(ref_level_value)
         if 0 <= tab_index < self.tabs.count():
             self.tabs.setCurrentIndex(tab_index)
         if old is not None:
@@ -774,6 +776,10 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         self.level_spin = QSpinBox()
         self.level_spin.setRange(0, 3)
         self.level_spin.setFixedWidth(58)
+        self.level_spin.setToolTip(
+            "Уровень задания. Сохраняется автоматически"
+        )
+        self.level_spin.valueChanged.connect(self._on_level_value_changed)
         properties_row.addWidget(self.level_spin)
 
         ref_label = filter_label("Эталон")
@@ -782,19 +788,13 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         self.ref_level_spin = QSpinBox()
         self.ref_level_spin.setRange(0, 3)
         self.ref_level_spin.setFixedWidth(58)
+        self.ref_level_spin.setToolTip(
+            "Эталонный уровень. Сохраняется автоматически"
+        )
+        self.ref_level_spin.valueChanged.connect(self._on_level_value_changed)
         properties_row.addWidget(self.ref_level_spin)
 
         properties_row.addStretch(1)
-        self.save_preview_btn = make_button(
-            "Сохранить", "primary", "fa5s.save", parent=self,
-            height=Theme.CONTROL_HEIGHT_SM, padding="0 10px",
-        )
-        self.save_preview_btn.setToolTip(
-            "Сохранить уровень задания и отмеченные микронавыки"
-        )
-        self.save_preview_btn.setEnabled(False)
-        self.save_preview_btn.clicked.connect(self._save_preview_changes)
-        properties_row.addWidget(self.save_preview_btn)
         info_card.body.addLayout(properties_row)
 
         move_row = QHBoxLayout()
@@ -885,7 +885,10 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         return card
 
     def closeEvent(self, event):
-        """Не закрываем окно, пока несохранённые микронавыки не записаны."""
+        """Не закрываем окно, пока изменения задания не записаны."""
+        if not self._flush_level_changes():
+            event.ignore()
+            return
         self._stop_task_skills_autosave()
         if self._skills_dirty and not self._save_task_skills(quiet=True):
             event.ignore()
@@ -905,12 +908,32 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         if hasattr(self, "toast"):
             self.toast.hide()
 
+    def _place_toast(self) -> None:
+        """Ставит плашку внизу окна, не участвуя в компоновке."""
+        toast = getattr(self, "toast", None)
+        host = self.centralWidget()
+        if toast is None or host is None:
+            return
+        toast.adjustSize()
+        margin = 18
+        x = max(0, (host.width() - toast.width()) // 2)
+        y = max(0, host.height() - toast.height() - margin)
+        toast.move(x, y)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        toast = getattr(self, "toast", None)
+        if toast is not None and toast.isVisible():
+            self._place_toast()
+
     def _show_toast(self, text, error=False):
         self.toast.setText(text)
         self.toast.setProperty("error", bool(error))
         self.toast.style().unpolish(self.toast)
         self.toast.style().polish(self.toast)
         self.toast.setVisible(True)
+        self._place_toast()
+        self.toast.raise_()
         self._toast_timer.start(2800)
 
     def _mark_filters_dirty(self, *args) -> None:
@@ -940,8 +963,6 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
     def _apply_filters_now(self) -> None:
         """Применяет выбранные фильтры к таблице по кнопке."""
         self._apply_filter_and_sort(preserve_selection=True)
-        if not self._filters_dirty:
-            self._show_toast("Таблица обновлена")
 
     def _on_skill_filter_changed(self, idx):
         self._skill_filter_id = self.skill_combo.currentData()
@@ -1008,7 +1029,9 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         self._mark_filters_dirty()
 
     def _load_tasks(self, selected_path=None, selected_paths=None):
-        # Несохранённые отметки навыков применяем перед перечитыванием банка.
+        # Несохранённые правки применяем перед перечитыванием банка.
+        if not self._flush_level_changes():
+            return
         if self._skills_dirty and not self._save_task_skills(quiet=True):
             return
         all_tasks = list_tasks(_state.filepath)
@@ -1061,7 +1084,9 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
             self.cleanup_btn.setEnabled(False)
 
     def _apply_filter_and_sort(self, selected_path=None, preserve_selection=True, selected_paths=None):
-        # Отметки навыков не должны теряться при смене фильтра.
+        # Правки уровней и навыков не должны теряться при смене фильтра.
+        if not self._flush_level_changes():
+            return
         if self._skills_dirty and not self._save_task_skills(quiet=True):
             return
         self._filters_dirty = False
@@ -1362,9 +1387,6 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
             f"Задание {task.get('image_path', '')}: "
             f"{'включено' if active else 'выключено'} в тестах"
         )
-        self._show_toast(
-            f"{'Включено' if active else 'Выключено'}: {task.get('filename', '')}"
-        )
         # Обновляем счётчик «активных N из M» и, если включён фильтр
         # «только активные», убираем строку из списка — но после того,
         # как делегат закончит работу с этим элементом.
@@ -1392,6 +1414,10 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
             table.blockSignals(False)
 
     def _on_task_selected(self):
+        # Правки предыдущего задания записываем до того, как поля покажут
+        # следующее: иначе уровень, изменённый перед переключением, терялся.
+        if not self._flush_level_changes():
+            return
         idx = self.task_table.currentRow()
         if idx < 0 or idx >= len(self.tasks):
             return
@@ -1432,8 +1458,7 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
 
         self.date_label.setText(task.get("date_str", "—"))
         self.answer_label.setText(str(task.get("answer", "—")))
-        self.level_spin.setValue(int(task.get("level", 0)))
-        self.ref_level_spin.setValue(int(task.get("reference_level", 0)))
+        self._show_task_levels(task)
 
         task_num = path.split("/")[0] if "/" in path else "1"
         idx_num = self.new_task_num.findText(task_num)
@@ -1443,104 +1468,83 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         if path != self._skills_loaded_path:
             self._load_task_skills_tab()
 
+    def _show_task_levels(self, task) -> None:
+        """Показывает уровни задания и запоминает, что именно открыто."""
+        level = int(task.get("level", 0) or 0)
+        ref = int(task.get("reference_level", 0) or 0)
+        self.level_spin.blockSignals(True)
+        self.ref_level_spin.blockSignals(True)
+        try:
+            self.level_spin.setValue(level)
+            self.ref_level_spin.setValue(ref)
+        finally:
+            self.level_spin.blockSignals(False)
+            self.ref_level_spin.blockSignals(False)
+        self._level_loaded_task = task
+        self._level_base = (level, ref)
 
-    def _save_level(self, quiet: bool = False) -> bool:
-        if self.current_idx < 0:
-            if not quiet:
-                self._show_toast("Сначала выберите задание", error=True)
-            return False
-        task = self.tasks[self.current_idx]
+    def _on_level_value_changed(self, *args) -> None:
+        task = self._level_loaded_task
+        if task is None:
+            return
+        if (self.level_spin.value(), self.ref_level_spin.value()) == self._level_base:
+            return
+        self._level_autosave_timer.start()
+
+    def _stop_level_autosave(self) -> None:
+        timer = getattr(self, "_level_autosave_timer", None)
+        if timer is not None:
+            timer.stop()
+
+    def _autosave_levels(self) -> None:
+        """Тихо сохраняет уровни, не дожидаясь переключения задания."""
+        self._flush_level_changes()
+
+    def _flush_level_changes(self) -> bool:
+        """Записывает уровни открытого задания, если их меняли."""
+        self._stop_level_autosave()
+        task = self._level_loaded_task
+        if task is None:
+            return True
+        level = self.level_spin.value()
+        ref = self.ref_level_spin.value()
+        if (level, ref) == self._level_base:
+            return True
+        return self._write_task_level(task, level, ref)
+
+    def _write_task_level(self, task, level: int, ref: int) -> bool:
+        """Сохраняет уровни задания без сообщений об успехе."""
         path = task.get("image_path", "")
-        new_level = self.level_spin.value()
-        new_ref = self.ref_level_spin.value()
-        old_level = task.get("level", "—")
         task_id = task.get("id")
         if task_id is None:
-            if not quiet:
-                self._show_toast("Задание не найдено в базе", error=True)
+            self._show_toast("Задание не найдено в базе", error=True)
             return False
+        old_level = task.get("level", "—")
         try:
             # Только уровни: ответ, изменённый в другой вкладке, не трогаем.
-            set_tasks_level(
-                _state.filepath, [task_id], new_level, new_ref
-            )
-            task["level"] = str(new_level)
-            task["reference_level"] = str(new_ref)
-            # Обновляем строку таблицы, не перестраивая список
-            cell = self.task_table.item(self.current_idx, 3)
-            if cell is not None:
-                cell.setText(str(new_level))
-            self._sync_text_levels({path: (new_level, new_ref)})
-            self._mark_levels_changed()
-            if not quiet:
-                log_action(
-                    f"Изменён уровень задания {path}: {old_level} → {new_level}"
-                )
-                self._show_toast("Уровень задания обновлён")
-            return True
-        except Exception as e:
+            set_tasks_level(_state.filepath, [task_id], level, ref)
+        except Exception as e:  # noqa: BLE001 — база занята или недоступна
             self._show_toast(f"Ошибка сохранения: {e}", error=True)
             return False
-
-    def _save_preview_changes(self) -> None:
-        """Единая кнопка «Сохранить»: уровень и микронавыки задания."""
-        if not (0 <= self.current_idx < len(self.tasks)):
-            self._show_toast("Сначала выберите задание", error=True)
-            return
-        task = self.tasks[self.current_idx]
-        path = task.get("image_path", "")
-        if not path:
-            self._show_toast("Сначала выберите задание", error=True)
-            return
-
-        old_level = int(task.get("level", 0) or 0)
-        old_ref = int(task.get("reference_level", 0) or 0)
-        new_level = self.level_spin.value()
-        new_ref = self.ref_level_spin.value()
-        level_changed = new_level != old_level or new_ref != old_ref
-        skills_changed = bool(self._skills_dirty)
-        if not level_changed and not skills_changed:
-            self._show_toast("Изменений нет")
-            return
-
-        if level_changed:
-            if not self._save_level(quiet=True):
-                return
-            log_action(
-                f"Изменён уровень задания {path}: {old_level} → {new_level}"
-            )
-
-        saved_count = 0
-        needs_refresh = False
-        if skills_changed:
-            if not self._save_task_skills(quiet=True):
-                return
-            saved_count = len(self._task_skill_map.get(path, ()))
-            log_action(
-                f"Микронавыки задания {path}: сохранено {saved_count}"
-            )
-            try:
-                app_bridge.skills_editor_saved.emit()
-            except Exception:
-                pass
-            if (
-                self._skill_filter_id is not None
-                and self._skill_filter_id
-                not in self._task_skill_map.get(path, ())
-            ):
-                self._filters_dirty = True
-                self._style_refresh_table_button()
-                needs_refresh = True
-
-        parts = []
-        if level_changed:
-            parts.append("уровень")
-        if skills_changed:
-            parts.append(f"микронавыки ({saved_count})")
-        message = "Сохранено: " + " · ".join(parts)
-        if needs_refresh:
-            message += " · нажмите «Обновить»"
-        self._show_toast(message)
+        task["level"] = str(level)
+        task["reference_level"] = str(ref)
+        self._level_base = (level, ref)
+        row = next(
+            (
+                index
+                for index, item in enumerate(self.tasks)
+                if item is task or item.get("id") == task_id
+            ),
+            -1,
+        )
+        if row >= 0:
+            cell = self.task_table.item(row, 3)
+            if cell is not None:
+                cell.setText(str(level))
+        self._sync_text_levels({path: (level, ref)})
+        self._mark_levels_changed()
+        log_action(f"Изменён уровень задания {path}: {old_level} → {level}")
+        return True
 
     def _move_task(self):
         if self.current_idx < 0:
@@ -1555,7 +1559,6 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
         old_num, filename = norm_old_path.split("/", 1)
         new_num = self.new_task_num.currentText().strip()
         if new_num == old_num:
-            self._show_toast("Номер задания не изменился")
             return
         if not ask_yes_no(
             self,
@@ -1673,7 +1676,6 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
                 app_bridge.tasks_editor_saved.emit()
             except Exception:
                 pass
-            self._show_toast(f"Перемещено: {old_num}/{filename} → {new_num}/{filename}")
             log_action(
                 f"Задание перемещено: {old_num}/{filename} → {new_num}/{filename}"
             )
@@ -1760,11 +1762,12 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
                 error=True,
             )
             return
+        if not self._flush_level_changes():
+            return
         text = self.text_edit.toPlainText()
         # Ничего не правили — перезаписывать таблицу незачем. Раньше такое
         # нажатие «Сохранить» откатывало уровни, изменённые в соседней вкладке.
         if self._text_baseline and self._index_text(text) == self._text_baseline:
-            self._show_toast("Текст не менялся — применять нечего")
             return
         line_count = sum(1 for line in text.splitlines() if line.strip())
         if not ask_yes_no(
@@ -1792,12 +1795,6 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
             if merged:
                 details += f"; сохранено изменений из других вкладок: {merged}"
             log_action("Сохранено массовое редактирование заданий" + details)
-            if skipped:
-                self._show_toast(
-                    f"Сохранено. Пропущено строк без файлов: {skipped}"
-                )
-            else:
-                self._show_toast("Изменения сохранены в database.db")
         except Exception as e:
             self._show_toast(f"Ошибка сохранения: {e}", error=True)
 
@@ -1806,7 +1803,6 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
             task for task in self.all_tasks if not task.get("file_exists", True)
         ]
         if not missing:
-            self._show_toast("Заданий без файлов нет")
             return
 
         preview = "\n".join(task.get("image_path", "") for task in missing[:10])
@@ -1831,7 +1827,6 @@ class TasksEditorQt(_TasksBulkMixin, QMainWindow):
             self._refresh_text()
             self._load_tasks()
             log_action(f"Удалены задания без файлов: {len(deleted)}")
-            self._show_toast(f"Удалено заданий без файлов: {len(deleted)}")
         except Exception as e:
             self._show_toast(f"Ошибка удаления: {e}", error=True)
 
