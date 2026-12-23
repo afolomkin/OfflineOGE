@@ -22,6 +22,7 @@ import atexit
 import os
 import sys
 import time
+import zlib
 
 from PySide6.QtCore import (
     QBuffer,
@@ -184,6 +185,8 @@ class _RemoteWorker(QObject):
 
     #: Сколько секунд считаем запрос живым по обновлению его файла.
     SESSION_GRACE_S = 10.0
+    #: Как часто принудительно обновлять статичный кадр для проверки связи.
+    FRAME_KEEPALIVE_S = 4.0
 
     session_read = Signal(object)
     frame_written = Signal(bool, str)
@@ -196,6 +199,9 @@ class _RemoteWorker(QObject):
         super().__init__()
         self._last_session_mtime = 0.0
         self._last_session_seen = 0.0
+        self._last_frame_digest: int | None = None
+        self._last_frame_sent_at = 0.0
+        self._last_strokes_stat: tuple[float, int] | None = None
 
     # ------------------------------------------------------------- запрос
     @Slot(str, str)
@@ -284,6 +290,14 @@ class _RemoteWorker(QObject):
         return f"до конца запроса {left:.0f} с"
 
     # -------------------------------------------------------------- кадры
+    @staticmethod
+    def _frame_digest(image: QImage) -> int:
+        """Быстрый отпечаток кадра для пропуска неизменных экранов."""
+        thumb = image.scaled(
+            64, 36, Qt.IgnoreAspectRatio, Qt.FastTransformation
+        ).convertToFormat(QImage.Format_Grayscale8)
+        return zlib.crc32(bytes(thumb.constBits()))
+
     @Slot(object, str, str, int, int)
     def save_frame(
         self,
@@ -298,8 +312,16 @@ class _RemoteWorker(QObject):
             if not isinstance(image, QImage) or image.isNull():
                 self.frame_written.emit(False, "пустой кадр окна")
                 return
+            now = time.monotonic()
+            digest = self._frame_digest(image)
+            if (
+                digest == self._last_frame_digest
+                and now - self._last_frame_sent_at < self.FRAME_KEEPALIVE_S
+            ):
+                self.frame_written.emit(True, "skipped")
+                return
             if image.width() > max_width:
-                image = image.scaledToWidth(max_width, Qt.SmoothTransformation)
+                image = image.scaledToWidth(max_width, Qt.FastTransformation)
             buffer = QBuffer()
             buffer.open(QIODevice.WriteOnly)
             try:
@@ -316,6 +338,8 @@ class _RemoteWorker(QObject):
                     False, "не удалось записать кадр в папку данных"
                 )
                 return
+            self._last_frame_digest = digest
+            self._last_frame_sent_at = now
         except Exception as exc:  # noqa: BLE001 — фон не должен падать
             self.frame_written.emit(False, f"кадр не записан: {_describe(exc)}")
             return
@@ -326,17 +350,24 @@ class _RemoteWorker(QObject):
         """Читает рисунок администратора вместе с признаком изменения."""
         path = remote_assist.strokes_path(base_path, instance_id)
         try:
-            mtime = os.path.getmtime(path)
-            size = os.path.getsize(path)
+            stat = os.stat(path)
+            mtime = stat.st_mtime
+            size = stat.st_size
         except OSError as exc:
+            self._last_strokes_stat = None
             # Файла нет или папка недоступна — рисунок просто снимаем.
             self.strokes_read.emit({"missing": True, "reason": _describe(exc)})
+            return
+        stat_key = (mtime, size)
+        if stat_key == self._last_strokes_stat:
+            self.strokes_read.emit({"missing": False, "unchanged": True})
             return
         data = remote_assist.read_json(path)
         if data is None:
             # Файл переписывается прямо сейчас — подождём следующий такт.
             self.strokes_read.emit({"missing": False, "strokes": None})
             return
+        self._last_strokes_stat = stat_key
         try:
             changed_at = float(data.get("updated_at") or 0)
         except (TypeError, ValueError):
@@ -354,6 +385,9 @@ class _RemoteWorker(QObject):
     @Slot(str, str)
     def stop_session(self, base_path: str, instance_id: str) -> None:
         """Убирает файлы закончившегося просмотра."""
+        self._last_frame_digest = None
+        self._last_frame_sent_at = 0.0
+        self._last_strokes_stat = None
         self._drop_session_files(base_path, instance_id)
 
     @Slot(str, str, bool)
@@ -385,7 +419,11 @@ class RemoteAssistController(QObject):
     POLL_MS = 2000
     #: Пока просмотр не запрошен, папку проверяем чуть реже: сеть не дёргаем.
     IDLE_POLL_MS = 3000
+    #: Как часто проверять рисунок администратора во время активного просмотра.
+    STROKES_POLL_MS = 350
     REPORT_MS = 2000
+    #: Когда кадры уже стабильно уходят, client.json не нужно переписывать каждые 2 с.
+    ACTIVE_OK_REPORT_MS = 15_000
     #: В простое (просмотр не идёт) не перезаписываем client.json каждые 3 с.
     IDLE_REPORT_MS = 30_000
 
@@ -452,6 +490,10 @@ class RemoteAssistController(QObject):
         self._capture_timer.setInterval(remote_assist.DEFAULT_INTERVAL_MS)
         self._capture_timer.timeout.connect(self._capture_slot)
 
+        self._strokes_timer = QTimer(self)
+        self._strokes_timer.setInterval(self.STROKES_POLL_MS)
+        self._strokes_timer.timeout.connect(self._refresh_strokes)
+
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(self.IDLE_POLL_MS)
         self._poll_timer.timeout.connect(self._poll_slot)
@@ -474,6 +516,7 @@ class RemoteAssistController(QObject):
         if not enabled:
             self._poll_timer.stop()
             self._capture_timer.stop()
+            self._strokes_timer.stop()
             self._stop()
             return
         self._poll_timer.setInterval(self.IDLE_POLL_MS)
@@ -539,7 +582,9 @@ class RemoteAssistController(QObject):
             self._strokes_key = None
             self._poll_timer.setInterval(self.POLL_MS)
             self._capture_timer.start()
+            self._strokes_timer.start()
             self._capture()
+            self._refresh_strokes()
         # Подтверждение отправляем до снятия кадра и повторяем, пока не
         # запишется: иначе сбой кадра оставляет администратора без ответа.
         self._send_ack()
@@ -590,7 +635,12 @@ class RemoteAssistController(QObject):
         if not base or not self.instance_id:
             return
         now = time.monotonic()
-        interval_ms = self.REPORT_MS if session_seen else self.IDLE_REPORT_MS
+        if not session_seen:
+            interval_ms = self.IDLE_REPORT_MS
+        elif self._frames_sent > 0 and not self._last_error:
+            interval_ms = self.ACTIVE_OK_REPORT_MS
+        else:
+            interval_ms = self.REPORT_MS
         if now - self._last_report < interval_ms / 1000:
             return
         self._last_report = now
@@ -623,6 +673,7 @@ class RemoteAssistController(QObject):
         self._frames_sent = 0
         self._last_error = ""
         self._capture_timer.stop()
+        self._strokes_timer.stop()
         self._session = {}
         self._strokes_key = None
         self._overlay.set_strokes([])
@@ -677,7 +728,6 @@ class RemoteAssistController(QObject):
 
         self._overlay.set_target(target)
         self._overlay.refresh_geometry()
-        self._refresh_strokes()
 
     def _frame_params(self) -> tuple[int, int]:
         try:
@@ -698,10 +748,13 @@ class RemoteAssistController(QObject):
         if not ok:
             self._last_error = error or "кадр не записан"
             return
-        self._frames_sent += 1
+        if error != "skipped":
+            self._frames_sent += 1
         self._last_error = ""
 
     def _refresh_strokes(self) -> None:
+        if not self._active or not self._enabled:
+            return
         if self._strokes_pending:
             return
         if not self.base_path or not self.instance_id:
@@ -712,6 +765,8 @@ class RemoteAssistController(QObject):
     def _on_strokes_read(self, payload) -> None:
         self._strokes_pending = False
         if not self._active or not isinstance(payload, dict):
+            return
+        if payload.get("unchanged"):
             return
         if payload.get("missing"):
             if self._strokes_key is not None:
