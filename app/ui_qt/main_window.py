@@ -54,6 +54,7 @@ from app.ui_qt.design.widgets import (
 from app.ui_qt.theme import Theme
 from app.ui_qt.student.cabinet import StudentProfilePage
 from app.ui_qt.student.picker import StudentPickerDialog
+from app.ui_qt.online_student import OnlineStudentSession
 from app.ui_qt.remote_assist import RemoteAssistController
 from app.ui_qt.testing_view import TestingView
 from app.ui_qt import new_year as ui_new_year
@@ -564,6 +565,8 @@ class MainWindow(QMainWindow):
         # Удалённый просмотр экрана: включается только по запросу администратора.
         self._remote_assist = RemoteAssistController(self)
         self._remote_assist.shutdown_requested.connect(self._on_remote_shutdown)
+        # Онлайн-помощь через интернет по 6-значному коду (включается учеником).
+        self._online_assist = OnlineStudentSession(self)
 
     # ----------------------------------------------------- автооткат уровней
     def _start_auto_rollback(self) -> None:
@@ -951,6 +954,7 @@ class MainWindow(QMainWindow):
             ("home", "Главная", "fa5s.home"),
             ("profile", "Мой прогресс", "fa5s.user-graduate"),
             ("testing", "Тестирование", "fa5s.play-circle"),
+            ("online_help", "Онлайн-помощь", "fa5s.headset"),
             ("stats", "Статистика", "fa5s.chart-bar"),
             ("admin", "Администратор", "fa5s.cog"),
         ]
@@ -990,6 +994,15 @@ class MainWindow(QMainWindow):
         if key == "testing":
             self.stacked.setCurrentWidget(self.testing_panel)
             self.testing_panel._load_students()
+            return
+        if key == "online_help":
+            self.open_online_help()
+            current = "home"
+            if self._cabinet_open:
+                current = "profile"
+            elif self.stacked.currentWidget() is self.testing_panel:
+                current = "testing"
+            self.sidebar.set_current(current)
             return
         if key == "stats":
             self._open_stats_window()
@@ -1288,9 +1301,21 @@ class MainWindow(QMainWindow):
                 remote.stop()
             except Exception:
                 pass
+        online = getattr(self, "_online_assist", None)
+        if online is not None:
+            try:
+                online.shutdown()
+            except Exception:
+                pass
         filepath = _state.filepath
         if filepath:
             presence.remove_entry(filepath, self._presence_instance)
+
+    def open_online_help(self, parent: QWidget | None = None) -> None:
+        """Открывает окно 6-значного кода онлайн-помощи через интернет."""
+        online = getattr(self, "_online_assist", None)
+        if online is not None:
+            online.show_dialog(parent or self)
 
     def _open_stats_window(self):
         """Открыть Qt-статистику (основной вход по клику на вкладку)."""

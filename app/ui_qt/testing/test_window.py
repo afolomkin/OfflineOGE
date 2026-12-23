@@ -417,11 +417,61 @@ class TestWindow(QMainWindow):
         self.timer_label.setStyleSheet(self._timer_qss(Theme.TEXT_PRIMARY))
         layout.addWidget(self.timer_label)
 
+        self.online_help_btn = make_button(
+            "Помощь", "secondary", "fa5s.headset", height=36
+        )
+        self.online_help_btn.setToolTip(
+            "Показать 6-значный код для онлайн-помощи учителя через интернет"
+        )
+        self.online_help_btn.clicked.connect(self._open_online_help)
+        layout.addWidget(self.online_help_btn)
+        QTimer.singleShot(0, self._bind_online_help_badge)
+
         exit_btn = make_button("Выйти", "ghost", "fa5s.sign-out-alt", height=36)
         exit_btn.setToolTip("Выйти из теста без сохранения")
         exit_btn.clicked.connect(self.close)
         layout.addWidget(exit_btn)
         return bar
+
+    def _find_online_session(self):
+        win = self.window()
+        session = getattr(win, "_online_assist", None)
+        if session is not None:
+            return session
+        for top in QApplication.topLevelWidgets():
+            session = getattr(top, "_online_assist", None)
+            if session is not None:
+                return session
+        return None
+
+    def _bind_online_help_badge(self) -> None:
+        session = self._find_online_session()
+        if session is None:
+            return
+        try:
+            session.active_changed.connect(self._sync_online_help_badge)
+            self._sync_online_help_badge(session.is_running)
+        except Exception:
+            pass
+
+    def _sync_online_help_badge(self, active: bool) -> None:
+        btn = getattr(self, "online_help_btn", None)
+        if btn is None:
+            return
+        try:
+            if active:
+                btn.setText("Помощь • онлайн")
+                restyle_button(btn, "primary")
+            else:
+                btn.setText("Помощь")
+                restyle_button(btn, "secondary")
+        except RuntimeError:
+            pass
+
+    def _open_online_help(self) -> None:
+        session = self._find_online_session()
+        if session is not None:
+            session.show_dialog(self)
 
     def _timer_qss(self, color: str) -> str:
         return (

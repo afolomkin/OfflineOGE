@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core import computer_names, presence, remote_assist
 from app.core.action_log import log_action
+from app.ui_qt.admin.online_view import OnlineTeacherWindow
 from app.ui_qt.admin.remote_view import RemoteViewWindow
 from app.ui_qt.design.widgets import (
     Card,
@@ -118,6 +119,7 @@ class PresencePage(QWidget):
         page_background(self)
         self._entries: list[presence.PresenceEntry] = []
         self._remote_window: RemoteViewWindow | None = None
+        self._online_window: OnlineTeacherWindow | None = None
         self._loader = SingleFlightLoader(self)
         self._refresh_seq = 0
         self._timer = QTimer(self)
@@ -159,6 +161,16 @@ class PresencePage(QWidget):
         )
         self.view_btn.clicked.connect(self._open_remote)
         header.layout().addWidget(self.view_btn)
+
+        self.online_btn = make_button(
+            "По коду (интернет)", "primary", "fa5s.globe"
+        )
+        self.online_btn.setToolTip(
+            "Подключиться к домашнему компьютеру ученика через интернет по 6-значному коду: "
+            "просмотр экрана, пометки пером, указка и управление программой."
+        )
+        self.online_btn.clicked.connect(self._open_online_assist)
+        header.layout().addWidget(self.online_btn)
         layout.addWidget(header)
 
         chips = QHBoxLayout()
@@ -508,6 +520,23 @@ class PresencePage(QWidget):
     def _on_remote_destroyed(self, *_args) -> None:
         self._remote_window = None
 
+    def _open_online_assist(self) -> None:
+        if self._online_window is not None:
+            self._online_window.show()
+            self._online_window.raise_()
+            self._online_window.activateWindow()
+            return
+        window = OnlineTeacherWindow(self)
+        window.setAttribute(Qt.WA_DeleteOnClose, True)
+        window.destroyed.connect(self._on_online_destroyed)
+        self._online_window = window
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
+    def _on_online_destroyed(self, *_args) -> None:
+        self._online_window = None
+
     def closeEvent(self, event) -> None:  # noqa: N802
         self._timer.stop()
         if self._remote_window is not None:
@@ -516,6 +545,12 @@ class PresencePage(QWidget):
             except Exception:
                 pass
             self._remote_window = None
+        if self._online_window is not None:
+            try:
+                self._online_window.close()
+            except Exception:
+                pass
+            self._online_window = None
         super().closeEvent(event)
 
 
