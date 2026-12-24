@@ -123,6 +123,7 @@ class TestWindow(QMainWindow):
 
     closed = Signal()
     practice_mistakes_requested = Signal(object)
+    _autosave_finished = Signal(bool, float, str)
 
     #: Период фонового автосохранения и пауза после последней правки.
     #: Автосохранение пишет на локальный диск, поэтому частые записи дешевы,
@@ -210,6 +211,12 @@ class TestWindow(QMainWindow):
         self._last_autosave_at = 0.0
         #: Отложенный повтор автосохранения, если запись шла слишком часто.
         self._autosave_pending = False
+        #: Фоновая запись автосейва уже выполняется.
+        self._autosave_in_flight = False
+        self._autosave_io_lock = threading.Lock()
+        self._autosave_finished.connect(
+            self._on_autosave_finished, Qt.QueuedConnection
+        )
         #: Последнее сообщение о сбое сохранения: не показываем его повторно,
         #: пока проблема не исчезнет.
         self._save_problem = ""
@@ -329,6 +336,7 @@ class TestWindow(QMainWindow):
         self._newyear.set_anchors(
             canvas_card=getattr(self, "canvas_card", None),
             sidebar=getattr(self, "_answers_sidebar", None),
+            canvas=getattr(self, "canvas", None),
         )
         answers = getattr(self.session, "answers", None) or []
         answered = sum(1 for ans in answers if str(ans or "").strip())
@@ -1418,10 +1426,21 @@ class TestWindow(QMainWindow):
             debounce.start()
 
     def _autosave(self) -> None:
-        """Тихо пишет ответы и рисунки в локальное автосохранение ученика."""
+        """Тихо пишет ответы и рисунки в локальное автосохранение ученика (в фоне)."""
         if self._finished or self._closing or not self._dirty:
             return
         if not self._can_autosave():
+            return
+        if self._autosave_in_flight:
+            return
+
+        # Если ученик прямо сейчас ведёт линию пером — не дёргаем холст и диск
+        # посреди штриха, а откладываем запись до отпускания пера.
+        canvas = getattr(self, "canvas", None)
+        if canvas is not None and canvas.is_actively_drawing():
+            if not self._autosave_pending:
+                self._autosave_pending = True
+                QTimer.singleShot(1500, self._autosave_deferred)
             return
 
         # Не чаще одного раза в AUTOSAVE_MIN_INTERVAL_S: правка каждого поля
@@ -1438,22 +1457,61 @@ class TestWindow(QMainWindow):
 
         self._persist_canvas()
         lost, away = self._focus_stats()
-        try:
-            saved = self.session.autosave(
-                focus_lost_count=lost,
-                focus_away_seconds=away,
-                focus_by_task=self._focus_stats_by_task(),
-            )
-        except Exception as ex:  # noqa: BLE001 — автосейв не прерывает тест
+        snapshot = self.session.prepare_autosave_snapshot(
+            focus_lost_count=lost,
+            focus_away_seconds=away,
+            focus_by_task=self._focus_stats_by_task(),
+        )
+        if snapshot is None:
+            return
+
+        student_key, payload, total_spent = snapshot
+        self._dirty = False
+        self._autosave_in_flight = True
+        lock = self._autosave_io_lock
+        sig = self._autosave_finished
+
+        def _worker() -> None:
+            err_msg = ""
+            saved = False
+            with lock:
+                if not (self._finished or self._closing):
+                    try:
+                        saved = pending_sessions.save_autosave(
+                            student_key, payload
+                        )
+                    except Exception as ex:  # noqa: BLE001
+                        err_msg = str(ex)
+            try:
+                sig.emit(bool(saved), float(total_spent), err_msg)
+            except RuntimeError:
+                pass
+
+        threading.Thread(
+            target=_worker, name="test-autosave", daemon=True
+        ).start()
+
+    def _on_autosave_finished(
+        self, saved: bool, total_spent: float, err_msg: str
+    ) -> None:
+        self._autosave_in_flight = False
+        if self._finished or self._closing:
+            return
+        if err_msg:
+            self._dirty = True
             message = log_ui_error(
-                "Не удалось автосохранить ответы ученика", ex, show=True
+                "Не удалось автосохранить ответы ученика",
+                RuntimeError(err_msg),
+                show=True,
             )
             self._notify_save_problem(message)
             return
         if saved:
+            self.session.commit_autosave_time(total_spent)
             self._last_autosave_at = time.monotonic()
-            self._dirty = False
             self._clear_save_problem()
+        else:
+            self._dirty = True
 
     def _autosave_deferred(self) -> None:
         """Повтор автосохранения, отложенный из-за минимального интервала."""
@@ -1470,6 +1528,10 @@ class TestWindow(QMainWindow):
             timer = getattr(self, name, None)
             if timer is not None:
                 timer.stop()
+        # Дожидаемся окончания текущей фоновой записи, чтобы она не перезаписала
+        # или не воскресила файл после сдачи / отложения теста.
+        with self._autosave_io_lock:
+            pass
 
     def _notify_save_problem(self, text: str) -> None:
         """Показывает сбой сохранения без модального окна.

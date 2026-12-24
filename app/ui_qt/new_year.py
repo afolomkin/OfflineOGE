@@ -32,8 +32,8 @@ import random
 import time
 from dataclasses import dataclass
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QRadialGradient, QRegion
 from PySide6.QtWidgets import QApplication, QWidget
 
 from app.core import settings_repo
@@ -228,6 +228,9 @@ class NewYearOverlay(QWidget):
         self._anchor = 0.4
         self._canvas_card: QWidget | None = None
         self._sidebar: QWidget | None = None
+        self._canvas: QWidget | None = None
+        self._tick_seq = 0
+        self._prev_dirty_region: QRegion | None = None
         self._cheered = False
         self._answered = 0
         self._total = 0
@@ -266,10 +269,12 @@ class NewYearOverlay(QWidget):
         *,
         canvas_card: QWidget | None = None,
         sidebar: QWidget | None = None,
+        canvas: QWidget | None = None,
     ) -> None:
         """Привязывает дорожку, лестницу и гирлянду к карточке задания и панели ответов."""
         self._canvas_card = canvas_card
         self._sidebar = sidebar
+        self._canvas = canvas
         self.update()
 
     def set_progress(self, answered: int, total: int) -> None:
@@ -464,11 +469,57 @@ class NewYearOverlay(QWidget):
             else:
                 self._anchor = self._rng.uniform(0.86, 0.94)
 
+    def _active_dirty_region(self, *, include_garland: bool) -> QRegion:
+        """Локальная область анимации, чтобы не перерисовывать весь холст теста 25 раз/с."""
+        region = QRegion()
+        w, h = self.width(), self.height()
+        if w <= 0 or h <= 0:
+            return region
+        if include_garland and self._total > 0:
+            strip = self._card_top_strip()
+            if strip is not None:
+                region |= strip.adjusted(-16.0, -14.0, 16.0, 18.0).toAlignedRect()
+        if self._mode == "scene" or self._hop_left > 0.0:
+            fig_h = self._figure_height()
+            ground = self._ground()
+            left, right = self._track()
+            if self._scene == "ladder":
+                ladder_h = max(90.0, min(170.0, h * 0.17))
+                top_y = ground - ladder_h - fig_h - 32.0
+            else:
+                top_y = ground - fig_h * 1.45 - 24.0
+            band = QRectF(
+                max(0.0, left - fig_h * 1.2 - 24.0),
+                max(0.0, top_y),
+                min(float(w), (right - left) + fig_h * 2.4 + 48.0),
+                min(float(h), ground - max(0.0, top_y) + 28.0),
+            )
+            region |= band.toAlignedRect()
+        if self._bursts:
+            bx1 = min(p.x - p.size - 10.0 for p in self._bursts)
+            by1 = min(p.y - p.size - 10.0 for p in self._bursts)
+            bx2 = max(p.x + p.size + 10.0 for p in self._bursts)
+            by2 = max(p.y + p.size + 10.0 for p in self._bursts)
+            region |= QRectF(bx1, by1, bx2 - bx1, by2 - by1).toAlignedRect()
+        return region
+
     def _advance(self) -> None:
         if not self._enabled:
             return
+        # Пока ученик ведёт линию пером по черновику, не конкурируем с ним за
+        # перерисовку окна теста — анимация плавно продолжится после отпускания мыши.
+        canvas = self._canvas
+        if canvas is not None:
+            is_drawing = getattr(canvas, "is_actively_drawing", None)
+            if callable(is_drawing) and is_drawing():
+                return
+
+        self._tick_seq += 1
         dt = self.FRAME_MS / 1000.0
         self._elapsed += dt
+        was_animating = (
+            self._mode != "idle" or bool(self._bursts) or self._hop_left > 0.0
+        )
         if self._hop_left > 0.0:
             self._hop_left = max(0.0, self._hop_left - dt)
         if self._bursts:
@@ -497,7 +548,21 @@ class NewYearOverlay(QWidget):
                 self._t = 0.0
                 self._last_santa_rect = None
                 self._pause = self._rng.uniform(PAUSE_MIN, PAUSE_MAX)
-        self.update()
+
+        now_animating = (
+            self._mode != "idle" or bool(self._bursts) or self._hop_left > 0.0
+        )
+        garland_pulse = self._answered > 0 and (self._tick_seq % 4 == 0)
+        if not now_animating and not was_animating and not garland_pulse:
+            return
+
+        current_region = self._active_dirty_region(include_garland=garland_pulse)
+        dirty = QRegion(current_region)
+        if self._prev_dirty_region is not None:
+            dirty |= self._prev_dirty_region
+        self._prev_dirty_region = current_region if now_animating else None
+        if not dirty.isEmpty():
+            self.update(dirty)
 
     # ------------------------------------------------------------- геометрия
     def _card_top_strip(self) -> QRectF | None:

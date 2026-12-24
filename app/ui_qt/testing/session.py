@@ -372,11 +372,27 @@ class TestSession:
         if known is None:
             known = {tuple(stroke) for stroke in seen}
             self._seen_index[index] = known
-        for stroke in strokes or []:
+        if not hasattr(self, "_noted_cursor"):
+            self._noted_cursor: dict[int, tuple[int, tuple | None]] = {}
+        items = strokes or []
+        prev_len, prev_last = self._noted_cursor.get(index, (0, None))
+        cur_len = len(items)
+        if (
+            cur_len >= prev_len
+            and (prev_len == 0 or tuple(items[prev_len - 1]) == prev_last)
+        ):
+            tail = items[prev_len:]
+        else:
+            tail = items
+        for stroke in tail:
             item = tuple(stroke)
             if item not in known:
                 seen.append(item)
                 known.add(item)
+        self._noted_cursor[index] = (
+            cur_len,
+            tuple(items[cur_len - 1]) if cur_len > 0 else None,
+        )
 
     def _load_student_meta(self) -> None:
         self.student_id = 0
@@ -727,6 +743,38 @@ class TestSession:
         except Exception as ex:
             log_ui_error("Не удалось записать автосохранение ответов", ex)
             return False
+
+    def prepare_autosave_snapshot(
+        self,
+        focus_lost_count: int | None = None,
+        focus_away_seconds: float | None = None,
+        focus_by_task: dict | list | None = None,
+    ) -> tuple[str, dict, float] | None:
+        """Собирает неизменяемый снимок сессии для записи автосейва в фоновом потоке."""
+        if self.finished or self.no_save or self.practice:
+            return None
+        self._accumulate()
+        total = self.elapsed_total()
+        if focus_lost_count is not None:
+            self.focus_lost_count = max(0, int(focus_lost_count))
+        if focus_away_seconds is not None:
+            self.focus_away_seconds = max(0.0, float(focus_away_seconds))
+        if focus_by_task is not None:
+            self._set_focus_by_task(focus_by_task)
+        payload = self._session_payload(
+            include_drawings=True, total_spent=total
+        )
+        return (self.student_key, payload, total)
+
+    def commit_autosave_time(self, total: float) -> None:
+        """Фиксирует отметку времени после успешного фонового автосохранения."""
+        if self.finished:
+            return
+        self.total_spent_before = total
+        self.start_time = time.perf_counter()
+        _state.task_elapsed_time = {
+            i: self.per_task_seconds[i] for i in range(self.total_tasks)
+        }
 
     def autosave(
         self,

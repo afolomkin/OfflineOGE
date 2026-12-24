@@ -148,6 +148,8 @@ class TaskCanvas(QWidget):
         self._compact = False
 
         self._strokes: list[tuple] = []
+        self._strokes_ref_bbox: tuple[float, float, float, float] | None = None
+        self._strokes_bbox_dirty = False
         self._coord_size: QSize | None = None
         self._stroke_overlay: QPixmap | None = None
         self._stroke_overlay_key: tuple | None = None
@@ -343,6 +345,15 @@ class TaskCanvas(QWidget):
     def tool(self) -> str:
         return self._tool
 
+    def is_actively_drawing(self) -> bool:
+        """Идёт ли прямо сейчас жест рисования, стирания или сдвига холста."""
+        return bool(
+            self._pending_snapshot is not None
+            or self._erasing
+            or self._panning
+            or self._line_start is not None
+        )
+
     def strokes(self) -> list[tuple]:
         return list(self._strokes)
 
@@ -352,6 +363,8 @@ class TaskCanvas(QWidget):
         coord_size: tuple[int, int] | QSize | None = None,
     ) -> None:
         self._strokes = self._clean(strokes)
+        self._strokes_ref_bbox = None
+        self._strokes_bbox_dirty = bool(self._strokes)
         if coord_size is not None:
             if isinstance(coord_size, QSize):
                 size = coord_size
@@ -376,6 +389,8 @@ class TaskCanvas(QWidget):
             return
         self._push_undo()
         self._strokes = []
+        self._strokes_ref_bbox = None
+        self._strokes_bbox_dirty = False
         self._last_point = None
         self._invalidate_stroke_overlay()
         self.update()
@@ -484,6 +499,8 @@ class TaskCanvas(QWidget):
             return False
         self._redo.append(list(self._strokes))
         self._strokes = self._undo.pop()
+        self._strokes_ref_bbox = None
+        self._strokes_bbox_dirty = bool(self._strokes)
         self._last_point = None
         self._line_start = None
         self._line_end = None
@@ -498,6 +515,8 @@ class TaskCanvas(QWidget):
             return False
         self._undo.append(list(self._strokes))
         self._strokes = self._redo.pop()
+        self._strokes_ref_bbox = None
+        self._strokes_bbox_dirty = bool(self._strokes)
         self._last_point = None
         self._line_start = None
         self._line_end = None
@@ -654,30 +673,64 @@ class TaskCanvas(QWidget):
             self._scaled_key = key
         return self._scaled
 
+    def _get_ref_bbox(self) -> tuple[float, float, float, float] | None:
+        """Габариты штрихов в эталонных координатах за O(1) при рисовании."""
+        if not self._strokes:
+            self._strokes_ref_bbox = None
+            self._strokes_bbox_dirty = False
+            return None
+        if not self._strokes_bbox_dirty and self._strokes_ref_bbox is not None:
+            return self._strokes_ref_bbox
+        x1 = y1 = math.inf
+        x2 = y2 = -math.inf
+        for stroke in self._strokes:
+            sx1, sy1, sx2, sy2 = stroke[:4]
+            if sx1 < x1:
+                x1 = sx1
+            if sx2 < x1:
+                x1 = sx2
+            if sx1 > x2:
+                x2 = sx1
+            if sx2 > x2:
+                x2 = sx2
+            if sy1 < y1:
+                y1 = sy1
+            if sy2 < y1:
+                y1 = sy2
+            if sy1 > y2:
+                y2 = sy1
+            if sy2 > y2:
+                y2 = sy2
+        if math.isfinite(x1) and math.isfinite(y1):
+            self._strokes_ref_bbox = (x1, y1, x2, y2)
+        else:
+            self._strokes_ref_bbox = None
+        self._strokes_bbox_dirty = False
+        return self._strokes_ref_bbox
+
     def _overlay_rect(self, coord_size: QSize) -> QRectF:
         """Кусок окна, который должен покрывать кэш штрихов.
 
         Штрихи могут выходить за пределы холста: при уменьшенном масштабе
         или сдвинутой картинке ученик рисует по всему видимому полю. Поэтому
         слой расширяется по габаритам штрихов, а не только по виджету.
+        Внешние границы квантуются шагом 256 px, чтобы ведение пера за краем
+        холста не пересоздавало кэш QPixmap на каждый пиксель движения мыши.
         """
         rect = QRectF(0.0, 0.0, float(self.width()), float(self.height()))
-        if self._strokes:
+        bbox = self._get_ref_bbox()
+        if bbox is not None:
             sx, sy, ox, oy = self._coord_map(coord_size)
-            x1 = y1 = math.inf
-            x2 = y2 = -math.inf
-            for stroke in self._strokes:
-                ax = stroke[0] * sx + ox
-                ay = stroke[1] * sy + oy
-                bx = stroke[2] * sx + ox
-                by = stroke[3] * sy + oy
-                x1 = min(x1, ax, bx)
-                x2 = max(x2, ax, bx)
-                y1 = min(y1, ay, by)
-                y2 = max(y2, ay, by)
-            if math.isfinite(x1) and math.isfinite(y1):
-                rect = rect.united(QRectF(x1, y1, x2 - x1, y2 - y1))
-        # Запас, чтобы не пересоздавать слой из-за каждого штриха у края.
+            ax = bbox[0] * sx + ox
+            ay = bbox[1] * sy + oy
+            bx = bbox[2] * sx + ox
+            by = bbox[3] * sy + oy
+            tile = 256.0
+            qx1 = math.floor(min(ax, bx) / tile) * tile
+            qy1 = math.floor(min(ay, by) / tile) * tile
+            qx2 = math.ceil(max(ax, bx) / tile) * tile
+            qy2 = math.ceil(max(ay, by) / tile) * tile
+            rect = rect.united(QRectF(qx1, qy1, qx2 - qx1, qy2 - qy1))
         margin = max(64.0, self.width() * 0.08, self.height() * 0.08)
         return rect.adjusted(-margin, -margin, margin, margin)
 
@@ -894,11 +947,26 @@ class TaskCanvas(QWidget):
 
     def _append_ref_dot(self, ref: QPointF) -> None:
         rx, ry = self._ref_half_size()
-        rect = (ref.x() - rx, ref.y() - ry, ref.x() + rx, ref.y() + ry)
+        x1 = ref.x() - rx
+        y1 = ref.y() - ry
+        x2 = ref.x() + rx
+        y2 = ref.y() + ry
+        rect = (x1, y1, x2, y2)
         if self._pen_index is None:
             self._strokes.append(rect)
         else:
             self._strokes.append((*rect, self._pen_index))
+        if not self._strokes_bbox_dirty:
+            prev = self._strokes_ref_bbox
+            if prev is None:
+                self._strokes_ref_bbox = (x1, y1, x2, y2)
+            else:
+                self._strokes_ref_bbox = (
+                    x1 if x1 < prev[0] else prev[0],
+                    y1 if y1 < prev[1] else prev[1],
+                    x2 if x2 > prev[2] else prev[2],
+                    y2 if y2 > prev[3] else prev[3],
+                )
 
     def _add_dot(self, pos: QPointF) -> None:
         self._append_ref_dot(self._to_ref(pos))
@@ -1017,6 +1085,8 @@ class TaskCanvas(QWidget):
             kept.append(stroke)
         if erased:
             self._strokes = kept
+            self._strokes_ref_bbox = None
+            self._strokes_bbox_dirty = bool(kept)
             self._changed = True
             self._invalidate_stroke_overlay()
             self.update()
