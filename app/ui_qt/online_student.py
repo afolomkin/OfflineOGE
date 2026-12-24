@@ -517,12 +517,16 @@ class OnlineStudentSession(QObject):
     # ---------------------------------------------------------- channel events
     def _on_channel_state(self, state: str, text: str) -> None:
         if state == "paired" and self._teacher_name:
-            text = f"Учитель подключён ({self._teacher_name})"
+            via = self._channel.active_relay_name
+            suffix = f" · {via}" if via else ""
+            text = f"Учитель подключён ({self._teacher_name}{suffix})"
         self._set_status(state, text)
 
     def _on_peer_connected(self, meta: dict) -> None:
         self._teacher_name = str(meta.get("viewer") or "учитель").strip()
-        self._set_status("paired", f"Учитель подключён ({self._teacher_name})")
+        via = self._channel.active_relay_name
+        suffix = f" · {via}" if via else ""
+        self._set_status("paired", f"Учитель подключён ({self._teacher_name}{suffix})")
         self._reset_encoder_now.emit()
         self._force_next_frame = True
         self._channel.send_packet("meta", self._student_info())

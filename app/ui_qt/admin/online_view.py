@@ -756,8 +756,10 @@ class OnlineTeacherWindow(QDialog):
             "laser": "Указка",
             "control": "Управление",
         }
+        via = self._channel.active_relay_name
+        via_txt = f" • Канал: {via}" if via else ""
         self.status.setText(
-            f"Кадр #{self._frames_received} ({stamp}, {kb} КБ) • "
+            f"Кадр #{self._frames_received} ({stamp}, {kb} КБ){via_txt} • "
             f"Режим: {mode_names.get(self.canvas.mode(), 'Перо')}"
         )
 

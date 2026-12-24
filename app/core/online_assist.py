@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 import hmac
 import json
@@ -26,10 +27,46 @@ import time
 import zlib
 from typing import Any
 
-#: Публичные MQTT-over-WSS брокеры (порт 443/8084/8884), проверенные на доступность.
-DEFAULT_WSS_BROKERS: tuple[str, ...] = (
-    "wss://broker.emqx.io:8084/mqtt",
-    "wss://broker.hivemq.com:8884/mqtt",
+
+@dataclass(frozen=True)
+class RelayEndpoint:
+    """Описание одного публичного MQTT-ретранслятора."""
+
+    name: str
+    kind: str  # "wss" | "ws" | "ssl" | "tcp"
+    target: str
+    username: str = ""
+    password: str = ""
+
+
+#: Разнородный пул ретрансляторов (разные облака, порт 443, WS без TLS SNI, сырой TCP/SSL).
+#: Оба клиента опрашивают пул параллельно и автоматически выбирают общий живой канал.
+DEFAULT_RELAYS: tuple[RelayEndpoint, ...] = (
+    RelayEndpoint(
+        "shiftr:443",
+        "wss",
+        "wss://public.cloud.shiftr.io:443",
+        "public",
+        "public",
+    ),
+    RelayEndpoint("mosquitto-ws:8080", "ws", "ws://test.mosquitto.org:8080"),
+    RelayEndpoint("mosquitto-ssl:8883", "ssl", "test.mosquitto.org:8883"),
+    RelayEndpoint(
+        "shiftr-tcp:1883",
+        "tcp",
+        "public.cloud.shiftr.io:1883",
+        "public",
+        "public",
+    ),
+    RelayEndpoint("mosquitto-wss:8081", "wss", "wss://test.mosquitto.org:8081"),
+    RelayEndpoint("emqx-tcp:1883", "tcp", "broker.emqx.io:1883"),
+    RelayEndpoint("emqx-ws:8083", "ws", "ws://broker.emqx.io:8083/mqtt"),
+    RelayEndpoint("emqx-wss:8084", "wss", "wss://broker.emqx.io:8084/mqtt"),
+)
+
+#: Обратная совместимость со старым списком URL.
+DEFAULT_WSS_BROKERS: tuple[str, ...] = tuple(
+    r.target for r in DEFAULT_RELAYS if r.kind in ("wss", "ws")
 )
 
 CODE_DIGITS = 6
@@ -39,7 +76,7 @@ _TOPIC_SALT = b"OfflineOGE-OnlineTopic-v1-2026"
 
 PACKET_MAGIC = b"OG1"
 CHUNK_MAGIC = b"OGC1"
-CHUNK_SIZE = 32 * 1024
+CHUNK_SIZE = 20 * 1024
 MAX_PACKET_BYTES = 2 * 1024 * 1024
 ASSEMBLER_TTL_S = 15.0
 
@@ -273,16 +310,28 @@ def _encode_utf8(text: str) -> bytes:
     return struct.pack(">H", len(raw)) + raw
 
 
-def mqtt_connect_packet(client_id: str, keepalive: int = 25) -> bytes:
-    """Формирует пакет MQTT CONNECT (v3.1.1, Clean Session, без логина)."""
+def mqtt_connect_packet(
+    client_id: str,
+    keepalive: int = 25,
+    username: str = "",
+    password: str = "",
+) -> bytes:
+    """Формирует пакет MQTT CONNECT (v3.1.1, Clean Session, опциональный логин)."""
+    flags = 0x02  # Clean Session
+    payload_parts = [_encode_utf8(client_id)]
+    if username:
+        flags |= 0x80
+        payload_parts.append(_encode_utf8(username))
+        if password:
+            flags |= 0x40
+            payload_parts.append(_encode_utf8(password))
     var_header = (
         _encode_utf8("MQTT")
         + bytes([0x04])  # Protocol Level 4 = MQTT 3.1.1
-        + bytes([0x02])  # Connect Flags: Clean Session = 1
+        + bytes([flags])
         + struct.pack(">H", max(10, int(keepalive)))
     )
-    payload = _encode_utf8(client_id)
-    body = var_header + payload
+    body = var_header + b"".join(payload_parts)
     return bytes([MQTT_CONNECT << 4]) + _encode_varint(len(body)) + body
 
 
@@ -374,6 +423,7 @@ class MqttStreamParser:
 __all__ = [
     "CHUNK_SIZE",
     "CODE_DIGITS",
+    "DEFAULT_RELAYS",
     "DEFAULT_WSS_BROKERS",
     "MQTT_CONNACK",
     "MQTT_PINGRESP",
@@ -381,6 +431,7 @@ __all__ = [
     "MQTT_SUBACK",
     "MqttStreamParser",
     "PacketAssembler",
+    "RelayEndpoint",
     "derive_session_keys",
     "format_code",
     "generate_code",
