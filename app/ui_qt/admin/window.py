@@ -100,6 +100,7 @@ def _preload_pages_for_build() -> None:
     import app.ui_qt.admin.drafts  # noqa: F401
     import app.ui_qt.admin.health  # noqa: F401
     import app.ui_qt.admin.help_page  # noqa: F401
+    import app.ui_qt.admin.lan_monitor_view  # noqa: F401
     import app.ui_qt.admin.level_recalc  # noqa: F401
     import app.ui_qt.admin.level_reset  # noqa: F401
     import app.ui_qt.admin.logs  # noqa: F401

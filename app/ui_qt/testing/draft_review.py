@@ -32,7 +32,11 @@ from app.ui_qt.design.widgets import (
     tint,
 )
 from app.ui_qt.theme import Theme
-from app.ui_qt.testing.canvas import TaskCanvas, image_rect_in, page_rect_for
+from app.ui_qt.testing.canvas import (
+    TaskCanvas,
+    draft_page_rect,
+    image_rect_in,
+)
 
 TEACHER_COLOR = "#0066FF"
 
@@ -97,6 +101,14 @@ class DraftReviewWindow(QMainWindow):
         self._page_coord: tuple[int, int] = (1000, 700)
         self._page_strokes: list = []
         self._page_pixmap = None
+        self._page_rect = None
+        self._page_image_rect = None
+        # Показывать ли рисунок и за верхним/левым краем холста (иначе
+        # картинка остаётся на своём месте и не «съезжает» вниз).
+        self._show_full_page = False
+        self._solve_win = None
+        self._current_image_path = ""
+        self._current_task_num = 0
 
         self._load_data()
         self.correct_answers = {}
@@ -241,6 +253,14 @@ class DraftReviewWindow(QMainWindow):
         self.clear_btn.clicked.connect(self._clear_notes)
         hl.addWidget(self.clear_btn)
 
+        self.page_btn = make_button("", "secondary", "fa5s.expand-arrows-alt")
+        self.page_btn.setFixedWidth(40)
+        self.page_btn.setToolTip(
+            "Показать весь черновик, включая рисунок за верхним или левым краем"
+        )
+        self.page_btn.clicked.connect(self._toggle_full_page)
+        hl.addWidget(self.page_btn)
+
         self.zoom_btn = make_button("", "secondary", "fa5s.search-minus")
         self.zoom_btn.setFixedWidth(44)
         self.zoom_btn.setToolTip("Уменьшить изображение")
@@ -256,6 +276,7 @@ class DraftReviewWindow(QMainWindow):
         self.canvas = TaskCanvas(canvas_card)
         self.canvas.set_pen_color(TEACHER_COLOR)
         self.canvas.strokes_changed.connect(self._on_strokes_changed)
+        self.canvas.clicked.connect(self._open_solve_together)
         cl.addWidget(self.canvas, 1)
         ll.addWidget(canvas_card, 1)
 
@@ -308,7 +329,9 @@ class DraftReviewWindow(QMainWindow):
         layout.addLayout(text)
         layout.addStretch()
 
-        hint = QLabel("ЛКМ — рисовать (синий), ПКМ — стирать")
+        hint = QLabel(
+            "Клик по картинке — решить вместе · ЛКМ — рисовать, ПКМ — стирать"
+        )
         hint.setStyleSheet(
             f"font-size: {Theme.FONT_SIZE_CAPTION}px; color: {Theme.TEXT_TERTIARY};"
             "background: transparent;"
@@ -380,6 +403,15 @@ class DraftReviewWindow(QMainWindow):
         )
         details.body.addWidget(self.detail_right)
         layout.addWidget(details)
+
+        self.solve_btn = make_button(
+            "Решить вместе", "primary", "fa5s-pen", height=40
+        )
+        self.solve_btn.setToolTip(
+            "Открыть черновик ученика и чистое поле рядом"
+        )
+        self.solve_btn.clicked.connect(self._open_solve_together)
+        layout.addWidget(self.solve_btn)
 
         title = QLabel("Задания варианта")
         title.setStyleSheet(
@@ -457,6 +489,7 @@ class DraftReviewWindow(QMainWindow):
             return
         if self._current is not None:
             self._save_teacher_strokes()
+            self._close_solve_window()
 
         self._current = index
         position = index + 1
@@ -471,6 +504,8 @@ class DraftReviewWindow(QMainWindow):
         if not image_name:
             image_name = str(t_data.get("image_path") or t_data.get("image") or "")
         image_path = self._find_image(task_num, image_name)
+        self._current_image_path = image_path or ""
+        self._current_task_num = task_num
 
         pixmap = QPixmap(image_path) if image_path and os.path.exists(image_path) else QPixmap()
         self.canvas.set_placeholder(f"Изображение задания №{task_num} не найдено")
@@ -508,16 +543,36 @@ class DraftReviewWindow(QMainWindow):
         """Показывает ту страницу холста, которую видел ученик.
 
         Обычно это сам холст. Если ученик рисовал при уменьшенном масштабе,
-        штрихи выходят за его края — страница расширяется, чтобы в просмотре
-        был виден весь рисунок, а картинка стояла на своём месте.
+        штрихи выходят за его края — страница расширяется вниз/вправо, чтобы
+        был виден весь рисунок, но её верхний левый угол остаётся на месте:
+        картинка не смещается. Полная страница (с рисунком выше/левее холста)
+        включается кнопкой «Весь черновик».
         """
         coord_w, coord_h = self._page_coord
-        page = page_rect_for((coord_w, coord_h), self._page_strokes)
+        page = draft_page_rect(
+            (coord_w, coord_h), self._page_strokes, self._show_full_page
+        )
         image_rect = None
         pixmap = self._page_pixmap
         if pixmap is not None and not pixmap.isNull():
             image_rect = image_rect_in(coord_w, coord_h, pixmap.size(), self._compact)
+        self._page_rect = page
+        self._page_image_rect = image_rect
         self.canvas.set_page(page, image_rect)
+
+    def _toggle_full_page(self) -> None:
+        self._show_full_page = not self._show_full_page
+        self._apply_page()
+        if self._show_full_page:
+            restyle_button(self.page_btn, "primary", "fa5s.compress-arrows-alt")
+            self.page_btn.setToolTip(
+                "Вернуть картинку на место (рисунок за краем поля будет скрыт)"
+            )
+        else:
+            restyle_button(self.page_btn, "secondary", "fa5s.expand-arrows-alt")
+            self.page_btn.setToolTip(
+                "Показать весь черновик, включая рисунок за верхним или левым краем"
+            )
 
     def _find_image(self, task_num: int, image_name: str) -> str:
         if image_name and os.path.isfile(image_name):
@@ -673,6 +728,59 @@ class DraftReviewWindow(QMainWindow):
             restyle_button(self.zoom_btn, "secondary", "fa5s.search-minus")
             self.zoom_btn.setToolTip("Уменьшить изображение")
 
+    def _open_solve_together(self) -> None:
+        """Клик по картинке: черновик ученика и чистое поле рядом."""
+        if self._current is None:
+            return
+        position = self._current + 1
+        task_num = self._current_task_num or self._number(position)
+        draft = self._draft(position) or {}
+        strokes = list(draft.get("strokes") or [])
+        erased = list(draft.get("erased_strokes") or [])
+        if not strokes and erased:
+            strokes, erased = erased, []
+        coord_w, coord_h = self._page_coord
+
+        fio = self.test_info.get("student_name", "")
+        klass = self.test_info.get("klass", "")
+        subtitle = " · ".join(
+            part
+            for part in (f"Задание №{task_num}", fio, klass)
+            if part
+        )
+
+        self._close_solve_window()
+        try:
+            from app.ui_qt.testing.solve_together import SolveTogetherWindow
+
+            self._solve_win = SolveTogetherWindow(
+                self,
+                image_path=self._current_image_path,
+                task_num=task_num,
+                subtitle=subtitle,
+                strokes=strokes,
+                erased=erased,
+                coord_size=(coord_w, coord_h),
+                page_rect=self._page_rect,
+                image_rect=self._page_image_rect,
+                compact=self._compact,
+            )
+            self._solve_win.show()
+            self._solve_win.raise_()
+            self._solve_win.activateWindow()
+        except Exception:
+            self._solve_win = None
+
+    def _close_solve_window(self) -> None:
+        window = self._solve_win
+        self._solve_win = None
+        if window is None:
+            return
+        try:
+            window.close()
+        except RuntimeError:
+            pass
+
     def _save_teacher_strokes(self) -> None:
         if self._current is None:
             return
@@ -704,6 +812,7 @@ class DraftReviewWindow(QMainWindow):
     # ------------------------------------------------------------------ window
     def closeEvent(self, event) -> None:  # noqa: N802
         self._save_teacher_strokes()
+        self._close_solve_window()
         if callable(self.on_close):
             try:
                 self.on_close()

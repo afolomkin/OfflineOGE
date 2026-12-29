@@ -109,6 +109,26 @@ def page_rect_for(coord_size, strokes) -> QRectF:
     return page
 
 
+def draft_page_rect(coord_size, strokes, full_page: bool = False) -> QRectF:
+    """Страница черновика с устойчивым положением картинки.
+
+    ``page_rect_for`` расширяет страницу во все стороны, и штрихи выше или
+    левее холста сдвигали картинку вниз/вправо. В обычном просмотре страница
+    начинается от верхнего левого угла холста: картинка остаётся на своём
+    месте, а рисунок за нижним/правым краем по-прежнему виден. Полную
+    страницу (включая рисунок за верхним/левым краем) включает ``full_page``.
+    """
+    page = page_rect_for(coord_size, strokes)
+    if full_page:
+        return page
+    try:
+        width = max(1.0, float(coord_size[0]))
+        height = max(1.0, float(coord_size[1]))
+    except (TypeError, ValueError, IndexError):
+        width, height = 1000.0, 700.0
+    return QRectF(0.0, 0.0, max(width, page.right()), max(height, page.bottom()))
+
+
 def _pixmap_to_pil(pixmap: QPixmap) -> Image.Image:
     image = pixmap.toImage().convertToFormat(QImage.Format_RGBA8888)
     return Image.frombytes(
@@ -126,6 +146,9 @@ class TaskCanvas(QWidget):
 
     strokes_changed = Signal()
     history_changed = Signal()
+    #: Короткий клик левой кнопкой без перетаскивания. Просмотр черновика
+    #: открывает по нему окно «решить вместе», поэтому клик не оставляет точку.
+    clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -184,6 +207,11 @@ class TaskCanvas(QWidget):
         self._erasing = False
         self._last_point: QPointF | None = None
         self._changed = False
+        # Отличает короткий клик от перетаскивания: по клику окно просмотра
+        # открывает «решить вместе», по перетаскиванию рисуется штрих.
+        self._press_screen: QPointF | None = None
+        self._press_moved = False
+        self._press_stroke_count = 0
 
         self._tool = "pen"  # pen | line | eraser | rect | ellipse | arrow
         self._line_start: QPointF | None = None
@@ -324,6 +352,8 @@ class TaskCanvas(QWidget):
         if not enabled:
             self._line_start = None
             self._line_end = None
+            self._press_screen = None
+            self._press_moved = False
         self.update()
 
     def drawing_enabled(self) -> bool:
@@ -1098,6 +1128,14 @@ class TaskCanvas(QWidget):
             self._pan_origin = event.position() - self._pan
             self._refresh_cursor()
             return
+        if event.button() == Qt.LeftButton:
+            # Клик распознаём и без рисования: картинку можно открыть
+            # «решить вместе», даже когда черновик скрыт.
+            self._press_screen = event.position()
+            self._press_moved = False
+            self._press_stroke_count = len(self._strokes)
+        else:
+            self._press_screen = None
         if not self._drawing_enabled:
             return super().mousePressEvent(event)
 
@@ -1130,6 +1168,12 @@ class TaskCanvas(QWidget):
             self._clamp_pan()
             self.update()
             return
+        if self._press_screen is not None and not self._press_moved:
+            if math.hypot(
+                event.position().x() - self._press_screen.x(),
+                event.position().y() - self._press_screen.y(),
+            ) > 4.0:
+                self._press_moved = True
         if not self._drawing_enabled:
             return super().mouseMoveEvent(event)
         pos = self._view_to_base(event.position())
@@ -1174,6 +1218,26 @@ class TaskCanvas(QWidget):
             self._refresh_cursor()
             return
 
+        # Короткий клик без движения — это не штрих, а команда «открыть
+        # задание»: точку, добавленную при нажатии, убираем.
+        was_click = False
+        if (
+            event.button() == Qt.LeftButton
+            and self._press_screen is not None
+            and not self._press_moved
+            and (not self._drawing_enabled or self._tool == "pen")
+        ):
+            was_click = True
+            if self._drawing_enabled:
+                if len(self._strokes) > self._press_stroke_count:
+                    del self._strokes[self._press_stroke_count:]
+                self._strokes_ref_bbox = None
+                self._strokes_bbox_dirty = bool(self._strokes)
+                self._invalidate_stroke_overlay()
+                self._changed = False
+        self._press_screen = None
+        self._press_moved = False
+
         if self._drawing_enabled and self._line_start is not None:
             end = (
                 self._line_end
@@ -1191,7 +1255,12 @@ class TaskCanvas(QWidget):
             self._changed = True
             self.update()
 
-        if self._drawing_enabled and self._tool == "pen" and self._last_point is not None:
+        if (
+            not was_click
+            and self._drawing_enabled
+            and self._tool == "pen"
+            and self._last_point is not None
+        ):
             # Дотягиваем штрих до точки отпускания, чтобы не терять хвост.
             self._add_line(self._last_point, self._view_to_base(event.position()))
             self.update()
@@ -1199,6 +1268,10 @@ class TaskCanvas(QWidget):
         self._last_point = None
         self._erasing = False
         self._commit_gesture()
+        if was_click:
+            self.update()
+            self.clicked.emit()
+            return
         if self._drawing_enabled:
             return
         super().mouseReleaseEvent(event)

@@ -26,8 +26,9 @@ from PySide6.QtWidgets import (
 )
 
 from app import _state
-from app.core import computer_names, presence, remote_assist
+from app.core import computer_names, lan_monitor, presence, remote_assist
 from app.core.action_log import log_action
+from app.ui_qt.admin.lan_monitor_view import LanMonitorWindow
 from app.ui_qt.admin.online_view import OnlineTeacherWindow
 from app.ui_qt.admin.remote_view import RemoteViewWindow
 from app.ui_qt.design.widgets import (
@@ -118,6 +119,7 @@ class PresencePage(QWidget):
         super().__init__(parent)
         page_background(self)
         self._entries: list[presence.PresenceEntry] = []
+        self._monitor_window: LanMonitorWindow | None = None
         self._remote_window: RemoteViewWindow | None = None
         self._online_window: OnlineTeacherWindow | None = None
         self._loader = SingleFlightLoader(self)
@@ -151,13 +153,28 @@ class PresencePage(QWidget):
         )
         self.rename_btn.clicked.connect(self._rename_computer)
         header.layout().addWidget(self.rename_btn)
+        self.monitor_btn = make_button(
+            "Монитор класса", "primary", "fa5s.th-large"
+        )
+        self.monitor_btn.setToolTip(
+            "Сетка экранов всех компьютеров в реальном времени: нажмите на "
+            "миниатюру — откроется экран крупно, можно включить управление "
+            "мышью и клавиатурой и развернуть во весь экран. Прямой канал по "
+            "локальной сети; для старых версий предусмотрен просмотр через "
+            "общую папку."
+        )
+        self.monitor_btn.clicked.connect(self._open_monitor)
+        header.layout().addWidget(self.monitor_btn)
+
         self.view_btn = make_button(
-            "Смотреть экран", "primary", "fa5s.desktop"
+            "Смотреть экран (SMB)", "secondary", "fa5s.desktop"
         )
         self.view_btn.setEnabled(False)
         self.view_btn.setToolTip(
-            "Показать экран выбранного компьютера и рисовать подсказки поверх теста. "
-            f"Работает на компьютерах с версией {remote_assist.MIN_CLIENT_VERSION} и новее."
+            "Старый способ через общую папку: примерно один кадр в секунду, "
+            "можно рисовать подсказки поверх теста или закрыть OfflineOGE. "
+            f"Работает на компьютерах с версией {remote_assist.MIN_CLIENT_VERSION} "
+            "и новее; нужен для старых версий и как запасной канал."
         )
         self.view_btn.clicked.connect(self._open_remote)
         header.layout().addWidget(self.view_btn)
@@ -237,14 +254,18 @@ class PresencePage(QWidget):
 
         hint = QLabel(
             f"Обновление каждые {presence.HEARTBEAT_INTERVAL_MS // 1000} с · "
-            "двойной клик по строке открывает экран ученика · "
+            "«Монитор класса» показывает экраны всех ПК в реальном времени · "
+            "двойной клик по строке — старый просмотр через общую папку (SMB) · "
             f"удалённый просмотр доступен с версии {remote_assist.MIN_CLIENT_VERSION}+"
         )
         hint.setToolTip(
             f"Отметка обновляется каждые {presence.HEARTBEAT_INTERVAL_MS // 1000} с; "
             f"через {presence.STALE_AFTER_SECONDS} с без активности компьютер скрывается.\n"
-            "Кнопка «Смотреть экран» запрашивает кадр примерно раз в секунду "
-            "и позволяет рисовать подсказки поверх теста или закрыть OfflineOGE.\n"
+            "«Монитор класса» — аналог Veyon: сетка живых миниатюр, увеличенный "
+            "экран, управление мышью и клавиатурой по прямому каналу в локальной "
+            f"сети (ученику нужна версия {lan_monitor.LAN_MONITOR_MIN_VERSION}+). "
+            "Для старых версий и как запасной "
+            "вариант используется просмотр через общую папку.\n"
             "Кнопка «Переименовать» задаёт понятное имя вместо WIN-…."
         )
         hint.setWordWrap(True)
@@ -262,6 +283,12 @@ class PresencePage(QWidget):
     def hideEvent(self, event) -> None:  # noqa: N802
         self._timer.stop()
         self._loader.invalidate()
+        if self._monitor_window is not None:
+            try:
+                self._monitor_window.close()
+            except Exception:
+                pass
+            self._monitor_window = None
         if self._remote_window is not None:
             try:
                 self._remote_window.close()
@@ -479,6 +506,31 @@ class PresencePage(QWidget):
         log_action(action)
         self.refresh()
 
+    def _open_monitor(self) -> None:
+        if self._monitor_window is not None:
+            try:
+                self._monitor_window.show()
+                self._monitor_window.raise_()
+                self._monitor_window.activateWindow()
+                return
+            except RuntimeError:
+                self._monitor_window = None
+        window = LanMonitorWindow(getattr(_state, "filepath", "") or "", self)
+        window.setAttribute(Qt.WA_DeleteOnClose, True)
+        # Сравниваем по ссылке: отложенное destroyed старого окна не должно
+        # сбрасывать ссылку на уже открытое новое окно монитора.
+        window.destroyed.connect(
+            lambda *_args, w=window: self._on_monitor_destroyed(w)
+        )
+        self._monitor_window = window
+        window.show()
+        window.raise_()
+        window.activateWindow()
+
+    def _on_monitor_destroyed(self, window=None) -> None:
+        if window is None or self._monitor_window is window:
+            self._monitor_window = None
+
     def _open_remote(self) -> None:
         entry = self._selected_entry()
         if entry is None:
@@ -539,6 +591,12 @@ class PresencePage(QWidget):
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self._timer.stop()
+        if self._monitor_window is not None:
+            try:
+                self._monitor_window.close()
+            except Exception:
+                pass
+            self._monitor_window = None
         if self._remote_window is not None:
             try:
                 self._remote_window.close()

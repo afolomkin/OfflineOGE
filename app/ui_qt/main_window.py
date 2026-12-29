@@ -55,6 +55,7 @@ from app.ui_qt.theme import Theme
 from app.ui_qt.student.cabinet import StudentProfilePage
 from app.ui_qt.student.picker import StudentPickerDialog
 from app.ui_qt.online_student import OnlineStudentSession
+from app.ui_qt.lan_monitor_student import LanMonitorStudent
 from app.ui_qt.remote_assist import RemoteAssistController
 from app.ui_qt.testing_view import TestingView
 from app.ui_qt import new_year as ui_new_year
@@ -565,6 +566,10 @@ class MainWindow(QMainWindow):
         # Удалённый просмотр экрана: включается только по запросу администратора.
         self._remote_assist = RemoteAssistController(self)
         self._remote_assist.shutdown_requested.connect(self._on_remote_shutdown)
+        # «Монитор класса» (аналог Veyon): ученик сам подключается к учителю,
+        # когда тот открыл окно монитора и положил приглашение в общую папку.
+        self._lan_monitor = LanMonitorStudent(self)
+        self._lan_monitor.shutdown_requested.connect(self._on_remote_shutdown)
         # Онлайн-помощь через интернет по 6-значному коду (включается учеником).
         self._online_assist = OnlineStudentSession(self)
 
@@ -1299,6 +1304,12 @@ class MainWindow(QMainWindow):
         if remote is not None:
             try:
                 remote.stop()
+            except Exception:
+                pass
+        monitor = getattr(self, "_lan_monitor", None)
+        if monitor is not None:
+            try:
+                monitor.shutdown()
             except Exception:
                 pass
         online = getattr(self, "_online_assist", None)
