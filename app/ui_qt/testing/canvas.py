@@ -110,23 +110,21 @@ def page_rect_for(coord_size, strokes) -> QRectF:
 
 
 def draft_page_rect(coord_size, strokes, full_page: bool = False) -> QRectF:
-    """Страница черновика с устойчивым положением картинки.
+    """Страница черновика.
 
-    ``page_rect_for`` расширяет страницу во все стороны, и штрихи выше или
-    левее холста сдвигали картинку вниз/вправо. В обычном просмотре страница
-    начинается от верхнего левого угла холста: картинка остаётся на своём
-    месте, а рисунок за нижним/правым краем по-прежнему виден. Полную
-    страницу (включая рисунок за верхним/левым краем) включает ``full_page``.
+    По умолчанию это ровно тот холст, который видел ученик: картинка стоит
+    на своём месте, как в «Тестировании», и сдвинуться из-за штрихов за
+    краем не может. Рисунок за пределами холста (ученик рисовал с
+    уменьшенным масштабом) показывает ``full_page`` — кнопка «Весь черновик».
     """
-    page = page_rect_for(coord_size, strokes)
-    if full_page:
-        return page
     try:
         width = max(1.0, float(coord_size[0]))
         height = max(1.0, float(coord_size[1]))
     except (TypeError, ValueError, IndexError):
         width, height = 1000.0, 700.0
-    return QRectF(0.0, 0.0, max(width, page.right()), max(height, page.bottom()))
+    if full_page:
+        return page_rect_for((width, height), strokes)
+    return QRectF(0.0, 0.0, width, height)
 
 
 def _pixmap_to_pil(pixmap: QPixmap) -> Image.Image:
@@ -158,6 +156,9 @@ class TaskCanvas(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
+        # paintEvent закрашивает весь виджет, поэтому Qt не нужно затирать
+        # фон под ним: при быстром рисовании это заметно экономит время.
+        self.setAttribute(Qt.WA_OpaquePaintEvent, True)
 
         self._pixmap: QPixmap | None = None
         self._scaled: QPixmap | None = None
@@ -189,12 +190,19 @@ class TaskCanvas(QWidget):
         self._base_color = QColor("#E11D48")
         self._base_visible = True
         self._editable_visible = True
+        # Готовый слой черновика: тысячи точек ученика рисуются один раз в
+        # pixmap страницы, а кадр — одним blit. Иначе при каждом движении пера
+        # каждая точка перерисовывалась эллипсом и рисование «тормозило».
+        self._base_layer: QPixmap | None = None
+        self._base_layer_key: tuple | None = None
 
         # Слой стёртых учеником штрихов (показывается только в просмотре).
         self._ghost_strokes: list[tuple] = []
         self._ghost_coord_size: QSize | None = None
         self._ghost_color = QColor("#94A3B8")
         self._ghost_visible = True
+        self._ghost_layer: QPixmap | None = None
+        self._ghost_layer_key: tuple | None = None
 
         self._pen_color = QColor(PEN_COLORS[0])
         self._pen_index: int | None = None
@@ -435,6 +443,8 @@ class TaskCanvas(QWidget):
     ) -> None:
         self._base_strokes = self._clean(strokes)
         self._base_color = QColor(color)
+        self._base_layer = None
+        self._base_layer_key = None
         if coord_size is not None:
             if isinstance(coord_size, QSize):
                 self._base_coord_size = coord_size
@@ -459,6 +469,8 @@ class TaskCanvas(QWidget):
         """Штрихи, которые ученик стёр (ластиком или кнопкой «Очистить»)."""
         self._ghost_strokes = self._clean(strokes)
         self._ghost_color = QColor(color)
+        self._ghost_layer = None
+        self._ghost_layer_key = None
         if coord_size is not None:
             if isinstance(coord_size, QSize):
                 self._ghost_coord_size = coord_size
@@ -586,9 +598,14 @@ class TaskCanvas(QWidget):
         painter.translate(-center)
 
     def _view_to_base(self, pos: QPointF) -> QPointF:
-        """Экранная точка → координаты холста без учёта масштаба."""
+        """Экранная точка → координаты окна без учёта зума и сдвига.
+
+        В координаты холста точка переводится отдельно, в :meth:`_to_ref`:
+        там учитывается и страница, и размер холста. Если сделать это здесь,
+        масштаб применится дважды и штрих уедет от курсора.
+        """
         if self._zoom == 1.0 and self._pan.isNull():
-            return pos
+            return QPointF(pos)
         center = QPointF(self.width() / 2.0, self.height() / 2.0)
         return QPointF(
             center.x() + (pos.x() - center.x() - self._pan.x()) / self._zoom,
@@ -599,9 +616,13 @@ class TaskCanvas(QWidget):
         """Координаты холста → координаты окна: ``r = c * s + o``."""
         page = self._page
         if page is not None and page.width() > 0 and page.height() > 0:
-            sx = self.width() / page.width()
-            sy = self.height() / page.height()
-            return sx, sy, -page.x() * sx, -page.y() * sy
+            # Страница просмотра масштабируется равномерно, как картинка:
+            # иначе на широком окне она растягивалась по высоте и черновик
+            # «съезжал» вниз относительно задания.
+            scale = min(
+                self.width() / page.width(), self.height() / page.height()
+            )
+            return scale, scale, -page.x() * scale, -page.y() * scale
         sx = self.width() / max(1, coord_size.width())
         sy = self.height() / max(1, coord_size.height())
         return sx, sy, 0.0, 0.0
@@ -861,20 +882,35 @@ class TaskCanvas(QWidget):
                 p.drawRect(image_rect.adjusted(-0.5, -0.5, 0.5, 0.5))
 
         if self._ghost_visible and self._ghost_strokes:
-            self._draw_layer(
-                p,
+            coord = self._ghost_coord_size or self._coord_size or self._current_size()
+            layer = self._layer_pixmap(
                 self._ghost_strokes,
-                self._ghost_coord_size or self._coord_size or self._current_size(),
+                coord,
                 self._ghost_color,
-                use_stroke_colors=False,
+                False,
+                "_ghost_layer_key",
+                "_ghost_layer",
             )
+            if layer is not None:
+                page = self._layer_page(coord)
+                p.drawPixmap(
+                    self._layer_target(page, coord).topLeft(), layer
+                )
         if self._base_visible and self._base_strokes:
-            self._draw_layer(
-                p,
+            coord = self._base_coord_size or self._coord_size or self._current_size()
+            layer = self._layer_pixmap(
                 self._base_strokes,
-                self._base_coord_size or self._coord_size or self._current_size(),
+                coord,
                 self._base_color,
+                True,
+                "_base_layer_key",
+                "_base_layer",
             )
+            if layer is not None:
+                page = self._layer_page(coord)
+                p.drawPixmap(
+                    self._layer_target(page, coord).topLeft(), layer
+                )
         if self._strokes and self._editable_visible:
             overlay = self._stroke_overlay_for(
                 self._coord_size or self._current_size()
@@ -895,6 +931,96 @@ class TaskCanvas(QWidget):
             except (TypeError, ValueError):
                 pass
         return fallback
+
+    def _layer_page(self, coord_size: QSize) -> QRectF:
+        """Страница, в координатах которой лежат слои черновика."""
+        page = self._page
+        if page is not None and page.width() > 0 and page.height() > 0:
+            return page
+        return QRectF(
+            0.0,
+            0.0,
+            float(max(1, coord_size.width())),
+            float(max(1, coord_size.height())),
+        )
+
+    def _layer_target(self, page: QRectF, coord_size: QSize) -> QRectF:
+        sx, sy, ox, oy = self._coord_map(coord_size)
+        return QRectF(
+            page.x() * sx + ox,
+            page.y() * sy + oy,
+            page.width() * sx,
+            page.height() * sy,
+        )
+
+    def _layer_pixmap(
+        self,
+        strokes,
+        coord_size: QSize,
+        color: QColor,
+        use_stroke_colors: bool,
+        key_attr: str,
+        pixmap_attr: str,
+    ) -> QPixmap | None:
+        """Готовый слой черновика: все точки один раз, дальше — один blit.
+
+        Слой рисуется сразу в пикселях экрана, поэтому при отрисовке кадра
+        он просто копируется 1:1 без дорогого сглаженного масштабирования.
+        Тысячи штрихов ученика перерисовываются только при смене размера
+        панели или страницы.
+        """
+        page = self._layer_page(coord_size)
+        if page.isEmpty() or not strokes:
+            return None
+        target = self._layer_target(page, coord_size)
+        if target.isEmpty():
+            return None
+        dpr = max(1.0, self.devicePixelRatioF())
+        key = (
+            round(page.x(), 1),
+            round(page.y(), 1),
+            round(page.width(), 1),
+            round(page.height(), 1),
+            round(target.x(), 1),
+            round(target.y(), 1),
+            round(target.width(), 1),
+            round(target.height(), 1),
+            round(dpr, 3),
+            len(strokes),
+            color.rgba(),
+            bool(use_stroke_colors),
+        )
+        cached = getattr(self, pixmap_attr)
+        if getattr(self, key_attr) == key and cached is not None:
+            return cached
+
+        width = max(1, int(round(target.width() * dpr)))
+        height = max(1, int(round(target.height() * dpr)))
+        layer = QPixmap(width, height)
+        layer.fill(Qt.transparent)
+        painter = QPainter(layer)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.scale(width / page.width(), height / page.height())
+        painter.translate(-page.x(), -page.y())
+        painter.setPen(Qt.NoPen)
+        for stroke in strokes:
+            x1, y1, x2, y2 = stroke[:4]
+            painter.setBrush(
+                self._stroke_color(stroke, color) if use_stroke_colors else color
+            )
+            painter.drawEllipse(
+                QRectF(
+                    min(x1, x2),
+                    min(y1, y2),
+                    max(1.0, abs(x2 - x1)),
+                    max(1.0, abs(y2 - y1)),
+                )
+            )
+        painter.end()
+        layer.setDevicePixelRatio(dpr)
+        setattr(self, key_attr, key)
+        setattr(self, pixmap_attr, layer)
+        return layer
 
     def _draw_layer(
         self,
@@ -1092,6 +1218,52 @@ class TaskCanvas(QWidget):
             for tip in self._arrow_head_points(s, e):
                 self._add_line_ref(e, tip, SHAPE_STEP)
 
+    def _base_to_screen(self, point: QPointF) -> QPointF:
+        """Точка в координатах холста → точка виджета."""
+        page = self._page
+        if page is not None and page.width() > 0 and page.height() > 0:
+            scale = min(
+                self.width() / page.width(), self.height() / page.height()
+            )
+            x = (point.x() - page.x()) * scale
+            y = (point.y() - page.y()) * scale
+        else:
+            sx, sy, ox, oy = self._coord_map(self._ensure_coord_size())
+            x = point.x() * sx + ox
+            y = point.y() * sy + oy
+        center = QPointF(self.width() / 2.0, self.height() / 2.0)
+        return QPointF(
+            center.x() + (x - center.x()) * self._zoom + self._pan.x(),
+            center.y() + (y - center.y()) * self._zoom + self._pan.y(),
+        )
+
+    def _base_view_to_screen(self, point: QPointF) -> QPointF:
+        """Точка окна (после :meth:`_view_to_base`) → точка виджета."""
+        if self._zoom == 1.0 and self._pan.isNull():
+            return QPointF(point)
+        center = QPointF(self.width() / 2.0, self.height() / 2.0)
+        return QPointF(
+            center.x() + (point.x() - center.x()) * self._zoom + self._pan.x(),
+            center.y() + (point.y() - center.y()) * self._zoom + self._pan.y(),
+        )
+
+    def _update_stroke_segment(self, first: QPointF, second: QPointF) -> None:
+        """Перерисовывает только место нового штриха, а не весь холст.
+
+        Полная перерисовка каждый раз заново растягивала картинку задания и
+        тормозила перо на слабых компьютерах.
+        """
+        a = self._base_view_to_screen(first)
+        b = self._base_view_to_screen(second)
+        pad = 12.0 + self._pen_width * 2.0 * max(1.0, self._zoom)
+        rect = QRectF(
+            min(a.x(), b.x()) - pad,
+            min(a.y(), b.y()) - pad,
+            abs(a.x() - b.x()) + 2 * pad,
+            abs(a.y() - b.y()) + 2 * pad,
+        )
+        self.update(rect.toAlignedRect())
+
     def _erase_at(self, pos: QPointF) -> bool:
         if not self._strokes:
             return False
@@ -1156,7 +1328,7 @@ class TaskCanvas(QWidget):
             self._last_point = pos
             self._add_dot(pos)
             self._changed = True
-            self.update()
+            self._update_stroke_segment(pos, pos)
         elif event.button() == Qt.RightButton:
             self._begin_gesture()
             self._erasing = True
@@ -1204,11 +1376,12 @@ class TaskCanvas(QWidget):
             if self._last_point is None:
                 self._last_point = smooth
                 self._add_dot(smooth)
+                self._update_stroke_segment(smooth, smooth)
             else:
                 self._add_line(self._last_point, smooth)
+                self._update_stroke_segment(self._last_point, smooth)
                 self._last_point = smooth
             self._changed = True
-            self.update()
         elif event.buttons() & Qt.RightButton:
             self._erase_at(pos)
 
