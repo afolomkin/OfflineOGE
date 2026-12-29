@@ -307,7 +307,28 @@ class TestWindow(QMainWindow):
 
     def _initial_task(self) -> None:
         if self._current_index is None:
+            self._prepare_fresh_coord()
             self._switch_task(0)
+
+    def _prepare_fresh_coord(self) -> None:
+        """Свежий тест: рисунок живёт в пикселях холста ученика.
+
+        Размер окна у учеников разный, а просмотр черновика на другом
+        компьютере должен показывать картинку и штрихи на тех же местах.
+        Поэтому система координат — сам холст, а не постоянные 1000×700.
+        Восстановленную сессию не трогаем: там размер уже записан.
+        """
+        session = self.session
+        fresh = (
+            not session.drawing_data
+            and not session.backup_drafts
+            and not any(session.answers)
+            and session.canvas_size == (1000, 700)
+        )
+        if not fresh:
+            return
+        self.canvas.set_coord_auto(True)
+        self.session.set_canvas_size(*self.canvas.coord_size)
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
@@ -642,6 +663,7 @@ class TestWindow(QMainWindow):
         self.canvas = TaskCanvas(self.canvas_card)
         self.canvas.strokes_changed.connect(self._on_strokes_changed)
         self.canvas.history_changed.connect(self._update_history_buttons)
+        self.canvas.coord_size_changed.connect(self.session.set_canvas_size)
         self.canvas_card.installEventFilter(self)
         canvas_layout.addWidget(self.canvas, 1)
         ll.addWidget(self.canvas_card, 1)
@@ -1090,6 +1112,18 @@ class TestWindow(QMainWindow):
         self.session.note_strokes(index, new)
         self.session.drawing_data[index] = new
         self.session.set_canvas_size(*self.canvas.coord_size)
+        self._lock_coord()
+
+    def _lock_coord(self) -> None:
+        """После первого штриха сетку координат больше не меняем.
+
+        Иначе на пустом задании можно было бы раздвинуть окно, и уже
+        нарисованные черновики соседних заданий «поехали» бы в просмотре.
+        """
+        if not self.canvas.coord_auto:
+            return
+        if any(self.session.drawing_data.values()):
+            self.canvas.set_coord_auto(False)
 
     def _on_strokes_changed(self) -> None:
         if self._current_index is None:
@@ -1099,6 +1133,7 @@ class TestWindow(QMainWindow):
         self.session.note_strokes(index, new)
         self.session.drawing_data[index] = new
         self.session.set_canvas_size(*self.canvas.coord_size)
+        self._lock_coord()
         self._mark_dirty()
 
     def _update_task_buttons(self) -> None:

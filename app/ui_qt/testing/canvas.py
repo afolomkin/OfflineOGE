@@ -147,6 +147,8 @@ class TaskCanvas(QWidget):
     #: Короткий клик левой кнопкой без перетаскивания. Просмотр черновика
     #: открывает по нему окно «решить вместе», поэтому клик не оставляет точку.
     clicked = Signal()
+    #: Размер системы координат рисунка (в ней хранятся штрихи в базе).
+    coord_size_changed = Signal(int, int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -175,6 +177,10 @@ class TaskCanvas(QWidget):
         self._strokes_ref_bbox: tuple[float, float, float, float] | None = None
         self._strokes_bbox_dirty = False
         self._coord_size: QSize | None = None
+        # В «Тестировании» координаты рисунка — это пиксели холста ученика.
+        # Тогда картинка и штрихи занимают в черновике ровно те же места, что
+        # и на экране ученика, при любом размере окна.
+        self._coord_auto = False
         self._stroke_overlay: QPixmap | None = None
         self._stroke_overlay_key: tuple | None = None
         self._stroke_overlay_count = 0
@@ -251,6 +257,31 @@ class TaskCanvas(QWidget):
         if self._coord_size is None or self._coord_size.width() < 2 or self._coord_size.height() < 2:
             self._coord_size = self._current_size()
         return self._coord_size
+
+    @property
+    def coord_auto(self) -> bool:
+        return self._coord_auto
+
+    def set_coord_auto(self, enabled: bool = True) -> None:
+        """Следить за размером холста как за системой координат рисунка.
+
+        Включается в свежем «Тестировании»: ученик рисует в пикселях своего
+        холста, а просмотр черновика строит картинку и штрихи по сохранённому
+        размеру. Иначе на широком или высоком окне картинка в просмотре
+        вставала не туда, где её видел ученик, и рисунок «уезжал» вниз.
+        """
+        self._coord_auto = bool(enabled)
+        if self._coord_auto and not self._strokes and not self._base_strokes:
+            self._set_coord_size(self._current_size())
+
+    def _set_coord_size(self, size: QSize) -> None:
+        if size.width() < 2 or size.height() < 2:
+            return
+        if self._coord_size == size:
+            return
+        self._coord_size = size
+        self._invalidate_stroke_overlay()
+        self.coord_size_changed.emit(size.width(), size.height())
 
     def _invalidate_scaled_request(self) -> None:
         self._scale_timer.stop()
@@ -410,6 +441,7 @@ class TaskCanvas(QWidget):
                 size = QSize(int(coord_size[0]), int(coord_size[1]))
             if size.width() > 1 and size.height() > 1:
                 self._coord_size = size
+                self._invalidate_stroke_overlay()
         else:
             self._ensure_coord_size()
         self._last_point = None
@@ -664,17 +696,42 @@ class TaskCanvas(QWidget):
     def _image_rect(self) -> QRectF:
         if self._pixmap is None or self._pixmap.isNull():
             return QRectF()
-        if self._page is not None and self._page_image is not None:
-            sx, sy, ox, oy = self._coord_map(QSize(1, 1))
-            rect = self._page_image
-            return QRectF(
-                rect.x() * sx + ox,
-                rect.y() * sy + oy,
-                rect.width() * sx,
-                rect.height() * sy,
+        coord = self._ensure_coord_size()
+        if self._page is not None:
+            width = self._page.width() or float(coord.width())
+            height = self._page.height() or float(coord.height())
+            rect = (
+                QRectF(self._page_image)
+                if self._page_image is not None
+                else image_rect_in(width, height, self._pixmap.size(), self._compact)
             )
-        return image_rect_in(
-            self.width(), self.height(), self._pixmap.size(), self._compact
+        else:
+            # Картинка всегда лежит в координатах черновика, а не в пикселях
+            # окна: иначе на окне другого размера она вставала не там, где её
+            # видел ученик, и рисунок выглядел съехавшим. Исключение — старые
+            # сессии с постоянной сеткой 1000×700: там рисунок записан в ней,
+            # и растягивать по ней картинку нельзя.
+            legacy = (
+                not self._coord_auto
+                and coord.width() == 1000
+                and coord.height() == 700
+            )
+            if legacy:
+                return image_rect_in(
+                    self.width(), self.height(), self._pixmap.size(), self._compact
+                )
+            rect = image_rect_in(
+                float(coord.width()),
+                float(coord.height()),
+                self._pixmap.size(),
+                self._compact,
+            )
+        sx, sy, ox, oy = self._coord_map(coord)
+        return QRectF(
+            rect.x() * sx + ox,
+            rect.y() * sy + oy,
+            rect.width() * sx,
+            rect.height() * sy,
         )
 
     def _scaled_pixmap(self, target: QSize) -> QPixmap:
@@ -1474,6 +1531,16 @@ class TaskCanvas(QWidget):
         super().leaveEvent(event)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
+        if (
+            self._coord_auto
+            and not self._strokes
+            and not self._base_strokes
+            and event.size().width() > 1
+            and event.size().height() > 1
+        ):
+            # Пока ученик ничего не нарисовал, координаты рисунка — это холст:
+            # так черновик в просмотре совпадёт с экраном один в один.
+            self._set_coord_size(QSize(event.size()))
         self._ensure_coord_size()
         self._clamp_pan()
         if event.size() != event.oldSize() and self._scaled is not None:
