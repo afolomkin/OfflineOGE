@@ -305,6 +305,9 @@ class StudentProfilePage(QWidget):
         page_background(self)
         self._profile: StudentProfile | None = None
         self._chat_window = None
+        #: Открытое окно «Разбор теста»: держим ссылку, иначе немодальное
+        #: окно сразу уничтожается сборщиком мусора и не появляется.
+        self._review_window: QWidget | None = None
         self._content: QWidget | None = None
         #: Карточка достижений и её колонка: находка пасхалки обновляет
         #: только их, не пересобирая всю страницу.
@@ -433,6 +436,7 @@ class StudentProfilePage(QWidget):
 
     def clear_profile(self) -> None:
         self._close_chat()
+        self._close_review()
         self._profile = None
         self._render_empty()
 
@@ -444,7 +448,23 @@ class StudentProfilePage(QWidget):
             self.set_profile(profile)
 
     def has_open_dialog(self) -> bool:
-        return self._chat_window is not None and self._chat_window.isVisible()
+        return (
+            self._chat_window is not None
+            and self._chat_window.isVisible()
+        ) or (
+            self._review_window is not None
+            and self._review_window.isVisible()
+        )
+
+    def _close_review(self) -> None:
+        window = self._review_window
+        self._review_window = None
+        if window is not None:
+            try:
+                window.close()
+            except RuntimeError:
+                # Окно уже уничтожено вместе с родителем.
+                pass
 
     # ----------------------------------------------------------------- render
     def _render_empty(self) -> None:
@@ -1572,19 +1592,45 @@ class StudentProfilePage(QWidget):
         profile = self._profile
         if profile is None:
             return
+        if self._review_window is not None:
+            # Разбор уже открыт: показываем разбор того теста, который нажали.
+            self._close_review()
+        from app.core.error_log import log_ui_error
         from app.ui_qt.student.test_review import TestReviewDialog
 
-        dialog = TestReviewDialog(
-            profile.student_id,
-            int(test_id),
-            _state.filepath,
-            self.window(),
-        )
+        try:
+            dialog = TestReviewDialog(
+                profile.student_id,
+                int(test_id),
+                _state.filepath,
+                self.window(),
+            )
+        except Exception as exc:  # noqa: BLE001 — без окна ошибку не увидит никто
+            message = log_ui_error("Не удалось открыть разбор теста", exc, show=True)
+            QMessageBox.warning(
+                self,
+                "Разбор теста",
+                message or "Не удалось открыть разбор теста.",
+            )
+            return
         dialog.practice_requested.connect(self.practice_requested.emit)
         dialog.practice_mistakes_requested.connect(
             self.practice_mistakes_requested.emit
         )
-        dialog.exec()
+        # Немодальное окно и явный показ: модальный exec() при сбое отрисовки
+        # мог оставить учителя без окна и с заблокированным кабинетом.
+        self._review_window = dialog
+        dialog.finished.connect(self._on_review_closed)
+        dialog.destroyed.connect(self._on_review_destroyed)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _on_review_closed(self, _result: int = 0) -> None:
+        self._review_window = None
+
+    def _on_review_destroyed(self, *_args) -> None:
+        self._review_window = None
 
     def _open_mail(self) -> None:
         profile = self._profile
