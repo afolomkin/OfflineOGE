@@ -1150,7 +1150,7 @@ class MainWindow(QMainWindow):
         from app.ui_qt.admin.window import open_admin_window
 
         if self._admin_window is not None:
-            self._admin_window.showMaximized()
+            self._admin_window.showFullScreen()
             self._admin_window.raise_()
             self._admin_window.activateWindow()
             return
@@ -1160,7 +1160,7 @@ class MainWindow(QMainWindow):
             return
         self._admin_window = window
         window.closed.connect(self._on_admin_closed)
-        window.showMaximized()
+        window.showFullScreen()
         window.raise_()
         window.activateWindow()
         self._presence_beat()

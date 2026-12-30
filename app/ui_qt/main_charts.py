@@ -740,6 +740,26 @@ class _ChartData:
             log_ui_error("Не удалось собрать показатели главного экрана", ex)
 
 
+#: Со скольких тестов средний балл считается устойчивым для топа.
+TOP_AVG_MIN_TESTS = 2
+
+
+def top_avg_students(students, limit: int = 5) -> list[dict]:
+    """Ученики для графика «Топ учеников (ср. балл)».
+
+    Средний балл по единственному тесту — случайность: такая работа легко
+    выводит ученика на первое место, обгоняя тех, кто решил несколько.
+    Поэтому берём только учеников с :data:`TOP_AVG_MIN_TESTS` и более
+    тестами, а если таких пока нет — всех, чтобы график не был пустым.
+    """
+    prepared = [
+        s
+        for s in students or ()
+        if int(s.get("count") or 0) >= TOP_AVG_MIN_TESTS
+    ] or list(students or ())
+    return sorted(prepared, key=lambda x: x["avg"], reverse=True)[:limit]
+
+
 class ChartPanel(QWidget):
     profile_requested = Signal()
     testing_requested = Signal()
@@ -1304,7 +1324,7 @@ class ChartPanel(QWidget):
         d = self.data
         card, fig, _ = self._card("Топ учеников (ср. балл)", "fa5s.star", "top_avg")
         ax = fig.add_subplot(111)
-        students = sorted(d.students, key=lambda x: x["avg"], reverse=True)[:5]
+        students = top_avg_students(d.students)
         if not students:
             show_empty(ax, d.empty_text("Нет данных об учениках"))
             return card

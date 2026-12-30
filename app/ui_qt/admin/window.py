@@ -284,7 +284,12 @@ class AdminWindow(ShellWindow):
     closed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__("Панель администратора", min_size=(1180, 680), parent=parent)
+        super().__init__(
+            "Панель администратора",
+            min_size=(1180, 680),
+            parent=parent,
+            fullscreen=True,
+        )
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self._closed_emitted = False
         # На занятой базе сразу открываем диагностику: «Записи» всё равно
