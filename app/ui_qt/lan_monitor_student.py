@@ -573,6 +573,14 @@ class LanMonitorStudent(QObject):
                 port = 0
             if host and token and 1 <= port <= 65535:
                 desired = {"host": host, "port": port, "token": token}
+        if (
+            desired is not None
+            and self.instance_id
+            and str(endpoint.get("owner") or "") == self.instance_id
+        ):
+            # Это приглашение нашего же «Монитора класса»: компьютер учителя
+            # не ученик. Иначе доска показалась бы поверх собственного пульта.
+            desired = None
         if desired is None:
             was_active = self._client.is_active
             self._desired = None

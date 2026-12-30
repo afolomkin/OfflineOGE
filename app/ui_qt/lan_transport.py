@@ -66,6 +66,9 @@ class LanMonitorServer(QObject):
         self._enc_key = b""
         self._mac_key = b""
         self._viewer_name = ""
+        #: Экземпляр самого учителя: его компьютер не подключаем к своему же
+        #: серверу, иначе доска «Решить вместе» показалась бы поверх пульта.
+        self.self_instance_id = ""
         self._last_error = ""
         #: ws -> {"instance_id": str, "timer": QTimer, "bad": int, "meta": dict}
         self._connections: dict[Any, dict] = {}
@@ -253,6 +256,11 @@ class LanMonitorServer(QObject):
             new_id = lan_monitor.safe_instance_id(meta.get("instance_id"))
             if not new_id:
                 self._drop_connection(ws, "no-id")
+                return
+            if self.self_instance_id and new_id == self.self_instance_id:
+                # Компьютер учителя подключился к своему же серверу —
+                # он не ученик: экран не нужен, доска не должна появляться.
+                self._drop_connection(ws, "self")
                 return
             old_ws = self._by_instance.get(new_id)
             if old_ws is not None and old_ws is not ws:

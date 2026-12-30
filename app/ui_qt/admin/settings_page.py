@@ -11,7 +11,8 @@ from __future__ import annotations
 import datetime
 import os
 
-from PySide6.QtCore import QDate, Qt, QTimer
+from PySide6.QtCore import QDate, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QProgressDialog,
     QRadioButton,
     QScrollArea,
     QSlider,
@@ -49,6 +51,7 @@ from app.core import (
     ref_cache,
     settings_repo,
     theme_state,
+    update_source,
 )
 from app.core.action_log import log_action
 from app.core.app_paths import (
@@ -102,6 +105,7 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
         ("theory", "Теория", "fa5s.book"),
         ("calc", "Калькулятор", "fa5s.calculator"),
         ("internet", "Интернет", "fa5s.globe"),
+        ("update", "Обновление", "fa5s.cloud-download"),
         ("year", "Год и школа", "fa5s.graduation-cap"),
         ("rollback", "Автооткат", "fa5s.undo-alt"),
         ("subject", "Предмет", "fa5s.book-open"),
@@ -176,6 +180,7 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
             "theory": self._build_theory_page,
             "calc": self._build_calc_page,
             "internet": self._build_internet_page,
+            "update": self._build_update_page,
             "year": self._build_year_page,
             "rollback": self._build_rollback_page,
             "subject": self._build_subject_page,
@@ -805,6 +810,212 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
         layout.addStretch()
         return self._page_scroll(page)
 
+    def _build_update_page(self) -> QWidget:
+        page, layout = _section("Обновление программы")
+        caption = QLabel(
+            "Выберите, откуда администратор берёт новую сборку. Ученические "
+            "компьютеры сами ничего не скачивают: они забирают готовую "
+            "сборку из общей папки update\\program при следующем запуске."
+        )
+        caption.setWordWrap(True)
+        caption.setStyleSheet(caption_qss())
+        layout.addWidget(caption)
+
+        layout.addWidget(_info_box(
+            "«Локальная папка» — как сейчас: сборку кладут в общую папку "
+            "вручную. «Через интернет» — администратор нажимает скачивание, "
+            "и программа сама раскладывает новую сборку в ту же общую папку. "
+            "Настройка хранится в общей базе и действует на всех компьютерах."
+        ))
+
+        source = update_source.read_source(self.filepath)
+        self.update_group = QButtonGroup(self)
+        self.update_local_radio = QRadioButton(
+            "Локальная папка — обновление кладётся вручную (как сейчас)"
+        )
+        self.update_net_radio = QRadioButton(
+            "Через интернет — Яндекс Диск"
+        )
+        for button in (self.update_local_radio, self.update_net_radio):
+            self.update_group.addButton(button)
+            layout.addWidget(button, 0, Qt.AlignLeft)
+        (self.update_net_radio if source.is_internet else self.update_local_radio).setChecked(True)
+
+        url_row = QHBoxLayout()
+        url_row.setSpacing(8)
+        self.update_url_label = QLabel("Ссылка на публичную папку:")
+        self.update_url_label.setStyleSheet(note_qss())
+        url_row.addWidget(self.update_url_label)
+        self.update_url_entry = QLineEdit(source.url or update_source.DEFAULT_URL)
+        self.update_url_entry.setMaximumWidth(520)
+        self.update_url_entry.setPlaceholderText(
+            "https://disk.yandex.ru/d/… — папка с update-manifest.json и архивом"
+        )
+        url_row.addWidget(self.update_url_entry, 1)
+        layout.addLayout(url_row)
+
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
+        self.update_download_btn = make_button(
+            "Проверить и скачать сейчас",
+            "primary",
+            "fa5s.cloud-download",
+            height=34,
+        )
+        self.update_download_btn.setToolTip(
+            "Прочитать манифест на Яндекс Диске, скачать архив, сверить "
+            "SHA-256 и положить сборку в общую папку update\\program"
+        )
+        self.update_download_btn.clicked.connect(self._download_update_now)
+        buttons.addWidget(self.update_download_btn)
+
+        open_btn = make_button(
+            "Открыть папку обновления", "secondary", "fa5s.folder-open", height=34
+        )
+        open_btn.setToolTip(
+            "Где лежит сборка, которую заберут ученические компьютеры"
+        )
+        open_btn.clicked.connect(self._open_update_folder)
+        buttons.addWidget(open_btn)
+        buttons.addStretch(1)
+        layout.addLayout(buttons)
+
+        from app.version import APP_BUILD, APP_VERSION
+
+        self.update_status = QLabel(
+            f"Текущая версия {APP_VERSION} (сборка {APP_BUILD}). "
+            "Проверка выполняется вручную, при запуске программа интернет "
+            "не использует."
+        )
+        self.update_status.setWordWrap(True)
+        self.update_status.setStyleSheet(note_qss())
+        layout.addWidget(self.update_status)
+
+        self._update_download_signals = None
+        self._update_progress = None
+        self.update_net_radio.toggled.connect(self._update_refresh_controls)
+        self._update_refresh_controls()
+
+        layout.addStretch()
+        return self._page_scroll(page)
+
+    def _update_refresh_controls(self) -> None:
+        internet = self.update_net_radio.isChecked()
+        if hasattr(self, "update_url_entry"):
+            self.update_url_entry.setEnabled(internet)
+        if hasattr(self, "update_download_btn"):
+            self.update_download_btn.setEnabled(internet)
+
+    def _open_update_folder(self) -> None:
+        if not self.filepath:
+            return
+        folder = update_source.source_program_folder(self.filepath)
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as exc:
+            QMessageBox.warning(
+                self, "Папка обновления", f"Не удалось открыть папку:\n{exc}"
+            )
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
+    def _download_update_now(self) -> None:
+        if not self.filepath:
+            return
+        try:
+            values = update_source.values_for_save(
+                update_source.MODE_INTERNET,
+                self.update_url_entry.text(),
+            )
+        except ValueError as exc:
+            QMessageBox.warning(self, "Обновление программы", str(exc))
+            return
+        url = values[update_source.KEY_URL]
+        if not url:
+            QMessageBox.warning(
+                self,
+                "Обновление программы",
+                "Вставьте публичную ссылку на папку Яндекс Диска.",
+            )
+            return
+        if self._update_download_signals is not None:
+            return
+
+        progress = QProgressDialog(
+            "Скачивание обновления…", "", 0, 100, self
+        )
+        progress.setWindowTitle("Обновление программы")
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        progress.setCancelButton(None)
+        progress.setValue(0)
+        progress.show()
+        self._update_progress = progress
+
+        self.update_download_btn.setEnabled(False)
+        self.update_status.setText(
+            "Скачиваем манифест и архив с Яндекс Диска… Это может занять "
+            "несколько минут."
+        )
+
+        from app.ui_qt.admin.update_download import start_download
+
+        self._update_download_signals = start_download(
+            url,
+            self.filepath,
+            on_progress=self._on_update_progress,
+            on_finished=self._on_update_finished,
+            on_failed=self._on_update_failed,
+        )
+
+    def _on_update_progress(self, done: int, total: int) -> None:
+        progress = self._update_progress
+        if progress is None:
+            return
+        if total > 0:
+            progress.setValue(max(0, min(99, int(done * 100 / total))))
+        else:
+            progress.setValue(0)
+
+    def _close_update_progress(self) -> None:
+        progress = self._update_progress
+        self._update_progress = None
+        self._update_download_signals = None
+        if progress is not None:
+            progress.close()
+            progress.deleteLater()
+        if hasattr(self, "update_download_btn"):
+            self._update_refresh_controls()
+
+    def _on_update_finished(self, result) -> None:
+        self._close_update_progress()
+        version = getattr(result, "version", "")
+        build = getattr(result, "build", 0)
+        files = getattr(result, "files", 0)
+        size_mb = getattr(result, "bytes", 0) / (1024 * 1024)
+        self.update_status.setText(
+            f"Скачано: версия {version} (сборка {build}), файлов {files}, "
+            f"{size_mb:.0f} МБ. Ученики получат её при следующем запуске "
+            "программы."
+        )
+        QMessageBox.information(
+            self,
+            "Обновление скачано",
+            f"Версия {version} (сборка {build}) лежит в общей папке "
+            "update\\program.\n\nУченические компьютеры обновятся при "
+            "следующем запуске программы.",
+        )
+
+    def _on_update_failed(self, message: str) -> None:
+        self._close_update_progress()
+        self.update_status.setText(f"Не удалось скачать обновление: {message}")
+        QMessageBox.critical(
+            self,
+            "Обновление не скачано",
+            message + "\n\nПрограмма продолжает работать на текущей версии.",
+        )
+
     def _build_year_page(self) -> QWidget:
         page, layout = _section("Год и школа")
 
@@ -1373,6 +1584,7 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
             old_internet = settings_repo.get_int_setting(
                 self.filepath, "internet_control", 0
             )
+            old_update_source = update_source.read_source(self.filepath)
             old_year = settings_repo.get_current_academic_year(self.filepath)
             old_school = settings_repo.get_current_school(self.filepath)
             old_subject = settings_repo.get_subject_name(self.filepath)
@@ -1433,6 +1645,20 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
             else:
                 calc_mode = settings_repo.CALCULATOR_PRACTICE_ONLY
             internet_control = 1 if self.internet_on.isChecked() else 0
+            if hasattr(self, "update_net_radio"):
+                update_mode = (
+                    update_source.MODE_INTERNET
+                    if self.update_net_radio.isChecked()
+                    else update_source.MODE_LOCAL
+                )
+                update_url = self.update_url_entry.text()
+            else:
+                # Раздел «Обновление» ещё не открывали — не затираем выбор.
+                old_source = update_source.read_source(self.filepath)
+                update_mode, update_url = old_source.mode, old_source.url
+            update_values = update_source.values_for_save(
+                update_mode, update_url
+            )
             theme = (
                 "pink" if self.theme_pink.isChecked()
                 else "winter" if self.theme_winter.isChecked()
@@ -1574,6 +1800,7 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
                 "theory_perm_level": theory_level,
                 "calculator_mode": calc_mode,
                 "internet_control": internet_control,
+                **update_values,
                 "current_academic_year": ay,
                 "current_school": school,
                 "subject_name": subject_name,
@@ -1746,6 +1973,13 @@ class SettingsPage(_SettingsThemeMixin, QWidget):
                     "контроль интернета "
                     + ("включён" if internet_control else "выключен")
                 )
+            if update_values.get(update_source.KEY_MODE) != old_update_source.mode:
+                changes.append(
+                    "источник обновления: "
+                    + ("интернет" if update_mode == update_source.MODE_INTERNET else "локальная папка")
+                )
+            if update_values.get(update_source.KEY_URL) != old_update_source.url:
+                changes.append("ссылка на обновление изменена")
             if theme_changed:
                 changes.append(
                     "тема " + theme_state.mode_label(theme).lower()

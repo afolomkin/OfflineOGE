@@ -17,13 +17,7 @@ import math
 
 from PySide6.QtCore import QBuffer, QIODevice, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPixmap
-from PySide6.QtWidgets import (
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from app.ui_qt.testing.canvas import TaskCanvas, image_rect_in
 from app.ui_qt.theme import Theme
@@ -218,9 +212,15 @@ class BoardStage(QWidget):
         super().__init__(parent)
         self.setMinimumSize(280, 200)
         self._aspect = 1000.0 / 700.0
+        self._background = "#0B1220"
         self.canvas = TaskCanvas(self)
         self.canvas.setMinimumSize(1, 1)
         self.setMouseTracking(False)
+
+    def set_background(self, color: str) -> None:
+        """Фон вокруг холста: у ученика белый, у пульта учителя тёмный."""
+        self._background = str(color or "#0B1220")
+        self.update()
 
     def set_aspect(self, width: float, height: float) -> None:
         try:
@@ -254,21 +254,12 @@ class BoardStage(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#0B1220"))
+        painter.fillRect(self.rect(), QColor(self._background))
 
 
 def _screen_rect() -> QRect:
     screen = QGuiApplication.primaryScreen()
     return QRect(screen.geometry()) if screen is not None else QRect()
-
-
-def _available_rect() -> QRect:
-    screen = QGuiApplication.primaryScreen()
-    return (
-        QRect(screen.availableGeometry())
-        if screen is not None
-        else QRect(0, 0, 1280, 720)
-    )
 
 
 class StudentBoardWindow(QWidget):
@@ -282,7 +273,7 @@ class StudentBoardWindow(QWidget):
         self.setObjectName("studentBoardWindow")
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setStyleSheet(
-            "QWidget#studentBoardWindow { background-color: #0B1220; }"
+            "QWidget#studentBoardWindow { background-color: #FFFFFF; }"
         )
         self._active = False
         self._frozen = False
@@ -300,42 +291,39 @@ class StudentBoardWindow(QWidget):
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
+        # Ученик видит только доску: белый экран во весь монитор и задание
+        # по центру. Никаких панелей программы вокруг — иначе задание
+        # сливается с интерфейсом.
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        self.header = QFrame()
-        self.header.setObjectName("studentBoardHeader")
-        self.header.setFixedHeight(56)
-        hl = QHBoxLayout(self.header)
-        hl.setContentsMargins(18, 0, 18, 0)
-        hl.setSpacing(12)
-        titles = QVBoxLayout()
-        titles.setContentsMargins(0, 0, 0, 0)
-        titles.setSpacing(1)
-        self.title_label = QLabel("Решить вместе с классом")
-        self.title_label.setStyleSheet(
-            "font-size: 16px; font-weight: 700; color: #FFFFFF;"
-            "background: transparent;"
-        )
-        titles.addWidget(self.title_label)
-        self.subtitle_label = QLabel("")
-        self.subtitle_label.setStyleSheet(
-            "font-size: 11px; color: #CBD5E1; background: transparent;"
-        )
-        titles.addWidget(self.subtitle_label)
-        hl.addLayout(titles, 1)
-        self.chip_label = QLabel("")
-        self.chip_label.setAlignment(Qt.AlignCenter)
-        self.chip_label.setMinimumHeight(26)
-        hl.addWidget(self.chip_label)
-        root.addWidget(self.header)
-
         self.stage = BoardStage()
+        self.stage.set_background("#FFFFFF")
         root.addWidget(self.stage, 1)
         self.canvas = self.stage.canvas
         self.canvas.set_drawing_enabled(False)
         self.canvas.set_field_style(False)
+
+        self.chip_label = QLabel("", self)
+        self.chip_label.setAlignment(Qt.AlignCenter)
+        self.chip_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.chip_label.hide()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._position_chip()
+
+    def _position_chip(self) -> None:
+        if not hasattr(self, "chip_label"):
+            return
+        chip = self.chip_label
+        chip.adjustSize()
+        margin = 22
+        chip.move(
+            max(margin, self.width() - chip.width() - margin),
+            margin,
+        )
 
     # -------------------------------------------------------------- content
     def show_board(
@@ -454,80 +442,44 @@ class StudentBoardWindow(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating, not self._frozen)
 
     def _show_now(self) -> None:
+        """Доска всегда занимает весь монитор: белый экран и задание."""
         if not self._active:
             return
+        rect = _screen_rect()
+        if not rect.isEmpty():
+            self.setGeometry(rect)
+        self.showFullScreen()
+        self.raise_()
         if self._frozen:
-            rect = _screen_rect()
-            if not rect.isEmpty():
-                self.setGeometry(rect)
-            self.showFullScreen()
-            self.raise_()
             self.activateWindow()
             self.setFocus(Qt.OtherFocusReason)
-        else:
-            self._place_windowed()
-            self.show()
-            self.raise_()
         self._raise_timer.start()
-
-    def _place_windowed(self) -> None:
-        avail = _available_rect()
-        page = self._page
-        aspect = page.width() / max(1.0, page.height())
-        height = int(avail.height() * 0.82)
-        width = int(round(height * aspect))
-        max_width = int(avail.width() * 0.86)
-        if width > max_width:
-            width = max_width
-            height = int(round(width / aspect))
-        width = max(360, min(avail.width(), width))
-        height = max(260, min(avail.height(), height))
-        x = avail.x() + (avail.width() - width) // 2
-        y = avail.y() + (avail.height() - height) // 2
-        self.setGeometry(x, y, width, height)
 
     def _keep_on_top(self) -> None:
         if not self._active or not self.isVisible():
             return
-        if self._frozen:
-            rect = _screen_rect()
-            if not rect.isEmpty() and self.geometry() != rect:
-                self.setGeometry(rect)
-            self.raise_()
-        else:
-            self.raise_()
+        rect = _screen_rect()
+        if not rect.isEmpty() and self.geometry() != rect:
+            self.setGeometry(rect)
+        self.raise_()
 
     def _refresh_header(self) -> None:
+        """Единственная подпись на белом экране — маленький чип в углу."""
         task = f"Задание №{self._task_num}" if self._task_num else "Задание"
         if self._frozen:
-            self.header.setStyleSheet(
-                "QFrame#studentBoardHeader { background-color: #991B1B;"
-                " border-bottom: 1px solid #7F1D1D; }"
-            )
-            self.title_label.setText("Идёт объяснение · экран заблокирован")
-            self.subtitle_label.setText(
-                "Смотрите на доску. Управление компьютером приостановлено."
-            )
-            self.chip_label.setText("ЗАМРИ")
+            self.chip_label.setText("ЗАМРИ · экран заблокирован")
             self.chip_label.setStyleSheet(
-                "padding: 3px 12px; border-radius: 10px; font-size: 11px;"
-                " font-weight: 800; background: #FEE2E2; color: #991B1B;"
+                "padding: 6px 14px; border-radius: 12px; font-size: 12px;"
+                " font-weight: 800; background: #991B1B; color: #FEE2E2;"
             )
         else:
-            self.header.setStyleSheet(
-                "QFrame#studentBoardHeader { background-color: #0F172A;"
-                " border-bottom: 1px solid #1E293B; }"
-            )
-            title = self._title_text or f"Решить вместе · {task}"
-            self.title_label.setText(title)
-            self.subtitle_label.setText(
-                "Доска учителя. Можно продолжать работу — доска не блокирует экран."
-            )
-            self.chip_label.setText("ПОКАЗ")
+            self.chip_label.setText(f"{task} · ПОКАЗ")
             self.chip_label.setStyleSheet(
-                "padding: 3px 12px; border-radius: 10px; font-size: 11px;"
-                " font-weight: 800; background: #1E3A8A; color: #DBEAFE;"
+                "padding: 6px 14px; border-radius: 12px; font-size: 12px;"
+                " font-weight: 800; background: #0F172A; color: #E2E8F0;"
             )
+        self.chip_label.show()
+        self._position_chip()
 
     # --------------------------------------------------------------- events
     def closeEvent(self, event) -> None:  # noqa: N802

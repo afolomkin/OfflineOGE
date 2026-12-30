@@ -57,6 +57,10 @@ from app.ui_qt.theme import Theme
 #: отстаёт от руки учителя.
 SYNC_DELAY_MS = 120
 
+#: Пока идёт показ, хвост штриха отправляем по таймеру: иначе ученики видят
+#: линию только после того, как учитель поднял перо.
+LIVE_INTERVAL_MS = 140
+
 #: Как часто обновлять счётчик подключённых учеников.
 STATUS_INTERVAL_MS = 1500
 
@@ -101,6 +105,10 @@ class ClassBroadcastWindow(QDialog):
         self._status_timer = QTimer(self)
         self._status_timer.setInterval(STATUS_INTERVAL_MS)
         self._status_timer.timeout.connect(self._refresh_status)
+
+        self._live_timer = QTimer(self)
+        self._live_timer.setInterval(LIVE_INTERVAL_MS)
+        self._live_timer.timeout.connect(self._flush_live)
 
         self._build_ui()
         self._load_tasks()
@@ -574,6 +582,15 @@ class ClassBroadcastWindow(QDialog):
         self._last_sent = list(self.canvas.strokes())
         self._refresh_status()
 
+    def _flush_live(self) -> None:
+        """Живой хвост штриха: учитель ведёт перо — ученики видят сразу."""
+        if not self._live or self._closing:
+            return
+        if not self.canvas.is_actively_drawing():
+            # Всё, что нарисовано, уже ушло на отпускании пера.
+            return
+        self._flush_sync()
+
     def _flush_sync(self) -> None:
         if not self._live or self._closing:
             return
@@ -622,6 +639,7 @@ class ClassBroadcastWindow(QDialog):
         self._frozen = False
         self._last_sent = []
         self._send_show()
+        self._live_timer.start()
         log_action(f"Решить вместе с классом: показ начат — {self._task_title()}")
         self._refresh_status()
 
@@ -631,6 +649,7 @@ class ClassBroadcastWindow(QDialog):
         self._live = False
         self._frozen = False
         self._last_sent = []
+        self._live_timer.stop()
         self.server.broadcast("board", {"action": "hide"})
         if log:
             log_action("Решить вместе с классом: показ остановлен")
@@ -748,6 +767,7 @@ class ClassBroadcastWindow(QDialog):
             self._live = False
             self._frozen = False
             self._last_sent = []
+            self._live_timer.stop()
         self._refresh_status()
 
     # ---------------------------------------------------------------- events
@@ -769,6 +789,7 @@ class ClassBroadcastWindow(QDialog):
         self._closing = True
         self._sync_timer.stop()
         self._status_timer.stop()
+        self._live_timer.stop()
         if self._live:
             # Пока сервер монитора ещё жив, успеваем спрятать доску у всех.
             self._stop_show(log=True)

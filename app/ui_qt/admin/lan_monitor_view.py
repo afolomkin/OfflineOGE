@@ -828,6 +828,20 @@ class LanMonitorWindow(QDialog):
             base_path or getattr(_state, "filepath", "") or ""
         )
         self._viewer_name = f"{presence.computer_name()} / {presence.current_user()}"
+        #: Экземпляр этого компьютера. Его не показываем в сетке и не
+        #: подключаем к собственному серверу: иначе учитель видел бы доску
+        #: «Решить вместе» поверх своего же пульта.
+        self._self_instance_id = ""
+        try:
+            widget = self.parentWidget()
+            while widget is not None:
+                value = getattr(widget, "_presence_instance", "")
+                if value:
+                    self._self_instance_id = str(value)
+                    break
+                widget = widget.parentWidget()
+        except Exception:
+            self._self_instance_id = ""
         self._closing = False
 
         self._entries: list[presence.PresenceEntry] = []
@@ -874,6 +888,7 @@ class LanMonitorWindow(QDialog):
         self._endpoint_seq = 0
 
         self._server = LanMonitorServer(self)
+        self._server.self_instance_id = self._self_instance_id
         self._server.student_connected.connect(self._on_student_connected)
         self._server.student_disconnected.connect(self._on_student_disconnected)
         self._server.frame_received.connect(self._on_frame_received)
@@ -1010,8 +1025,10 @@ class LanMonitorWindow(QDialog):
 
         toolbar = QHBoxLayout()
         toolbar.setSpacing(8)
-        self.back_btn = make_button("К сетке", "secondary", "fa5s.th-large", height=34)
-        self.back_btn.setToolTip("Вернуться к миниатюрам всех компьютеров (Esc)")
+        self.back_btn = make_button("Все экраны", "secondary", "fa5s.th-large", height=34)
+        self.back_btn.setToolTip(
+            "Вернуться ко всем экранам компьютеров (Esc)"
+        )
         self.back_btn.clicked.connect(self._exit_focus)
         toolbar.addWidget(self.back_btn)
 
@@ -1218,6 +1235,7 @@ class LanMonitorWindow(QDialog):
             "viewer": self._viewer_name,
             "version": APP_VERSION,
             "protocol": 1,
+            "owner": self._self_instance_id,
         }
         key = (path, self._endpoint_seq, self._server.token)
 
@@ -1367,6 +1385,8 @@ class LanMonitorWindow(QDialog):
 
     def _ordered_ids(self) -> list[str]:
         ids = set(self._known_entries) | set(self._connected_meta)
+        if self._self_instance_id:
+            ids.discard(self._self_instance_id)
         keys: list[tuple] = []
         for instance_id in ids:
             info = self._card_info(instance_id)
