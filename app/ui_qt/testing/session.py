@@ -35,45 +35,7 @@ from app.testing.compliments import pick_compliment
 from app.testing.recommendations import generate_recommendations
 
 
-import re
-
-_HOMOGLYPHS = str.maketrans(
-    "abcehkmoptxy",
-    "авсенкмортху",
-)
-_DECIMAL_COMMA_RE = re.compile(r"^-?\d+,\d+$")
-
-
-def _normalize_answer(value: object) -> str:
-    """Приводит ответ к сравнимому виду.
-
-    Регистр и лишние пробелы не важны, а ``ё`` и ``е`` считаются одной буквой:
-    в заданиях встречаются оба написания, и ученик не должен страдать из-за
-    того, что набрал слово без точек. Десятичная запятая приводится к точке.
-    """
-    text = str(value).replace("ё", "е").replace("Ё", "Е")
-    cleaned = " ".join(text.split()).lower()
-    if _DECIMAL_COMMA_RE.match(cleaned):
-        cleaned = cleaned.replace(",", ".")
-    return cleaned
-
-
-def _answers_match(user_value: object, right_value: object) -> bool:
-    """Сравнивает ответ ученика с эталоном, прощая типовые опечатки раскладки."""
-    right_norm = _normalize_answer(right_value)
-    if not right_norm:
-        return False
-    user_norm = _normalize_answer(user_value)
-    if user_norm == right_norm:
-        return True
-    # Пробелы внутри (например «1 0 1» vs «101») и латинские/кириллические двойники.
-    if " " not in right_norm:
-        user_compact = user_norm.replace(" ", "")
-        if user_compact == right_norm:
-            return True
-        if user_compact.translate(_HOMOGLYPHS) == right_norm.translate(_HOMOGLYPHS):
-            return True
-    return user_norm.translate(_HOMOGLYPHS) == right_norm.translate(_HOMOGLYPHS)
+from app.core.answer_text import answers_match as _answers_match
 
 
 class _ComboShim:

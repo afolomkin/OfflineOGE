@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import csv
+import os
 import re
 from datetime import date, datetime
 
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QProgressBar,
+    QProgressDialog,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
@@ -35,8 +37,12 @@ from app.stats import scope
 from app.stats.data.parent_meeting import (
     ParentMeetingReport,
     load_report,
+    load_student_reports,
 )
-from app.stats.data.pdf_reports import generate_parent_meeting_pdf
+from app.stats.data.pdf_reports import (
+    generate_parent_meeting_pdf,
+    generate_student_parent_pdf,
+)
 from app.ui_qt.design.widgets import Card, make_button
 from app.ui_qt.stats.common import (
     build_filter_card,
@@ -164,6 +170,12 @@ class ParentMeetingPage(QWidget):
         pdf_btn = make_button("PDF для печати", "primary", "fa5s.file-pdf")
         pdf_btn.clicked.connect(self._export_pdf)
         chips.addWidget(pdf_btn)
+        students_btn = make_button("PDF по ученикам", "success", "fa5s.users")
+        students_btn.setToolTip(
+            "Создать папку с отдельным PDF для родителей каждого ученика"
+        )
+        students_btn.clicked.connect(self._export_student_pdfs)
+        chips.addWidget(students_btn)
         csv_btn = make_button("Экспорт CSV", "secondary", "fa5s.file-export")
         csv_btn.clicked.connect(self._export_csv)
         chips.addWidget(csv_btn)
@@ -570,6 +582,101 @@ class ParentMeetingPage(QWidget):
             QMessageBox.critical(self, "Ошибка", f"Не удалось создать PDF:\n{exc}")
             return
         QMessageBox.information(self, "Экспорт PDF", f"Сводка сохранена:\n{path}")
+
+    def _export_student_pdfs(self) -> None:
+        """Папка с персональными PDF для родителей каждого ученика."""
+        report = self._report
+        if report is None or not report.rows:
+            QMessageBox.information(
+                self,
+                "PDF по ученикам",
+                "Нет данных. Выберите класс и период, затем повторите.",
+            )
+            return
+        parent = QFileDialog.getExistingDirectory(
+            self,
+            "Куда сохранить папку с отчётами",
+            os.path.expanduser("~"),
+        )
+        if not parent:
+            return
+
+        folder_name = (
+            f"Отчёты родителям {_safe_name(report.klass)} "
+            f"{report.date_to.strftime('%Y-%m-%d')}"
+        )
+        folder = os.path.join(parent, folder_name)
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as exc:
+            QMessageBox.critical(
+                self, "PDF по ученикам", f"Не удалось создать папку:\n{exc}"
+            )
+            return
+
+        reports = load_student_reports(
+            db_path(),
+            report.klass,
+            report.date_from,
+            report.date_to,
+            academic_year=scope.current_academic_year() or None,
+        )
+        if not reports:
+            QMessageBox.information(
+                self, "PDF по ученикам", "В классе нет учеников для отчётов."
+            )
+            return
+
+        school = settings_repo.get_current_school(_state.filepath or "")
+        progress = QProgressDialog(
+            "Готовлю отчёты для родителей…", "Отмена", 0, len(reports), self
+        )
+        progress.setWindowTitle("PDF по ученикам")
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.setValue(0)
+
+        used: set[str] = set()
+        errors: list[str] = []
+        made = 0
+        for index, item in enumerate(reports, start=1):
+            if progress.wasCanceled():
+                break
+            base = _safe_name(item.fio) or f"Ученик {index}"
+            name = base
+            suffix = 2
+            while name.lower() in used:
+                name = f"{base} ({suffix})"
+                suffix += 1
+            used.add(name.lower())
+            try:
+                generate_student_parent_pdf(
+                    os.path.join(folder, f"{name}.pdf"),
+                    item,
+                    school=school,
+                )
+                made += 1
+            except Exception as exc:  # noqa: BLE001 — один ученик не срывает пачку
+                errors.append(f"{item.fio}: {exc}")
+            progress.setValue(index)
+            QApplication.processEvents()
+        progress.setValue(len(reports))
+
+        if errors:
+            QMessageBox.warning(
+                self,
+                "PDF по ученикам",
+                f"Создано отчётов: {made}.\nНе удалось: {len(errors)}.\n\n"
+                + "\n".join(errors[:5])
+                + f"\n\nПапка:\n{folder}",
+            )
+        else:
+            QMessageBox.information(
+                self,
+                "PDF по ученикам",
+                f"Готово: {made} отчётов.\n\nПапка:\n{folder}",
+            )
+
 
     def _export_csv(self) -> None:
         report = self._report

@@ -461,6 +461,135 @@ def generate_parent_meeting_pdf(
     return pdf_path
 
 
+def generate_student_parent_pdf(
+    pdf_path: str,
+    report,
+    *,
+    school: str = "",
+) -> str:
+    """PDF «Результаты ученика» для родителей (A4, готов к печати).
+
+    ``report`` — :class:`app.stats.data.parent_meeting.StudentParentReport`.
+    """
+    regular, bold = _register_meeting_fonts()
+    styles = {
+        "title": ParagraphStyle(
+            "stitle", fontName=bold, fontSize=17, leading=21,
+            textColor=colors.HexColor("#111827"), spaceAfter=2,
+        ),
+        "subtitle": ParagraphStyle(
+            "ssub", fontName=regular, fontSize=9.5, leading=13,
+            textColor=colors.HexColor("#6B7280"), spaceAfter=10,
+        ),
+        "section": ParagraphStyle(
+            "ssec", fontName=bold, fontSize=12, leading=15,
+            textColor=colors.HexColor("#111827"), spaceBefore=8, spaceAfter=5,
+        ),
+        "body": ParagraphStyle(
+            "sbody", fontName=regular, fontSize=9.5, leading=13,
+            textColor=colors.HexColor("#1F2937"),
+        ),
+        "small": ParagraphStyle(
+            "ssmall", fontName=regular, fontSize=8, leading=10,
+            textColor=colors.HexColor("#6B7280"),
+        ),
+    }
+
+    def _task_time(seconds: float) -> str:
+        total = max(0, int(round(seconds)))
+        return f"{total // 60}:{total % 60:02d}"
+
+    story: list = []
+    story.append(Paragraph("Результаты ученика", styles["title"]))
+    subtitle = (
+        f"{_escape(report.fio)} · {_escape(report.klass)} · "
+        f"{school + ' · ' if school else ''}"
+        f"период {report.date_from.strftime('%d.%m.%Y')}–"
+        f"{report.date_to.strftime('%d.%m.%Y')}"
+    )
+    story.append(Paragraph(subtitle, styles["subtitle"]))
+
+    kpi = Table(
+        [
+            [
+                _kpi_cell("Работ", str(report.tests), regular, bold),
+                _kpi_cell("Средний балл", _num(report.average_score), regular, bold),
+                _kpi_cell("Средняя оценка", _num(report.average_grade), regular, bold),
+                _kpi_cell("Доля решённого", f"{report.average_percent}%", regular, bold),
+            ]
+        ],
+        colWidths=[45.5 * mm] * 4,
+    )
+    kpi.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#EEF4FB")),
+                ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#D7E3F4")),
+                ("INNERGRID", (0, 0), (-1, -1), 0.6, colors.HexColor("#D7E3F4")),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 7),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+            ]
+        )
+    )
+    story.append(kpi)
+    story.append(Spacer(1, 4))
+
+    if report.tasks:
+        story.append(Paragraph("Задания", styles["section"]))
+        rows = [["Задание", "Верно", "Всего", "% верных", "Ср. время"]]
+        for task in report.tasks:
+            rows.append(
+                [
+                    f"№{task.number}",
+                    str(task.solved),
+                    str(task.attempts),
+                    f"{task.percent}%",
+                    _task_time(task.average_seconds),
+                ]
+            )
+        story.append(
+            _meeting_table(rows, [34 * mm, 26 * mm, 26 * mm, 32 * mm, 32 * mm])
+        )
+
+    if report.conclusions:
+        story.append(Paragraph("Выводы и рекомендации", styles["section"]))
+        for line in report.conclusions:
+            story.append(Paragraph(_escape(line), styles["body"], bulletText="•"))
+
+    story.append(Spacer(1, 8))
+    if school:
+        story.append(Paragraph(f"Школа: {_escape(school)}", styles["small"]))
+    story.append(
+        Paragraph(
+            "Отчёт подготовлен автоматически по результатам проверочных "
+            "работ в программе OfflineOGE.",
+            styles["small"],
+        )
+    )
+
+    os.makedirs(os.path.dirname(os.path.abspath(pdf_path)), exist_ok=True)
+    doc = SimpleDocTemplate(
+        pdf_path,
+        pagesize=A4,
+        leftMargin=14 * mm,
+        rightMargin=14 * mm,
+        topMargin=13 * mm,
+        bottomMargin=14 * mm,
+        title=f"Результаты ученика: {report.fio}",
+    )
+
+    def _footer(canvas, _doc):
+        canvas.saveState()
+        canvas.setFont(regular, 7.5)
+        canvas.setFillColor(colors.HexColor("#9CA3AF"))
+        canvas.drawRightString(A4[0] - 14 * mm, 8 * mm, f"стр. {doc.page}")
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
+    return pdf_path
+
+
 _MEETING_FONTS: tuple[str, str] | None = None
 
 

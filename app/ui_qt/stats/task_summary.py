@@ -13,15 +13,18 @@ import numpy as np
 from scipy.ndimage import gaussian_filter
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QScrollArea,
     QSplitter,
     QTabWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -29,7 +32,14 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core.data_manager import read_students_from_db
 from app.core.subject_profile import current_profile
+from app.core.tasks_repository import resolve_existing_task_path
 from app.stats import scope
+from app.stats.data.task_diagnostics import (
+    TaskDiagnostic,
+    format_seconds,
+    lesson_focus,
+    load_task_diagnostics,
+)
 from app.stats.data.task_summary import TaskRecord, load_task_records_cached
 from app.ui_qt.common import apply_card
 from app.ui_qt.design.charts import ChartCard, polish_axes
@@ -42,6 +52,8 @@ from app.ui_qt.stats.common import (
     filter_label,
     load_class_list,
     make_figure,
+    open_file,
+    stats_table,
 )
 from app.ui_qt.stats.period import PeriodSelector
 from app.ui_qt.theme import Theme
@@ -112,6 +124,9 @@ class TaskSummaryPage(QWidget):
         super().__init__(parent)
         self._heatmap_dirty = True
         self._growth_dirty = True
+        self._diagnostics_dirty = True
+        self._diagnostics: list[TaskDiagnostic] = []
+        self._diagnostic_image_path = ""
         self._build_ui()
         QTimer.singleShot(0, self._init_defaults)
 
@@ -135,6 +150,7 @@ class TaskSummaryPage(QWidget):
         self.tabs.addTab(self._build_heatmap_tab(), "Карта проблем")
         self.tabs.addTab(self._build_student_tab(), "По ученику")
         self.tabs.addTab(self._build_class_tab(), "Рост класса")
+        self.tabs.addTab(self._build_diagnostics_tab(), "Диагностика заданий")
         self.tabs.currentChanged.connect(self._on_tab_changed)
         outer.addWidget(self.tabs, 1)
 
@@ -143,6 +159,8 @@ class TaskSummaryPage(QWidget):
             self._draw_heatmap()
         elif index == 2 and self._growth_dirty:
             self._draw_class_growth()
+        elif index == 3 and self._diagnostics_dirty:
+            self._draw_diagnostics()
 
     # ------------------------------------------------------------- heatmap
     def _build_heatmap_tab(self) -> QWidget:
@@ -493,6 +511,237 @@ class TaskSummaryPage(QWidget):
         self.growth_layout.addWidget(card)
         self.growth_layout.addStretch()
 
+    # -------------------------------------------------------- diagnostics
+    def _build_diagnostics_tab(self) -> QWidget:
+        page = QWidget()
+        page.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(8)
+
+        controls = FilterBar()
+        self.diag_class = _class_row(controls, self._draw_diagnostics)
+        self.diag_period = _period_row(controls)
+        self.diag_period.changed.connect(self._draw_diagnostics)
+        build_btn = make_button("Проверить задания", "primary", "fa5s.stethoscope")
+        build_btn.clicked.connect(self._draw_diagnostics)
+        controls.addWidget(build_btn)
+        layout.addWidget(controls)
+
+        self.diag_summary = QLabel("")
+        self.diag_summary.setWordWrap(True)
+        self.diag_summary.setTextFormat(Qt.RichText)
+        self.diag_summary.setStyleSheet(
+            f"font-size: 12px; color: {Theme.TEXT_SECONDARY};"
+            "border: none; background: transparent;"
+        )
+        layout.addWidget(self.diag_summary)
+
+        self.diag_table = stats_table(
+            [
+                "Задание",
+                "Файл",
+                "Попыток",
+                "Верно",
+                "% верных",
+                "Ср. время",
+                "Частая ошибка",
+                "Вывод",
+            ]
+        )
+        self.diag_table.itemSelectionChanged.connect(self._show_diag_details)
+        layout.addWidget(self.diag_table, 1)
+
+        details = QFrame()
+        apply_card(details, 12)
+        details_layout = QVBoxLayout(details)
+        details_layout.setContentsMargins(14, 10, 14, 10)
+        details_layout.setSpacing(6)
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        self.diag_details_title = QLabel("Выберите задание в таблице")
+        self.diag_details_title.setStyleSheet(
+            f"font-size: 13px; font-weight: 700; color: {Theme.TEXT_PRIMARY};"
+            "border: none; background: transparent;"
+        )
+        header.addWidget(self.diag_details_title, 1)
+        self.diag_open_btn = make_button("Открыть картинку", "secondary", "fa5s.image", 30)
+        self.diag_open_btn.clicked.connect(self._open_diag_image)
+        self.diag_open_btn.setEnabled(False)
+        header.addWidget(self.diag_open_btn)
+        details_layout.addLayout(header)
+
+        self.diag_details = QLabel("")
+        self.diag_details.setWordWrap(True)
+        self.diag_details.setTextFormat(Qt.RichText)
+        self.diag_details.setStyleSheet(
+            f"font-size: 12px; color: {Theme.TEXT_PRIMARY};"
+            "border: none; background: transparent;"
+        )
+        details_layout.addWidget(self.diag_details)
+        layout.addWidget(details)
+        return page
+
+    def _draw_diagnostics(self) -> None:
+        self._diagnostics_dirty = False
+        self.diag_table.setRowCount(0)
+        self._diagnostics = []
+        self._diagnostic_image_path = ""
+        self.diag_open_btn.setEnabled(False)
+        self.diag_details_title.setText("Выберите задание в таблице")
+        self.diag_details.setText("")
+
+        klass = self.diag_class.currentText().strip()
+        if not klass or klass == "Нет данных":
+            self.diag_summary.setText("Класс не выбран — диагностировать нечего.")
+            return
+
+        diagnostics = load_task_diagnostics(
+            db_path(),
+            str(_state.filepath or ""),
+            klass,
+            *self.diag_period.period(),
+            academic_year=scope.current_academic_year() or None,
+        )
+        self._diagnostics = diagnostics
+        if not diagnostics:
+            self.diag_summary.setText(
+                "За выбранный период нет работ — нечего проверять."
+            )
+            return
+
+        attention = [
+            item
+            for item in diagnostics
+            if item.flag
+            in {"Все решают неверно", "Нет эталона", "Проверить эталон"}
+        ]
+        focus = lesson_focus(diagnostics)
+        parts = [
+            f"Проверено картинок: <b>{len(diagnostics)}</b> · "
+            f"попыток: <b>{sum(item.attempts for item in diagnostics)}</b>."
+        ]
+        if attention:
+            parts.append(
+                f"<span style='color:{Theme.DANGER};'>"
+                f"<b>Проверить эталон:</b> "
+                f"{self._task_list(attention)}</span>"
+            )
+        if focus:
+            parts.append(
+                f"<span style='color:{Theme.WARNING};'><b>Разобрать на уроке:</b> "
+                f"{self._task_list(focus)}</span>"
+            )
+        if not attention and not focus:
+            parts.append("Подозрительных заданий нет — всё в пределах нормы.")
+        self.diag_summary.setText(" ".join(parts))
+
+        self.diag_table.setRowCount(len(diagnostics))
+        for row, item in enumerate(diagnostics):
+            wrong = item.top_wrong
+            values = (
+                item.title,
+                item.file_name,
+                str(item.attempts),
+                str(item.solved),
+                f"{item.percent}%",
+                format_seconds(item.average_seconds),
+                f"«{wrong.text}» × {wrong.count}" if wrong else "—",
+                item.flag,
+            )
+            for column, value in enumerate(values):
+                cell = QTableWidgetItem(value)
+                cell.setTextAlignment(
+                    Qt.AlignLeft | Qt.AlignVCenter
+                    if column in (0, 1, 6)
+                    else Qt.AlignCenter
+                )
+                if column == 7:
+                    color = self._flag_color(item.flag)
+                    cell.setForeground(QColor(color))
+                if item.severity <= 1:
+                    cell.setToolTip(item.advice)
+                self.diag_table.setItem(row, column, cell)
+
+        header = self.diag_table.horizontalHeader()
+        for column in range(self.diag_table.columnCount()):
+            header.setSectionResizeMode(column, QHeaderView.Interactive)
+        self.diag_table.resizeColumnsToContents()
+        self.diag_table.setColumnWidth(0, max(76, self.diag_table.columnWidth(0) + 10))
+        self.diag_table.setColumnWidth(1, max(120, self.diag_table.columnWidth(1) + 10))
+        self.diag_table.setColumnWidth(6, min(240, max(150, self.diag_table.columnWidth(6) + 10)))
+        header.setSectionResizeMode(6, QHeaderView.Stretch)
+
+        if diagnostics:
+            self.diag_table.selectRow(0)
+            self._show_diag_details()
+
+    @staticmethod
+    def _task_list(items: list[TaskDiagnostic], limit: int = 5) -> str:
+        names = [f"№{item.number}" if item.number else item.file_name for item in items[:limit]]
+        return ", ".join(names)
+
+    @staticmethod
+    def _flag_color(flag: str) -> str:
+        if flag in {"Все решают неверно", "Нет эталона", "Проверить эталон"}:
+            return Theme.DANGER
+        if flag == "Разобрать на уроке":
+            return Theme.WARNING
+        if flag == "Слишком лёгкое":
+            return Theme.INFO
+        if flag == "Норма":
+            return Theme.SUCCESS
+        return Theme.TEXT_TERTIARY
+
+    def _selected_diagnostic(self) -> TaskDiagnostic | None:
+        row = self.diag_table.currentRow()
+        if 0 <= row < len(self._diagnostics):
+            return self._diagnostics[row]
+        return None
+
+    def _show_diag_details(self) -> None:
+        item = self._selected_diagnostic()
+        if item is None:
+            self.diag_details_title.setText("Выберите задание в таблице")
+            self.diag_details.setText("")
+            self.diag_open_btn.setEnabled(False)
+            return
+        self.diag_details_title.setText(f"{item.title} · {item.file_name}")
+        lines = [
+            f"Правильный ответ: <b>{item.correct_answer or 'не указан'}</b>",
+            f"Попыток: <b>{item.attempts}</b> · верно: <b>{item.solved}</b> "
+            f"({item.percent}%) · среднее время: <b>"
+            f"{format_seconds(item.average_seconds)}</b>",
+        ]
+        if item.wrong_answers:
+            lines.append("<b>Частые неверные ответы:</b>")
+            for index, wrong in enumerate(item.wrong_answers, start=1):
+                share = round(wrong.count * 100 / item.attempts) if item.attempts else 0
+                lines.append(
+                    f"{index}. «{wrong.text}» — {wrong.count} раз ({share}%)"
+                )
+        lines.append(f"<b>Вывод:</b> {item.advice}")
+        self.diag_details.setText("<br>".join(lines))
+
+        path = ""
+        if item.image:
+            try:
+                path = resolve_existing_task_path(
+                    str(_state.filepath or ""), item.image
+                )
+            except Exception:
+                path = ""
+        self._diagnostic_image_path = path or ""
+        self.diag_open_btn.setEnabled(bool(self._diagnostic_image_path))
+
+    def _open_diag_image(self) -> None:
+        if not self._diagnostic_image_path:
+            return
+        try:
+            open_file(self._diagnostic_image_path)
+        except Exception as exc:  # noqa: BLE001 — не роняем статистику
+            self.diag_details.setText(f"Не удалось открыть картинку: {exc}")
+
     # -------------------------------------------------------------- helpers
     def _scroll_holder(self) -> tuple[QScrollArea, QVBoxLayout]:
         scroll = QScrollArea()
@@ -519,6 +768,7 @@ class TaskSummaryPage(QWidget):
             self.heatmap_class,
             self.student_class,
             self.growth_class,
+            self.diag_class,
         ):
             _fill_classes(combo)
         self._update_students_list()
