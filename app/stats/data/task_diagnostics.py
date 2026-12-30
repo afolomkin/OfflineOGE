@@ -42,6 +42,10 @@ class TaskDiagnostic:
     total_seconds: float
     correct_answer: str
     wrong_answers: tuple[WrongAnswer, ...]
+    #: Последняя работа, в которой встречалась картинка: чтобы по двойному
+    #: клику открыть черновик ученика и разобрать задание.
+    sample_test: dict | None = None
+    sample_index: int = 0
 
     @property
     def title(self) -> str:
@@ -230,8 +234,40 @@ def load_task_diagnostics(
                     "seconds": 0.0,
                     "wrong": Counter(),
                     "wrong_raw": defaultdict(Counter),
+                    "sample": None,
+                    "sample_sort": "",
+                    "sample_index": 0,
                 },
             )
+            stamp = (
+                f"{str(record.get('test_date') or '')}|"
+                f"{int(record.get('id') or 0):010d}"
+            )
+            if stamp >= group["sample_sort"]:
+                group["sample_sort"] = stamp
+                group["sample"] = {
+                    "test_id": int(record.get("id") or 0) or None,
+                    "student_id": int(record.get("student_id") or 0) or None,
+                    "student_name": " ".join(
+                        part
+                        for part in (
+                            str(record.get("lname") or "").strip(),
+                            str(record.get("fname") or "").strip(),
+                            str(record.get("och") or "").strip(),
+                        )
+                        if part
+                    ),
+                    "klass": str(record.get("klass") or klass or ""),
+                    "variant_num": str(record.get("id") or ""),
+                    "test_date": str(record.get("test_date") or ""),
+                    "total_score": int(record.get("total_score") or 0),
+                    "grade": int(record.get("grade") or 0),
+                    "tasks": tasks,
+                }
+                try:
+                    group["sample_index"] = int(str(key).strip())
+                except (TypeError, ValueError):
+                    group["sample_index"] = 0
             group["attempts"] += 1
             group["seconds"] += parse_time(slot.get("time"))
             is_solved = False
@@ -281,6 +317,8 @@ def load_task_diagnostics(
                 total_seconds=group["seconds"],
                 correct_answer=correct,
                 wrong_answers=wrong_answers,
+                sample_test=group["sample"],
+                sample_index=int(group["sample_index"] or 0),
             )
         )
 

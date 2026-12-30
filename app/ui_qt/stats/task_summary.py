@@ -557,6 +557,13 @@ class TaskSummaryPage(QWidget):
             ]
         )
         self.diag_table.itemSelectionChanged.connect(self._show_diag_details)
+        self.diag_table.doubleClicked.connect(
+            lambda _index: self._open_diag_draft()
+        )
+        self.diag_table.setToolTip(
+            "Двойной клик открывает черновик ученика с этим заданием: "
+            "можно разобрать решение по шагам."
+        )
         layout.addWidget(self.diag_table, 1)
 
         details = QFrame()
@@ -747,6 +754,23 @@ class TaskSummaryPage(QWidget):
             open_file(self._diagnostic_image_path)
         except Exception as exc:  # noqa: BLE001 — не роняем статистику
             self.diag_details.setText(f"Не удалось открыть картинку: {exc}")
+
+    def _open_diag_draft(self) -> None:
+        """Двойной клик: черновик последней работы с этим заданием."""
+        item = self._selected_diagnostic()
+        if item is None or not item.sample_test:
+            return
+        try:
+            from app.ui_qt.testing.draft_review import DraftReviewWindow
+
+            window = DraftReviewWindow(
+                self.window(),
+                test_info=dict(item.sample_test),
+                initial_task_idx=max(0, int(item.sample_index or 0)),
+            )
+            window.show()
+        except Exception as exc:  # noqa: BLE001 — не роняем статистику
+            self.diag_details.setText(f"Не удалось открыть черновик: {exc}")
 
     # -------------------------------------------------------------- helpers
     def _scroll_holder(self) -> tuple[QScrollArea, QVBoxLayout]:
