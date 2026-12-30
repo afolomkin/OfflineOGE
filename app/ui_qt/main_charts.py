@@ -169,17 +169,26 @@ def _chart_signature_tag(signature) -> str:
 
 
 def _render_version():
-    """Версия отрисовки: ручной номер + время правки этого файла.
+    """Версия отрисовки: ручной номер, время файла и номер сборки.
 
     Кадр находился только по подписи «база + период», поэтому после
     исправления кода графиков на экране оставался прошлый кадр — ровно это
-    случилось с осью динамики. Время файла делает такой кадр недостижимым.
+    случилось с осью динамики. Время файла делает такой кадр недостижимым,
+    но в собранной программе ``__file__`` лежит внутри архива и не имеет
+    времени правки. Поэтому в подпись входит и номер сборки: после
+    обновления старые кадры не должны показываться.
     """
     try:
         stamp = int(os.path.getmtime(__file__))
     except OSError:
         stamp = 0
-    return [CHART_FRAME_VERSION, stamp]
+    try:
+        from app.version import APP_BUILD
+
+        build = int(APP_BUILD)
+    except Exception:
+        build = 0
+    return [CHART_FRAME_VERSION, stamp, build]
 
 
 def _chart_cache_file(signature, slot: str, width: int, height: int, ratio: float) -> str:
