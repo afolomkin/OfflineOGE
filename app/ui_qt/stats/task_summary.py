@@ -475,9 +475,16 @@ class TaskSummaryPage(QWidget):
         for record in data:
             daily_totals.setdefault(record.record_date, []).append(record.total)
         sorted_dates = sorted(daily_totals)
-        averages = [
-            sum(daily_totals[day]) / len(daily_totals[day]) for day in sorted_dates
-        ]
+        # Накопительное среднее с начала периода: одна разминка по одному
+        # заданию не должна «обрушивать» график на свою дату. К концу периода
+        # точка — это среднее по всем работам класса с начала периода.
+        averages: list[float] = []
+        running_sum = 0
+        running_count = 0
+        for day in sorted_dates:
+            running_sum += sum(daily_totals[day])
+            running_count += len(daily_totals[day])
+            averages.append(running_sum / running_count)
 
         fig, canvas = make_figure()
         fig.set_size_inches(11, 4.2)
@@ -489,10 +496,10 @@ class TaskSummaryPage(QWidget):
             marker="o",
             linewidth=2,
             markersize=6,
-            label="Средний балл",
+            label="Среднее кол-во решённых заданий",
         )
         ax.set_xlabel("Дата")
-        ax.set_ylabel("Средний балл")
+        ax.set_ylabel("Среднее кол-во решённых заданий")
         # Верхняя граница — по профилю предмета и по самим данным: фиксированные
         # 11 баллов обрезали график, когда заданий в профиле больше 12.
         top = max(
@@ -708,7 +715,6 @@ class TaskSummaryPage(QWidget):
             return
         self.diag_details_title.setText(f"{item.title} · {item.file_name}")
         lines = [
-            f"Правильный ответ: <b>{item.correct_answer or 'не указан'}</b>",
             f"Попыток: <b>{item.attempts}</b> · верно: <b>{item.solved}</b> "
             f"({item.percent}%) · среднее время: <b>"
             f"{format_seconds(item.average_seconds)}</b>",
