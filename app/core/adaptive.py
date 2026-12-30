@@ -1,8 +1,10 @@
 """Автоматическая корректировка динамических уровней заданий.
 
 После завершения теста задания, которые были в варианте, проверяются по
-накопленной истории решений за текущий учебный год. Если задание решают
-слишком часто — его уровень повышается, если слишком редко — понижается.
+накопленной истории решений за текущий учебный год. Уровень — это
+сложность задания (0 — лёгкое, 2 — сложное): если задание решают почти
+все, оно слишком лёгкое и уровень понижается, если почти никто — слишком
+сложное и уровень повышается.
 
 Правило совпадает с ручной «Корректировкой уровней»: порог 85 %.
 """
@@ -161,9 +163,11 @@ def recalculate_task_levels_after_test(
         bad_ratio = bucket["unsolved"] / total
         good_ratio = bucket["solved"] / total
 
-        if bad_ratio > LEVEL_CHANGE_RATIO and old_level > MIN_LEVEL:
+        # Решают почти все — задание слишком лёгкое, сложность понижаем.
+        # Почти никто не решает — слишком сложное, сложность повышаем.
+        if good_ratio > LEVEL_CHANGE_RATIO and old_level > MIN_LEVEL:
             new_level = old_level - 1
-        elif good_ratio > LEVEL_CHANGE_RATIO and old_level < MAX_LEVEL:
+        elif bad_ratio > LEVEL_CHANGE_RATIO and old_level < MAX_LEVEL:
             new_level = old_level + 1
 
         if new_level == old_level:

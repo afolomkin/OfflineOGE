@@ -288,7 +288,6 @@ class AdminWindow(ShellWindow):
             "Панель администратора",
             min_size=(1180, 680),
             parent=parent,
-            fullscreen=True,
         )
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self._closed_emitted = False

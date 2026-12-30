@@ -366,12 +366,8 @@ class ShellWindow(QMainWindow):
         *,
         min_size: tuple[int, int] = (1000, 650),
         parent: QWidget | None = None,
-        fullscreen: bool = False,
     ) -> None:
         super().__init__(parent)
-        #: Открывать окно сразу во весь экран, а не развёрнутым окном:
-        #: нижние кнопки (например, «Выход» в админке) не должны уезжать.
-        self._fullscreen_on_show = bool(fullscreen)
         self.setWindowTitle(title)
         remove_window_close_button(self)
         area = available_geometry(self)
@@ -433,10 +429,7 @@ class ShellWindow(QMainWindow):
         if self._auto_maximized:
             return
         self._auto_maximized = True
-        if self._fullscreen_on_show:
-            QTimer.singleShot(0, self, self.showFullScreen)
-        else:
-            QTimer.singleShot(0, self, self.showMaximized)
+        QTimer.singleShot(0, self, self.showMaximized)
 
     def on_sidebar_selected(self, key: str) -> None:
         """Реакция на клик в меню: по умолчанию просто меняет страницу.
