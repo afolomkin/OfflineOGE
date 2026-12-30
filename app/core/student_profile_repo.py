@@ -17,7 +17,13 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from app import _state
-from app.core import cabinet_rewards, eggs as egg_registry, plant_progress, settings_repo
+from app.core import (
+    cabinet_rewards,
+    eggs as egg_registry,
+    plant_progress,
+    settings_repo,
+    spaced_repetition,
+)
 from app.core.db_pool import sqlite_uri
 from app.core.skill_priority import skill_urgency
 from app.core.skill_rules import (
@@ -283,6 +289,19 @@ class StudentProfile:
 
     #: Прирост по последним тестам и место в классе (если есть с чем сравнить).
     growth: GrowthInfo | None = None
+
+    #: Созревшие повторения по расписанию (микронавыки из прошлых ошибок).
+    due_skills: list[spaced_repetition.DueSkill] = field(default_factory=list)
+
+    @property
+    def due_count(self) -> int:
+        return len(self.due_skills)
+
+    @property
+    def due_task_types(self) -> tuple[int, ...]:
+        return tuple(
+            dict.fromkeys(entry.task_type for entry in self.due_skills)
+        )
 
     @property
     def fio(self) -> str:
@@ -832,6 +851,19 @@ def load_profile(
         profile.skills, profile.mastered_count, profile.skills_total = _skill_groups(
             conn, student_skills
         )
+        # Очередь повторения восстанавливается из истории: тренировки и тесты
+        # текущего учебного года. Ошибка чтения не должна ломать кабинет.
+        try:
+            profile.due_skills = list(
+                spaced_repetition.student_repetition(
+                    db_path,
+                    int(student_id),
+                    today=today or date.today(),
+                    academic_year=academic_year,
+                ).due
+            )
+        except Exception:
+            profile.due_skills = []
 
         profile.recent_tests = tests["recent"]
         profile.tests_total = tests["count"]

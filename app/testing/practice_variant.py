@@ -28,12 +28,17 @@ from app.testing.adaptive_variant import (
     _recent_keys,
     _score_task,
     load_task_skills,
+    recent_key,
 )
 
 PRACTICE_TASK_COUNT = 3
 #: Целевая тренировка одного микронавыка: пять заданий подряд, чтобы
 #: закрепить его до порога освоенности.
 SKILL_PRACTICE_TASK_COUNT = 5
+#: Вариант для отработки с классом: разные микронавыки, уровни 0..2.
+REVIEW_VARIANT_TASK_COUNT = 5
+#: Уровни сложности заданий в каталоге.
+TASK_LEVELS = (0, 1, 2)
 #: Сколько лучших кандидатов перемешиваем: слабые задания выбираются
 #: случайно, чтобы одна и та же тренировка не повторялась.
 _TOP_POOL = 12
@@ -308,9 +313,294 @@ def build_skill_practice(
     return selected
 
 
+def _due_fields(entry) -> tuple[int, int]:
+    """``(skill_id, task_type)`` из объекта DueSkill или пары/словаря."""
+    if isinstance(entry, dict):
+        return int(entry.get("skill_id") or 0), int(entry.get("task_type") or 0)
+    if isinstance(entry, (tuple, list)):
+        return int(entry[0] or 0), int(entry[1] or 0)
+    return int(getattr(entry, "skill_id", 0) or 0), int(
+        getattr(entry, "task_type", 0) or 0
+    )
+
+
+def build_repetition_images(
+    base_path: str,
+    level: int,
+    student_skills: dict,
+    due_skills,
+    *,
+    db_path: str | None = None,
+    count: int = PRACTICE_TASK_COUNT,
+    recent: set[str] = frozenset(),
+) -> list[str]:
+    """Задания под созревшие микронавыки: по одному на каждый повтор.
+
+    ``due_skills`` — список :class:`app.core.spaced_repetition.DueSkill` (или
+    пар ``(skill_id, task_type)``) в порядке срочности. Для каждого навыка
+    берётся задание его номера, где этот микронавык действительно есть:
+    сначала свой уровень ученика, затем уровни ниже; недавние файлы
+    исключаются мягко.
+    """
+    count = int(count)
+    if count <= 0 or not due_skills:
+        return []
+    db_path = db_path or os.path.join(base_path, "database.db")
+    student_level = max(0, int(level))
+    levels = tuple(range(student_level, -1, -1))
+    grouped, active_names = get_task_filenames_by_levels_and_active(
+        base_path, levels
+    )
+    storage = TaskStorage(base_path)
+    recent_keys = _recent_keys(recent)
+
+    due = []
+    seen_skills: set[int] = set()
+    for entry in due_skills:
+        skill_id, task_type = _due_fields(entry)
+        if skill_id <= 0 or task_type <= 0 or skill_id in seen_skills:
+            continue
+        seen_skills.add(skill_id)
+        due.append((skill_id, task_type))
+    if not due:
+        return []
+
+    # Все кандидаты нужных номеров по уровням — одним чтением навыков.
+    names_by_level: dict[tuple[int, int], list[str]] = {}
+    candidate_ids: list[str] = []
+    for _skill_id, task_type in due:
+        for lvl in levels:
+            names = list(grouped.get(lvl, {}).get(task_type, []) or [])
+            if not names:
+                # Запасной путь, когда таблица tasks пуста: файлы из папки.
+                if lvl == student_level:
+                    names = [
+                        name
+                        for name, _full in storage.task_files(task_type)
+                        if active_names is None or name in active_names
+                    ]
+            names_by_level[(task_type, lvl)] = names
+            for name in names:
+                candidate_ids.append(f"{task_type}/{name}")
+    skills_map = (
+        load_task_skills(db_path, list(dict.fromkeys(candidate_ids)))
+        if candidate_ids
+        else {}
+    )
+
+    def skill_ids_of(task_type: int, name: str) -> set[int]:
+        return {
+            int(entry[0])
+            for entry in skills_map.get(f"{task_type}/{name}", ())
+        }
+
+    selected: list[str] = []
+    used_keys: set[str] = set()
+    covered: set[int] = set()
+    for skill_id, task_type in due:
+        if len(selected) >= count:
+            break
+        if skill_id in covered:
+            continue
+        found = ""
+        found_name = ""
+        # Сначала свежие (не из последних попыток) на всех уровнях, затем
+        # откат к недавним: повторение не должно пропадать из-за фильтра.
+        for only_fresh in (True, False):
+            for lvl in levels:
+                names = names_by_level.get((task_type, lvl), [])
+                for name in names:
+                    if only_fresh and recent_key(name) in recent_keys:
+                        continue
+                    if recent_key(name) in used_keys:
+                        continue
+                    if skill_id not in skill_ids_of(task_type, name):
+                        continue
+                    full = storage.resolve_abs(f"{task_type}/{name}")
+                    if full and os.path.isfile(full):
+                        found = full
+                        found_name = name
+                        break
+                if found:
+                    break
+            if found:
+                break
+        if not found:
+            continue
+        selected.append(found)
+        used_keys.add(recent_key(found_name))
+        covered.add(skill_id)
+        covered.update(skill_ids_of(task_type, found_name))
+    return selected
+
+
+def build_warmup_images(
+    base_path: str,
+    level: int,
+    student_skills: dict,
+    due_skills,
+    urgent_task_types: list[int] | tuple[int, ...],
+    *,
+    db_path: str | None = None,
+    count: int = PRACTICE_TASK_COUNT,
+    recent: set[str] = frozenset(),
+) -> list[str]:
+    """Разминка: сначала повторения по расписанию, затем добор по срочным номерам."""
+    db_path = db_path or os.path.join(base_path, "database.db")
+    count = int(count)
+    if count <= 0:
+        return []
+    chosen = build_repetition_images(
+        base_path,
+        level,
+        student_skills,
+        due_skills,
+        db_path=db_path,
+        count=count,
+        recent=recent,
+    )
+    if len(chosen) >= count:
+        return chosen[:count]
+
+    # Одинаковые имена в разных номерах (2/b.jpg и 3/b.jpg) — разные задания,
+    # поэтому добор сверяется по полному пути, а не по основе имени.
+    chosen_keys = {(os.path.basename(os.path.dirname(path)), recent_key(path)) for path in chosen}
+    extra = build_practice_images(
+        base_path,
+        level,
+        student_skills,
+        list(urgent_task_types),
+        db_path=db_path,
+        count=count + len(chosen),
+        recent=set(recent) | set(chosen),
+    )
+    for path in extra:
+        key = (os.path.basename(os.path.dirname(path)), recent_key(path))
+        if path in chosen or key in chosen_keys:
+            continue
+        chosen.append(path)
+        chosen_keys.add(key)
+        if len(chosen) >= count:
+            break
+    return chosen[:count]
+
+
+def build_review_variant(
+    base_path: str,
+    task_types: list[int] | tuple[int, ...],
+    *,
+    count: int = REVIEW_VARIANT_TASK_COUNT,
+    db_path: str | None = None,
+) -> list[str]:
+    """Вариант для отработки с классом: разные микронавыки, уровни 0..2.
+
+    Задания берутся только из указанных (западающих) номеров. На каждом
+    шаге предпочитается ещё не встречавшийся микронавык, уровень, который
+    реже всего выбран (0 → 1 → 2), и номер, который реже брали. Если
+    уникальных микронавыков не хватает, добираются оставшиеся задания.
+    """
+    count = int(count)
+    types = list(dict.fromkeys(int(n) for n in task_types if int(n) > 0))
+    if count <= 0 or not types:
+        return []
+    db_path = db_path or os.path.join(base_path, "database.db")
+    storage = TaskStorage(base_path)
+    grouped, active_names = get_task_filenames_by_levels_and_active(
+        base_path, TASK_LEVELS
+    )
+
+    raw: list[tuple[str, int, int]] = []
+    seen: set[str] = set()
+    for task_type in types:
+        has_rows = False
+        for lvl in TASK_LEVELS:
+            for name in grouped.get(lvl, {}).get(task_type, []) or []:
+                has_rows = True
+                key = f"{task_type}/{name}"
+                if key not in seen:
+                    seen.add(key)
+                    raw.append((key, task_type, int(lvl)))
+        if not has_rows:
+            # Таблица tasks пуста — берём файлы из папки номера.
+            for name, _full in storage.task_files(task_type):
+                if active_names is not None and name not in active_names:
+                    continue
+                key = f"{task_type}/{name}"
+                if key not in seen:
+                    seen.add(key)
+                    raw.append((key, task_type, 1))
+    if not raw:
+        return []
+    skills_map = load_task_skills(db_path, [item[0] for item in raw])
+    candidates: list[tuple[str, int, int, tuple[str, ...]]] = []
+    for key, task_type, lvl in raw:
+        full = storage.resolve_abs(key)
+        if not full or not os.path.isfile(full):
+            continue
+        skill_ids = tuple(str(entry[0]) for entry in skills_map.get(key, ()))
+        candidates.append((key, task_type, lvl, skill_ids))
+    if not candidates:
+        return []
+
+    full_paths: dict[str, str] = {}
+    selected: list[tuple[str, int, int, tuple[str, ...]]] = []
+    used: set[str] = set()
+    covered: set[str] = set()
+    level_count = {lvl: 0 for lvl in TASK_LEVELS}
+    type_count = {task_type: 0 for task_type in types}
+    while len(selected) < count:
+        remaining = [item for item in candidates if item[0] not in used]
+        if not remaining:
+            break
+
+        def tier_of(item) -> int:
+            """0 — навыки новые и без пересечений; 3 — только пересечения."""
+            skill_ids = item[3]
+            if not skill_ids:
+                return 1
+            if not any(skill in covered for skill in skill_ids):
+                return 0
+            if any(skill not in covered for skill in skill_ids):
+                return 2
+            return 3
+
+        def sort_key(item):
+            key, task_type, lvl, skill_ids = item
+            new_skills = sum(1 for skill in skill_ids if skill not in covered)
+            return (
+                tier_of(item),
+                level_count[lvl],
+                type_count[task_type],
+                -new_skills,
+                lvl,
+                key,
+            )
+
+        best = min(remaining, key=sort_key)
+        key, task_type, lvl, skill_ids = best
+        full = full_paths.get(key)
+        if full is None:
+            full = storage.resolve_abs(key)
+            full_paths[key] = full or ""
+        if not full:
+            used.add(key)
+            continue
+        used.add(key)
+        selected.append(best)
+        level_count[lvl] += 1
+        type_count[task_type] += 1
+        covered.update(skill_ids)
+    return [full_paths[item[0]] or storage.resolve_abs(item[0]) for item in selected]
+
+
 __all__ = [
     "PRACTICE_TASK_COUNT",
+    "REVIEW_VARIANT_TASK_COUNT",
     "SKILL_PRACTICE_TASK_COUNT",
+    "TASK_LEVELS",
     "build_practice_images",
+    "build_repetition_images",
+    "build_review_variant",
     "build_skill_practice",
+    "build_warmup_images",
 ]

@@ -43,6 +43,7 @@ from app.testing.practice_variant import (
     SKILL_PRACTICE_TASK_COUNT,
     build_practice_images,
     build_skill_practice,
+    build_warmup_images,
 )
 from app.ui_qt.design.shell import Sidebar
 from app.ui_qt.design.widgets import (
@@ -1667,17 +1668,31 @@ class MainWindow(QMainWindow):
     def _start_practice(self, task_type: int = 0) -> None:
         """Запускает короткую тренировку из кабинета.
 
-        ``task_type == 0`` — разминка по самым срочным номерам заданий
-        (остаток до порога с поправкой на приоритет навыка), иначе — три
-        задания выбранного номера. Результат пишется с ``blocked=1``: он не
-        попадает в журнал и статистику, но навыки и растение обновляются.
+        ``task_type == 0`` — разминка: сначала задания на созревшие
+        повторения по расписанию, затем добор по самым срочным номерам
+        заданий (остаток до порога с поправкой на приоритет навыка), иначе —
+        три задания выбранного номера. Результат пишется с ``blocked=1``: он
+        не попадает в журнал и статистику, но навыки и растение обновляются.
         """
         profile = self.cabinet_panel.profile
         if profile is None or self._active_test is not None:
             return
 
+        db_path = os.path.join(_state.filepath, "database.db")
+        recent = test_history_repo.recent_task_filenames(
+            db_path, profile.student_id
+        )
+        raw_skills = {str(key): value for key, value in profile.raw_skills.items()}
+
         if int(task_type) > 0:
-            task_types = [int(task_type)]
+            images = build_practice_images(
+                _state.filepath,
+                int(profile.task_level or 0),
+                raw_skills,
+                [int(task_type)],
+                count=PRACTICE_TASK_COUNT,
+                recent=recent,
+            )
         else:
             # Самые срочные номера: остаток до порога с поправкой на
             # приоритет навыков. Номер с важным слабым навыком обгоняет
@@ -1702,18 +1717,16 @@ class MainWindow(QMainWindow):
                         task_types.append(number)
                     if len(task_types) >= PRACTICE_TASK_COUNT:
                         break
-
-        recent = test_history_repo.recent_task_filenames(
-            os.path.join(_state.filepath, "database.db"), profile.student_id
-        )
-        images = build_practice_images(
-            _state.filepath,
-            int(profile.task_level or 0),
-            {str(key): value for key, value in profile.raw_skills.items()},
-            task_types,
-            count=PRACTICE_TASK_COUNT,
-            recent=recent,
-        )
+            images = build_warmup_images(
+                _state.filepath,
+                int(profile.task_level or 0),
+                raw_skills,
+                getattr(profile, "due_skills", None) or [],
+                task_types,
+                db_path=db_path,
+                count=PRACTICE_TASK_COUNT,
+                recent=recent,
+            )
         if not images:
             QMessageBox.information(
                 self,

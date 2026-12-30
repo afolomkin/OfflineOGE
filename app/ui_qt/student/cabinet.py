@@ -772,10 +772,16 @@ class StudentProfilePage(QWidget):
         if incomplete is not None:
             left = max(0, incomplete.target - incomplete.done)
             test_hint = "Полный тест 1–10 — с оценкой в журнал"
+            due_count = len(getattr(profile, "due_skills", None) or ())
             practice_hint = (
                 "3 задания по самым важным номерам — без оценки, "
                 "навыки и XP растут"
             )
+            if due_count:
+                practice_hint = (
+                    f"Сначала повторение по расписанию ({due_count}) и добор "
+                    "по слабым номерам — без оценки, навыки и XP растут"
+                )
             if incomplete.kind == "tests" or incomplete.key == "week_tests":
                 callback = lambda: self.start_test_requested.emit()
                 button_text = "Пройти тест"
@@ -996,15 +1002,26 @@ class StudentProfilePage(QWidget):
         test_btn.clicked.connect(lambda _checked=False: self.start_test_requested.emit())
         actions.addWidget(test_btn)
 
+        due_count = len(getattr(profile, "due_skills", None) or ())
+        warmup_text = "Разминка · 3 задания"
+        if due_count:
+            warmup_text = f"Разминка · 3 задания · повторение: {min(due_count, 3)}"
         warmup_btn = make_button(
-            "Разминка · 3 задания", "secondary", "fa5s.dumbbell",
+            warmup_text, "secondary", "fa5s.dumbbell",
             height=Theme.CONTROL_HEIGHT_LG,
         )
         warmup_btn.setMinimumWidth(180)
-        warmup_btn.setToolTip(
-            "Короткая тренировка по слабым заданиям. В журнал не записывается, "
-            "но навыки и растение растут."
-        )
+        if due_count:
+            warmup_btn.setToolTip(
+                f"Пора повторить: {due_count}. Задания на повторение по "
+                "расписанию уже включены в разминку. В журнал не записывается, "
+                "но навыки и растение растут."
+            )
+        else:
+            warmup_btn.setToolTip(
+                "Короткая тренировка по слабым заданиям. В журнал не записывается, "
+                "но навыки и растение растут."
+            )
         warmup_btn.clicked.connect(
             lambda _checked=False: self.practice_requested.emit(0)
         )
@@ -1042,6 +1059,11 @@ class StudentProfilePage(QWidget):
             parts.append(
                 f"До уровня {profile.xp_level + 1} — {profile.xp_left} XP."
             )
+        due_count = len(getattr(profile, "due_skills", None) or ())
+        if due_count:
+            parts.append(
+                f"Пора повторить: {due_count} — задания на повторение уже в разминке."
+            )
         weak = (
             max(profile.skills, key=lambda item: (item.urgency, -item.value))
             if profile.skills
@@ -1050,6 +1072,12 @@ class StudentProfilePage(QWidget):
         if weak is not None:
             if weak.mastered:
                 parts.append("Все микронавыки освоены — можно закреплять результат.")
+            elif due_count:
+                parts.append(
+                    f"Дальше в разминке — задание №{weak.task_type} "
+                    f"({weak.percent}%, освоено {weak.mastered_count} из "
+                    f"{weak.skill_count})."
+                )
             else:
                 parts.append(
                     f"В первую очередь — задание №{weak.task_type} "

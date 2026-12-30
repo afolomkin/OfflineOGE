@@ -41,10 +41,12 @@ from app.core.subject_profile import current_profile
 from app.core.task_storage import TaskStorage
 from app.stats import scope
 from app.stats.data.class_summary import (
+    ClassStudentOverview,
     ClassSummaryRecord,
     JournalData,
     load_class_summary,
     load_journal,
+    load_student_overview,
 )
 from app.ui_qt.common import apply_card
 from app.ui_qt.design.charts import ChartCard, chart_color, polish_axes
@@ -54,6 +56,7 @@ from app.ui_qt.design.widgets import (
     remove_window_close_button,
 )
 from app.ui_qt.help.links import help_button
+from app.ui_qt.stats.class_overview import ClassOverviewPanel
 from app.ui_qt.stats.common import (
     build_filter_card,
     open_file,
@@ -102,9 +105,16 @@ class _SummaryQuery:
     task_count: int
 
 
-def _load_summary(query: _SummaryQuery) -> list[ClassSummaryRecord]:
-    """SQLite-загрузка с неизменяемым снимком фильтров (только worker)."""
-    return load_class_summary(
+def _load_summary(
+    query: _SummaryQuery,
+) -> tuple[list[ClassSummaryRecord], list[ClassStudentOverview]]:
+    """SQLite-загрузка с неизменяемым снимком фильтров (только worker).
+
+    Вместе с вариантами за период собирается сводка по ученикам за учебный
+    год (тесты, средний балл, созревшие повторения, западающие задания):
+    оба запроса уходят в одном фоновом проходе, и экран получает всё сразу.
+    """
+    records = load_class_summary(
         query.db_path,
         query.klass,
         query.start,
@@ -113,6 +123,12 @@ def _load_summary(query: _SummaryQuery) -> list[ClassSummaryRecord]:
         academic_year=query.academic_year,
         task_count=query.task_count,
     )
+    overview = load_student_overview(
+        query.db_path,
+        query.klass,
+        academic_year=query.academic_year,
+    )
+    return records, overview
 
 
 def _load_classes() -> list[str]:
@@ -293,6 +309,12 @@ class ClassSummaryPage(QWidget):
         self.page_tabs.setDocumentMode(True)
         self.page_tabs.setStyleSheet("QTabWidget { background: transparent; }")
 
+        # «Сводка» — первая вкладка: тесты, средний балл, созревшие
+        # повторения и западающие задания класса в одной таблице.
+        self.overview_page = ClassOverviewPanel()
+        self.overview_page.practice_requested.connect(self._open_review_variant)
+        self.page_tabs.addTab(self.overview_page, "Сводка")
+
         main_page = QWidget()
         main_page.setStyleSheet("background: transparent;")
         main_layout = QVBoxLayout(main_page)
@@ -459,7 +481,9 @@ class ClassSummaryPage(QWidget):
             self._load_comparison()
 
     def _on_summary_loaded(
-        self, query: _SummaryQuery, records: list[ClassSummaryRecord]
+        self,
+        query: _SummaryQuery,
+        payload: tuple[list[ClassSummaryRecord], list[ClassStudentOverview]],
     ) -> None:
         # generation проверяет SingleFlightLoader; ключ дополнительно связывает
         # результат с полным снимком фильтров, а не только с номером запроса.
@@ -468,6 +492,7 @@ class ClassSummaryPage(QWidget):
         if not self.isVisible():
             return
 
+        records, overview = payload
         self._records = records
         prefix = "Сдают ОГЭ" if query.only_exam else "Учеников"
         self.count_label.setText(f"{prefix}: {len(records)}")
@@ -478,6 +503,9 @@ class ClassSummaryPage(QWidget):
         self._fill_table()
         self._draw_chart()
         self._draw_heatmap()
+        # Сводка по ученикам не зависит от периода: фильтр «Только сдающие»
+        # на неё тоже не влияет — она показывает весь класс за учебный год.
+        self.overview_page.set_data(overview)
 
     def _on_summary_error(self, query: _SummaryQuery, exc: Exception) -> None:
         if self._closed or query != self._active_query:
@@ -491,6 +519,7 @@ class ClassSummaryPage(QWidget):
         self.table.setRowCount(0)
         self._set_chart_empty(text)
         self._set_heatmap_empty(text)
+        self.overview_page.set_data([])
         self.count_label.setText("Учеников: 0")
 
     def _set_chart_empty(self, text: str) -> None:
@@ -732,6 +761,32 @@ class ClassSummaryPage(QWidget):
             images,
             mode_title="Разбор проблемных заданий",
             result_title="Разбор завершён",
+        )
+
+    def _open_review_variant(self, task_types: list[int]) -> None:
+        """Вариант для отработки с классом: разные микронавыки, уровни 0–2."""
+        from app.testing.practice_variant import (
+            REVIEW_VARIANT_TASK_COUNT,
+            build_review_variant,
+        )
+
+        images = build_review_variant(
+            _state.filepath,
+            list(task_types),
+            count=REVIEW_VARIANT_TASK_COUNT,
+        )
+        if not images:
+            QMessageBox.information(
+                self,
+                "Инфо",
+                "Не удалось подобрать задания для отработки: проверьте "
+                "папки с заданиями в каталоге данных.",
+            )
+            return
+        self._start_test_window(
+            images,
+            mode_title="Отработка западающих заданий",
+            result_title="Отработка завершена",
         )
 
     def _open_full_test(self) -> None:
