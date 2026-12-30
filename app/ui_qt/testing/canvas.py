@@ -454,6 +454,33 @@ class TaskCanvas(QWidget):
         self.history_changed.emit()
         self.update()
 
+    def append_strokes(
+        self,
+        strokes: list | None,
+        coord_size: tuple[int, int] | QSize | None = None,
+    ) -> None:
+        """Добавляет штрихи в конец, не перерисовывая уже нарисованное.
+
+        Нужно живому показу доски: каждые 100–150 мс приходит только хвост
+        новых точек, и кэш слоя дописывает их поверх старого кадра. Полный
+        :meth:`set_strokes` в этом случае заново рисовал бы тысячи точек.
+        """
+        new = self._clean(strokes)
+        if not new:
+            return
+        if coord_size is not None:
+            if isinstance(coord_size, QSize):
+                size = coord_size
+            else:
+                size = QSize(int(coord_size[0]), int(coord_size[1]))
+            if size.width() > 1 and size.height() > 1:
+                self._coord_size = size
+        else:
+            self._ensure_coord_size()
+        self._strokes.extend(new)
+        self._strokes_bbox_dirty = True
+        self.update()
+
     def clear_strokes(self) -> None:
         if not self._strokes:
             return

@@ -51,6 +51,7 @@ from PySide6.QtWidgets import QWidget
 
 from app import _state
 from app.core import desktop_input, lan_monitor, presence, remote_assist
+from app.ui_qt.class_board import StudentBoardWindow
 from app.ui_qt.lan_transport import LanMonitorClient
 from app.version import APP_VERSION
 
@@ -433,6 +434,7 @@ class LanMonitorStudent(QObject):
         self._enabled = True
         self._closing = False
         self._overlay = DesktopOverlay()
+        self._board = StudentBoardWindow()
         self._client = LanMonitorClient(self)
         self._client.connected.connect(self._on_connected)
         self._client.disconnected.connect(self._on_disconnected)
@@ -499,6 +501,11 @@ class LanMonitorStudent(QObject):
         self._capture_timer.stop()
         self._overlay.clear_all()
         self._overlay.close()
+        try:
+            self._board.dismiss()
+            self._board.close()
+        except Exception:  # noqa: BLE001 — выход не должен падать из-за окна
+            pass
         try:
             self._client.stop(silent=True)
         except Exception:  # noqa: BLE001
@@ -657,6 +664,12 @@ class LanMonitorStudent(QObject):
     def _teardown_stream(self) -> None:
         self._capture_timer.stop()
         self._overlay.clear_all()
+        try:
+            # Связь с учителем пропала — доска и блокировка не должны
+            # остаться на экране ученика навсегда.
+            self._board.dismiss()
+        except Exception:  # noqa: BLE001
+            pass
         self._pending_seq = None
         self._encode_pending = False
         self._encode_seq += 1
@@ -733,10 +746,45 @@ class LanMonitorStudent(QObject):
         ):
             self._frames_sent += 1
 
+    # ------------------------------------------------- «Решить вместе с классом»
+    def _handle_board(self, meta: dict, binary: bytes) -> None:
+        """Доска учителя и режим «Замри» на экране ученика."""
+        action = str(meta.get("action") or "").strip().lower()
+        if action == "hide":
+            self._board.dismiss()
+            return
+        if action == "show":
+            self._board.show_board(
+                binary or b"",
+                meta.get("page"),
+                meta.get("image_rect"),
+                meta.get("task"),
+                meta.get("title"),
+                meta.get("strokes"),
+                bool(meta.get("frozen")),
+            )
+            return
+        if action == "update":
+            need_full = self._board.apply_update(
+                meta.get("strokes"),
+                base_count=meta.get("base"),
+                append=bool(meta.get("append")),
+                frozen=meta.get("frozen"),
+            )
+            if need_full and self._client.is_paired:
+                # Счёт штрихов разошёлся — просим у учителя полную доску.
+                self._client.send("board_sync", {})
+            return
+        if action == "freeze":
+            self._board.set_frozen(bool(meta.get("frozen")))
+
     # ---------------------------------------------------- commands from teacher
     def _on_packet(self, msg_type: str, meta: dict, _binary: bytes) -> None:
         if not isinstance(meta, dict):
             meta = {}
+        if msg_type == "board":
+            self._handle_board(meta, _binary)
+            return
         if msg_type == "config":
             self._apply_config(meta)
             return

@@ -341,6 +341,26 @@ class LanMonitorServer(QObject):
             return False
         return self._send_ws(ws, msg_type, meta, binary)
 
+    def broadcast(
+        self,
+        msg_type: str,
+        meta: dict | None = None,
+        binary: bytes = b"",
+    ) -> int:
+        """Шлёт пакет всем подключённым ученикам; возвращает число доставок.
+
+        Нужно для «Решить вместе с классом»: доска учителя уходит всему
+        классу одним вызовом. Сбой на одном соединении не мешает остальным.
+        """
+        if not self._running:
+            return 0
+        sent = 0
+        for instance_id in self.connected_ids():
+            ws = self._by_instance.get(instance_id)
+            if ws is not None and self._send_ws(ws, msg_type, meta, binary):
+                sent += 1
+        return sent
+
     def set_config(
         self,
         instance_id: str,

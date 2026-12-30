@@ -63,6 +63,7 @@ from PySide6.QtWidgets import (
 from app import _state
 from app.core import computer_names, lan_monitor, presence, remote_assist
 from app.core.action_log import log_action
+from app.ui_qt.admin.class_broadcast import ClassBroadcastWindow
 from app.ui_qt.admin.remote_view import RemoteViewWindow
 from app.ui_qt.design.widgets import (
     Card,
@@ -858,6 +859,7 @@ class LanMonitorWindow(QDialog):
         self._focus_frame_info: tuple[int, int, int] | None = None
         self._focus_stamp = ""
         self._fallback_window: RemoteViewWindow | None = None
+        self._broadcast_window: ClassBroadcastWindow | None = None
         self._endpoint_ok = False
         self._endpoint_checked = False
         self._loaded_once = False
@@ -939,6 +941,16 @@ class LanMonitorWindow(QDialog):
         )
         titles.addWidget(self.subtitle_label)
         header_row.addLayout(titles, 1)
+
+        self.broadcast_btn = make_button(
+            "Решить вместе", "primary", "fa5s.chalkboard-teacher"
+        )
+        self.broadcast_btn.setToolTip(
+            "Открыть общий холст: доска учителя на экранах всех учеников "
+            "и кнопка «Замри»"
+        )
+        self.broadcast_btn.clicked.connect(self._open_broadcast)
+        header_row.addWidget(self.broadcast_btn)
 
         self.refresh_btn = make_button("Обновить", "secondary", "fa5s.sync-alt")
         self.refresh_btn.clicked.connect(self._refresh_all)
@@ -1156,6 +1168,33 @@ class LanMonitorWindow(QDialog):
                 event.accept()
                 return
         super().keyPressEvent(event)
+
+    # ------------------------------------------------- «Решить вместе с классом»
+    def _open_broadcast(self) -> None:
+        """Открывает общий холст учителя для всего класса."""
+        window = self._broadcast_window
+        if window is not None:
+            try:
+                if window.isVisible():
+                    window.raise_()
+                    window.activateWindow()
+                    return
+            except RuntimeError:
+                self._broadcast_window = None
+        if not self._server.is_running:
+            QMessageBox.information(
+                self,
+                "Решить вместе с классом",
+                "Прямой канал «Монитора класса» не запущен. Проверьте, что "
+                "ученики подключены, и попробуйте снова.",
+            )
+            return
+        self._broadcast_window = ClassBroadcastWindow(
+            self._server, self.base_path, self
+        )
+        self._broadcast_window.show()
+        self._broadcast_window.raise_()
+        self._broadcast_window.activateWindow()
 
     # ----------------------------------------------------------------- refresh
     def _refresh_all(self) -> None:
@@ -1977,6 +2016,16 @@ class LanMonitorWindow(QDialog):
             self._control_on = False
         self._loader.close()
         self._endpoint_loader.close()
+
+        # Доска класса закрывается до остановки сервера, чтобы успеть
+        # отправить ученикам команду «спрятать доску».
+        broadcast = self._broadcast_window
+        self._broadcast_window = None
+        if broadcast is not None:
+            try:
+                broadcast.close()
+            except RuntimeError:
+                pass
 
         # Забираем ключ до остановки сервера: он нужен только для удаления
         # своего приглашения (сам ключ нигде не печатается).
