@@ -846,7 +846,7 @@ def iter_chart_rows(
     """Лёгкие строки для графиков главного экрана.
 
     Возвращает ``(test_date, tasks_json, theory_total, klass, lname, fname,
-    och)`` — только то, что нужно графикам. Полные записи
+    och, student_id)`` — только то, что нужно графикам. Полные записи
     (:func:`iter_records`) тянут ещё ``duration``, ``computer_name``,
     ``anti_cheat`` и ``academic_year`` и разбирают лишний JSON; на сетевой
     базе это заметная часть времени открытия главного экрана.
@@ -864,7 +864,7 @@ def iter_chart_rows(
         sql = (
             "SELECT th.test_date, th.tasks, COALESCE(th.theory_total, 0), "
             "COALESCE(s.klass,''), COALESCE(s.lname,''), "
-            "COALESCE(s.fname,''), COALESCE(s.och,'') "
+            "COALESCE(s.fname,''), COALESCE(s.och,''), th.student_id "
             "FROM test_history th "
             "LEFT JOIN students s ON s.id = th.student_id "
             "WHERE COALESCE(th.blocked, 0) = 0"

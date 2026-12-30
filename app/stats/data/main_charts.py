@@ -26,6 +26,8 @@ class ChartRecord:
     # 0/1 по заданиям; None — слот задания отсутствует в записи.
     scores: tuple[int | None, ...]
     theory_total: int
+    #: id ученика из ``students``: надёжнее сопоставления по ФИО.
+    student_id: int | None = None
 
     def in_period(self, date_from: date | None, date_to: date | None) -> bool:
         if self.record_date is None:
@@ -50,7 +52,7 @@ def load_chart_records(
     )
     num_tasks = default_task_count()
     prepared = []
-    for test_date, tasks_json, theory_total, klass, lname, fname, och in raw_rows:
+    for test_date, tasks_json, theory_total, klass, lname, fname, och, student_id in raw_rows:
         try:
             record_date = datetime.strptime(
                 str(test_date or "").strip(), "%Y-%m-%d"
@@ -78,11 +80,12 @@ def load_chart_records(
                 str(fname or "").strip(),
                 str(och or "").strip(),
                 int(theory_total or 0),
+                int(student_id) if student_id else None,
             )
         )
 
     result: list[ChartRecord] = []
-    for record_date, tasks, klass, lname, fname, och, theory_total in prepared:
+    for record_date, tasks, klass, lname, fname, och, theory_total, student_id in prepared:
         scores: list[int | None] = []
         for index in range(num_tasks):
             slot = tasks.get(str(index + 1))
@@ -102,6 +105,7 @@ def load_chart_records(
                 fio_short=f"{lname} {fname}".strip(),
                 scores=tuple(scores),
                 theory_total=theory_total,
+                student_id=student_id,
             )
         )
     return result

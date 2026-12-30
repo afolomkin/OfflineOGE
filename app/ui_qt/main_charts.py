@@ -544,21 +544,26 @@ class _ChartData:
     def _students(self):
         if not self.stats_db:
             return
-        counts = Counter(
-            record.fio_full
-            for record in self._records_in_period(self.filter_start, self.filter_end)
-            if record.fio_full
+        records = self._records_in_period(self.filter_start, self.filter_end)
+        counts_by_id = Counter(
+            record.student_id for record in records if record.student_id
+        )
+        # Запасной путь для очень старых записей без student_id.
+        counts_by_fio = Counter(
+            record.fio_full for record in records if record.fio_full
         )
         students = []
         for s in self._student_rows:
             sid = int(s["id"])
             if (self.filter_start or self.filter_end) and sid not in self._active_student_ids:
                 continue
+            fio_full = f"{s['lname']} {s['fname']} {s['och']}".strip()
             students.append({
                 "name": f"{s['lname']} {s['fname']}".strip(),
                 "class": s["klass"],
                 "avg": float(s["avg"]),
-                "count": counts.get(f"{s['lname']} {s['fname']} {s['och']}".strip(), 0),
+                "count": counts_by_id.get(sid, 0)
+                or counts_by_fio.get(fio_full, 0),
                 "level": int(s["level"]),
             })
         if students:
@@ -1153,8 +1158,8 @@ class ChartPanel(QWidget):
         show_empty(fig.add_subplot(111), text or "Не удалось построить график")
         return card
 
-    def _card(self, title, icon, slot=""):
-        card = ChartCard(title, icon, elevated=True)
+    def _card(self, title, icon, slot="", subtitle=""):
+        card = ChartCard(title, icon, subtitle=subtitle, elevated=True)
         card.setMinimumHeight(0)
         card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         fig, canvas = _create_canvas()
@@ -1322,7 +1327,18 @@ class ChartPanel(QWidget):
 
     def _build_top_avg(self):
         d = self.data
-        card, fig, _ = self._card("Топ учеников (ср. балл)", "fa5s.star", "top_avg")
+        qualified = [
+            s for s in d.students
+            if int(s.get("count") or 0) >= TOP_AVG_MIN_TESTS
+        ]
+        subtitle = (
+            ""
+            if qualified or not d.students
+            else "За период у всех меньше 2 работ — показаны все ученики"
+        )
+        card, fig, _ = self._card(
+            "Топ учеников (ср. балл)", "fa5s.star", "top_avg", subtitle
+        )
         ax = fig.add_subplot(111)
         students = top_avg_students(d.students)
         if not students:
